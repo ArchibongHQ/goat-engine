@@ -561,6 +561,68 @@ def restore_download(key, out_dir):
                         "nothing extracted")
                     joined.unlink(missing_ok=True)
                     return 1
+                # Simulate the member sequence before extracting
+                # any member. The clash check below judges targets
+                # against the folder as it is now, so it cannot see
+                # a link an earlier member creates, a duplicate
+                # target, or a hardlink aliasing a pre-existing
+                # file. Refuse those by name, nothing extracted.
+                # Lawful shapes stay lawful: a directory member on
+                # a directory an earlier member made or implied, a
+                # symlink no later member writes through, and a
+                # hardlink to an earlier regular member.
+                def norm(name):
+                    return tuple(p for p in name.split("/")
+                                 if p not in ("", "."))
+                seen = {}
+                regular = set()
+                sequence = None
+                for member in members:
+                    parts = norm(member.name)
+                    if not parts:
+                        continue
+                    for i in range(1, len(parts)):
+                        parent_kind = seen.get(parts[:i])
+                        if parent_kind == "symlink":
+                            sequence = (member.name, "travels through "
+                                        "an earlier symlink member")
+                            break
+                        if parent_kind not in (None, "dir",
+                                               "implicit"):
+                            sequence = (member.name, "travels through "
+                                        "an earlier non-directory "
+                                        "member")
+                            break
+                    if sequence is not None:
+                        break
+                    kind = ("dir" if member.isdir() else
+                            "symlink" if member.issym() else
+                            "hardlink" if member.islnk() else
+                            "file" if member.isfile() else "other")
+                    prior = seen.get(parts)
+                    if prior is not None and not (
+                            kind == "dir"
+                            and prior in ("dir", "implicit")):
+                        sequence = (member.name, "duplicates an "
+                                    "earlier member target")
+                        break
+                    if kind == "hardlink" and \
+                            norm(member.linkname) not in regular:
+                        sequence = (member.name, "hardlink does not "
+                                    "point at an earlier regular "
+                                    "member")
+                        break
+                    for i in range(1, len(parts)):
+                        seen.setdefault(parts[:i], "implicit")
+                    seen[parts] = kind
+                    if kind == "file":
+                        regular.add(parts)
+                if sequence is not None:
+                    log(f"restore-download FAIL {key}: hostile "
+                        f"archive member {sequence[0]!r:.120} refused, "
+                        f"{sequence[1]}, nothing extracted")
+                    joined.unlink(missing_ok=True)
+                    return 1
                 targets = [out_dir / m.name for m in members]
                 # Refuse before extracting anything when a target
                 # already exists, except a directory member landing

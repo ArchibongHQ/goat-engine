@@ -1256,6 +1256,111 @@ class RestoreDownload(unittest.TestCase):
                           (td / "log").read_text())
             self.assertFalse((td / "out" / "x.tar.xz").exists())
 
+    def _assert_link_refused(self, members, setup, kept):
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            setup(out)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("refused", (td / "log").read_text())
+            for rel, data in kept.items():
+                self.assertEqual((out / rel).read_bytes(), data)
+            self.assertFalse((out / "x.tar.xz").exists())
+            self.assertFalse((out / "link").exists()
+                             or (out / "link").is_symlink())
+            self.assertFalse((out / "hard").exists())
+
+    def test_symlink_member_write_through_refused(self):
+        import tarfile
+        members = [
+            ("link", tarfile.SYMTYPE, "sub", b""),
+            ("link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "sub").mkdir()
+            (out / "sub" / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"sub/keep.txt": b"original\n"})
+
+    def test_symlink_to_dot_write_through_refused(self):
+        import tarfile
+        members = [
+            ("link", tarfile.SYMTYPE, ".", b""),
+            ("link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"keep.txt": b"original\n"})
+
+    def test_nested_symlink_write_through_refused(self):
+        import tarfile
+        members = [
+            ("a", tarfile.DIRTYPE, "", b""),
+            ("a/link", tarfile.SYMTYPE, "../sub", b""),
+            ("a/link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "sub").mkdir()
+            (out / "sub" / "keep.txt").write_bytes(b"original\n")
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            setup(out)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertEqual((out / "sub" / "keep.txt").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "a").exists())
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_hardlink_to_preexisting_then_duplicate_refused(self):
+        import tarfile
+        members = [
+            ("hard", tarfile.LNKTYPE, "keep.txt", b""),
+            ("hard", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"keep.txt": b"original\n"})
+
+    def test_duplicate_member_target_refused(self):
+        import tarfile
+        members = [
+            ("inner.txt", tarfile.REGTYPE, "", b"first\n"),
+            ("./inner.txt", tarfile.REGTYPE, "", b"second\n"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "inner.txt").exists())
+
+    def test_lawful_symlink_and_hardlink_still_restore(self):
+        import tarfile
+        members = [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello\n"),
+            ("link", tarfile.SYMTYPE, "sub/inner.txt", b""),
+            ("hard", tarfile.LNKTYPE, "sub/inner.txt", b""),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            out = td / "out"
+            self.assertEqual((out / "link").read_bytes(), b"hello\n")
+            self.assertEqual((out / "hard").read_bytes(), b"hello\n")
+
     def test_worker_source_has_authed_download_route(self):
         src = (Path(FILES) / "backup_worker.js").read_text()
         self.assertIn('req.method === "GET"', src)
