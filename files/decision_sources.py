@@ -47,12 +47,20 @@ def _clip(value, low=0.001, high=0.999):
 
 
 def _prob(value):
+    """Return a source probability fraction, or None if refused.
+
+    Fractions only. A value above one used to be divided by one
+    hundred, so a corrupt 1.5 voted at 0.015 and a percent-shaped
+    62 voted at 0.62 with nothing recording which shape the
+    producer meant. Above one, zero, one, negative, boolean,
+    not-a-number, infinity, and unconvertible values earn no vote.
+    """
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if number > 1.0 and number <= 100.0:
-        number = number / 100.0
     if 0.0 < number < 1.0:
         return number
     return None
