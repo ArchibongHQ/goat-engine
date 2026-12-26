@@ -1090,5 +1090,22 @@ class Lane1827ProjectionHashTest(unittest.TestCase):
             self.assertLessEqual(reads, set(spec), node.name)
 
 
+class Lane2579ParserBoundsTest(unittest.TestCase):
+    def test_deep_nesting_refuses_by_name(self):
+        raw = ('{"a":' + '[' * 2000 + ']' * 2000 + '}').encode()
+        result = sr.validate_bundle(raw)
+        self.assertEqual(result["exit"], 2)
+        self.assertEqual([r["code"] for r in result["refusals"]],
+                         ["parse_too_deep"])
+
+    def test_huge_integer_refuses_by_name(self):
+        raw = ('{"a":' + '9' * 5000 + '}').encode()
+        result = sr.validate_bundle(raw)
+        self.assertEqual(result["exit"], 2)
+        self.assertEqual([r["code"] for r in result["refusals"]],
+                         ["parse_integer_too_large"])
+        self.assertEqual(result["refusals"][0]["field"], "a")
+
+
 if __name__ == "__main__":
     unittest.main()
