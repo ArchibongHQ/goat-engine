@@ -74,6 +74,8 @@ def ledger(rows, stamp=True):
 
 def check(book, **kw):
     kw.setdefault("today", TODAY)
+    kw.setdefault("expected_generation_id", GEN)
+    kw.setdefault("expected_head", HEAD)
     return check_consumption_ledger(book, **kw)
 
 
@@ -182,7 +184,10 @@ class Lane254RepairTest(unittest.TestCase):
             result = check(ledger([row(counts=counts)]))
             self.assertFalse(result["passed"], counts)
         requeries = {**row()["counts"], "queried": 12, "requeries": 2}
-        self.assertTrue(check(ledger([row(counts=requeries)]))["passed"])
+        sourced = row(counts=requeries, requeries_source={
+            "path": "verdicts.json", "field": "census.requeries",
+            "sha256": HASH})
+        self.assertTrue(check(ledger([sourced]))["passed"])
         no_unit = row()
         del no_unit["unit"]
         self.assertIn("unit_missing", codes(check(ledger([no_unit]))))

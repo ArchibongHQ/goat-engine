@@ -73,6 +73,11 @@ def ledger(rows):
                         {"path": "board.html", "sha256": HASH2}])
 
 
+def check(book):
+    return check_consumption_ledger(
+        book, expected_generation_id=GEN, expected_head=HEAD)
+
+
 def codes(result, mechanism_id):
     return {f["code"] for f in result["failures"]
             if f["mechanism_id"] == mechanism_id}
@@ -80,7 +85,7 @@ def codes(result, mechanism_id):
 
 class ConsumptionProofTest(unittest.TestCase):
     def test_synthetic_consumed_row_passes(self):
-        result = check_consumption_ledger(ledger([row()]))
+        result = check(ledger([row()]))
         self.assertTrue(result["passed"], result["failures"])
         self.assertEqual(result["done"], ["synthetic_consumed"])
 
@@ -89,7 +94,7 @@ class ConsumptionProofTest(unittest.TestCase):
                   "returned": 48, "preserved": 40, "parsed": 40,
                   "accepted": 0, "joined": 0, "consumed": 0,
                   "affected": 0, "missing": 118}
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             mechanism_id="google_expected_goals", status="present",
             counts=counts)]))
         self.assertFalse(result["passed"])
@@ -101,7 +106,7 @@ class ConsumptionProofTest(unittest.TestCase):
         counts = {"gap": 12, "queried": 0, "answered": 0, "returned": 0,
                   "preserved": 0, "parsed": 0, "accepted": 0, "joined": 0,
                   "consumed": 0, "affected": 0, "missing": 12}
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             mechanism_id="endpoint_families", status="present",
             caller_trace={"entrypoint": "", "production_path": []},
             counts=counts)]))
@@ -111,7 +116,7 @@ class ConsumptionProofTest(unittest.TestCase):
         self.assertIn("status_not_done", got)
 
     def test_oracle_views_shadow_not_done(self):
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             mechanism_id="oracle_views", status="shadow",
             counts={**row()["counts"], "joined": 0, "consumed": 0,
                     "affected": 0, "missing": 10})]))
@@ -120,14 +125,14 @@ class ConsumptionProofTest(unittest.TestCase):
         self.assertIn("zero_consumed", got)
 
     def test_merged_status_not_done(self):
-        result = check_consumption_ledger(ledger([row(status="merged")]))
+        result = check(ledger([row(status="merged")]))
         self.assertIn("status_not_done", codes(result, "synthetic_consumed"))
 
     def test_lawful_pool_manifest_null_fails_named(self):
         counts = {"gap": 4, "queried": 4, "answered": 4, "returned": 4,
                   "preserved": 4, "parsed": 4, "accepted": 4, "joined": 4,
                   "consumed": 0, "affected": 0, "missing": 4}
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             mechanism_id="three_odds_lawful_pool", status="wired",
             artefact={"path": "slips.json",
                       "field": "empty_majority_gate.lawful_pool.three_odds"},
@@ -140,7 +145,7 @@ class ConsumptionProofTest(unittest.TestCase):
         self.assertIn("zero_consumed", got)
 
     def test_generation_head_mismatch_fails(self):
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             generation_id="other-generation", head="deadbeef")]))
         got = codes(result, "synthetic_consumed")
         self.assertIn("generation_mismatch", got)
@@ -149,14 +154,14 @@ class ConsumptionProofTest(unittest.TestCase):
     def test_mutation_control_required_and_passing(self):
         no_control = row()
         del no_control["mutation_control"]
-        result = check_consumption_ledger(ledger([no_control]))
+        result = check(ledger([no_control]))
         self.assertIn("mutation_control_missing",
                       codes(result, "synthetic_consumed"))
         failed = row(mutation_control={
             "kind": "removal", "target": "xg.home",
             "expected_effect": "stamp disappears",
             "observed_effect": "no change", "passed": False})
-        result = check_consumption_ledger(ledger([failed]))
+        result = check(ledger([failed]))
         self.assertIn("mutation_control_failed",
                       codes(result, "synthetic_consumed"))
 
@@ -168,7 +173,7 @@ class ConsumptionProofTest(unittest.TestCase):
                   "date": "2026-12-25",
                   "scope": "generation %s ships with this gap disclosed" % GEN,
                   "expiry": "2026-12-26"}
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             status="present", claimed_done=False, counts=counts,
             ruling=ruling,
             disclosed_sentence="The gap is printed on the board.")]))
@@ -177,7 +182,7 @@ class ConsumptionProofTest(unittest.TestCase):
         self.assertEqual(result["ruled"], ["synthetic_consumed"])
         bad = copy.deepcopy(ruling)
         bad["mechanism_id"] = "some_other_row"
-        result = check_consumption_ledger(ledger([row(
+        result = check(ledger([row(
             status="present", claimed_done=False, counts=counts,
             ruling=bad,
             disclosed_sentence="The gap is printed on the board.")]))
@@ -188,7 +193,7 @@ class ConsumptionProofTest(unittest.TestCase):
     def test_count_chain_and_missing_field_fail(self):
         counts = {**row()["counts"], "accepted": 99}
         del counts["missing"]
-        result = check_consumption_ledger(ledger([row(counts=counts)]))
+        result = check(ledger([row(counts=counts)]))
         got = codes(result, "synthetic_consumed")
         self.assertIn("count_chain_broken", got)
         self.assertIn("count_missing", got)

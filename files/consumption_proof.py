@@ -35,33 +35,57 @@ head. A row counts as done only when every part holds:
   sentence. The verdict prints which proof fields are absent under
   the ruling, so the gap stays visible.
 - the caller supplies the expected generation and head from the
-  board generation record. A ledger binding only to itself refuses.
+  board generation record. The pair is mandatory. A ledger binding
+  only to itself refuses, and a failed verdict forwards no done or
+  ruled list for a consumer to quote out of context.
+
+Gate boundary. check_consumption_ledger judges the ledger record.
+A stamp is self-asserted until files are read back, so that record
+verdict alone is never booking permission. verify_consumption_gate
+is the boundary a caller must use: it reads only the pinned
+consumption_ledger.json beside board_generation.json in the run
+folder, requires the expected generation, head and producer
+identity, recomputes source, caller evidence, artefact, board
+reflection, mutation replay, before and after hashes from files on
+disk, extracts artefact readback, board reflection and requeries
+values from the named JSON fields itself, and refuses forged,
+shadow, expired-ruling and zero-consumed ledgers by name. Paths
+must stay inside the run folder. Requeries are accepted at the
+gate only from the named census artefact field, never from the
+count alone.
 
 Wiring contract, merge train, serialised behind the suite owner.
-The board producer writes consumption_ledger.json beside
+The board producer will write consumption_ledger.json beside
 board_generation.json from frozen artefacts, with hashes, readback
 field values, census counts and the mutation replay hash, then
-stamps it with stamp_ledger. Release gate imports this checker
-beside the AI Mode census, adds a consumption_proof check bound to
-the expected generation and head, and withholds naming mechanism
-and failure code. The checklist reads the same verdict file and
-hash and never recomputes a second verdict. The booker refuses
-through release gate composition before journal entry or code
-minting when the verdict failed or is absent. Receipts carry the
-ledger hash beside the generation identity. Until that wiring
-lands and a fresh held board carries the ledger, this is a proven
-checker, not a proven gate, and permanent is not claimed.
+stamp it with stamp_ledger. Release gate will import this checker
+beside the AI Mode census, call verify_consumption_gate bound to
+the expected generation, head and producer, and withhold naming
+mechanism and failure code. The checklist will read the same
+verdict file and hash and never recompute a second verdict. The
+booker will refuse through release gate composition before journal
+entry or code minting when the verdict failed or is absent.
+Receipts will carry the ledger hash beside the generation
+identity. Boundary tests in the wiring change must prove forged
+stamp, shadow and expired-ruling ledgers refusing through the
+wired gate, the four today-shape ledgers refusing by name, a
+synthetic consumed packet passing, and a fresh held board carrying
+the ledger. Until that caller lands, this is a proven checker with
+a gate boundary function, not a proven production gate, and
+permanent is not claimed.
 """
 import copy
 import hashlib
 import json
+import math
+import os
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-__all__ = ["check_consumption_ledger", "stamp_ledger",
-           "COUNT_FIELDS", "STATUS_WORDS"]
+__all__ = ["check_consumption_ledger", "verify_consumption_gate",
+           "stamp_ledger", "COUNT_FIELDS", "STATUS_WORDS"]
 
 SCHEMA = "consumption-ledger-v1"
 COUNT_FIELDS = (
@@ -91,6 +115,21 @@ def _is_count(value):
 
 def _is_hash(value):
     return isinstance(value, str) and bool(_HASH.match(value))
+
+
+def _is_scalar(value):
+    """A single readback value. Containers prove nothing."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _is_reflection_value(value):
+    return _is_scalar(value) and value not in (0, False)
 
 
 def _today_lagos():
@@ -148,8 +187,12 @@ def _check_stamp(ledger, failures):
 
 
 def _parse_date(value):
+    """Full ISO date only. A suffix never rides along."""
+    if not isinstance(value, str) \
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
     try:
-        return date.fromisoformat(str(value or "")[:10])
+        return date.fromisoformat(value)
     except ValueError:
         return None
 
@@ -181,10 +224,30 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
               "cannot cover this board.")
         ok = False
     scope = str(ruling.get("scope") or "")
-    if str(ledger.get("generation_id") or "") not in scope:
+    generation = str(ledger.get("generation_id") or "")
+    words = re.findall(r"[a-z0-9_-]+", scope.lower())
+    meaningful = len(words) >= 5 and bool(
+        {"generation", "board", "gap", "ships", "ship", "disclosed",
+         "disclose", "cover", "covers", "covered", "applies"}
+        & set(words))
+    bounded = bool(generation) and bool(re.search(
+        r"(?<![A-Za-z0-9_-])" + re.escape(generation)
+        + r"(?![A-Za-z0-9_-])", scope))
+    structured = ruling.get("generation_id")
+    bound = meaningful and (
+        structured == generation
+        or (structured is None and bounded))
+    negated = bool(re.search(
+        r"\b(not|no|never|without|excluded|doesn't|does not|"
+        r"isn't|is not)\b[^.;]{0,40}\b(cover|covers|covered|"
+        r"include|includes|apply|applies|ship|ships|disclose|"
+        r"disclosed)\b", scope.lower()))
+    if negated or not bound:
         _fail(failures, mechanism_id, "ruling_scope_unbound",
-              "The ruling scope does not name this generation, so "
-              "it does not cover this board.")
+              "The ruling scope does not affirmatively name this "
+              "generation as a bounded token or structured field "
+              "in meaningful words, so it does not cover this "
+              "board. A negated or substring scope never counts.")
         ok = False
     expiry = _parse_date(ruling.get("expiry")
                          or ruling.get("review_date"))
@@ -196,6 +259,12 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
         _fail(failures, mechanism_id, "ruling_expired",
               "The ruling expired before today in Nigerian time, "
               "so zero consumed stands unexcused.")
+        ok = False
+    elif expiry > today + timedelta(days=366):
+        _fail(failures, mechanism_id, "ruling_expiry_too_far",
+              "The ruling expiry is more than a year ahead. A "
+              "ruling for one generation carries a near review "
+              "date, never an open-ended pass.")
         ok = False
     return ok
 
@@ -228,6 +297,17 @@ def _check_counts(row, mechanism_id, failures):
               "The requeries count is not a whole number at or "
               "above zero.")
         requeries = 0
+    if requeries:
+        source = row.get("requeries_source")
+        if not isinstance(source, dict) \
+                or not str(source.get("path") or "").strip() \
+                or not str(source.get("field") or "").strip() \
+                or not _is_hash(source.get("sha256")):
+            _fail(failures, mechanism_id, "requeries_source_missing",
+                  "Requeries are named without a census artefact "
+                  "path, field and sha256. The gate reads the "
+                  "requery count from that census field, never "
+                  "from the count alone.")
     if _is_count(counts.get("gap")) and _is_count(counts.get("queried")) \
             and counts["queried"] > counts["gap"] + requeries:
         _fail(failures, mechanism_id, "queried_exceeds_gap",
@@ -248,28 +328,74 @@ def _check_counts(row, mechanism_id, failures):
     return counts
 
 
+def _trace_proof_shaped(row):
+    trace = row.get("caller_trace")
+    if not isinstance(trace, dict):
+        return False
+    path = trace.get("production_path")
+    return bool(str(trace.get("entrypoint") or "").strip()) \
+        and isinstance(path, list) and bool(path) \
+        and all(isinstance(step, str) and step.strip()
+                for step in path) \
+        and trace.get("evidence_kind") in ("runtime_trace",
+                                           "import_graph") \
+        and _is_hash(trace.get("evidence_sha256"))
+
+
+def _artefact_proof_shaped(row):
+    artefact = row.get("artefact")
+    return isinstance(artefact, dict) \
+        and bool(str(artefact.get("path") or "").strip()) \
+        and bool(str(artefact.get("field") or "").strip()) \
+        and _is_hash(artefact.get("sha256")) \
+        and _is_scalar(artefact.get("readback_value"))
+
+
+def _reflection_proof_shaped(row):
+    reflection = row.get("board_reflection")
+    return isinstance(reflection, dict) \
+        and bool(str(reflection.get("artefact") or "").strip()) \
+        and bool(str(reflection.get("field") or "").strip()) \
+        and _is_hash(reflection.get("sha256")) \
+        and _is_reflection_value(reflection.get("value"))
+
+
+def _mutation_proof_shaped(row):
+    control = row.get("mutation_control")
+    if not isinstance(control, dict):
+        return False
+    return all(str(control.get(field) or "").strip()
+               for field in ("kind", "target", "expected_effect",
+                             "observed_effect",
+                             "replay_artefact")) \
+        and control.get("kind") in ("removal", "mutation") \
+        and _is_hash(control.get("replay_sha256")) \
+        and _is_hash(control.get("before_sha256")) \
+        and _is_hash(control.get("after_sha256")) \
+        and control.get("before_sha256") != control.get("after_sha256") \
+        and control.get("passed") is True \
+        and str(control.get("observed_effect") or "").strip().lower() \
+        not in ("", "no change", "nothing changed")
+
+
 def _absent_proof_fields(row):
-    absent = []
-    trace = row.get("caller_trace") or {}
-    if not str(trace.get("entrypoint") or "").strip():
-        absent.append("caller_trace")
-    artefact = row.get("artefact") or {}
-    if not str(artefact.get("path") or "").strip():
-        absent.append("artefact")
-    reflection = row.get("board_reflection") or {}
-    if not str(reflection.get("artefact") or "").strip() \
-            or reflection.get("value") in (None, "", 0, False):
-        absent.append("board_reflection")
-    if not isinstance(row.get("mutation_control"), dict):
-        absent.append("mutation_control")
-    return absent
+    """Absent means not proof-shaped, partial junk included."""
+    shaped = {
+        "caller_trace": _trace_proof_shaped(row),
+        "artefact": _artefact_proof_shaped(row),
+        "board_reflection": _reflection_proof_shaped(row),
+        "mutation_control": _mutation_proof_shaped(row),
+    }
+    return [field for field in PROOF_FIELDS if not shaped[field]]
 
 
 def _check_proof_fields(row, mechanism_id, failures):
     trace = row.get("caller_trace") or {}
-    path = trace.get("production_path") or []
+    path = trace.get("production_path")
     if not str(trace.get("entrypoint") or "").strip() \
-            or not [p for p in path if str(p).strip()]:
+            or not isinstance(path, list) or not path \
+            or not all(isinstance(step, str) and step.strip()
+                       for step in path):
         _fail(failures, mechanism_id, "caller_trace_missing",
               "No caller trace names an entrypoint and a "
               "production path, so nothing proves the mechanism "
@@ -288,7 +414,7 @@ def _check_proof_fields(row, mechanism_id, failures):
               "No artefact path and field name where the value "
               "lands.")
     elif not _is_hash(artefact.get("sha256")) \
-            or artefact.get("readback_value") in (None, ""):
+            or not _is_scalar(artefact.get("readback_value")):
         _fail(failures, mechanism_id, "artefact_hash_missing",
               "The artefact carries no sha256 and readback value, "
               "so the field claim cannot be checked against the "
@@ -300,7 +426,7 @@ def _check_proof_fields(row, mechanism_id, failures):
         _fail(failures, mechanism_id, "board_reflection_missing",
               "No board artefact and field name where the reader "
               "sees the value.")
-    elif reflection.get("value") in (None, "", 0, False):
+    elif not _is_reflection_value(reflection.get("value")):
         _fail(failures, mechanism_id, "board_reflection_null",
               "The board reflection value is empty, zero or "
               "false. The value was computed and never reached "
@@ -425,8 +551,11 @@ def check_consumption_ledger(ledger, expected_generation_id=None,
     """Judge one consumption ledger. Returns a plain verdict dict.
 
     expected_generation_id and expected_head come from the board
-    generation record, supplied by the gate caller. today defaults
-    to the Nigerian date and is injectable for replay tests.
+    generation record, supplied by the gate caller. Both are
+    mandatory: without the pair there is no gate verdict. today
+    defaults to the Nigerian date and is injectable for replay
+    tests. This judges the ledger record only. Booking permission
+    needs verify_consumption_gate reading the files on disk.
     """
     failures = []
     if today is None:
@@ -441,18 +570,25 @@ def check_consumption_ledger(ledger, expected_generation_id=None,
         if not str(ledger.get(field) or "").strip():
             _fail(failures, "", "ledger_binding_missing",
                   "The ledger does not bind its %s." % field)
-    if expected_generation_id is not None \
-            and ledger.get("generation_id") != expected_generation_id:
-        _fail(failures, "", "expected_generation_mismatch",
-              "The ledger binds generation %r and the board "
-              "generation record binds %r."
-              % (ledger.get("generation_id"), expected_generation_id))
-    if expected_head is not None \
-            and ledger.get("head") != expected_head:
-        _fail(failures, "", "expected_head_mismatch",
-              "The ledger binds head %r and the board generation "
-              "record binds %r."
-              % (ledger.get("head"), expected_head))
+    if not str(expected_generation_id or "").strip() \
+            or not str(expected_head or "").strip():
+        _fail(failures, "", "expected_binding_missing",
+              "The caller did not supply the expected generation "
+              "and head pair from the board generation record. "
+              "A ledger binding only to itself is not a gate "
+              "verdict.")
+    else:
+        if ledger.get("generation_id") != expected_generation_id:
+            _fail(failures, "", "expected_generation_mismatch",
+                  "The ledger binds generation %r and the board "
+                  "generation record binds %r."
+                  % (ledger.get("generation_id"),
+                     expected_generation_id))
+        if ledger.get("head") != expected_head:
+            _fail(failures, "", "expected_head_mismatch",
+                  "The ledger binds head %r and the board "
+                  "generation record binds %r."
+                  % (ledger.get("head"), expected_head))
     _check_stamp(ledger, failures)
     rows = ledger.get("rows")
     if not isinstance(rows, list) or not rows:
@@ -478,27 +614,283 @@ def check_consumption_ledger(ledger, expected_generation_id=None,
         elif verdict == "ruled":
             ruled.append(mechanism_id)
             ruled_absent[mechanism_id] = absent
+    if failures:
+        # A failed verdict forwards nothing a consumer can quote
+        # as done or ruled without the failure beside it.
+        done, ruled, ruled_absent = [], [], {}
     return {"passed": not failures, "done": done, "ruled": ruled,
             "ruled_absent_proof_fields": ruled_absent,
             "failures": failures}
 
 
-def main(argv):
-    if len(argv) not in (2, 4):
-        print("Usage: consumption_proof.py LEDGER.json "
-              "[EXPECTED_GENERATION EXPECTED_HEAD]")
-        return 2
+
+_MISSING = object()
+
+
+def _gate_file(run_dir, relative, mechanism_id, failures, label):
+    """Read one run-folder file. Paths never escape the folder."""
+    if not isinstance(relative, str) or not relative.strip() \
+            or os.path.isabs(relative):
+        _fail(failures, mechanism_id, "gate_path_outside_run_folder",
+              "The %s path %r is not a relative run-folder path."
+              % (label, relative))
+        return None, None
+    root = os.path.realpath(run_dir)
+    path = os.path.realpath(os.path.join(root, relative))
+    if os.path.commonpath([root, path]) != root:
+        _fail(failures, mechanism_id, "gate_path_outside_run_folder",
+              "The %s path %r leaves the run folder."
+              % (label, relative))
+        return None, None
     try:
-        with open(argv[1], encoding="utf-8") as handle:
-            ledger = json.load(handle)
-    except (OSError, ValueError) as error:
-        print("The ledger could not be read: %s" % error)
+        with open(path, "rb") as handle:
+            return path, handle.read()
+    except FileNotFoundError:
+        _fail(failures, mechanism_id, "gate_file_missing",
+              "The %s file %s is missing from the run folder, so "
+              "its claimed hash proves nothing." % (label, relative))
+    except OSError as error:
+        _fail(failures, mechanism_id, "gate_file_unreadable",
+              "The %s file %s could not be read: %s."
+              % (label, relative, error))
+    return None, None
+
+
+def _verify_gate_hash(run_dir, relative, claimed, mechanism_id,
+                      failures, verified, label):
+    path, raw = _gate_file(run_dir, relative, mechanism_id,
+                           failures, label)
+    if raw is None:
+        return None
+    actual = hashlib.sha256(raw).hexdigest()
+    verified[relative] = actual
+    if claimed != actual:
+        _fail(failures, mechanism_id, "gate_hash_mismatch",
+              "The %s file %s hashes to %s on disk and the ledger "
+              "claims %r. The gate recomputes hashes from frozen "
+              "files, so an invented hash refuses."
+              % (label, relative, actual, claimed))
+    return raw
+
+
+def _extract_field(document, field):
+    current = document
+    for part in str(field or "").split("."):
+        if isinstance(current, dict) and part in current:
+            current = current[part]
+        elif isinstance(current, list) and part.isdigit() \
+                and int(part) < len(current):
+            current = current[int(part)]
+        else:
+            return _MISSING
+    return current
+
+
+def _verify_gate_json_value(run_dir, relative, claimed_hash, field,
+                            claimed_value, mechanism_id, failures,
+                            verified, label, mismatch_code):
+    raw = _verify_gate_hash(run_dir, relative, claimed_hash,
+                            mechanism_id, failures, verified, label)
+    if raw is None:
+        return
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        document = _MISSING
+    actual = _extract_field(document, field) \
+        if document is not _MISSING else _MISSING
+    if actual is _MISSING or actual != claimed_value:
+        _fail(failures, mechanism_id, mismatch_code,
+              "The %s field %s in %s reads %r on disk and the "
+              "ledger claims %r. The gate extracts the value "
+              "itself, so a copied claim refuses."
+              % (label, field, relative,
+                 None if actual is _MISSING else actual,
+                 claimed_value))
+
+
+def verify_consumption_gate(run_dir, expected_generation_id=None,
+                            expected_head=None,
+                            expected_producer=None, today=None):
+    """Gate verdict: ledger record plus files read back from disk.
+
+    The ledger path is pinned to consumption_ledger.json beside
+    board_generation.json in run_dir. The expected generation,
+    head and producer identity are mandatory caller pins. Every
+    claimed hash is recomputed from the frozen file, and artefact
+    readback, board reflection and requeries values are extracted
+    from the named JSON fields. A forged stamp with invented
+    hashes refuses here even when the record shape is perfect.
+    """
+    failures = []
+    verified = {}
+    ledger_path = os.path.join(str(run_dir or ""),
+                               "consumption_ledger.json")
+    result = {"passed": False, "done": [], "ruled": [],
+              "ruled_absent_proof_fields": {}, "failures": failures,
+              "ledger_path": ledger_path, "ledger_sha256": None,
+              "verified_hashes": verified}
+    if not str(run_dir or "").strip():
+        _fail(failures, "", "gate_run_folder_missing",
+              "No run folder was supplied, so no frozen file can "
+              "be read back.")
+        return result
+    board_path, board_raw = _gate_file(
+        run_dir, "board_generation.json", "", failures,
+        "board generation")
+    if board_raw is None:
+        # Rename the generic missing code: the pinned neighbour
+        # file has its own named absence.
+        for failure in failures:
+            if failure["code"] == "gate_file_missing":
+                failure["code"] = "gate_board_generation_missing"
+    else:
+        try:
+            board = json.loads(board_raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            board = {}
+        if str(expected_generation_id or "").strip() \
+                and board.get("generation_id") \
+                != expected_generation_id:
+            _fail(failures, "", "expected_generation_mismatch",
+                  "board_generation.json binds generation %r and "
+                  "the caller expects %r."
+                  % (board.get("generation_id"),
+                     expected_generation_id))
+    path, raw = _gate_file(run_dir, "consumption_ledger.json", "",
+                           failures, "consumption ledger")
+    if raw is None:
+        for failure in failures:
+            if failure["code"] == "gate_file_missing" \
+                    and "consumption_ledger" in failure["message"]:
+                failure["code"] = "gate_ledger_missing"
+        if not str(expected_generation_id or "").strip() \
+                or not str(expected_head or "").strip():
+            _fail(failures, "", "expected_binding_missing",
+                  "The caller did not supply the expected "
+                  "generation and head pair from the board "
+                  "generation record.")
+        return result
+    result["ledger_path"] = path
+    result["ledger_sha256"] = hashlib.sha256(raw).hexdigest()
+    try:
+        ledger = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        _fail(failures, "", "gate_ledger_unreadable",
+              "The pinned consumption ledger could not be read: %s."
+              % error)
+        return result
+    if not isinstance(ledger, dict):
+        _fail(failures, "", "gate_ledger_unreadable",
+              "The pinned consumption ledger is not a record.")
+        return result
+
+    record = check_consumption_ledger(
+        ledger, expected_generation_id=expected_generation_id,
+        expected_head=expected_head, today=today)
+    failures.extend(record["failures"])
+
+    stamp = ledger.get("producer_stamp") or {}
+    if not str(expected_producer or "").strip() \
+            or stamp.get("producer") != expected_producer:
+        _fail(failures, "", "producer_identity_mismatch",
+              "The ledger stamp producer is %r and the caller "
+              "pins %r. Producer identity is a caller pin, never "
+              "whatever the ledger asserts."
+              % (stamp.get("producer"), expected_producer))
+    sources = stamp.get("generated_from")
+    if isinstance(sources, list):
+        for source in sources:
+            if isinstance(source, dict):
+                _verify_gate_hash(
+                    run_dir, source.get("path"), source.get("sha256"),
+                    "", failures, verified, "producer source")
+
+    rows = ledger.get("rows")
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        mechanism_id = str(row.get("mechanism_id") or "")
+        counts = row.get("counts") or {}
+        source = row.get("requeries_source")
+        if isinstance(source, dict) and source.get("path"):
+            _verify_gate_json_value(
+                run_dir, source.get("path"), source.get("sha256"),
+                source.get("field"), counts.get("requeries"),
+                mechanism_id, failures, verified, "census requeries",
+                "gate_requeries_mismatch")
+        if row.get("status") != "consumed_proven":
+            continue
+        trace = row.get("caller_trace") or {}
+        if not str(trace.get("evidence_artefact") or "").strip():
+            _fail(failures, mechanism_id,
+                  "gate_evidence_artefact_missing",
+                  "The caller trace names no evidence artefact, so "
+                  "the gate cannot recompute its hash from disk.")
+        else:
+            _verify_gate_hash(
+                run_dir, trace.get("evidence_artefact"),
+                trace.get("evidence_sha256"), mechanism_id, failures,
+                verified, "caller trace evidence")
+        artefact = row.get("artefact") or {}
+        _verify_gate_json_value(
+            run_dir, artefact.get("path"), artefact.get("sha256"),
+            artefact.get("field"), artefact.get("readback_value"),
+            mechanism_id, failures, verified, "artefact readback",
+            "gate_readback_mismatch")
+        reflection = row.get("board_reflection") or {}
+        _verify_gate_json_value(
+            run_dir, reflection.get("artefact"),
+            reflection.get("sha256"), reflection.get("field"),
+            reflection.get("value"), mechanism_id, failures,
+            verified, "board reflection",
+            "gate_reflection_mismatch")
+        control = row.get("mutation_control") or {}
+        for path_field, hash_field, label in (
+                ("replay_artefact", "replay_sha256",
+                 "mutation replay"),
+                ("before_artefact", "before_sha256",
+                 "mutation before"),
+                ("after_artefact", "after_sha256",
+                 "mutation after")):
+            if not str(control.get(path_field) or "").strip():
+                _fail(failures, mechanism_id,
+                      "gate_mutation_artefact_missing",
+                      "The mutation control names no %s artefact, "
+                      "so the gate cannot recompute its hash from "
+                      "disk." % label)
+            else:
+                _verify_gate_hash(
+                    run_dir, control.get(path_field),
+                    control.get(hash_field), mechanism_id, failures,
+                    verified, label)
+
+    if failures:
+        result["done"] = []
+        result["ruled"] = []
+        result["ruled_absent_proof_fields"] = {}
+    else:
+        result["passed"] = True
+        result["done"] = record["done"]
+        result["ruled"] = record["ruled"]
+        result["ruled_absent_proof_fields"] = \
+            record["ruled_absent_proof_fields"]
+    return result
+
+
+
+def main(argv):
+    if len(argv) != 5:
+        print("Usage: consumption_proof.py RUN_DIR "
+              "EXPECTED_GENERATION EXPECTED_HEAD EXPECTED_PRODUCER")
+        print("The gate reads the pinned consumption_ledger.json "
+              "beside board_generation.json and recomputes every "
+              "hash from disk. There is no standalone mode that "
+              "prints a gate pass from the ledger record alone.")
         return 2
-    expected = {}
-    if len(argv) == 4:
-        expected = {"expected_generation_id": argv[2],
-                    "expected_head": argv[3]}
-    result = check_consumption_ledger(ledger, **expected)
+    result = verify_consumption_gate(
+        argv[1], expected_generation_id=argv[2],
+        expected_head=argv[3], expected_producer=argv[4])
     for name in result["done"]:
         print("Done and consumed: %s." % name)
     for name in result["ruled"]:
