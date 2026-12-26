@@ -1,4 +1,8 @@
+import io
+import json
 import math
+import tempfile
+from contextlib import redirect_stdout
 import os
 import sys
 import unittest
@@ -85,7 +89,8 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
             if item["family"] is not None:
                 self.assertLessEqual(len(item["family"]), 80)
         self.assertEqual(report["malformed_count"], 1)
-        self.assertFalse(row["fails_open"])
+        self.assertTrue(row["fails_open"])
+        self.assertEqual(report["fails_open_count"], 1)
 
     def test_not_a_list_prior_and_grants_all_false(self):
         report = held.evaluate_family_ignored([{
@@ -130,6 +135,60 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
         self.assertIn(
             "prior_contribution_weight_not_finite_number",
             leg["decision_sources"]["ignored_prior_contributions"])
+
+
+    def test_unreadable_family_ignored_beside_fresh_counts(self):
+        shapes = [
+            "junk",
+            ["junk"],
+            [{"family": ["betfair_exchange"], "weight": 0.12}],
+            [{"family": "", "weight": 0.12}],
+        ]
+        for prior in shapes:
+            report = held.evaluate_family_ignored([{
+                "prior_contributions": prior,
+                "fresh_votes": fresh("betfair_exchange")}])
+            row = report["records"][0]
+            self.assertTrue(row["ignored"], prior)
+            self.assertEqual(row["fresh_families_kept"],
+                             ["betfair_exchange"])
+            self.assertTrue(row["fails_open"], prior)
+            self.assertEqual(report["fails_open_count"], 1, prior)
+
+    def test_long_family_name_compares_full_echo_bounded(self):
+        name = "x" * 500
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [{"family": name, "weight": -1.0}],
+            "fresh_votes": [{"family": name, "weight": 0.12}]}])
+        row = report["records"][0]
+        self.assertTrue(row["fails_open"])
+        self.assertEqual(report["fails_open_count"], 1)
+        self.assertEqual(len(row["ignored_families_moving_again"]), 1)
+        self.assertLessEqual(
+            len(row["ignored_families_moving_again"][0]), 80)
+        self.assertLessEqual(len(row["ignored"][0]["family"]), 80)
+
+    def test_ignored_without_fresh_movement_not_fails_open(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": "junk", "fresh_votes": []}])
+        row = report["records"][0]
+        self.assertFalse(row["fails_open"])
+        self.assertEqual(report["fails_open_count"], 0)
+
+    def test_command_line_not_a_list_record_counts(self):
+        records = [{"prior_contributions": "junk",
+                    "fresh_votes": fresh("betfair_exchange")}]
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            json.dump(records, handle)
+            path = handle.name
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = held.main(["family_ignored_held.py", path])
+        self.assertEqual(code, 0)
+        report = json.loads(out.getvalue())
+        self.assertTrue(report["records"][0]["fails_open"])
+        self.assertEqual(report["fails_open_count"], 1)
 
 
 if __name__ == "__main__":

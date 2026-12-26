@@ -51,11 +51,12 @@ def _judge_prior(prior):
     as decision_sources judges a prior stamp."""
     valid = []
     ignored = []
+    ignored_families = set()
     if type(prior) is not list:
         ignored.append({
             "family": None,
             "reason": "prior_contributions_not_a_list"})
-        return valid, ignored
+        return valid, ignored, ignored_families
     for row in prior:
         if type(row) is not dict:
             ignored.append({
@@ -74,9 +75,10 @@ def _judge_prior(prior):
                 "family": _echo_family(family),
                 "reason":
                     "prior_contribution_weight_not_finite_number"})
+            ignored_families.add(family)
             continue
         valid.append(row)
-    return valid, ignored
+    return valid, ignored, ignored_families
 
 
 def _fresh_kept(fresh_votes, valid_families):
@@ -117,7 +119,7 @@ def evaluate_family_ignored(records):
         if type(record) is not dict:
             malformed += 1
             continue
-        valid, ignored = _judge_prior(
+        valid, ignored, ignored_families = _judge_prior(
             record.get("prior_contributions"))
         valid_families = [row["family"] for row in valid]
         spent = sum(float(row["weight"]) for row in valid)
@@ -128,12 +130,11 @@ def evaluate_family_ignored(records):
         wanted = sum(float(vote["weight"]) for vote in kept)
         remaining = ds.TOTAL_WEIGHT_CAP - spent
         combined = min(wanted, remaining) if remaining > 0 else 0.0
-        ignored_families = {
-            item["family"] for item in ignored
-            if item["family"] is not None}
-        moving_again = [name for name in kept_families
+        moving_again = [_echo_family(name)
+                        for name in kept_families
                         if name in ignored_families]
-        fails_open = bool(moving_again)
+        ignored_beside_fresh = bool(ignored and kept)
+        fails_open = ignored_beside_fresh
         if fails_open:
             fails_open_count += 1
         rows.append({
@@ -142,6 +143,7 @@ def evaluate_family_ignored(records):
             "valid_spent_weight": round(spent, 6),
             "ignored": ignored,
             "ignored_families_moving_again": moving_again,
+            "ignored_beside_fresh_movement": ignored_beside_fresh,
             "fresh_families_kept": kept_families,
             "fresh_wanted_weight": round(wanted, 6),
             "fresh_combined_weight": round(combined, 6),
