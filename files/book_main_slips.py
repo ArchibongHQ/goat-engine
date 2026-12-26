@@ -414,7 +414,7 @@ def _load_existing_json(primary_path, fallback_path=None):
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            return booking_journal.strict_json_load(f)
     except Exception as e:
         print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
               f"to overwrite it")
@@ -1105,7 +1105,7 @@ def _load_early_codes():
         print(f"note: {path} absent — treating as no early codes")
         return {"slips": []}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def _load_early_booking():
@@ -1117,7 +1117,7 @@ def _load_early_booking():
         print(f"note: {path} absent — treating as no early booking")
         return {"slips": {}}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def kickoff_dt(x):
@@ -1342,13 +1342,17 @@ def bind_live(x, event_cache):
             event_cache[eid] = get_json(url)
             time.sleep(PACE)
         d = event_cache[eid]
-        if d.get("bizCode") == 19411 and attempt < BIND_19411_MAX_RETRIES:
+        if isinstance(d, dict) and d.get("bizCode") == 19411 \
+                and attempt < BIND_19411_MAX_RETRIES:
             del event_cache[eid]
             time.sleep(BIND_19411_BASE_BACKOFF_S * (attempt + 1))
             continue
         break
-    if d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode')}"
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) \
+            or not d.get("data"):
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d))
     data = d["data"]
     est = data.get("estimateStartTime")
     if est:
@@ -1478,9 +1482,7 @@ def load_journal(journal_path=None):
     if not os.path.exists(journal_path):
         return {"slips": {}}
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            j = json.load(f)
-        return booking_journal.validate_journal(j)
+        return booking_journal.load_journal_file(journal_path)
     except Exception as e:
         print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
         print("Aborting. The journal may already hold live codes and "
@@ -2242,8 +2244,9 @@ def _main():
                                   "booked": len(sels), "totalOdds": None,
                                   "display_name": _display_name_for(name, None),
                                   "unmatched": unmatched,
-                                  "error": str(resp)[:300]}
-            print(f"{name}: E3 FAILED bizCode={resp.get('bizCode')}")
+                                  "error": booking_journal.safe_response_label(resp)}
+            print(f"{name}: E3 FAILED bizCode="
+                  f"{booking_journal.safe_biz_code_label(resp)}")
             return
         total = 1.0
         for s in sels:

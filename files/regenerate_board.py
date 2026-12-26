@@ -129,6 +129,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
 import board_generation
+import booking_journal
 try:
     import slip_eligibility
 except ImportError:  # F-311 layer absent: base eligibility stands
@@ -771,7 +772,7 @@ def load_journal_strict(journal_path):
         return None, path
     try:
         with open(path, encoding="utf-8") as f:
-            journal = json.load(f)
+            journal = booking_journal.strict_json_load(f)
         if not isinstance(journal, dict) or not isinstance(
                 journal.get("slips"), dict):
             raise ValueError("journal has wrong shape")

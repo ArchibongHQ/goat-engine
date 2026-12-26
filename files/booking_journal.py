@@ -147,6 +147,81 @@ def safe_generation_label(value):
             % (digest[:12], safe_value_label(value)))
 
 
+def safe_biz_code(response):
+    """Bounded integer business code, or None.
+
+    A string, boolean, negative, or huge integer business code
+    is untrusted raw material. It is never printed or stored.
+    """
+    if isinstance(response, dict):
+        raw = response.get("bizCode")
+        if _is_int(raw) and 0 <= raw <= 999999:
+            return raw
+    return None
+
+
+def safe_biz_code_label(response):
+    code = safe_biz_code(response)
+    return str(code) if code is not None else "unrecorded"
+
+
+def safe_response_label(response):
+    """Shape-only label for a parsed bookmaker rejection.
+
+    A rejection body is untrusted text. It may carry a code, a
+    credential-shaped value, or other raw material that must
+    never reach a journal, receipt, gate, print, or log. The
+    business code is kept only when it is a bounded integer.
+    Every other value is represented by shape, canonical
+    length, and a hash prefix, so operators can tell two
+    rejections apart without reading the body.
+    """
+    biz_code = safe_biz_code(response)
+    try:
+        canonical = json.dumps(
+            response, sort_keys=True, separators=(",", ":"),
+            default=str)
+    except (TypeError, ValueError, RecursionError):
+        canonical = "uncanonicalisable response"
+    digest = hashlib.sha256(
+        canonical.encode("utf-8", "replace")).hexdigest()
+    return (
+        "parsed rejection (bizCode=%s, shape: %s, "
+        "canonical length: %d, sha256:%s)" % (
+            biz_code if biz_code is not None else "unrecorded",
+            _shape_class(response), len(canonical), digest[:12]))
+
+
+def strict_json_load(fh):
+    """Load JSON refusing duplicate object keys at any depth.
+
+    Python's default loader keeps the last duplicate key and
+    silently drops the earlier value. In a booking journal
+    that can hide a live code or an ambiguous intent behind a
+    later entry with the same slip name. The refusal names
+    the duplicate by shape only because the key itself is
+    journal-authored text.
+    """
+    def no_duplicates(pairs):
+        row = {}
+        for key, value in pairs:
+            if key in row:
+                raise ValueError(
+                    "duplicate JSON key (%s)"
+                    % safe_value_label(key))
+            row[key] = value
+        return row
+
+    return json.load(fh, object_pairs_hook=no_duplicates)
+
+
+def load_journal_file(path):
+    """Strictly load and validate one booking journal file."""
+    with open(path, encoding="utf-8") as fh:
+        doc = strict_json_load(fh)
+    return validate_journal(doc)
+
+
 def atomic_write_json(path, obj):
     """Durable atomic JSON write, owner-only permissions."""
     path = str(path)
@@ -643,7 +718,7 @@ def record_cancelled_tombstone(journal_path, code, category,
     try:
         if os.path.exists(journal_path):
             with open(journal_path, encoding="utf-8") as fh:
-                doc = json.load(fh)
+                doc = strict_json_load(fh)
             validate_journal(doc)
         else:
             doc = {"slips": {}}
