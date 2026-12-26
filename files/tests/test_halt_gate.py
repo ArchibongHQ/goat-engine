@@ -694,10 +694,10 @@ class Lane287RepairTest(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             manifest = json.load(handle)
         self.assertEqual(len(manifest["modules"]), 51)
-        self.assertEqual(len(manifest["import_closure"]), 343)
+        self.assertEqual(len(manifest["import_closure"]), 344)
         self.assertEqual(
             len(set(manifest["modules"])
-                | set(manifest["import_closure"])), 394)
+                | set(manifest["import_closure"])), 395)
         self.assertIn("halt_gate.py", manifest["import_closure"])
         self.assertIn("halt_record.json",
                       manifest["import_closure"])
