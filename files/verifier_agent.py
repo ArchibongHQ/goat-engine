@@ -354,6 +354,15 @@ class VerifierAgent:
         writer so the event shape stays identical; falls back to the same
         shape written locally. A WITHHELD without an event is itself a
         gate failure, so this is called on every WITHHELD path."""
+        from datetime import date as _date
+        try:
+            _parsed = _date.fromisoformat(str(self.date))
+        except ValueError:
+            raise ValueError(
+                "withheld run_date must be a real YYYY-MM-DD date")
+        if _parsed.isoformat() != str(self.date):
+            raise ValueError(
+                "withheld run_date must be a real YYYY-MM-DD date")
         try:
             sys.path.insert(0, self.args["verifier_dir"])
             from engine.goat_verifier_withheld import write_withheld_event
