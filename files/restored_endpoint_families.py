@@ -110,7 +110,10 @@ REGISTRY = {
         "context"),
     "scores365_fixture_discovery": _family(
         "fixture_discovery", "fixture identity cross-check",
-        _FIXTURE_ROUTE, _FIXTURE_BLOCKER,
+        _FIXTURE_ROUTE + " No exact public Scores365 feed is "
+        "proven and no producer writes records for this family, "
+        "so it stays missing until one is proven.",
+        _FIXTURE_BLOCKER,
         "enrichment packet and full data section", "context"),
     "onefootball_fixture_discovery": _family(
         "fixture_discovery", "fixture identity and news cross-check",

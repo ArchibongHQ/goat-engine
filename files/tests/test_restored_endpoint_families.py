@@ -58,6 +58,19 @@ class TestRegistry(unittest.TestCase):
             self.assertTrue(spec["consumer"])
         self.assertEqual(counts, ref.EXPECTED_GROUPS)
 
+    def test_scores365_no_proven_feed_named_honestly(self):
+        # Lane 1215 census, 26 Dec 2026: no Scores365 rows exist
+        # on disk, no feed is configured, and no producer writes
+        # records for this family. The registry must say so, the
+        # way OneFootball already does, instead of implying a
+        # route that produces records today.
+        spec = ref.REGISTRY["scores365_fixture_discovery"]
+        self.assertIn("No exact public Scores365 feed is proven",
+                      spec["lawful_route"])
+        self.assertIn("stays missing", spec["lawful_route"])
+        self.assertEqual(spec["weight"], 0.0)
+        self.assertFalse(spec["affects_selections"])
+
 
 class TestAttach(unittest.TestCase):
     def test_present_record_consumed_with_provenance(self):
