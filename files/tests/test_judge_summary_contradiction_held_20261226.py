@@ -87,6 +87,28 @@ class JudgeSummaryContradictionHeldTests(unittest.TestCase):
         self.assertIsNone(report["rows"][0]["expected_summary"])
         self.assertFalse(report["rows"][0]["contradiction"])
 
+    def test_huge_list_echo_bounded_counts_all(self):
+        records = [decided("no_model_fact_check_ran")] * 100000
+        report = held.evaluate(records)
+        self.assertEqual(report["total"], 100000)
+        self.assertEqual(report["contradiction_count"], 100000)
+        self.assertEqual(len(report["rows"]), 100)
+        self.assertEqual(report["rows_echoed"], 100)
+        self.assertEqual(report["rows_omitted"], 99900)
+        self.assertEqual(report["rows_bound"], 100)
+        self.assertTrue(
+            all(value is False
+                for value in report["grants"].values()))
+
+    def test_small_list_echoes_all_rows(self):
+        report = held.evaluate(
+            [decided("model_fact_check_ran_and_decided")] * 3)
+        self.assertEqual(report["total"], 3)
+        self.assertEqual(len(report["rows"]), 3)
+        self.assertEqual(report["rows_echoed"], 3)
+        self.assertEqual(report["rows_omitted"], 0)
+        self.assertEqual(report["rows_bound"], 100)
+
     def test_grants_all_false_and_never_proof(self):
         report = held.evaluate(
             [decided("no_model_fact_check_ran")])
