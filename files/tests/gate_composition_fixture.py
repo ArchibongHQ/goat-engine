@@ -204,8 +204,11 @@ def write_passing_gate_composition(run_dir):
     # composition judges freshness exactly as in production. A
     # test that rebuilds slips after this fixture must rerun the
     # manifest or composition refuses stale by name.
+    # Temp fixture folders are not always named by run date,
+    # and the manifest writer refuses a non-date run_date.
     manifest = run_manifest.build_manifest(
         run_dir, verdicts_doc, slips_doc, None,
+        run_date=base if _DATE_RE.match(base) else "2026-12-25",
         on_cap_breach="record")
     run_manifest.write_manifest_atomic(
         os.path.join(run_dir, "manifest.json"), manifest)

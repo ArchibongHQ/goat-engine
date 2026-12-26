@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
+sys.path.insert(0, HERE)
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 BOOKING = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
 
@@ -197,6 +199,9 @@ class BookerRefuseIfWithheld(unittest.TestCase):
                 datetime.now(timezone.utc).isoformat(),
             "recorded_at_utc":
                 datetime.now(timezone.utc).isoformat()})
+        # Lane 269: manifest.json is a governing record, fresh
+        # beside the slips it describes.
+        write_fresh_manifest(run)
         self.assertIsNone(self.bsa.refuse_if_withheld(run))
 
     def test_release_pass_alone_refused(self):

@@ -13,9 +13,11 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
+sys.path.insert(0, HERE)
 
 import create_whatsapp_jobs as cw  # noqa: E402
 import daily_bundle_ledger as ledger  # noqa: E402
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 DATE = "2026-12-10"
 
@@ -96,6 +98,9 @@ class JobsCase(unittest.TestCase):
             committed_at="2026-12-10T04:00:00+00:00",
             env={"GOAT_BUNDLE_LEDGER": "on"},
             earliest_kickoff="2026-12-10 20:00:00+01:00")
+        # Lane 269: a passed board also carries the fresh
+        # manifest run_checklist.py writes beside the checklist.
+        write_fresh_manifest(self.run)
         open(os.path.join(self.run, "report.html"), "w").write("<html/>\n")
         open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
 

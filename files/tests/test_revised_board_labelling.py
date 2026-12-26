@@ -17,10 +17,12 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
+sys.path.insert(0, HERE)
 
 import build_telegram_codes_message as bcm  # noqa: E402
 import create_whatsapp_jobs as cw  # noqa: E402
 import daily_bundle_ledger as ledger  # noqa: E402
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 import revised_board as rb  # noqa: E402
 import send_feeling_lucky as sfl  # noqa: E402
 
@@ -73,6 +75,9 @@ def make_run(tmp):
                                  "sha256": sha("slips.json")}},
                    "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]}, f)
+    # Lane 269: fresh manifest beside the checklist, as
+    # run_checklist.py leaves a passed board.
+    write_fresh_manifest(run)
     ledger.append_commitment(
         os.path.join(run, "bundle_ledger.jsonl"),
         {"date": DATE,

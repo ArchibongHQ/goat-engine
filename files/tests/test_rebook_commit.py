@@ -20,6 +20,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import daily_bundle_ledger as ledger  # noqa: E402
 import rebook_commit  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 DATE = "2026-12-17"
 
@@ -61,6 +63,10 @@ class RebookCommitCase(unittest.TestCase):
             "validator_exit": 0, "board_fingerprint": fp,
             "items": [{"id": "book-verify", "blocking": True,
                        "status": "PASS", "evidence": "ok"}]})
+        # The real run_checklist.py also writes the fresh
+        # manifest beside the checklist (lane 269), so the
+        # stand-in does the same or delivery refuses stale.
+        write_fresh_manifest(run_dir)
         return 0
 
     def stale_board(self):

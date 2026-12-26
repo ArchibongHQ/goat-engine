@@ -18,9 +18,11 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
+sys.path.insert(0, HERE)
 
 import create_whatsapp_jobs as cw  # noqa: E402
 import delivery_ledger as dl  # noqa: E402
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 import pipeline_health as health  # noqa: E402
 import send_telegram as st  # noqa: E402
 
@@ -99,6 +101,9 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
                    "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]},
                   open(os.path.join(self.run, "checklist.json"), "w"))
+        # Lane 269: a passed board also carries the fresh
+        # manifest run_checklist.py writes beside the checklist.
+        write_fresh_manifest(self.run)
         # Rebook proof (17 Dec 2026): delivery also requires the
         # bundle ledger commitment to describe the current board,
         # else the gate refreshes proof and withholds on failure.

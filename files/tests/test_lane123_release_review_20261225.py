@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
@@ -136,6 +138,9 @@ def _governing_records(run):
             "ok": True, "withheld": False,
             "booking_allowed": True, "failures": []}})
     completed = NOW - timedelta(minutes=12)
+    # Lane 269: manifest.json is a governing record, fresh
+    # beside the slips it describes.
+    write_fresh_manifest(run)
     _write(run, "suite_result.json", {
         "generation_id": GEN, "status": "PASS", "exit_code": 0,
         "board_content_fingerprint": fingerprint,
