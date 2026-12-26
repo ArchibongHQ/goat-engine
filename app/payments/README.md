@@ -17,10 +17,16 @@ node --test tests/payments-proof-harness-b58.test.mjs tests/payments-entitlement
 
 | Tier | Prices | Chat delay | Quota per day (queries + conversions) |
 |------|--------|-----------|----------------------------------------|
-| Free Trial | 1 day, NGN 0 | no chat | 0 + 0 |
+| Free Trial | one coded 3 odds opportunity in total, NGN 0 | no chat | 0 + 0 |
 | JJC | NGN 200 / day | 60s | 10 + 1 |
 | Obong Owo | NGN 1,899 / 7d, NGN 5,999 / 30d | 10s | 50 + 10 |
 | Odogwu | NGN 599 / day, NGN 3,499 / 7d, NGN 9,999 / 30d | instant | 200 + 50 |
+
+Free Trial is one coded 3 odds opportunity in total. Days with
+no code before your first coded day do not use it up. Your first
+coded day is your only chance to reveal it, and it expires at
+the end of that Lagos board date. If you miss that day, there
+is no second chance.
 
 Quota resets at 00:00 Africa/Lagos. JJC is local rails only, once per
 7 days. No auto-renew, stated on the subscription and how-billing
