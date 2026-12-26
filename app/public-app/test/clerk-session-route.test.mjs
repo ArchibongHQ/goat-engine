@@ -1,5 +1,6 @@
 // Server Clerk session route: a verified Clerk JWT becomes an app
-// session. First sight provisions the 1 day Free Trial (full board,
+// session. First sight provisions the Free Trial, one coded
+// 3 odds opportunity in total (full board,
 // no chat) once. Claim tier never grants a paid entitlement here:
 // paid tiers still come from the signed payment webhook only.
 import { test } from 'node:test';
