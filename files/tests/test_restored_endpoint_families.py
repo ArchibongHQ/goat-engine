@@ -160,6 +160,34 @@ class TestAttach(unittest.TestCase):
                     self.assertFalse(signal["affects_selections"])
                     self.assertEqual(signal["score"], 0.0)
 
+    def test_huge_integer_score_never_consumed(self):
+        # Lane 1269: a huge integer overflows float conversion.
+        # It must refuse like a non-finite value, never crash
+        # and never clamp into a maximum lean.
+        for field in ("score", "lean_score"):
+            for bad in (10 ** 400, -(10 ** 400)):
+                with self.subTest(field=field, bad=bad > 0):
+                    events = [event()]
+                    out = ref.attach_restored_context(
+                        events,
+                        record("google_ai_mode",
+                               value={field: bad}),
+                        retrieved_at=NOW)
+                    entry = [e for e in out["consumption_ledger"]
+                             if e["family"] == "google_ai_mode"][0]
+                    self.assertEqual(entry["present"], 1)
+                    self.assertEqual(entry["attached"], 1)
+                    self.assertFalse(entry["consumed"])
+                    self.assertEqual(entry["consumed_count"], 0)
+                    self.assertFalse(entry["affected"])
+                    self.assertEqual(entry["affected_count"], 0)
+                    self.assertIn("attached only",
+                                  entry["honest_gap"])
+                    signal = events[0]["restored_decision_signal"]
+                    self.assertEqual(signal["contributions"], [])
+                    self.assertFalse(signal["affects_selections"])
+                    self.assertEqual(signal["score"], 0.0)
+
     def test_missing_family_named_honestly(self):
         events = [event()]
         out = ref.attach_restored_context(events, {},

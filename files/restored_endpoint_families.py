@@ -336,7 +336,10 @@ Events are
             if raw is not None:
                 try:
                     raw = float(raw)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
+                    # Lane 1269: a huge integer overflows float
+                    # conversion. Refuse it by the same attached
+                    # only reading, never crash, never clamp.
                     continue
                 # Lane 1250: a non-finite value is meaningless,
                 # never a maximum lean. Refuse before clamping
