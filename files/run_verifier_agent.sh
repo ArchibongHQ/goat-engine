@@ -51,9 +51,20 @@ if [ "$CLI_EXIT" -ne 0 ] && [ ! -f "$RUN_DIR/verifier_result_${DATE}.json" ]; th
   # ourselves (stdlib only, same shape as C1's writer) so the run is
   # WITHHELD, never silent, never a pass.
   RUN_DIR="$RUN_DIR" DATE="$DATE" python3 - <<'EOF'
-import json, os
+import json, os, sys
+from datetime import date as _date
 run_dir = os.environ["RUN_DIR"]
 date = os.environ["DATE"]
+try:
+    _parsed = _date.fromisoformat(str(date))
+except ValueError:
+    print("run_verifier_agent.sh: refusing withheld event, "
+          "run_date is not a real YYYY-MM-DD date")
+    sys.exit(0)
+if _parsed.isoformat() != str(date):
+    print("run_verifier_agent.sh: refusing withheld event, "
+          "run_date is not a real YYYY-MM-DD date")
+    sys.exit(0)
 event = {"date": date, "run_date": date, "status": "withheld",
          "run_id": date + "T04:15", "event_type": "WITHHELD",
          "failing_checks": ["AGENT_CRASH"],
