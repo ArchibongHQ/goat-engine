@@ -219,6 +219,58 @@ class TestDecisionSources(unittest.TestCase):
             candidates[0]["decision_sources"]
             ["ignored_prior_contributions"])
 
+    def test_prior_huge_integer_weight_is_ignored_not_a_crash(self):
+        for bad in (10 ** 400, -(10 ** 400)):
+            with self.subTest(weight=bad):
+                legs = [self._leg_with_prior(
+                    [{"family": "prior_family", "weight": bad}])]
+                records = ds.apply_votes_to_legs(
+                    legs, self._all_family_votes())
+                self.assertTrue(records)
+                self.assertLessEqual(
+                    sum(row["weight"] for row in records),
+                    ds.TOTAL_WEIGHT_CAP + 1e-9)
+                stamp = legs[0]["decision_sources"]
+                self.assertIn(
+                    "prior_contribution_weight_not_finite_number",
+                    stamp["ignored_prior_contributions"])
+                self.assertNotIn(
+                    "prior_family",
+                    [row["family"]
+                     for row in stamp["contributions"]])
+
+    def test_prior_huge_integer_weight_candidate_no_crash(self):
+        candidates = [{"market": "1X2", "outcome": "Home",
+                       "specifier": "", "raw_prob": 0.50,
+                       "confidence": 50.0,
+                       "decision_sources": {
+                           "contributions": [
+                               {"family": "prior_family",
+                                "weight": 10 ** 400}],
+                           "raw_prob_before": 0.50}}]
+        records = ds.apply_votes_to_candidates(
+            candidates, self._all_family_votes()[:1])
+        self.assertEqual(len(records), 1)
+        self.assertIn(
+            "prior_contribution_weight_not_finite_number",
+            candidates[0]["decision_sources"]
+            ["ignored_prior_contributions"])
+
+    def test_vote_huge_integer_weight_is_skipped_not_a_crash(self):
+        for bad in (10 ** 400, -(10 ** 400)):
+            with self.subTest(weight=bad):
+                votes = [
+                    {"family": "huge_family", "weight": bad,
+                     "market": "1X2", "specifier": "",
+                     "outcome": "Home", "probability": 0.90,
+                     "source": "test", "retrieved_at": None},
+                ] + self._all_family_votes()[:1]
+                legs = [leg(p_stats=0.50)]
+                records = ds.apply_votes_to_legs(legs, votes)
+                self.assertEqual(
+                    [row["family"] for row in records],
+                    ["betfair_exchange"])
+
     def test_daily_scoring_fits_weight_on_settled_rows(self):
         rows = []
         for index in range(40):

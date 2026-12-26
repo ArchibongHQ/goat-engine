@@ -203,6 +203,21 @@ def _matches(vote, leg):
     return True
 
 
+def _finite_weight(weight):
+    """True only for a plain finite number that is not negative.
+
+    A huge integer from a records file overflows the float
+    conversion inside math.isfinite, so that shape is refused
+    here instead of crashing the apply call.
+    """
+    if type(weight) not in (int, float):
+        return False
+    try:
+        return math.isfinite(weight) and weight >= 0
+    except OverflowError:
+        return False
+
+
 def _prior_rows(holder):
     """Judged prior contribution rows and ignored reasons by name.
 
@@ -236,8 +251,7 @@ def _prior_rows(holder):
                 "prior_contribution_family_not_plain_string")
             continue
         weight = row.get("weight")
-        if (type(weight) not in (int, float)
-                or not math.isfinite(weight) or weight < 0):
+        if not _finite_weight(weight):
             ignored.append(
                 "prior_contribution_weight_not_finite_number")
             continue
@@ -265,8 +279,7 @@ def _once_per_family(matching, holder):
         weight = vote.get("weight")
         if type(family) is not str or not family:
             continue
-        if (type(weight) not in (int, float)
-                or not math.isfinite(weight) or weight < 0):
+        if not _finite_weight(weight):
             continue
         if family in moved:
             continue
