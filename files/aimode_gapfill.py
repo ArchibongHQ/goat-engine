@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import unicodedata
@@ -94,9 +95,17 @@ def _d(v):
 
 
 def _num(v):
+    """Float value of v, or None when v is not a usable number.
+
+    A huge integer raises OverflowError inside float(), so it
+    refuses here like any other unusable value instead of
+    crashing the caller. Booleans still convert, so a caller
+    that must refuse a flag as a measurement checks for bool
+    before calling, as the expected-goals writer does.
+    """
     try:
         return float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1477,6 +1486,112 @@ def _clean_rate_value_reason(event, field, side, value,
             "basis": "measured"}, None
 
 
+def _clean_xg_value_reason(event, side, value, run_date=None):
+    """Writer defence for expected goals, lane 3452.
+
+    Status accepted alone never writes, the same rule rate
+    fields already carry. A proof-shaped value, one carrying
+    competition, season, as-of or source addresses, must pass
+    the full expected-goals validator against this fixture
+    side. A legacy parser or record shape without proof fields
+    must still name this side team when it names one, clear
+    the per-match and total bounds, and clear the sample
+    floor. A boolean in any of the three figures refuses as
+    not a measurement, since True would otherwise convert to
+    a lawful looking 1.0. Basis unavailable never writes, and
+    a goals basis never relabels as measured expected goals.
+    Source addresses are audit side only and are stripped
+    from the
+    stored shape. Returns the clean record shape the xg
+    consumer reads, or None with the refusal reason.
+    """
+    if not isinstance(value, dict) or side not in ("home", "away"):
+        return None, "xg_value_not_object"
+    basis = str(value.get("xg_basis") or value.get("basis")
+                or value.get("metric_kind") or "").strip().lower()
+    if basis == "unavailable":
+        return None, "basis_unavailable"
+    if basis and basis not in ("measured", "measured_xg",
+                               "expected_goals", "expected_goal",
+                               "xg"):
+        return None, "basis_not_measured"
+    team = event.get(side)
+    if value.get("team") is not None and not _same_team(
+            team, value.get("team")):
+        return None, "team_mismatch"
+    raw_xgf = value.get("xgf", value.get(
+        "xg_for_per_match", value.get("xg_for")))
+    raw_xga = value.get("xga", value.get(
+        "xg_against_per_match", value.get("xg_against")))
+    raw_n = value.get("n", value.get(
+        "matches_sample", value.get("matches")))
+    # Lane 3482: bool is a subclass of int, so True converts
+    # to 1.0 and sits inside the lawful bounds. A flag is not
+    # a measurement, so it refuses by name before conversion.
+    if any(isinstance(raw, bool)
+           for raw in (raw_xgf, raw_xga, raw_n)):
+        return None, "xg_value_not_measurement"
+    xgf = _num(raw_xgf)
+    xga = _num(raw_xga)
+    n = _num(raw_n)
+    # Lane 3675 review: NaN and infinity parse as floats, from
+    # JSON literals or strings, then int(n) crashes on them.
+    # A non-finite figure is not a measurement, so it refuses
+    # by the same name as a boolean, before any int() call in
+    # either the proof shape or the legacy shape below.
+    if any(v is not None and not math.isfinite(v)
+           for v in (xgf, xga, n)):
+        return None, "xg_value_not_measurement"
+    proof_shaped = any(value.get(k) is not None for k in
+                       ("competition", "season", "as_of",
+                        "source_urls", "sources", "source"))
+    import aimode_validation as _val
+    if proof_shaped:
+        kickoff = str(event.get("kickoff_wat")
+                      or event.get("kickoff") or "")[:10] \
+            or (str(run_date)[:10] if run_date else None)
+        verdict = _val.validate_xg_record(
+            {"team": value.get("team") or team,
+             "competition": value.get("competition"),
+             "season": value.get("season"),
+             "matches": int(n) if n is not None and int(n) == n
+             else n,
+             "xg_for": xgf, "xg_against": xga,
+             "xg_for_total": value.get("xg_for_total"),
+             "xg_against_total": value.get("xg_against_total"),
+             "source_urls": value.get("source_urls")
+             or value.get("sources") or [],
+             "source": value.get("source"),
+             "as_of": value.get("as_of"),
+             "metric_kind": "measured_xg"},
+            expected_team=team,
+            competition=event.get("league") or None,
+            season=event.get("season") or None, kickoff=kickoff)
+        if verdict["status"] != "accepted":
+            return None, (verdict["reasons"][0]
+                          if verdict.get("reasons")
+                          else "xg_validator_quarantined")
+        payload = verdict["payload"]
+        return {"team": team, "xgf": payload["xg_for"],
+                "xga": payload["xg_against"],
+                "n": payload["matches"],
+                "competition": payload["competition"],
+                "season": payload["season"],
+                "as_of": payload["as_of"]}, None
+    for rate in (xgf, xga):
+        if rate is None or not _val.MIN_XG_PER_MATCH <= rate \
+                <= _val.MAX_XG_PER_MATCH:
+            return None, "xg_out_of_bounds"
+    if not _val.MIN_XG_TOTAL_PER_MATCH <= xgf + xga \
+            <= _val.MAX_XG_TOTAL_PER_MATCH:
+        return None, "xg_total_out_of_bounds"
+    if n is None or int(n) != n \
+            or not _val.MIN_SAMPLE_MATCHES <= n <= 80:
+        return None, "sample_below_floor_or_not_whole"
+    return {"team": team, "xgf": xgf, "xga": xga,
+            "n": int(n)}, None
+
+
 def apply_gapfill(event, entries, run_date=None):
     """Write accepted gap-fill values where analysis already reads.
 
@@ -1521,6 +1636,20 @@ def apply_gapfill(event, entries, run_date=None):
                               "written_to": [], "consumed": False,
                               "joined": False, "source": SOURCE})
                 continue
+        if field == "xg":
+            # Lane 3452: expected goals carries the same writer
+            # defence as rate fields. Accepted status alone
+            # never writes an unvalidated figure.
+            value, _reason = _clean_xg_value_reason(
+                event, side, value, run_date=run_date)
+            if value is None:
+                trace.append({"field": field, "side": side,
+                              "status": "quarantined",
+                              "quarantine_reasons": [_reason],
+                              "written_to": [], "consumed": False,
+                              "joined": False,
+                              "source": BACKFILL_XG_LABEL})
+                continue
         _prior_gapfill = None
         _had_prior_gapfill = False
         if side:
@@ -1535,8 +1664,20 @@ def apply_gapfill(event, entries, run_date=None):
             gapfill[field] = value
         written.append("event.gapfill." + field)
         if field == "xg" and side:
-            xg = event.setdefault("xg", {})
-            if side not in xg:
+            # Lane 3675 review: a corrupt existing xg block, or a
+            # present but unusable side, must not crash the
+            # writer or count consumption for a value that
+            # landed nowhere readable. The validated clean
+            # value replaces the unusable shape. A side already
+            # carrying an xgf figure is structured supply and
+            # is never overwritten.
+            xg = event.get("xg")
+            if not isinstance(xg, dict):
+                xg = {}
+                event["xg"] = xg
+            _existing_side = xg.get(side)
+            if not (isinstance(_existing_side, dict)
+                    and _existing_side.get("xgf") is not None):
                 # Record shape and parser answer shape both land.
                 xg[side] = {
                     "xgf": _num(value.get("xgf",
@@ -1548,12 +1689,29 @@ def apply_gapfill(event, entries, run_date=None):
                         "n", value.get("matches_sample"))) or 0),
                     "src": BACKFILL_XG_LABEL}
                 written.append("event.xg." + side)
-            if all(isinstance(xg.get(s), dict)
-                   and xg[s].get("xgf") is not None
+            # Lane 3675 review: presence is claimed only when
+            # both sides carry usable figures. A junk, boolean,
+            # or non-finite xgf or xga on either side must not
+            # copy into oracle_xg or set xg_present, because
+            # Arbiter and scoring readers trust that flag.
+            def _usable_side(block):
+                # _num returns None on a huge integer instead of
+                # raising OverflowError inside math.isfinite.
+                return isinstance(block, dict) and all(
+                    isinstance(block.get(k), (int, float))
+                    and not isinstance(block.get(k), bool)
+                    and _num(block[k]) is not None
+                    and math.isfinite(_num(block[k]))
+                    for k in ("xgf", "xga"))
+            if all(_usable_side(xg.get(s))
                    for s in ("home", "away")):
                 event["oracle_xg"] = {s: dict(xg[s])
                                       for s in ("home", "away")}
-                event.setdefault("statscoverage", {})["xg_present"] = True
+                _coverage = event.get("statscoverage")
+                if not isinstance(_coverage, dict):
+                    _coverage = {}
+                    event["statscoverage"] = _coverage
+                _coverage["xg_present"] = True
                 written += ["event.oracle_xg",
                             "event.statscoverage.xg_present"]
         elif field in ("referee", "referee_card_avg"):

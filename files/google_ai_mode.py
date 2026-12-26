@@ -5195,15 +5195,19 @@ def apply_backfill_to_events(events, date: str, run_dir,
                     fields.append("injuries")
         if not fields:
             row.pop("backfill_fields", None)
-    # Gap-engine answers: corners, halves, clean sheet, BTTS,
-    # splits, rest and lineups land through apply_gapfill into
-    # enrichment and oracle_stats shapes story and Arbiter read.
-    # Entries arrive validated by ingest or the live queue; only
-    # accepted or found status writes data.
+    # Gap-engine answers: expected goals, corners, halves,
+    # clean sheet, BTTS, splits, rest and lineups land through
+    # apply_gapfill into enrichment and oracle_stats shapes
+    # story and Arbiter read. Entries arrive validated by
+    # ingest or the live queue; only accepted or found status
+    # writes data, and every field revalidates at this gate
+    # and again at the writer. Lane 3452 admits xg here: it
+    # was excluded, so an accepted expected-goals gap entry
+    # landed nowhere and was not even named as rejected.
     import aimode_gapfill as _gapfill
     gap_answers = load_json(root / "gapfill_answers.json", {})
     entries_by_id = {}
-    _gap_fields = {"corners_for_against", "shots_for_against",
+    _gap_fields = {"xg", "corners_for_against", "shots_for_against",
                    "shots_on_target_for_against",
                    "big_chances_for_against", "halves",
                    "clean_sheets", "btts_rate", "home_away_splits",
@@ -5439,6 +5443,28 @@ def apply_backfill_to_events(events, date: str, run_dir,
                 verdict["payload"],
                 source_urls=audit.get("source_urls") or [])
             return True
+        if entry.get("field") == "xg":
+            # Lane 3452: an expected-goals gap entry revalidates
+            # against this fixture side through the writer
+            # defence, never on accepted status alone. A side
+            # already carrying an xgf figure keeps it: structured
+            # supply wins and the entry is named rejected, never
+            # counted as backfill consumption.
+            event = _rows_by_id.get(entry_id) or {}
+            _xg_block = event.get("xg")
+            existing = (_xg_block.get(entry["side"])
+                        if isinstance(_xg_block, dict) else None) \
+                or {}
+            if isinstance(existing, dict) and \
+                    existing.get("xgf") is not None:
+                return False
+            clean, _reason = _gapfill._clean_xg_value_reason(
+                event, entry["side"], entry.get("value"),
+                run_date=date)
+            if clean is None:
+                return False
+            entry["value"] = clean
+            return True
         if entry.get("field") in ("shots_for_against",
                                   "shots_on_target_for_against",
                                   "big_chances_for_against"):
@@ -5513,6 +5539,13 @@ def apply_backfill_to_events(events, date: str, run_dir,
     # source the reader picks. Shots and big chances join only.
     consumed_sides = {}
     joined_sides = {}
+    # Lane 3452: a fixture whose expected goals already counted
+    # through the cache fill above never counts a second time
+    # when a gap entry lands its remaining side here.
+    _xg_counted_ids = {
+        _gapfill.event_identifier(row) for row in rows
+        if isinstance(row, dict)
+        and "xg" in (row.get("backfill_fields") or [])}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -5597,6 +5630,8 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         _readable = False
                     if not (_consumed_sides_here and _readable):
                         continue
+            if label == "xg" and _row_id in _xg_counted_ids:
+                continue
             consumed[label] += 1
     return {"events": rows, "consumed": consumed,
             "consumed_sides": consumed_sides,
