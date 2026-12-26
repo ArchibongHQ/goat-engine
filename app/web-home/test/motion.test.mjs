@@ -9,7 +9,10 @@ const checks = [
   // Test-change-reason: ticker re-pinned 17 Dec 2026 after the hits
   // content update on main (a3dbf6c) changed the segment on purpose
   // and left this pin stale and the suite red.
-  ['ticker markup frozen', sha(seg('<section class="hits-bar"', '<nav')) === '4b6797c3a331a837ed1af68abe75763cfecf668a6ef1f674905301fa27201f8c'],
+  // Test-change-reason: 26 Dec 2026 the 15 Dec snapshot no longer
+  // reads Yesterday, it reads Scored hits with its date, so the
+  // ticker segment pin moved. Counts and hit rows are unchanged.
+  ['ticker markup frozen', sha(seg('<section class="hits-bar"', '<nav')) === '97cbd9ca771ba521bb882a21ee1df1507172b89a8ae1d884ffa3cb9dc55097a5'],
   // Test-change-reason: Peter reported 19 Dec 2026 the phone Pause
   // covered the send button. Pause now sits in the chat input row
   // with reserved layout space, so the phone markup pin moved.
