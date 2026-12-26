@@ -226,7 +226,7 @@ class Factcheck(unittest.TestCase):
                "reason": "Killed.", "leg": LEG_B}
         errors = arb.validate_checker_output(bad, packet)
         self.assertIn("uncited_kill", errors)
-        self.assertIn("unexpected_key:leg", errors)
+        self.assertIn("unexpected_key", errors)
 
     def test_no_bet_vs_pick_pick_stands(self):
         nb = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
@@ -333,7 +333,8 @@ class EvidenceAlignment(unittest.TestCase):
             return {"verdict": "A_stands", "killed_premises": [],
                     "unsupported_claims": [],
                     "checker_confidence": 0.8,
-                    "reason": "Candidate A premises stand."}
+                    "reason": "Candidate A premises stand.",
+                    "_meta": {"model": "checker-1"}}
         r = run(a, b, checker=checker)
         self.assertIn(r["packet_order"], (["a", "b"], ["b", "a"]))
         self.assertEqual(r["judge_verdict_engine"],

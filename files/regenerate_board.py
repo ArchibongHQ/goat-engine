@@ -1272,6 +1272,26 @@ def apply_bound_audit_refresh(run_dir, env_extra=None):
     return report
 
 
+
+
+def _judge_cli_args_from_env(environ=None):
+    """Forward judge route configuration, never a credential value."""
+    environ = os.environ if environ is None else environ
+    args = []
+    pairs = (
+        ("GOAT_JUDGE_ROUTE", "--judge-route"),
+        ("GOAT_JUDGE_GEMINI_CONNECTOR", "--judge-gemini-connector"),
+        ("GOAT_JUDGE_GEMINI_MODEL", "--judge-gemini-model"),
+        ("GOAT_JUDGE_GEMINI_THINKING_LEVEL",
+         "--judge-gemini-thinking-level"),
+        ("GOAT_JUDGE_TIMEOUT_S", "--judge-timeout-seconds"),
+    )
+    for env_name, flag in pairs:
+        value = str(environ.get(env_name) or "").strip()
+        if value:
+            args.append("%s=%s" % (flag, value))
+    return args
+
 def apply_post_verify_gate(run_dir, env_extra=None,
                            board_type="main", date=None):
     """Board-gate the promoted board before report/book (F-322).
@@ -1313,7 +1333,9 @@ def apply_post_verify_gate(run_dir, env_extra=None,
         _producer = os.path.join(LIVE_FILES, "arbiter_producer.py")
     run_step("arbiter (promote finals)",
              [sys.executable, _producer, "--run-dir", run_dir,
-              "--board-type", board_type],
+              "--board-type", board_type]
+             + _judge_cli_args_from_env(
+                 {**os.environ, **(env_extra or {})}),
              run_dir, env_extra)
     with open(os.path.join(run_dir, "verdicts.json"),
               encoding="utf-8") as fh:
