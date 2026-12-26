@@ -89,7 +89,7 @@ def ledger(rows, stamp=True, producer=PRODUCER):
 
 
 def check(book, **kw):
-    kw.setdefault("today", TODAY)
+    kw.setdefault("_today_for_tests", TODAY)
     kw.setdefault("expected_generation_id", GEN)
     kw.setdefault("expected_head", HEAD)
     return check_consumption_ledger(book, **kw)
@@ -147,7 +147,7 @@ class Lane275RecordRepairTest(unittest.TestCase):
                    {"expected_generation_id": "", "expected_head": HEAD},
                    {"expected_generation_id": GEN, "expected_head": "  "}):
             result = check_consumption_ledger(
-                ledger([row()]), today=TODAY, **kw)
+                ledger([row()]), _today_for_tests=TODAY, **kw)
             self.assertFalse(result["passed"], kw)
             self.assertEqual(result["done"], [], kw)
             self.assertIn("expected_binding_missing", codes(result, ""), kw)
@@ -242,10 +242,21 @@ class Lane275GateBoundaryTest(unittest.TestCase):
             "verdicts.json": {"xg": {"home": "1.42"},
                               "census": {"requeries": 2}},
             "board.json": {"card": {"expected_goals": "1.42"}},
-            "runtime_trace.json": {"called": ["story_selector.py"]},
-            "mutation_replay.json": {"passed": True},
-            "before.json": {"stamp": "present"},
-            "after.json": {"stamp": "absent"},
+            # Lane 300: trace evidence names entrypoint and path,
+            # replay records follow the replay content schema, and
+            # before and after artefacts carry the target field.
+            "runtime_trace.json": {
+                "entrypoint": "regenerate_board.py",
+                "production_path": ["regenerate_board.py",
+                                    "story_selector.py"],
+                "called": ["story_selector.py"]},
+            "mutation_replay.json": {
+                "mechanism_id": "synthetic_consumed",
+                "kind": "removal", "target": "xg.home",
+                "passed": True, "before_value": "1.42",
+                "after_value": "absent"},
+            "before.json": {"xg": {"home": "1.42"}},
+            "after.json": {"xg": {"home": "absent"}},
         }
         raw = {}
         for name, doc in files.items():
@@ -274,7 +285,7 @@ class Lane275GateBoundaryTest(unittest.TestCase):
         return book
 
     def gate(self, folder, **kw):
-        kw.setdefault("today", TODAY)
+        kw.setdefault("_today_for_tests", TODAY)
         return verify_consumption_gate(
             folder, expected_generation_id=GEN, expected_head=HEAD,
             expected_producer=PRODUCER, **kw)
@@ -328,7 +339,7 @@ class Lane275GateBoundaryTest(unittest.TestCase):
                           {f["code"] for f in result["failures"]})
             result = verify_consumption_gate(
                 folder, expected_generation_id=None, expected_head=None,
-                expected_producer=PRODUCER, today=TODAY)
+                expected_producer=PRODUCER, _today_for_tests=TODAY)
             self.assertFalse(result["passed"])
             self.assertIn("expected_binding_missing",
                           {f["code"] for f in result["failures"]})
