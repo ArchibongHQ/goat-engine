@@ -610,6 +610,22 @@ def _stage_polarity(segment):
     return "affirmative"
 
 
+def _short_repr(value):
+    """Bounded repr for refusal messages.
+
+    Lane 2641: printing a huge integer in full breaks on the
+    integer digit limit, so the refusal itself crashed unnamed.
+    A value too large to print is named by type, never echoed.
+    """
+    try:
+        text = repr(value)
+    except ValueError:
+        return "<" + type(value).__name__ + " too large to print>"
+    if len(text) > 60:
+        return text[:57] + "..."
+    return text
+
+
 def _validate_facts(facts):
     """Refuse mistyped facts by name instead of reading them as no truth.
 
@@ -626,7 +642,7 @@ def _validate_facts(facts):
         if key in facts and not isinstance(facts[key], bool):
             raise ValueError(
                 "facts['" + key + "'] must be a boolean true or false, "
-                "got " + repr(facts[key]) + "; a mistyped fact is refused "
+                "got " + _short_repr(facts[key]) + "; a mistyped fact is refused "
                 "by name, never read as no truth")
     if "expected_goals_consumed" in facts:
         value = facts["expected_goals_consumed"]
@@ -636,19 +652,19 @@ def _validate_facts(facts):
             raise ValueError(
                 "facts['expected_goals_consumed'] must be a finite number "
                 "at or above zero, got "
-                + repr(value) + "; a mistyped fact is refused by name")
+                + _short_repr(value) + "; a mistyped fact is refused by name")
     for key in ("merged_scope", "oracle_views"):
         if key in facts and facts[key] is not None \
                 and not isinstance(facts[key], str):
             raise ValueError(
                 "facts['" + key + "'] must be a string state or null, got "
-                + repr(facts[key]))
+                + _short_repr(facts[key]))
     if "three_odds_manifest" in facts:
         value = facts["three_odds_manifest"]
         if value is not None and not isinstance(value, str):
             raise ValueError(
                 "facts['three_odds_manifest'] must be a string state or "
-                "null, got " + repr(value))
+                "null, got " + _short_repr(value))
 
 
 def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
@@ -1113,7 +1129,13 @@ def main(argv=None):
     if args.profile == "coordinator" and args.facts_json is None:
         parser.error("--facts-json is required for the coordinator profile; "
                      "pass {} only where no artefact truth exists")
-    facts = json.loads(args.facts_json) if args.facts_json else None
+    try:
+        facts = json.loads(args.facts_json) if args.facts_json else None
+    except (ValueError, RecursionError) as error:
+        # Lane 2641: malformed facts, including an integer past the
+        # digit limit, refuse by name with exit 2, never a traceback.
+        parser.error("--facts-json refused: "
+                     + " ".join(str(error).split())[:200])
     try:
         result = lint_report(text, facts=facts, expected_codes=args.code,
                              profile=args.profile)
