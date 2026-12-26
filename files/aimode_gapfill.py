@@ -1537,10 +1537,16 @@ def apply_gapfill(event, entries, run_date=None):
         if field == "xg" and side:
             xg = event.setdefault("xg", {})
             if side not in xg:
-                xg[side] = {"xgf": _num(value.get("xgf")),
-                            "xga": _num(value.get("xga")),
-                            "n": int(_num(value.get("n")) or 0),
-                            "src": BACKFILL_XG_LABEL}
+                # Record shape and parser answer shape both land.
+                xg[side] = {
+                    "xgf": _num(value.get("xgf",
+                                          value.get("xg_for_per_match"))),
+                    "xga": _num(value.get("xga",
+                                          value.get(
+                                              "xg_against_per_match"))),
+                    "n": int(_num(value.get(
+                        "n", value.get("matches_sample"))) or 0),
+                    "src": BACKFILL_XG_LABEL}
                 written.append("event.xg." + side)
             if all(isinstance(xg.get(s), dict)
                    and xg[s].get("xgf") is not None
