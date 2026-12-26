@@ -810,16 +810,26 @@ def fetch_listing():
             raise RuntimeError(
                 f"listing fetch failed page {page}: "
                 f"bizCode={booking_journal.safe_biz_code_label(resp)}")
-        data = resp.get("data") or {}
+        data = resp.get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"listing fetch failed page {page}: "
+                f"bizCode={booking_journal.safe_biz_code_label(resp)} "
+                f"data is not a JSON object")
         # Live shape (verified 6 Dec 2026): data.tournaments[].events[];
         # tolerate a flat data.events[] as well.
         events = []
-        for t in data.get("tournaments") or []:
-            tname = (t or {}).get("name") or ""
-            for ev in (t or {}).get("events") or []:
+        tournaments = data.get("tournaments")
+        for t in tournaments if isinstance(tournaments, list) else []:
+            if not isinstance(t, dict):
+                continue
+            tname = t.get("name") or ""
+            t_events = t.get("events")
+            for ev in t_events if isinstance(t_events, list) else []:
                 if isinstance(ev, dict):
                     events.append((ev, tname))
-        for ev in data.get("events") or []:
+        flat_events = data.get("events")
+        for ev in flat_events if isinstance(flat_events, list) else []:
             if isinstance(ev, dict):
                 events.append((ev, ""))
         if total is None:
@@ -2513,7 +2523,8 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         except Exception as e:
             return None, f"fetch_failed:{type(e).__name__}", audit
     d = event_cache[eid]
-    if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) or not d.get("data"):
         return None, ("fetch_failed:bizCode_%s"
                       % booking_journal.safe_biz_code_label(d)), audit
     data = d["data"]
@@ -2706,9 +2717,9 @@ def create_code(selections, attempts=3):
                 continue
             raise
         last_resp = resp
-        if resp.get("bizCode") == 10000 and \
-                (resp.get("data") or {}).get("shareCode"):
-            data = resp["data"]
+        data = resp.get("data") if isinstance(resp, dict) else None
+        if isinstance(data, dict) and resp.get("bizCode") == 10000 \
+                and data.get("shareCode"):
             try:
                 # Server shareURL is never stored as returned: a
                 # spoofed response could plant a phishing load
@@ -2724,11 +2735,14 @@ def create_code(selections, attempts=3):
                     "AMBIGUITY: success response carried an "
                     "invalid share code (%s); a code may exist "
                     "server-side, never retried" % exc)
+            ticket = data.get("ticket")
+            ticket_legs = len(ticket["selections"]) if (
+                isinstance(ticket, dict)
+                and isinstance(ticket.get("selections"), list)) else 0
             return {
                 "code": code,
                 "loadUrl": load_url,
-                "ticket_legs": len(
-                    (data.get("ticket") or {}).get("selections") or []),
+                "ticket_legs": ticket_legs,
                 "mint_attempts": attempt,
             }, resp
         if attempt < attempts:
@@ -3186,8 +3200,12 @@ def load_early_booking(run_dir):
 def load_slips(run_dir):
     path = os.path.join(run_dir, "slips.json")
     with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+        doc = booking_journal.strict_json_load(f)
+    if not isinstance(doc, dict):
+        raise ValueError("slips.json is not a JSON object")
     slips = doc.get("slips") or []
+    if not isinstance(slips, list):
+        raise ValueError("slips.json slips is not a list")
     return doc, slips
 
 
@@ -3226,7 +3244,7 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
     gate_path = os.path.join(run_dir, "release_gate.json")
     try:
         with open(gate_path, encoding="utf-8") as f:
-            gate = json.load(f)
+            gate = booking_journal.strict_json_load(f)
     except (OSError, ValueError) as e:
         print(f"FATAL: release_gate.json unreadable ({e}); "
               "refusing to book without a passed release gate")
