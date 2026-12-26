@@ -94,6 +94,49 @@ def _full_words(text):
     return out
 
 
+# Reader-facing echoes are bounded. A lawful short value echoes
+# exactly as before. A huge value echoes its first 200 characters
+# with the full length named, so one forged record cannot turn the
+# preflight report or a validator fail line into a huge echo. The
+# signed pick itself is never changed by this bounding.
+_ECHO_LIMIT = 200
+
+
+def _echo(value):
+    """Bounded repr for a value named inside a label."""
+    if isinstance(value, str):
+        if len(value) <= _ECHO_LIMIT:
+            return repr(value)
+        return "%r (full length %d characters, echo bounded)" % (
+            value[:_ECHO_LIMIT], len(value))
+    if isinstance(value, (list, tuple, dict, set, frozenset)):
+        return "<%s with %d items, echo bounded>" % (
+            type(value).__name__, len(value))
+    text = repr(value)
+    if len(text) <= _ECHO_LIMIT:
+        return text
+    return "%s (full length %d characters, echo bounded)" % (
+        text[:_ECHO_LIMIT], len(text))
+
+
+def _echo_plain(value):
+    """Bounded plain text for a value named inside a label."""
+    text = str(value)
+    if len(text) <= _ECHO_LIMIT:
+        return text
+    return "%s (full length %d characters, echo bounded)" % (
+        text[:_ECHO_LIMIT], len(text))
+
+
+def _bound_reason(text):
+    """Bound an adapter reason that may carry a forged field."""
+    out = _full_words(text)
+    if len(out) <= 1000:
+        return out
+    return "%s (full length %d characters, echo bounded)" % (
+        out[:1000], len(out))
+
+
 def _signed_record(row):
     """The signed pick record, plus any outer divergence wording.
 
@@ -121,7 +164,8 @@ def _signed_record(row):
         if outer not in (None, "") and signed not in (None, "") \
                 and str(outer) != str(signed):
             diverged.append(
-                "%s outer %r against signed %r" % (field, outer, signed))
+                "%s outer %s against signed %s" % (
+                    field, _echo(outer), _echo(signed)))
     if not diverged:
         return nested, None
     return nested, (
@@ -173,11 +217,12 @@ def _describe(pick):
     home = pick.get("home") or "home team not named"
     away = pick.get("away") or "away team not named"
     return (
-        "%s against %s, event %s, market %r, specifier %r, "
-        "outcome %r" % (
-            home, away, pick.get("eventId") or "not named",
-            pick.get("market"), pick.get("specifier"),
-            pick.get("outcome")))
+        "%s against %s, event %s, market %s, specifier %s, "
+        "outcome %s" % (
+            _echo_plain(home), _echo_plain(away),
+            _echo_plain(pick.get("eventId") or "not named"),
+            _echo(pick.get("market")), _echo(pick.get("specifier")),
+            _echo(pick.get("outcome"))))
 
 
 def assess_pick(row, source="selection"):
@@ -190,10 +235,11 @@ def assess_pick(row, source="selection"):
             "reason": "the selected leg is not a pick record",
             "label": (
                 "Grading preflight hard incident in %s: the selected "
-                "leg %r is not a pick record, so its market, "
+                "leg %s is not a pick record, so its market, "
                 "specifier and outcome cannot be resolved before "
                 "booking. The signed pick must not be dropped or "
-                "changed to make the board pass." % (source, row)),
+                "changed to make the board pass."
+                % (_echo_plain(source), _echo(row))),
             "pick": {"eventId": None, "market": None,
                      "specifier": None, "outcome": None,
                      "market_family": None, "raw": repr(row)},
@@ -211,8 +257,8 @@ def assess_pick(row, source="selection"):
     if not pick.get("market") or not pick.get("outcome") or odds_bad:
         defect = ("names no market or no outcome"
                   if not pick.get("market") or not pick.get("outcome")
-                  else "carries odds %r that are not a real price "
-                       "above one" % (odds,))
+                  else "carries odds %s that are not a real price "
+                       "above one" % (_echo(odds),))
         return dict(
             base, status="malformed_hard_incident", grade_key=None,
             missing_basis=None,
@@ -231,7 +277,7 @@ def assess_pick(row, source="selection"):
     except grading.NoGradingRuleError as error:
         return dict(
             base, status="unmapped_hard_incident", grade_key=None,
-            missing_basis=None, reason=_full_words(error),
+            missing_basis=None, reason=_bound_reason(error),
             label=(
                 "Grading preflight hard incident: %s has no grading "
                 "rule, so scoring would stop after the match. "
@@ -241,12 +287,13 @@ def assess_pick(row, source="selection"):
                 "changed to make the board pass.%s Adapter reason: %s"
                 % (_describe(pick),
                    (" " + divergence) if divergence else "",
-                   _full_words(error))))
+                   _bound_reason(error))))
     except Exception as error:  # fail closed, never guess
         return dict(
             base, status="malformed_hard_incident",
             grade_key=grade_key, missing_basis=None,
-            reason=_full_words("%s: %s" % (type(error).__name__, error)),
+            reason=_bound_reason(
+                "%s: %s" % (type(error).__name__, error)),
             label=(
                 "Grading preflight hard incident: %s could not be "
                 "resolved through the grading adapter (%s). Booking "
@@ -254,9 +301,10 @@ def assess_pick(row, source="selection"):
                 "repaired at cause. The signed pick must not be "
                 "dropped or changed to make the board pass."
                 % (_describe(pick),
-                   _full_words("%s: %s" % (type(error).__name__, error)))))
+                   _bound_reason(
+                       "%s: %s" % (type(error).__name__, error)))))
     if result.get("outcome") == "not_gradeable":
-        basis = _full_words(
+        basis = _bound_reason(
             result.get("reason") or "the result feed carries no basis")
         kind = result.get("refusal_kind") or grading.refusal_kind(
             result.get("reason"))
@@ -292,14 +340,14 @@ def assess_pick(row, source="selection"):
                 "must be repaired at cause before booking. %s "
                 "The signed pick must not be dropped or changed "
                 "to make the board pass."
-                % (_describe(pick), grade_key, divergence)))
+                % (_describe(pick), _echo_plain(grade_key), divergence)))
     return dict(
         base, status="gradeable", grade_key=grade_key,
         missing_basis=None, reason=None,
         label=(
             "Grading preflight gradeable: %s resolves through "
             "grading rule %s before booking."
-            % (_describe(pick), grade_key)))
+            % (_describe(pick), _echo_plain(grade_key))))
 
 
 def _verdict_rows(verdicts):
@@ -485,6 +533,36 @@ def assess_board(verdicts=None, slips=None):
             continue
         existing["occurrences"] += 1
         existing["sources"].extend(item["sources"])
+
+    # Bound the report echo after identity and counting are done.
+    # Lawful short values stay exactly as they were. A huge field
+    # echoes its first 200 characters and its full length is named
+    # beside the pick, so the JSON record stays readable and the
+    # signed pick in the board record is never changed here.
+    for row in rows:
+        lengths = {}
+        pick = row.get("pick") or {}
+        for field, value in list(pick.items()):
+            if isinstance(value, str) and len(value) > _ECHO_LIMIT:
+                lengths[field] = len(value)
+                pick[field] = value[:_ECHO_LIMIT]
+            elif isinstance(value, (list, tuple, dict, set, frozenset)):
+                lengths[field] = len(value)
+                pick[field] = _echo(value)
+            elif isinstance(value, int) and not isinstance(value, bool) \
+                    and value.bit_length() > 664:
+                lengths[field] = value.bit_length()
+                pick[field] = (
+                    "<integer with %d bits, echo bounded>"
+                    % value.bit_length())
+        if lengths:
+            row["pick_echo_lengths"] = lengths
+        row["sources"] = [_echo_plain(source)
+                          for source in row["sources"]]
+        grade_key = row.get("grade_key")
+        if isinstance(grade_key, str) and len(grade_key) > _ECHO_LIMIT:
+            row["grade_key_echo_length"] = len(grade_key)
+            row["grade_key"] = grade_key[:_ECHO_LIMIT]
 
     def instances(status):
         return sum(row["occurrences"] for row in rows
