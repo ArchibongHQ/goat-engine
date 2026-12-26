@@ -57,6 +57,33 @@ def _bounded_duplicate_source(source):
     return "non-text source refused: " + type(source).__name__
 
 
+def _bounded_first_source(source):
+    """Bound the first record source echo, naming type and length.
+
+    Lawful short text returns unchanged with no extra keys, so
+    lawful rows stay byte equal. Text over the duplicate bound
+    echoes its first characters with the full length named.
+    Non-text is named by type and length, never copied.
+    """
+    if source is None:
+        return None, {}
+    if isinstance(source, str):
+        if len(source) <= DUPLICATE_SOURCE_MAX_CHARS:
+            return source, {}
+        return (source[:DUPLICATE_SOURCE_MAX_CHARS],
+                {"source_length": len(source),
+                 "source_truncated": True})
+    try:
+        length = len(source)
+    except TypeError:
+        length = None
+    name = "non-text source refused: " + type(source).__name__
+    if length is None:
+        return name, {}
+    return (name + " (length " + str(length) + ")",
+            {"source_length": length})
+
+
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
             role):
     decision = group in DECISION_GROUPS
@@ -301,10 +328,13 @@ def attach_restored_context(events, records_by_family=None,
             extra_total = duplicate_counts[family_id].get(
                 event_id, 0)
             problem = _validate_record(family_id, record, event)
+            first_source, source_extra = _bounded_first_source(
+                record.get("source"))
             if problem:
                 block[family_id] = {
                     "status": "missing", "value": None,
-                    "reason": problem, "source": record.get("source"),
+                    "reason": problem, "source": first_source,
+                    **source_extra,
                     "retrieved_at": record.get("retrieved_at"),
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
@@ -320,7 +350,8 @@ def attach_restored_context(events, records_by_family=None,
             present += 1
             block[family_id] = {
                 "status": "present", "value": record.get("value"),
-                "reason": None, "source": record.get("source"),
+                "reason": None, "source": first_source,
+                **source_extra,
                 "retrieved_at": record.get("retrieved_at"),
                 "lawful_route": spec["lawful_route"],
                 "terms_blocker": spec["terms_blocker"],
