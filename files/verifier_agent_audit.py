@@ -196,7 +196,13 @@ def sha256_bytes(data):
 
 def atomic_write_json(path, obj):
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
+    # No-follow: a link swapped in as the temporary path after any
+    # caller validation must refuse, never redirect the write.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    with os.fdopen(os.open(tmp, flags, 0o666), "w",
+                   encoding="utf-8") as handle:
         json.dump(obj, handle, indent=1, sort_keys=True)
     os.replace(tmp, path)
 
