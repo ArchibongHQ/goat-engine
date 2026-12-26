@@ -100,7 +100,13 @@ REGISTRY = {
         "context"),
     "flashscore_fixture_discovery": _family(
         "fixture_discovery", "fixture identity and results cross-check",
-        _FIXTURE_ROUTE, _FIXTURE_BLOCKER,
+        "No Flashscore record exists in the pipeline and no "
+        "public Flashscore feed is proven. The Apify Flashscore "
+        "actor stays discarded. Gismo and livescore rows belong "
+        "to their own families and never fill this family name, "
+        "so this family reads missing on every fixture until a "
+        "lawful route is decided and real rows exist.",
+        _FIXTURE_BLOCKER,
         "enrichment packet and full data section", "context"),
     "livescore_fixture_discovery": _family(
         "fixture_discovery", "fixture identity cross-check",

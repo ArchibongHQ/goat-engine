@@ -59,6 +59,32 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(counts, ref.EXPECTED_GROUPS)
 
 
+class TestFlashscoreAbsence(unittest.TestCase):
+    def test_route_names_absence_not_substitutes(self):
+        # Lane 1211 census, 26 Dec 2026: no Flashscore row exists
+        # on disk, no public feed is proven, and the Apify actor
+        # stays discarded. Gismo and livescore rows belong to
+        # their own families and never fill this name.
+        spec = ref.REGISTRY["flashscore_fixture_discovery"]
+        route = spec["lawful_route"]
+        self.assertIn("No Flashscore record", route)
+        self.assertIn("discarded", route)
+        self.assertIn("never fill this family name", route)
+        self.assertNotIn("through the Sportradar gismo record",
+                         route)
+        self.assertEqual(spec["weight"], 0.0)
+        self.assertFalse(spec["affects_selections"])
+        events = [event()]
+        out = ref.attach_restored_context(events, {},
+                                          retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "flashscore_fixture_discovery"]
+        self.assertEqual(row["status"], "missing")
+        self.assertEqual(
+            out["coverage"]["flashscore_fixture_discovery"]
+            ["present"], 0)
+
+
 class TestAttach(unittest.TestCase):
     def test_present_record_consumed_with_provenance(self):
         events = [event()]
