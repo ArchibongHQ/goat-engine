@@ -39,7 +39,7 @@ ledger entries that prove consumption or name the honest gap.
 """
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
@@ -719,16 +719,23 @@ def records_from_livescore_diff(work_dir, events, retrieved_at,
     identifier. The crosscheck step writes
     livescore_diff_<run date>.json in the run folder, and its
     in_both rows name fixtures the livescore day list and the
-    SportyBet sweep both carry, with kickoff agreement judged
-    there. This reads only the file for the run date the caller
-    passes, validates the payload date and step against it, and
-    stamps records with the payload generated time, never with
-    now. A stale, future, misnamed, or date-mismatched file
-    yields no records and the family reads missing.
+    SportyBet sweep both carry. This reads only the file for the
+    run date the caller passes, validates the payload date and
+    step against it, and stamps records with the payload
+    generated time, never with now. The generated instant must
+    sit inside the run date in Nigerian time and at or before
+    the retrieved instant, and an unparseable retrieved instant
+    refuses the file. A stale, future, misnamed, or
+    date-mismatched file yields no records and the family reads
+    missing.
 
     A row becomes an identity cross-check only when its event
     identifier is an exact string match for one eligible fixture
-    and kickoff agreement is true. Identity is the Sportradar
+    with non empty home and away names, kickoff agreement is
+    true, and that agreement is judged here: both kickoff
+    strings present, parseable, and equal as instants, with the
+    unix time fields judged against them when present. Identity
+    is the Sportradar
     identifier itself, so no team text is matched and seniority
     is the fixture own: a senior row can never mark a youth or
     reserve fixture, because the identifier names one fixture.
@@ -765,13 +772,16 @@ def records_from_livescore_diff(work_dir, events, retrieved_at,
         return {}
     if payload.get("step") != "crosscheck":
         return {}
-    generated_at = payload.get("generated_at_wat")
-    generated = _parse_instant(generated_at)
+    generated = _parse_instant(payload.get("generated_at_wat"))
     if generated is None:
         return {}
     retrieved = _parse_instant(retrieved_at)
-    if retrieved is not None and generated > retrieved:
+    if retrieved is None or generated > retrieved:
         return {}
+    wat = timezone(timedelta(hours=1))
+    if generated.astimezone(wat).date().isoformat() != run_date:
+        return {}
+    generated_at = generated.isoformat()
     rows = payload.get("in_both")
     if not isinstance(rows, list):
         return {}
@@ -783,6 +793,10 @@ def records_from_livescore_diff(work_dir, events, retrieved_at,
             continue
         event_id = event.get("eventId")
         if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        if not all(isinstance(event.get(side), str)
+                   and event[side].strip()
+                   for side in ("home", "away")):
             continue
         if event_id in eligible:
             kept = eligible[event_id]
@@ -806,15 +820,38 @@ def records_from_livescore_diff(work_dir, events, retrieved_at,
             continue
         if row.get("kickoff_match") is not True:
             continue
+        kickoff = _parse_instant(row.get("kickoff_wat"))
+        fixture_kickoff = _parse_instant(
+            row.get("fixture_kickoff"))
+        if kickoff is None or fixture_kickoff is None:
+            continue
+        if kickoff != fixture_kickoff:
+            continue
+        unix_ok = True
+        for field in ("kickoff_uts", "fixture_kickoff_uts"):
+            unix = row.get(field)
+            if unix is None:
+                continue
+            if isinstance(unix, bool) or not isinstance(
+                    unix, (int, float)):
+                unix_ok = False
+                break
+            if unix != kickoff.timestamp():
+                unix_ok = False
+                break
+        if not unix_ok:
+            continue
+        status = row.get("status")
+        if not isinstance(status, str):
+            status = None
+        elif len(status) > 64:
+            status = "%s...[truncated, %d chars]" % (
+                status[:64], len(status))
         value = {
             "identity_cross_check": True,
-            "kickoff_wat": row.get("kickoff_wat")
-            if isinstance(row.get("kickoff_wat"), str) else None,
-            "fixture_kickoff": row.get("fixture_kickoff")
-            if isinstance(row.get("fixture_kickoff"), str)
-            else None,
-            "status": row.get("status")
-            if isinstance(row.get("status"), str) else None,
+            "kickoff_wat": kickoff.isoformat(),
+            "fixture_kickoff": fixture_kickoff.isoformat(),
+            "status": status,
             "matched_sides": ["home", "away"],
         }
         if event_id in assigned and assigned[event_id] != value:
