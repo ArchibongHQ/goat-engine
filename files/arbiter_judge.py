@@ -386,7 +386,12 @@ def judge_request_with_aliases(packet, feedback=None, route=None,
         "job_type": "arbiter_judgement",
         "provider_route": _bounded(
             provider or route.get("judge_route")),
-        "intended_judge_model": _bounded(
+        # Configured route model for this request only. The
+        # record and stamp field intended_judge_model means
+        # Kimi launch intent only, so the request field carries
+        # a different name and can never be copied into a stamp
+        # as if it were launch intent.
+        "configured_judge_model": _bounded(
             None if _is_deepseek_text(
                 intended_model or route.get("model"))
             else intended_model or route.get("model")),
@@ -1188,6 +1193,11 @@ def _sender_checker(sender, provider, route_name, intended_model,
 
     checker.judge_route = route_name
     checker.judge_provider = provider
+    # Checker attribute: the configured route model this
+    # checker will call. It is not the stamp field of the same
+    # name, which means Kimi launch intent only and is written
+    # by arbiter_core from launch configuration, never copied
+    # from this attribute.
     checker.intended_judge_model = intended_model
     return checker
 
