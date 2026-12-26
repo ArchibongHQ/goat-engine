@@ -136,6 +136,109 @@ class WithheldStatusWriterTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertEqual(sorted(os.listdir(self.dir)), ["agent"])
 
+    def _agent(self, out_dir):
+        agent = verifier_agent.VerifierAgent.__new__(
+            verifier_agent.VerifierAgent)
+        agent.args = {"verifier_dir": self.dir}
+        agent.out_dir = out_dir
+        agent.date = DATE
+        agent.run_id = "r"
+        agent.verdict_path = ""
+        return agent
+
+    def _cli(self, effective_dir):
+        loader = importlib.machinery.SourceFileLoader(
+            "goat_verify_lane2571", os.path.join(FILES, "goat_verify"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cli = mod.GoatVerify.__new__(mod.GoatVerify)
+        cli.args = {"verifier_dir": self.dir}
+        cli.effective_dir = effective_dir
+        cli.date = DATE
+        cli.run_id = "r"
+        return cli
+
+    def test_bad_run_folder_refused_by_every_writer(self):
+        file_path = os.path.join(self.dir, "not-a-folder")
+        with open(file_path, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        missing = os.path.join(self.dir, "missing")
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            for bad in ("", None, missing, file_path):
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    write_withheld_event(bad, DATE, "r", ["X"], "")
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    self._agent(bad)._write_withheld_event(["X"])
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    self._cli(bad)._write_withheld_event(["X"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(os.listdir(self.dir), ["not-a-folder"])
+
+    def test_symlink_tmp_refused_by_every_writer(self):
+        outside = os.path.join(self.dir, "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("sentinel")
+        writers = (
+            lambda run_dir: write_withheld_event(
+                run_dir, DATE, "r", ["X"], ""),
+            lambda run_dir: self._agent(run_dir)._write_withheld_event(
+                ["X"]),
+            lambda run_dir: self._cli(run_dir)._write_withheld_event(
+                ["X"]),
+        )
+        for index, writer in enumerate(writers):
+            run_dir = os.path.join(self.dir, "run-%d" % index)
+            os.makedirs(run_dir)
+            os.symlink(
+                outside,
+                os.path.join(run_dir, "withheld_%s.json.tmp" % DATE))
+            with self.assertRaises(ValueError):
+                writer(run_dir)
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "withheld_%s.json" % DATE)))
+        with open(outside, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "sentinel")
+
+    def test_shell_crash_writer_refuses_bad_run_folder(self):
+        fake = os.path.join(self.dir, "agent")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "goat_verify"), "w") as fh:
+            fh.write("import sys\nsys.exit(3)\n")
+        file_path = os.path.join(self.dir, "not-a-folder")
+        with open(file_path, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        for bad in (os.path.join(self.dir, "missing"), file_path):
+            proc = subprocess.run(
+                ["bash", os.path.join(FILES, "run_verifier_agent.sh"),
+                 "--date", DATE, "--run-dir", bad,
+                 "--verifier-dir", self.dir, "--agent-dir", fake],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertIn("refusing withheld event", proc.stdout)
+            self.assertNotIn("Traceback", proc.stderr)
+        run_dir = os.path.join(self.dir, "run")
+        os.makedirs(run_dir)
+        outside = os.path.join(self.dir, "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("sentinel")
+        os.symlink(
+            outside, os.path.join(run_dir, "withheld_%s.json.tmp" % DATE))
+        proc = subprocess.run(
+            ["bash", os.path.join(FILES, "run_verifier_agent.sh"),
+             "--date", DATE, "--run-dir", run_dir,
+             "--verifier-dir", self.dir, "--agent-dir", fake],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("refusing withheld event", proc.stdout)
+        self.assertFalse(os.path.exists(
+            os.path.join(run_dir, "withheld_%s.json" % DATE)))
+        with open(outside, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "sentinel")
+
     def test_shell_crash_writer_names_status_and_run_date(self):
         fake = os.path.join(self.dir, "agent")
         os.makedirs(fake)
