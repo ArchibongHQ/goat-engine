@@ -518,8 +518,11 @@ test('B8 steal unlink failure after recorded append fails inside bound', async (
   writeFileSync(`${path}.lock`, JSON.stringify(
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
   // Module hook swaps node:fs for local-services only, so the
-  // sidecar append succeeds and only the lock unlink throws.
-  // Permission bits cannot simulate this because tests run as root.
+  // sidecar append succeeds and only the exact claim lock unlink
+  // throws. Permission bits cannot simulate this because tests
+  // run as root. Each blocked unlink is counted: the retry count
+  // is the bound under test, not wall time, which also carries
+  // child startup and scheduling delay on a busy machine.
   writeFileSync(join(dir, 'fs-wrapper.mjs'), `
 import * as real from 'fs';
 export const appendFileSync = real.appendFileSync;
@@ -539,7 +542,8 @@ export const statSync = real.statSync;
 export const utimesSync = real.utimesSync;
 export const writeSync = real.writeSync;
 export const unlinkSync = (p) => {
-  if (String(p).endsWith('.lock')) {
+  if (String(p) === process.env.B8_DB + '.lock') {
+    real.appendFileSync(process.env.B8_UNLINK_ATTEMPTS, 'x\\n');
     const e = new Error('unlink blocked by probe'); e.code = 'EPERM';
     throw e;
   }
@@ -575,16 +579,27 @@ try {
     detail: e.detail || null }));
 }
 `);
-  const started = Date.now();
+  const attemptsPath = join(dir, 'unlink-attempts.log');
   const { err, out } = await new Promise((resolve) => {
     execFile(process.execPath, [child],
-      { timeout: 5000, killSignal: 'SIGKILL',
-        env: { ...process.env, B8_DB: path } },
+      // The hard timeout only stops a true hang. It is generous
+      // because child startup on a loaded machine is not part of
+      // the 300ms lock wait bound asserted by attempt count below.
+      { timeout: 30000, killSignal: 'SIGKILL',
+        env: { ...process.env, B8_DB: path,
+          B8_UNLINK_ATTEMPTS: attemptsPath } },
       (error, stdout) => resolve({ err: error,
         out: stdout ? JSON.parse(stdout) : null }));
   });
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(Date.now() - started < 4000, 'elapsed inside hard bound');
+  // A 300ms wait with a 25ms pause between retries allows about
+  // thirteen attempts. Starvation can only lower the count, since
+  // the deadline is checked before each pause. Twenty is a safe
+  // ceiling that still catches a spin or an ignored deadline.
+  const attempts = readFileSync(attemptsPath, 'utf8')
+    .trim().split('\n').filter(Boolean).length;
+  assert.ok(attempts >= 1 && attempts <= 20,
+    `unlink attempts ${attempts} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.sidecar, 'unlink_failed');
