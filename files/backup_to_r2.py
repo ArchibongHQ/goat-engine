@@ -511,8 +511,15 @@ def restore_download(key, out_dir):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     parts = entry["parts"]
-    tokens = mint([p["key"] for p in parts])
     joined = out_dir / Path(key).name
+    downloads = [out_dir / (Path(p["key"]).name + ".download")
+                 for p in parts]
+    for path in [joined, *downloads]:
+        if path.exists() or path.is_symlink():
+            log(f"restore-download FAIL {key}: target {path.name!r:.120} "
+                "already exists, restore refused, nothing overwritten")
+            return 1
+    tokens = mint([p["key"] for p in parts])
     with open(joined, "wb") as out:
         for part in parts:
             tmp = out_dir / (Path(part["key"]).name + ".download")
@@ -548,9 +555,47 @@ def restore_download(key, out_dir):
                             ".." in member.name.split("/"):
                         hostile = member.name
                         break
+                if hostile is not None:
+                    log(f"restore-download FAIL {key}: hostile "
+                        f"archive member {hostile!r:.120} refused, "
+                        "nothing extracted")
+                    joined.unlink(missing_ok=True)
+                    return 1
+                targets = [out_dir / m.name for m in members]
+                # Refuse before extracting anything when a target
+                # already exists, except a directory member landing
+                # on a real directory. A pre-existing file or link
+                # parent also refuses, so extraction can never
+                # overwrite first and fail part-way.
+                clash = None
+                for member, target in zip(members, targets):
+                    if target.exists() or target.is_symlink():
+                        if not (member.isdir()
+                                and target.is_dir()
+                                and not target.is_symlink()):
+                            clash = member.name
+                            break
+                    parent = target.parent
+                    while parent != out_dir and \
+                            out_dir in parent.parents:
+                        if parent.exists() or parent.is_symlink():
+                            if parent.is_symlink() or \
+                                    not parent.is_dir():
+                                clash = member.name
+                                break
+                        parent = parent.parent
+                    if clash is not None:
+                        break
+                if clash is not None:
+                    log(f"restore-download FAIL {key}: target "
+                        f"{clash!r:.120} already exists, restore "
+                        "refused, nothing extracted")
+                    joined.unlink(missing_ok=True)
+                    return 1
+                for member in members:
                     try:
                         tarfile.data_filter(member, str(out_dir))
-                    except tarfile.FilterError:
+                    except (tarfile.FilterError, OSError):
                         hostile = member.name
                         break
                 if hostile is not None:
@@ -559,23 +604,37 @@ def restore_download(key, out_dir):
                         "nothing extracted")
                     joined.unlink(missing_ok=True)
                     return 1
-                targets = [out_dir / m.name for m in members]
                 preexisting = {t for t in targets
                                if t.exists() or t.is_symlink()}
+                implicit = set()
+                for target in targets:
+                    parent = target.parent
+                    while parent != out_dir and \
+                            out_dir in parent.parents:
+                        if not (parent.exists()
+                                or parent.is_symlink()):
+                            implicit.add(parent)
+                        parent = parent.parent
                 try:
                     tf.extractall(out_dir, members=members,
                                   filter="data")
                 except (tarfile.TarError, EOFError, OSError) as exc:
-                    for target in sorted(targets, reverse=True):
+                    for target in targets:
                         if target in preexisting:
                             continue
-                        if target.is_dir() and not target.is_symlink():
+                        if not (target.is_dir()
+                                and not target.is_symlink()):
+                            target.unlink(missing_ok=True)
+                    dirs = {t for t in targets
+                            if t not in preexisting} | implicit
+                    for path in sorted(dirs,
+                                       key=lambda p: len(p.parts),
+                                       reverse=True):
+                        if path.is_dir() and not path.is_symlink():
                             try:
-                                target.rmdir()
+                                path.rmdir()
                             except OSError:
                                 pass
-                        else:
-                            target.unlink(missing_ok=True)
                     raise
         except (tarfile.TarError, EOFError, OSError) as exc:
             log(f"restore-download FAIL {key}: unreadable archive "

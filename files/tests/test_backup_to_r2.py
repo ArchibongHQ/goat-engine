@@ -1084,12 +1084,17 @@ class RestoreDownload(unittest.TestCase):
         hostile = [
             ("../escape.txt", tarfile.REGTYPE, "", b"x"),
             ("a/../../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ("a/../inner.txt", tarfile.REGTYPE, "", b"x"),
             ("/abs.txt", tarfile.REGTYPE, "", b"x"),
             ("link", tarfile.SYMTYPE, "/etc/passwd", b""),
             ("link", tarfile.SYMTYPE, "../outside", b""),
             ("hard", tarfile.LNKTYPE, "../outside", b""),
+            ("hard", tarfile.LNKTYPE, "/etc/passwd", b""),
             ("dev", tarfile.CHRTYPE, "", b""),
+            ("dev", tarfile.BLKTYPE, "", b""),
             ("fifo", tarfile.FIFOTYPE, "", b""),
+            ("../" + "x" * 200 + "\nINJECTED LOG LINE",
+             tarfile.REGTYPE, "", b"x"),
         ]
         for member in hostile:
             with self.subTest(member=member[0], kind=member[1]):
@@ -1108,6 +1113,132 @@ class RestoreDownload(unittest.TestCase):
                     self.assertFalse((td / "out" / "x.tar.xz").exists())
                     self.assertFalse((td / "out" / "link").exists())
                     self.assertFalse((td / "out" / "hard").exists())
+                    # A hostile name cannot shape the log: injected
+                    # text never appears as its own log line.
+                    for line in (td / "log").read_text().splitlines():
+                        self.assertFalse(
+                            line.startswith("INJECTED LOG LINE"))
+
+    def test_preexisting_target_refused_original_kept(self):
+        import tarfile
+        # Overwrite-then-fail order from lane 1159: pre.txt would
+        # be overwritten before the clash member fails part-way.
+        members = [
+            ("pre.txt", tarfile.REGTYPE, "", b"new content\n"),
+            ("clash", tarfile.REGTYPE, "", b"x"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            (out / "clash").mkdir(parents=True)
+            (out / "clash" / "keep.txt").write_bytes(b"keep\n")
+            (out / "pre.txt").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "pre.txt").read_bytes(),
+                             b"original\n")
+            self.assertEqual((out / "clash" / "keep.txt").read_bytes(),
+                             b"keep\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_target_refused_even_if_restore_would_work(self):
+        import tarfile
+        members = [("inner.txt", tarfile.REGTYPE, "",
+                    b"new content\n")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "inner.txt").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "inner.txt").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_file_as_parent_refused_original_kept(self):
+        import tarfile
+        members = [("sub/inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "sub").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "sub").read_bytes(), b"original\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_link_as_parent_refused_original_kept(self):
+        import tarfile
+        members = [("sub/inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            elsewhere = td / "elsewhere"
+            elsewhere.mkdir(parents=True)
+            out.mkdir(parents=True)
+            (out / "sub").symlink_to(elsewhere, target_is_directory=True)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertFalse((elsewhere / "inner.txt").exists())
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_archive_file_refused_original_kept(self):
+        import tarfile
+        members = [("inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "x.tar.xz").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "x.tar.xz").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "inner.txt").exists())
+
+    def test_directory_member_on_existing_directory_allowed(self):
+        import tarfile
+        members = [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello\n"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "out" / "sub").mkdir(parents=True)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out" / "sub" / "inner.txt")
+                             .read_bytes(), b"hello\n")
+
+    def test_implicit_parent_dirs_cleaned_on_partway_failure(self):
+        import tarfile
+        # The nested file creates implicit parent folders, then a
+        # file member landing on one of those folders fails
+        # part-way. No empty implicit folder may remain.
+        members = [
+            ("nest/deep/file.txt", tarfile.REGTYPE, "", b"x"),
+            ("nest/deep", tarfile.REGTYPE, "", b"x"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "nest").exists())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
 
     def test_unreadable_archive_refused_cleanly(self):
         blob = b"not a tar archive at all"
