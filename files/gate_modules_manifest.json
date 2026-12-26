@@ -99,7 +99,6 @@
     "stats_extras.py",
     "fixture_full_data.py",
     "consumption_ledger.py",
-    "consumption_proof.py",
     "promotion_bars.json",
     "gismo_missing_fields.py",
     "withheld_prevention.py",
@@ -396,7 +395,8 @@
     "main_split_batches.py",
     "delivery_receipts.py",
     "pipeline_watchdog.py",
-    "sync_saved_crons.py"
+    "sync_saved_crons.py",
+    "consumption_proof.py"
   ],
   "notes": [
     "Data files (.json) are part of the set: verifier_params.json (verifier tuning), run_checklist.json (checklist template), slips_config.json (approved slips), league_base_rates.json (Tier 1 league priors).",
@@ -411,7 +411,8 @@
     "Canonical automation closure, 24 Dec 2026: pipeline_watchdog.py and sync_saved_crons.py are core modules, and oracle_audit.py and settlement_slot.py are in the import closure. The withheld watcher executes the live watchdog copy and morning scoring executes the audit and settlement slot files, so a repository fix to any of them must sync live and into the run folder like every other executed file. The closure regression test now derives executed files from the withheld watcher, pipeline health, morning scoring and Feeling Lucky cron bodies as well as the board bodies, with the banned batch builders excluded by name.",
     "Oracle deviation P0, 24 Dec 2026: oracle_native_plumbing.py and the named atomic_io shim outside the frozen tree are in the set, so live sync and run folder sync carry the verbatim Oracle invocation plumbing and its deviation table with the code that uses them.",
     "Booking journal integrity, 24 Dec 2026: booking_journal.py is the one journal schema, leg identity hash and atomic writer imported by all three bookers and delivery_receipts.py. It must sync with the gate set or every booker fails closed on import in the run folder.",
-    "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder."
+    "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder.",
+    "S2 consumption proof, 25 Dec 2026: consumption_proof.py is a core executed checker, run by the gate caller against the producer-stamped consumption ledger bound to generation and head. It sits in core modules, not import closure, because no production module imports it yet; the release gate wiring in the serialised merge train imports it beside the AI Mode census, and membership must match that real import when it lands. Recount by name: core 52 plus import closure 341 equals 393 unique names."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"

@@ -13,7 +13,11 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from consumption_proof import check_consumption_ledger  # noqa: E402
+from consumption_proof import (  # noqa: E402
+    check_consumption_ledger, stamp_ledger)
+
+HASH = 'a' * 64
+HASH2 = 'b' * 64
 
 GEN = "2026-12-25-main-134957-470e9ec4"
 HEAD = "2337c32b"
@@ -27,14 +31,18 @@ def row(**over):
         "claimed_done": True,
         "generation_id": GEN,
         "head": HEAD,
+        "unit": "team_sides",
         "caller_trace": {
             "entrypoint": "regenerate_board.py",
             "production_path": ["regenerate_board.py", "story_selector.py"],
+            "evidence_kind": "runtime_trace",
+            "evidence_sha256": HASH,
         },
-        "artefact": {"path": "verdicts.json", "field": "xg.home"},
+        "artefact": {"path": "verdicts.json", "field": "xg.home",
+                     "sha256": HASH, "readback_value": "1.42"},
         "board_reflection": {
             "artefact": "board.html", "field": "card.expected_goals",
-            "value": "1.42",
+            "sha256": HASH2, "value": "1.42",
         },
         "counts": {
             "gap": 10, "queried": 10, "answered": 9, "returned": 9,
@@ -47,6 +55,9 @@ def row(**over):
             "expected_effect": "selection stamp disappears",
             "observed_effect": "selection stamp disappeared on replay",
             "passed": True,
+            "replay_artefact": "mutation_replay.json",
+            "replay_sha256": HASH,
+            "before_sha256": HASH, "after_sha256": HASH2,
         },
     }
     base.update(over)
@@ -54,8 +65,12 @@ def row(**over):
 
 
 def ledger(rows):
-    return {"schema": "consumption-ledger-v1", "generation_id": GEN,
-            "head": HEAD, "rows": rows}
+    return stamp_ledger(
+        {"schema": "consumption-ledger-v1", "generation_id": GEN,
+         "head": HEAD, "rows": rows},
+        producer="board_producer.py",
+        generated_from=[{"path": "verdicts.json", "sha256": HASH},
+                        {"path": "board.html", "sha256": HASH2}])
 
 
 def codes(result, mechanism_id):
@@ -99,7 +114,7 @@ class ConsumptionProofTest(unittest.TestCase):
         result = check_consumption_ledger(ledger([row(
             mechanism_id="oracle_views", status="shadow",
             counts={**row()["counts"], "joined": 0, "consumed": 0,
-                    "affected": 0})]))
+                    "affected": 0, "missing": 10})]))
         got = codes(result, "oracle_views")
         self.assertIn("status_not_done", got)
         self.assertIn("zero_consumed", got)
@@ -146,15 +161,17 @@ class ConsumptionProofTest(unittest.TestCase):
                       codes(result, "synthetic_consumed"))
 
     def test_zero_consumed_passes_only_with_exact_peter_ruling(self):
-        counts = {**row()["counts"], "consumed": 0, "affected": 0}
+        counts = {**row()["counts"], "consumed": 0, "affected": 0,
+                  "missing": 10}
         ruling = {"mechanism_id": "synthetic_consumed",
                   "decided_by": "Peter Archibong",
                   "date": "2026-12-25",
-                  "scope": "ship one board with this gap disclosed",
+                  "scope": "generation %s ships with this gap disclosed" % GEN,
                   "expiry": "2026-12-26"}
         result = check_consumption_ledger(ledger([row(
             status="present", claimed_done=False, counts=counts,
-            ruling=ruling)]))
+            ruling=ruling,
+            disclosed_sentence="The gap is printed on the board.")]))
         self.assertTrue(result["passed"], result["failures"])
         self.assertEqual(result["done"], [])
         self.assertEqual(result["ruled"], ["synthetic_consumed"])
@@ -162,7 +179,8 @@ class ConsumptionProofTest(unittest.TestCase):
         bad["mechanism_id"] = "some_other_row"
         result = check_consumption_ledger(ledger([row(
             status="present", claimed_done=False, counts=counts,
-            ruling=bad)]))
+            ruling=bad,
+            disclosed_sentence="The gap is printed on the board.")]))
         self.assertIn("ruling_row_mismatch",
                       codes(result, "synthetic_consumed"))
         self.assertIn("zero_consumed", codes(result, "synthetic_consumed"))
