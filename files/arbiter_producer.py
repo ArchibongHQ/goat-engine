@@ -1681,17 +1681,17 @@ def build(run_dir, now=None, future_only=True, checker=None,
         arbiter_core.token_pass_purchase_state(_records)
     result["judge_contract"] = {
         "checker_injected": checker is not None,
-        "checker_route": _checker_route if _checker_route in (
-            "gemini_testing", "kimi_judge", "kimi_token_pass",
-            "deterministic_fallback", "deterministic",
-            "judge_route_misconfigured", "controlled_fake",
-            "injected_judge") else None,
+        # Reader allowlists live in arbiter_core beside the
+        # route and provider whitelists, so a dark route added
+        # there is named here and in the report disclosure
+        # without a second list to drift. Naming is not
+        # enabling: Claude and Vercel stay dark until Peter
+        # approves connection and exact cost.
+        "checker_route": _checker_route if _checker_route in
+        arbiter_core.JUDGE_READER_ROUTES else None,
         "checker_provider": _checker_provider
-        if _checker_provider in (
-            "gemini_testing", "kimi_token_pass",
-            "deterministic_fallback", "deterministic",
-            "judge_route_misconfigured", "controlled_fake",
-            "injected_sender") else None,
+        if _checker_provider in
+        arbiter_core.JUDGE_READER_PROVIDERS else None,
         "checker_intended_model": _checker_model
         if _checker_model == "Kimi K3.1 Pro" or (
             isinstance(_checker_model, str)
