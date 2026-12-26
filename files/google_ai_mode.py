@@ -2669,10 +2669,13 @@ def collect_xg(teams, structured_table, cache_path: Path,
     table = load_json(cache_path, {})
     residual = residual_xg_teams(teams, structured_table)
     funnel = oracle_tool("xg_funnel")
-    # One stamp for the whole collect: the injected clock when the
-    # caller supplies one, else the wall clock at collect time.
-    fetched_stamp = (now.strftime("%Y-%m-%dT%H:%M:%SZ")
-                     if now is not None else utc_now_iso())
+    # Stamp each record as it lands: the injected clock when the
+    # caller supplies one, else the wall clock at landing time,
+    # exactly as production stamped before the clock existed.
+    def fetched_stamp():
+        if now is not None:
+            return now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return utc_now_iso()
     def _needs_query(team):
         found = funnel.find_record(table, team)
         if found is None:
@@ -2722,7 +2725,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["parsed"] += 1
             if payload:
                 table[key] = dict(payload, src=SOURCE_XG,
-                                  fetched_at=payload.get("fetched_at") or fetched_stamp)
+                                  fetched_at=payload.get("fetched_at") or fetched_stamp())
                 stats["matched"] += 1
             else:
                 table[key] = dict(rec, status="quarantined",
@@ -2910,7 +2913,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 "div": "", "src": SOURCE_XG,
                 "status": "quarantined",
                 "quarantine_reasons": found["_quarantine"],
-                "fetched_at": fetched_stamp[:10],
+                "fetched_at": fetched_stamp()[:10],
             }
             stats["parsed"] += 1
             _xg_stamp_classification(
@@ -2920,7 +2923,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             continue
         accepted_record = dict(
             found, src=SOURCE_XG,
-            fetched_at=found.get("fetched_at") or fetched_stamp)
+            fetched_at=found.get("fetched_at") or fetched_stamp())
         if candidate_reasons:
             # The accepted later route stands. The rejected
             # earlier candidates stay named on the record for
