@@ -114,8 +114,12 @@ REGISTRY = {
         "enrichment packet and full data section", "context"),
     "onefootball_fixture_discovery": _family(
         "fixture_discovery", "fixture identity and news cross-check",
-        _FIXTURE_ROUTE + " No exact public OneFootball news feed is "
-        "proven, so news rows stay missing until one is proven.",
+        "No OneFootball record exists in the pipeline and no "
+        "exact public OneFootball feed is proven. Gismo and "
+        "livescore rows belong to their own families and never "
+        "fill this family name, so this family reads missing on "
+        "every fixture until a lawful route is decided and real "
+        "rows exist.",
         _FIXTURE_BLOCKER, "enrichment packet and full data section",
         "context"),
     # Group B, four consensus and prediction families. Reference or
