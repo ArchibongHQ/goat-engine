@@ -1480,6 +1480,82 @@ class RestoreDrillLocal(unittest.TestCase):
             self.assertFalse((td / "out/sub/inner.txt").exists())
             self.assertTrue(archive.exists())
 
+    def _pax_archive(self, td, comment_len, count=1):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz",
+                          format=tarfile.PAX_FORMAT) as tf:
+            for i in range(count):
+                info = tarfile.TarInfo(f"f{i}.txt")
+                info.size = 1
+                info.pax_headers = {"comment": "x" * comment_len}
+                tf.addfile(info, io.BytesIO(b"x"))
+        path = td / "drill.tar.xz"
+        path.write_bytes(buf.getvalue())
+        return path
+
+    def test_oversized_pax_header_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 5000)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/f0.txt").exists())
+            self.assertIn("header", (td / "log").read_text())
+            self.assertTrue(archive.exists())
+
+    def test_oversized_gnu_longname_refuses_nothing_extracted(self):
+        import io, tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            name = "/".join(["a" * 100] * 30) + "/f.txt"
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:xz",
+                              format=tarfile.GNU_FORMAT) as tf:
+                info = tarfile.TarInfo(name)
+                info.size = 1
+                tf.addfile(info, io.BytesIO(b"x"))
+            archive = td / "drill.tar.xz"
+            archive.write_bytes(buf.getvalue())
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out").exists()
+                             and any((td / "out").rglob("f.txt")))
+            self.assertIn("header", (td / "log").read_text())
+
+    def test_many_small_headers_over_scan_cap_refuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 400, count=20)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_HEADER_SCAN_BYTES", 8192,
+                     create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/f0.txt").exists())
+            self.assertIn("header", (td / "log").read_text())
+
+    def test_small_pax_header_still_restores(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 100)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_HEADER_SCAN_BYTES", 65536,
+                     create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/f0.txt").read_bytes(), b"x")
+
     def test_archive_exactly_at_caps_still_restores(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
