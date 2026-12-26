@@ -45,6 +45,16 @@ from datetime import datetime, timezone
 DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
 DECISION_WEIGHT = 0.05
 DECISION_SIGNAL_CAP = 0.15
+DUPLICATE_SOURCES_MAX = 100
+DUPLICATE_SOURCE_MAX_CHARS = 200
+REFUSED_EVENT_ID_REASON = (
+    "record refused, event identifier is not text")
+
+
+def _bounded_duplicate_source(source):
+    if isinstance(source, str):
+        return source[:DUPLICATE_SOURCE_MAX_CHARS]
+    return "non-text source refused: " + type(source).__name__
 
 
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
@@ -227,22 +237,33 @@ def attach_restored_context(events, records_by_family=None,
     eligible = [e for e in events if not _is_simulated(e)]
     by_id = {}
     duplicates = {}
+    duplicate_counts = {}
+    refused = {}
     for family_id in REGISTRY:
         rows = records_by_family.get(family_id) or []
         by_id[family_id] = {}
         duplicates[family_id] = {}
+        duplicate_counts[family_id] = {}
+        refused[family_id] = 0
         for record in rows:
             if not isinstance(record, dict):
                 continue
             event_id = record.get("eventId")
+            if not isinstance(event_id, str):
+                refused[family_id] += 1
+                continue
             if event_id in by_id[family_id]:
                 # Deterministic duplicate rule: the first record
                 # wins and every later duplicate is named with its
                 # source. Silent last record wins is banned, since
                 # which source voted must never depend on read order
                 # without a trace.
-                duplicates[family_id].setdefault(
-                    event_id, []).append(record.get("source"))
+                duplicate_counts[family_id][event_id] = (
+                    duplicate_counts[family_id].get(event_id, 0) + 1)
+                kept = duplicates[family_id].setdefault(event_id, [])
+                if len(kept) < DUPLICATE_SOURCES_MAX:
+                    kept.append(_bounded_duplicate_source(
+                        record.get("source")))
             else:
                 by_id[family_id][event_id] = record
     coverage = {}
@@ -252,9 +273,14 @@ def attach_restored_context(events, records_by_family=None,
         reasons = {}
         for event in eligible:
             block = event.setdefault("restored_endpoint_context", {})
-            record = by_id[family_id].get(event.get("eventId"))
+            event_id = event.get("eventId")
+            if not isinstance(event_id, str):
+                event_id = None
+            record = by_id[family_id].get(event_id)
             if record is None:
-                if by_id[family_id]:
+                if refused[family_id]:
+                    reason = REFUSED_EVENT_ID_REASON
+                elif by_id[family_id]:
                     reason = ("identity mismatch on Sportradar "
                               "event identifier")
                 else:
@@ -271,8 +297,9 @@ def attach_restored_context(events, records_by_family=None,
                     "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
-            extra = duplicates[family_id].get(
-                event.get("eventId")) or []
+            extra = duplicates[family_id].get(event_id) or []
+            extra_total = duplicate_counts[family_id].get(
+                event_id, 0)
             problem = _validate_record(family_id, record, event)
             if problem:
                 block[family_id] = {
@@ -284,8 +311,10 @@ def attach_restored_context(events, records_by_family=None,
                     "role": spec["role"], "weight": spec["weight"],
                     "affects_selections": spec["affects_selections"],
                     "unverified": spec["group"] in DECISION_GROUPS,
-                    "duplicate_records": len(extra),
-                    "duplicate_sources": list(extra)}
+                    "duplicate_records": extra_total,
+                    "duplicate_sources": list(extra),
+                    "duplicate_sources_omitted":
+                        extra_total - len(extra)}
                 reasons[problem] = reasons.get(problem, 0) + 1
                 continue
             present += 1
@@ -298,8 +327,10 @@ def attach_restored_context(events, records_by_family=None,
                 "role": spec["role"], "weight": spec["weight"],
                 "affects_selections": spec["affects_selections"],
                 "unverified": spec["group"] in DECISION_GROUPS,
-                "duplicate_records": len(extra),
-                "duplicate_sources": list(extra)}
+                "duplicate_records": extra_total,
+                "duplicate_sources": list(extra),
+                "duplicate_sources_omitted":
+                    extra_total - len(extra)}
         total = len(eligible)
         coverage[family_id] = {
             "group": spec["group"], "data_type": spec["data_type"],
@@ -307,8 +338,10 @@ def attach_restored_context(events, records_by_family=None,
             "share": round(present / total, 4) if total else None,
             "missing_reasons": reasons,
             "duplicate_records": sum(
-                len(rows) for rows in
-                duplicates[family_id].values()),
+                duplicate_counts[family_id].values()),
+            "refused_records": refused[family_id],
+            "refused_reason": (REFUSED_EVENT_ID_REASON
+                               if refused[family_id] else None),
             "lawful_route": spec["lawful_route"],
             "terms_blocker": spec["terms_blocker"],
             "consumer": spec["consumer"], "role": spec["role"],
