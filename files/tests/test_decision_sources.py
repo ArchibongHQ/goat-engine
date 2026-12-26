@@ -300,6 +300,59 @@ class TestDecisionSources(unittest.TestCase):
         self.assertIsNotNone(report["betfair_exchange"]["brier"])
         self.assertEqual(report["google_ai_mode"]["n"], 0)
 
+    def test_run_files_merge_duplicate_live_odds_with_provenance(self):
+        import json
+        import tempfile
+        events = [{"eventId": "sr:match:1", "home": "A", "away": "B"}]
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "msport_comparison.json"),
+                      "w") as handle:
+                json.dump({"sr:match:1": {"msport_1x2": {
+                    "Home": 2.0, "Draw": 3.0, "Away": 4.0}}}, handle)
+            with open(os.path.join(folder, "consensus_2026-12-26.json"),
+                      "w") as handle:
+                json.dump({"fixtures": {"sr:match:1": {"fair_probs": {
+                    "Home": 0.60, "Draw": 0.25, "Away": 0.15}}}}, handle)
+            records = ds.records_from_run_files(
+                folder, events, "2026-12-26T01:00:00Z")
+        rows = records["live_odds_consensus"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"]["fair_probs"]["Home"], 0.60)
+        self.assertEqual(
+            rows[0]["value"]["odds_by_outcome"]["Home"], 2.0)
+        self.assertEqual(rows[0]["value"]["duplicate_sources_merged"], 2)
+        self.assertIn("independent book", rows[0]["source"])
+        self.assertIn("consensus file", rows[0]["source"])
+
+    def test_consensus_fair_probs_win_over_single_book_devig(self):
+        votes = ds.votes_from_context(context(
+            "live_odds_consensus",
+            {"market": "1X2",
+             "fair_probs": {"Home": 0.60},
+             "odds_by_outcome": {"Home": 2.0, "Draw": 3.0,
+                                 "Away": 4.0}}))
+        by_outcome = {v["outcome"]: v["probability"] for v in votes}
+        self.assertEqual(by_outcome["Home"], 0.60)
+        self.assertIn("Draw", by_outcome)
+
+    def test_contribution_records_carry_before_and_after(self):
+        legs = [leg()]
+        votes = ds.votes_from_context(context(
+            "live_odds_consensus",
+            {"market": "1X2", "fair_probs": {"Home": 0.75}}))
+        contributions = ds.apply_votes_to_legs(legs, votes)
+        self.assertEqual(contributions[0]["p_stats_before"], 0.55)
+        self.assertEqual(contributions[0]["p_stats_after"],
+                         legs[0]["decision_sources"]["p_stats_after"])
+        candidates = [{"market": "1X2", "outcome": "Home",
+                       "specifier": "", "raw_prob": 0.55,
+                       "confidence": 55.0}]
+        cand = ds.apply_votes_to_candidates(candidates, votes)
+        self.assertEqual(cand[0]["raw_prob_before"], 0.55)
+        self.assertEqual(cand[0]["raw_prob_after"],
+                         candidates[0]["decision_sources"]
+                         ["raw_prob_after"])
+
 
 if __name__ == "__main__":
     unittest.main()
