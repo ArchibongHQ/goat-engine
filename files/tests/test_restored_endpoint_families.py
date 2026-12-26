@@ -569,6 +569,78 @@ class TestSkySportsProducer(unittest.TestCase):
         records = self._records({"alpha": [row]}, [event()])
         self.assertEqual(records, {})
 
+    def test_espn_list_guid_falls_back_without_crash(self):
+        row = espn_row("Alpha FC name squad for Beta United",
+                       guid=["synthetic-1"])
+        records = self._records(
+            {"alpha": [row, dict(row)]}, [event()])
+        value = records["espn_fixture_discovery"][0]["value"]
+        self.assertEqual(value["news_count"], 1)
+
+    def test_espn_record_guid_falls_back_without_crash(self):
+        row = espn_row("Alpha FC name squad for Beta United",
+                       guid={"id": "synthetic-1"})
+        records = self._records(
+            {"alpha": [row, dict(row)]}, [event()])
+        value = records["espn_fixture_discovery"][0]["value"]
+        self.assertEqual(value["news_count"], 1)
+
+    def test_sky_list_guid_falls_back_without_crash(self):
+        row = sky_row("Alpha FC name squad for Beta United",
+                      guid=["synthetic-sky-1"])
+        records = self._records(
+            {"alpha": [row, dict(row)]}, [event()])
+        value = records["sky_sports_fixture_discovery"][0]["value"]
+        self.assertEqual(value["news_count"], 1)
+
+    def test_sky_record_guid_falls_back_without_crash(self):
+        row = sky_row("Alpha FC name squad for Beta United",
+                      guid={"id": "synthetic-sky-1"})
+        records = self._records(
+            {"alpha": [row, dict(row)]}, [event()])
+        value = records["sky_sports_fixture_discovery"][0]["value"]
+        self.assertEqual(value["news_count"], 1)
+
+    def test_espn_list_event_identifier_skipped_lawful_lands(self):
+        bad = event(eventId=["sr:match:1"])
+        records = self._records(
+            {"alpha": [espn_row(
+                "Alpha FC name squad for Beta United")]},
+            [bad, event()])
+        rows = records["espn_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:12345678"])
+
+    def test_espn_record_event_identifier_skipped_lawful_lands(self):
+        bad = event(eventId={"id": "sr:match:1"})
+        records = self._records(
+            {"alpha": [espn_row(
+                "Alpha FC name squad for Beta United")]},
+            [bad, event()])
+        rows = records["espn_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:12345678"])
+
+    def test_sky_list_event_identifier_skipped_lawful_lands(self):
+        bad = event(eventId=["sr:match:1"])
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]},
+            [bad, event()])
+        rows = records["sky_sports_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:12345678"])
+
+    def test_sky_record_event_identifier_skipped_lawful_lands(self):
+        bad = event(eventId={"id": "sr:match:1"})
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]},
+            [bad, event()])
+        rows = records["sky_sports_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:12345678"])
+
     def test_sky_and_espn_rows_coexist_in_one_call(self):
         records = self._records(
             {"alpha": [sky_row(
