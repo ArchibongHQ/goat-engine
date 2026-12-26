@@ -249,6 +249,10 @@ _RSS_ALIASES = {
     "galatasaray": ["galatasaray"],
     "fenerbahce": ["fenerbahce"],
     "besiktas": ["besiktas"],
+    # Exact bookie display shape only. Prefix inheritance is banned:
+    # inter_miami must never reach the inter aliases, ajax_cape_town
+    # must never reach ajax, reserves sides never reach senior aliases.
+    "besiktas_istanbul": ["besiktas"],
 }
 # A negative phrase names a different club sharing the short
 # name, so the slug is never matched when one appears.
