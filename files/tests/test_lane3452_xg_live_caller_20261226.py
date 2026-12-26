@@ -163,7 +163,7 @@ class LiveCallerTest(unittest.TestCase):
         # Lane 3675 review: a junk xgf on the other side still
         # copied into oracle_xg and set xg_present, claiming
         # presence no reader can use as a number.
-        for junk in ("junk", True, math.nan, math.inf):
+        for junk in ("junk", True, math.nan, math.inf, 10 ** 400):
             with self.subTest(junk=repr(junk)):
                 ev = _event()
                 ev["xg"] = {"away": {"xgf": junk, "xga": 1.0,
@@ -178,6 +178,16 @@ class LiveCallerTest(unittest.TestCase):
                 self.assertFalse(
                     (row.get("statscoverage") or {}).get(
                         "xg_present"))
+
+        ev = _event()
+        ev["xg"] = {"away": {"xgf": 1.0, "xga": 10 ** 400,
+                              "n": 10}}
+        result = self._run([_xg_entry("home", "Alpha FC")],
+                           event=ev)
+        row = result["events"][0]
+        self.assertNotIn("oracle_xg", row)
+        self.assertFalse(
+            (row.get("statscoverage") or {}).get("xg_present"))
 
     def test_live_caller_lands_xg_and_counts_once(self):
         result = self._run([

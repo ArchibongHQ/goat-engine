@@ -1695,10 +1695,13 @@ def apply_gapfill(event, entries, run_date=None):
             # copy into oracle_xg or set xg_present, because
             # Arbiter and scoring readers trust that flag.
             def _usable_side(block):
+                # _num returns None on a huge integer instead of
+                # raising OverflowError inside math.isfinite.
                 return isinstance(block, dict) and all(
                     isinstance(block.get(k), (int, float))
                     and not isinstance(block.get(k), bool)
-                    and math.isfinite(block[k])
+                    and _num(block[k]) is not None
+                    and math.isfinite(_num(block[k]))
                     for k in ("xgf", "xga"))
             if all(_usable_side(xg.get(s))
                    for s in ("home", "away")):
