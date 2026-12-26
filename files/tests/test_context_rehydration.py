@@ -870,7 +870,12 @@ class Lane313IncidentTest(Lane289IncidentTest):
 
     def test_placeholder_owners_refuse_even_when_recorded(self):
         for owner in ("lane 999", "TBD (Peter)", "unknown owner",
-                      "pending review", "lane"):
+                      "pending review", "lane", "owner pending",
+                      "catalogue owner pending", "catalogue TBD",
+                      "catalogue unknown", "team TBD",
+                      "owner to confirm", "catalogue someone",
+                      "owner to be decided", "team unassigned",
+                      "catalogue placeholder", "owner anyone"):
             pack = build_pack(
                 matrix_path=self.matrix_path, artefact_paths=[],
                 recorded_owners=[owner],
@@ -885,7 +890,9 @@ class Lane313IncidentTest(Lane289IncidentTest):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("catalogue owner", "Peter Archibong"):
+        for owner in ("catalogue owner", "Peter Archibong",
+                      "team lead", "owner of catalogue",
+                      "catalogue lane 999"):
             pack = build_pack(
                 matrix_path=self.matrix_path, artefact_paths=[],
                 recorded_owners=[owner],
@@ -919,3 +926,25 @@ class Lane313IncidentTest(Lane289IncidentTest):
             pack, plan, expected_pack_sha256=pack["pack_sha256"])
         self.assertIn("deferral_countersign_missing",
                       self.codes(result))
+        for identity, refused in (("coordinator pending", True),
+                                  ("coordinator TBD", True),
+                                  ("coordinator", False)):
+            pack = build_pack(
+                matrix_path=self.matrix_path,
+                artefact_paths=[self.artefact],
+                recorded_owners=["catalogue owner"],
+                recorded_coordinators=[identity])
+            plan = {"basis": "registry", "cited_row_ids": [],
+                    "deferred_rows": deferred,
+                    "deferral_countersign": {
+                        "by": identity,
+                        "at_wat": pack["generated_at_wat"]},
+                    "items": [],
+                    "artefact_fields_checked": self.checked}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            if refused:
+                self.assertIn("deferral_countersign_missing",
+                              self.codes(result), identity)
+            else:
+                self.assertEqual(result["findings"], [], identity)

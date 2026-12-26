@@ -203,8 +203,8 @@ def _str_set(value):
     return set(items)
 
 
-PLACEHOLDER_OWNER_START = re.compile(
-    r"^(x+|tbd|tbc|unknown|none|n/?a|placeholder|unassigned|"
+PLACEHOLDER_OWNER_TOKEN = re.compile(
+    r"\b(x+|tbd|tbc|unknown|none|n/?a|placeholder|unassigned|"
     r"someone|anyone|pending|to confirm|to be decided)\b",
     re.IGNORECASE)
 PLACEHOLDER_OWNER_WHOLE = re.compile(
@@ -214,9 +214,10 @@ LANE_ONLY_OWNER = re.compile(r"^lane\s*\d+$", re.IGNORECASE)
 
 def _answerable_owner(owner):
     """An owner who can be held to the deferral after a lane closes.
-    A placeholder word at the start is still a placeholder, so
-    TBD (Peter) and unknown owner refuse. A lane reference alone,
-    such as lane 999, names nobody once the lane closes and refuses
+    A placeholder token anywhere is still a placeholder, so
+    TBD (Peter), unknown owner and catalogue owner pending all
+    refuse: moving the placeholder after a role word names nobody.
+    A lane reference alone, such as lane 999, names nobody once the lane closes and refuses
     unless a person or standing role is also named, as in catalogue
     owner or a real name. Placeholder shapes refuse even when a
     matrix row or a doctored pack records them."""
@@ -225,7 +226,7 @@ def _answerable_owner(owner):
     text = owner.strip()
     if len(text) < 3:
         return False
-    if PLACEHOLDER_OWNER_START.match(text):
+    if PLACEHOLDER_OWNER_TOKEN.search(text):
         return False
     if PLACEHOLDER_OWNER_WHOLE.match(text):
         return False
