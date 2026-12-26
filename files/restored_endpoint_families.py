@@ -330,23 +330,42 @@ Events are
             # Consumed needs an explicit decision input: a
             # numeric score, or a recognised lean. Presence
             # beside empty votes is attached only.
-            raw = value.get("score", value.get("lean_score"))
-            if isinstance(raw, bool):
-                raw = None
-            if raw is not None:
+            # Lane 1291: score and lean_score are alternate
+            # spellings of one input, score first. Both are
+            # judged, so a malformed spelling never erases a
+            # valid recorded magnitude. The invalid field is
+            # named on the contribution. A null field is
+            # absent, never invalid.
+            raw = None
+            ignored_invalid = []
+            for field in ("score", "lean_score"):
+                candidate = value.get(field)
+                if candidate is None:
+                    continue
+                if isinstance(candidate, bool):
+                    ignored_invalid.append(field)
+                    continue
                 try:
-                    raw = float(raw)
+                    candidate = float(candidate)
                 except (TypeError, ValueError, OverflowError):
                     # Lane 1269: a huge integer overflows float
-                    # conversion. Refuse it by the same attached
-                    # only reading, never crash, never clamp.
+                    # conversion. Refuse it, never crash, never
+                    # clamp into a maximum lean.
+                    ignored_invalid.append(field)
                     continue
                 # Lane 1250: a non-finite value is meaningless,
-                # never a maximum lean. Refuse before clamping
-                # so the row reads attached only.
-                if not math.isfinite(raw):
+                # never a maximum lean. Refuse before clamping.
+                if not math.isfinite(candidate):
+                    ignored_invalid.append(field)
                     continue
-                raw = max(-1.0, min(1.0, raw))
+                if raw is None:
+                    raw = max(-1.0, min(1.0, candidate))
+            if raw is not None:
+                pass
+            elif ignored_invalid:
+                # A malformed numeric field never falls through
+                # to an invented lean magnitude.
+                continue
             else:
                 lean = str(value.get("lean") or value.get(
                     "direction") or "").lower()
@@ -361,12 +380,15 @@ Events are
             if contribution:
                 tally[family_id][1] += 1
             total += contribution
-            contributions.append({
+            entry = {
                 "family": family_id, "raw_lean": raw,
                 "weight": spec["weight"],
                 "contribution": contribution,
                 "source": row.get("source"),
-                "unverified": bool(row.get("unverified"))})
+                "unverified": bool(row.get("unverified"))}
+            if ignored_invalid:
+                entry["ignored_invalid_fields"] = ignored_invalid
+            contributions.append(entry)
         capped = max(-DECISION_SIGNAL_CAP,
                      min(DECISION_SIGNAL_CAP, total))
         event["restored_decision_signal"] = {

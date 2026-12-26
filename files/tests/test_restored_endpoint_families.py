@@ -188,6 +188,72 @@ class TestAttach(unittest.TestCase):
                     self.assertFalse(signal["affects_selections"])
                     self.assertEqual(signal["score"], 0.0)
 
+    def test_valid_alternate_score_lands_invalid_named(self):
+        # Lane 1291: score and lean_score are alternate
+        # spellings of one decision input. A malformed one
+        # must not erase a valid recorded magnitude, and the
+        # invalid field is named on the contribution.
+        cases = (
+            ({"score": 10 ** 400, "lean_score": 0.5}, ["score"]),
+            ({"score": 0.5, "lean_score": 10 ** 400},
+             ["lean_score"]),
+            ({"score": float("nan"), "lean_score": 0.5},
+             ["score"]),
+            ({"score": "junk", "lean_score": 0.5}, ["score"]),
+            ({"score": True, "lean_score": 0.5}, ["score"]),
+            ({"score": None, "lean_score": 0.5}, []),
+        )
+        for value, ignored in cases:
+            with self.subTest(value=repr(value)):
+                events = [event()]
+                out = ref.attach_restored_context(
+                    events,
+                    record("google_ai_mode", value=value),
+                    retrieved_at=NOW)
+                entry = [e for e in out["consumption_ledger"]
+                         if e["family"] == "google_ai_mode"][0]
+                self.assertTrue(entry["consumed"])
+                self.assertTrue(entry["affected"])
+                signal = events[0]["restored_decision_signal"]
+                self.assertEqual(len(signal["contributions"]), 1)
+                contribution = signal["contributions"][0]
+                self.assertEqual(contribution["raw_lean"], 0.5)
+                if ignored:
+                    self.assertEqual(
+                        contribution["ignored_invalid_fields"],
+                        ignored)
+                else:
+                    self.assertNotIn("ignored_invalid_fields",
+                                     contribution)
+
+    def test_both_valid_scores_keep_score_precedence(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("google_ai_mode",
+                   value={"score": 0.5, "lean_score": -0.5}),
+            retrieved_at=NOW)
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(
+            signal["contributions"][0]["raw_lean"], 0.5)
+        self.assertNotIn("ignored_invalid_fields",
+                         signal["contributions"][0])
+
+    def test_invalid_numeric_blocks_invented_lean(self):
+        # A malformed numeric field beside a lean word must
+        # not fall through to an invented maximum lean.
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("google_ai_mode",
+                   value={"score": 10 ** 400, "lean": "home"}),
+            retrieved_at=NOW)
+        entry = [e for e in out["consumption_ledger"]
+                 if e["family"] == "google_ai_mode"][0]
+        self.assertFalse(entry["consumed"])
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["contributions"], [])
+
     def test_missing_family_named_honestly(self):
         events = [event()]
         out = ref.attach_restored_context(events, {},
