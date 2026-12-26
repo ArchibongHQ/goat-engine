@@ -60,3 +60,64 @@ test('no drift between server routes and the table', () => {
   const source = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
   assert.deepEqual(openApiDrift(source), []);
 });
+
+test('lane1818 operation is not shared mutable across builds', () => {
+  const first = buildOpenApi().paths[PATH].post;
+  first.responses['200'].description = 'mutated';
+  first.parameters[0].name = 'mutated';
+  first.requestBody.content['application/json'].schema
+    .properties.status.enum.push('mutated');
+  const second = buildOpenApi().paths[PATH].post;
+  assert.notEqual(second.responses, first.responses);
+  assert.match(second.responses['200'].description, /recorded/);
+  assert.equal(second.parameters[0].name, 'x-board-identity-secret');
+  assert.ok(!second.requestBody.content['application/json'].schema
+    .properties.status.enum.includes('mutated'));
+});
+
+test('lane1818 schema is exact server conditional shape', () => {
+  const schema = buildOpenApi().paths[PATH].post.requestBody
+    .content['application/json'].schema;
+  const text = JSON.stringify(schema);
+  assert.match(text, /"minLength":1/);
+  assert.match(text, /\[0-9a-f\]\{64\}/);
+  assert.ok(Array.isArray(schema.allOf) && schema.allOf.length >= 2,
+    'conditional coded and non coded branches missing');
+  const coded = schema.allOf.find((b) => JSON.stringify(b)
+    .includes('"const":"coded"'));
+  const nonCoded = schema.allOf.find((b) => b !== coded
+    && JSON.stringify(b).includes('withheld'));
+  assert.ok(coded, 'coded branch missing');
+  assert.ok(nonCoded, 'non coded branch missing');
+  const codedText = JSON.stringify(coded);
+  for (const f of ['generationId', 'codeHash', 'legCount']) {
+    assert.ok(codedText.includes(f), 'coded branch missing ' + f);
+  }
+  const nonText = JSON.stringify(nonCoded);
+  for (const f of ['codeHash', 'legIdentityHash',
+    'legIdentityHashLimit', 'legCount', 'combinedOdds', 'legTuples']) {
+    assert.ok(nonText.includes(f), 'non coded branch missing ' + f);
+  }
+  assert.match(nonText, /"type":"null"/);
+  const tuples = schema.properties.legTuples;
+  const tupleText = JSON.stringify(tuples);
+  assert.match(tupleText, /"minItems":1/);
+  assert.match(tuples.description || '', /legCount/);
+  assert.match(tupleText, /prefixItems/);
+});
+
+test('lane1818 response wording names exact server answers', () => {
+  const op = buildOpenApi().paths[PATH].post;
+  assert.match(op.responses['400'].description, /65536/);
+  assert.match(op.responses['400'].description, /invalid_json/);
+  assert.match(op.responses['422'].description, /empty body/i);
+  for (const reason of ['board_identity_code_forbidden',
+    'board_identity_malformed', 'board_identity_mismatch',
+    'board_malformed', 'board_unavailable',
+    'board_publication_future_date',
+    'board_publication_out_of_order', 'b8_store_corrupt',
+    'board_record_failed']) {
+    assert.ok(op.responses['422'].description.includes(reason),
+      '422 missing ' + reason);
+  }
+});
