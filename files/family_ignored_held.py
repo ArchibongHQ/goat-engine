@@ -48,15 +48,24 @@ def _echo_family(family):
 
 def _judge_prior(prior):
     """Valid rows and ignored rows with reasons, judged exactly
-    as decision_sources judges a prior stamp."""
+    as decision_sources judges a prior stamp.
+
+    A duplicate valid family row stays valid and counts its
+    weight as spent, exactly as the live judge counts it. The
+    duplicate is named beside the row, never dropped into
+    ignored, so spent and fails_open stay faithful.
+    """
     valid = []
     ignored = []
     ignored_families = set()
+    duplicates = []
+    duplicate_index = {}
+    seen_families = set()
     if type(prior) is not list:
         ignored.append({
             "family": None,
             "reason": "prior_contributions_not_a_list"})
-        return valid, ignored, ignored_families
+        return valid, ignored, ignored_families, duplicates
     for row in prior:
         if type(row) is not dict:
             ignored.append({
@@ -77,13 +86,19 @@ def _judge_prior(prior):
                     "prior_contribution_weight_not_finite_number"})
             ignored_families.add(family)
             continue
-        if any(item["family"] == family for item in valid):
-            ignored.append({
-                "family": _echo_family(family),
-                "reason": "prior_contribution_duplicate_family"})
-            continue
+        if family in seen_families:
+            if family in duplicate_index:
+                duplicates[duplicate_index[family]][
+                    "duplicate_rows"] += 1
+            else:
+                duplicate_index[family] = len(duplicates)
+                duplicates.append({
+                    "family": _echo_family(family),
+                    "duplicate_rows": 1})
+        else:
+            seen_families.add(family)
         valid.append(row)
-    return valid, ignored, ignored_families
+    return valid, ignored, ignored_families, duplicates
 
 
 def _fresh_kept(fresh_votes, valid_families):
@@ -126,7 +141,7 @@ def evaluate_family_ignored(records):
             continue
         # An absent prior key is no stamp, not an ignored row.
         # A present null or junk stamp still judges as ignored.
-        valid, ignored, ignored_families = _judge_prior(
+        valid, ignored, ignored_families, duplicates = _judge_prior(
             record["prior_contributions"]
             if "prior_contributions" in record else [])
         valid_families = [row["family"] for row in valid]
@@ -136,10 +151,21 @@ def evaluate_family_ignored(records):
                            valid_families)
         kept_families = [vote["family"] for vote in kept]
         wanted = 0.0
+        wanted_saturated = False
         for vote in kept:
             weight = float(vote["weight"])
-            if weight > 0 and wanted > sys.float_info.max - weight:
+            # Judge overflow against the larger side. Float max
+            # minus a small weight rounds back to float max, so
+            # the plain comparison misses float max plus one,
+            # and that sum itself rounds back to float max
+            # instead of reading infinite. Subtracting the
+            # larger side from float max is exact, so this
+            # comparison names every true overflow.
+            big = max(wanted, weight)
+            small = min(wanted, weight)
+            if small > sys.float_info.max - big:
                 wanted = sys.float_info.max
+                wanted_saturated = True
             else:
                 wanted += weight
         remaining = ds.TOTAL_WEIGHT_CAP - spent
@@ -154,7 +180,7 @@ def evaluate_family_ignored(records):
         fails_open = ignored_beside_fresh
         if fails_open:
             fails_open_count += 1
-        rows.append({
+        row = {
             "index": index,
             "valid_prior_families": [
                 _echo_family(name) for name in valid_families],
@@ -169,7 +195,12 @@ def evaluate_family_ignored(records):
             "cap": ds.TOTAL_WEIGHT_CAP,
             "cap_holds": combined <= ds.TOTAL_WEIGHT_CAP + 1e-9,
             "fails_open": fails_open,
-        })
+        }
+        if duplicates:
+            row["duplicate_prior_families"] = duplicates
+        if wanted_saturated:
+            row["fresh_wanted_weight_saturated"] = True
+        rows.append(row)
     return {
         "records": rows,
         "record_count": len(rows),

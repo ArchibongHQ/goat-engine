@@ -224,7 +224,25 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
         row = report["records"][0]
         self.assertTrue(math.isfinite(row["fresh_wanted_weight"]))
         self.assertTrue(math.isfinite(row["fresh_combined_weight"]))
+        self.assertIs(row["fresh_wanted_weight_saturated"], True)
         json.dumps(report, allow_nan=False)
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [],
+            "fresh_votes": [
+                {"family": "a_family",
+                 "weight": sys.float_info.max},
+                {"family": "b_family", "weight": 1}]}])
+        row = report["records"][0]
+        self.assertIs(row["fresh_wanted_weight_saturated"], True)
+        self.assertTrue(math.isfinite(row["fresh_wanted_weight"]))
+
+    def test_lawful_wanted_weight_has_no_saturation_flag(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [],
+            "fresh_votes": fresh("betfair_exchange")}])
+        row = report["records"][0]
+        self.assertNotIn("fresh_wanted_weight_saturated", row)
+        self.assertNotIn("duplicate_prior_families", row)
 
     def test_valid_and_fresh_family_echo_bounded(self):
         name = "y" * 5000
@@ -237,22 +255,61 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
         self.assertIn("5000 chars", row["valid_prior_families"][0])
         self.assertIn("5000 chars", row["fresh_families_kept"][0])
 
-    def test_duplicate_valid_prior_named_and_spent_once(self):
+    def test_duplicate_valid_prior_named_and_spent_twice(self):
+        # The live judge counts both duplicate rows as spent, so
+        # the held census must too. Naming the duplicate must not
+        # drop it into ignored or flip fails_open on.
         report = held.evaluate_family_ignored([{
             "prior_contributions": [
                 {"family": "betfair_exchange", "weight": 0.12},
                 {"family": "betfair_exchange", "weight": 0.12}],
-            "fresh_votes": fresh("live_odds_consensus")}])
+            "fresh_votes": [{"family": "live_odds_consensus",
+                             "weight": 0.20}]}])
         row = report["records"][0]
         self.assertEqual(row["valid_prior_families"],
-                         ["betfair_exchange"])
-        self.assertAlmostEqual(row["valid_spent_weight"], 0.12)
+                         ["betfair_exchange", "betfair_exchange"])
+        self.assertAlmostEqual(row["valid_spent_weight"], 0.24)
+        self.assertLessEqual(row["fresh_combined_weight"], 0.11)
+        self.assertEqual(row["ignored"], [])
         self.assertEqual(
-            row["ignored"],
-            [{"family": "betfair_exchange",
-              "reason": "prior_contribution_duplicate_family"}])
+            row["duplicate_prior_families"],
+            [{"family": "betfair_exchange", "duplicate_rows": 1}])
+        self.assertFalse(row["fails_open"])
+        self.assertEqual(report["fails_open_count"], 0)
         self.assertTrue(all(
             value is False for value in report["grants"].values()))
+
+    def test_triple_duplicate_counts_extra_rows(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [
+                {"family": "betfair_exchange", "weight": 0.10},
+                {"family": "betfair_exchange", "weight": 0.10},
+                {"family": "betfair_exchange", "weight": 0.10}],
+            "fresh_votes": fresh("live_odds_consensus")}])
+        row = report["records"][0]
+        self.assertAlmostEqual(row["valid_spent_weight"], 0.30)
+        self.assertEqual(row["ignored"], [])
+        self.assertEqual(
+            row["duplicate_prior_families"],
+            [{"family": "betfair_exchange", "duplicate_rows": 2}])
+        self.assertFalse(row["fails_open"])
+
+    def test_invalid_then_valid_then_duplicate(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [
+                {"family": "betfair_exchange", "weight": "junk"},
+                {"family": "betfair_exchange", "weight": 0.12},
+                {"family": "betfair_exchange", "weight": 0.12}],
+            "fresh_votes": fresh("live_odds_consensus")}])
+        row = report["records"][0]
+        self.assertAlmostEqual(row["valid_spent_weight"], 0.24)
+        self.assertEqual(
+            [item["reason"] for item in row["ignored"]],
+            ["prior_contribution_weight_not_finite_number"])
+        self.assertEqual(
+            row["duplicate_prior_families"],
+            [{"family": "betfair_exchange", "duplicate_rows": 1}])
+        self.assertEqual(row["ignored_families_moving_again"], [])
 
     def test_command_line_not_a_list_record_counts(self):
         records = [{"prior_contributions": "junk",
