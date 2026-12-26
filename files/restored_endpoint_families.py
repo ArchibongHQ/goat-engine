@@ -217,6 +217,44 @@ _RSS_SLUG_SUFFIXES = (" fc", " cf", " sc", " afc", " ac", " u21",
 _CLUB_SUFFIX_TOKENS = {"fc", "cf", "sc", "afc", "ac"}
 _SENIORITY_MARKERS = {"ii", "b", "reserve", "reserves", "youth",
                       "academy"}
+# Conservative alias phrases exactly as the news route matches
+# them, keyed by slug. The news route keys a row by slug when a
+# headline uses an alias such as Man Utd or Spurs, so this
+# conversion must accept the same phrases or every alias row
+# reads missing. A parity test binds both lists to rss_news.
+_RSS_ALIASES = {
+    "manchester_united": ["man utd", "man united"],
+    "manchester_city": ["man city"],
+    "tottenham_hotspur": ["tottenham", "spurs"],
+    "newcastle_united": ["newcastle"],
+    "west_ham_united": ["west ham"],
+    "wolverhampton_wanderers": ["wolves", "wolverhampton"],
+    "brighton_and_hove_albion": ["brighton"],
+    "nottingham_forest": ["nottm forest", "nottingham"],
+    "athletic_club": ["athletic bilbao"],
+    "inter": ["inter milan", "internazionale"],
+    "ac_milan": ["ac milan"],
+    "paris_saint_germain": ["psg", "paris sg"],
+    "borussia_dortmund": ["dortmund"],
+    "borussia_monchengladbach": ["monchengladbach", "gladbach"],
+    "real_sociedad": ["la real"],
+    "sporting_cp": ["sporting lisbon", "sporting"],
+    "sl_benfica": ["benfica"],
+    "fc_porto": ["porto"],
+    "celtic": ["celtic"],
+    "rangers": ["rangers"],
+    "ajax": ["ajax"],
+    "psv": ["psv eindhoven"],
+    "feyenoord": ["feyenoord"],
+    "galatasaray": ["galatasaray"],
+    "fenerbahce": ["fenerbahce"],
+    "besiktas": ["besiktas"],
+}
+# A negative phrase names a different club sharing the short
+# name, so the slug is never matched when one appears.
+_RSS_NEGATIVE_PHRASES = {
+    "inter": ["inter miami"],
+}
 
 
 def _rss_slug(name):
@@ -270,6 +308,10 @@ def _phrase_variants(name):
         slug_tokens = _rss_slug(name).split("_")
         if slug_tokens and slug_tokens not in variants:
             variants.append(slug_tokens)
+        for alias in _RSS_ALIASES.get(_rss_slug(name), []):
+            alias_tokens = alias.split()
+            if alias_tokens and alias_tokens not in variants:
+                variants.append(alias_tokens)
     return variants
 
 
@@ -282,6 +324,13 @@ def _text_names_team(text_tokens, raw_text, name):
     original text, mirroring the news route, so an ordinary word
     in prose never names a team."""
     marked = _team_is_marked(name)
+    if not marked:
+        for negative in _RSS_NEGATIVE_PHRASES.get(
+                _rss_slug(name), []):
+            neg_tokens = negative.split()
+            for i in range(len(text_tokens) - len(neg_tokens) + 1):
+                if text_tokens[i:i + len(neg_tokens)] == neg_tokens:
+                    return False
     for phrase in _phrase_variants(name):
         if not phrase:
             continue
