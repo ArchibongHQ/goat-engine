@@ -2333,7 +2333,18 @@ def apply_to_verdicts(result, rows, now=None):
                             "live_rank_score", "ranking_edge",
                             "bound_market", "bound_outcome",
                             "bound_odds", "dc_odds", "dc_basis",
-                            "p_win_dc"):
+                            "p_win_dc",
+                            # Lane 1820, 26 Dec 2026: the board
+                            # leg unshrunk claim judged the other
+                            # leg. Keeping it let coherence
+                            # normalise resurrect the GOAT 64.2
+                            # beside Oracle Multiscores odds
+                            # 4.57 on Ramtha, and the 47.6 point
+                            # gap quarantined the signed final
+                            # in every category, 26 of 27 exact.
+                            "raw_prob_unshrunk",
+                            "halves_shrunk_prob",
+                            "both_halves_shrunk_prob"):
                         new.pop(stale, None)
                     market_text = str(final["market"]).lower()
                     outcome_text = str(final["outcome"]).lower()

@@ -9440,6 +9440,103 @@ def _exact_shape_refusals(name, cat, current, proposed, action, cfg):
     return reasons
 
 
+def _exact_final_leg(verdict):
+    """The signed final as itself, with its own probability.
+
+    Lane 1820, 26 Dec 2026: Ramtha SC against Al Wehdat, Oracle
+    Multiscores 1:0, 2:0 or 3:0 at 4.57, interim chance 17.4
+    percent, still carried the GOAT clean sheet raw_prob_unshrunk
+    64.2 on the frozen row. Coherence normalise derives from the
+    unshrunk claim, so 64.2 stood beside implied 16.6 and the
+    47.6 point gap quarantined the signed final in every
+    category. Exact coverage stopped at 26 of 27 and alternative
+    legs stood in its place. The Arbiter final record is the
+    authority for the signed probability: when its identity
+    matches this row and the row probability fields disagree
+    with it by more than one point, restamp from the final
+    record, clear the stale unshrunk and halves claims, and
+    renormalise. No fence is lowered and no probability is
+    invented. A row already coherent with its final record is
+    returned unchanged.
+    """
+    leg = dict(verdict)
+    arbiter = verdict.get("arbiter") \
+        if isinstance(verdict.get("arbiter"), dict) else {}
+    final = arbiter.get("final_pick") \
+        if isinstance(arbiter.get("final_pick"), dict) else {}
+
+    def plain(value):
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
+
+    final_event = final.get("event_id", final.get("eventId"))
+    row_event = verdict.get("eventId", verdict.get("event_id"))
+    if final_event is not None \
+            and str(final_event) != str(row_event or ""):
+        return leg
+    if str(final.get("market") or "") != str(verdict.get("market")
+                                             or "") \
+            or str(final.get("specifier") or "") != str(
+                verdict.get("specifier") or "") \
+            or str(final.get("outcome") or "") != str(
+                verdict.get("outcome") or ""):
+        return leg
+    probability = plain(final.get("probability"))
+    if probability is None or not 0 < probability < 1:
+        return leg
+    probability_pct = probability * 100.0
+    stale = any(
+        key in verdict and verdict.get(key) is not None and (
+            plain(verdict.get(key)) is None
+            or abs(plain(verdict.get(key)) - probability_pct) > 1.0)
+        for key in ("confidence", "c_hat", "raw_prob",
+                    "raw_prob_unshrunk"))
+    if not stale:
+        return leg
+    for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
+                "both_halves_shrunk_prob", "lb_chance", "lb_ev",
+                "lb_sd", "lb_shrink_weight", "lb_basis",
+                "lb_rank_score", "claimed_raw_edge_pts",
+                "raw_edge", "value_edge", "ev_value",
+                "ev_printed_pts"):
+        leg.pop(key, None)
+    final_odds = plain(final.get("odds"))
+    if final_odds is None or final_odds <= 1.0:
+        final_odds = plain(verdict.get("odds"))
+    if final_odds is not None and final_odds > 1.0:
+        raw_implied = 100.0 / final_odds
+        implied = plain(verdict.get("implied_prob"))
+        implied_pct = None if implied is None else (
+            implied * 100.0 if implied <= 1.0 else implied)
+        if implied_pct is None or implied_pct <= 0 \
+                or implied_pct < 0.75 * raw_implied \
+                or implied_pct > raw_implied + 1.0:
+            leg["implied_prob"] = raw_implied
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    leg["raw_prob"] = probability_pct
+    leg["p_model_pct"] = probability_pct
+    leg_odds = plain(leg.get("odds"))
+    leg_implied = plain(leg.get("implied_prob"))
+    if _coherence_gate is not None \
+            and leg_odds is not None and leg_odds > 1.0 \
+            and (leg.get("implied_prob") is None
+                 or (leg_implied is not None and leg_implied > 0)):
+        _coherence_gate.normalise(leg)
+    leg["exact_final_probability_restamped"] = {
+        "source": "arbiter_final_record",
+        "probability_pct": probability_pct,
+    }
+    return leg
+
+
 def _complete_exact_final_coverage(built, verdicts, cfg,
                                    regen_time=None):
     """Every signed final reaches slips as itself, or faults named.
@@ -9547,7 +9644,7 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                     continue
                 if _is_exact_signed_leg(leg, verdict):
                     continue
-                exact_leg = dict(verdict)
+                exact_leg = _exact_final_leg(verdict)
                 proposed = legs[:index] + [exact_leg] \
                     + legs[index + 1:]
                 rows = proposal_refusals(
@@ -9569,7 +9666,7 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                     merge_refusals(
                         name, ["category_shape:duplicate_fixture"])
                     continue
-                exact_leg = dict(verdict)
+                exact_leg = _exact_final_leg(verdict)
                 proposed = legs + [exact_leg]
                 rows = proposal_refusals(
                     name, legs, proposed, "add_headroom",
@@ -9611,7 +9708,7 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                         name, ["leg_cap:no_lawful_swap_candidate"])
                     continue
                 for index, leg in candidates:
-                    exact_leg = dict(verdict)
+                    exact_leg = _exact_final_leg(verdict)
                     proposed = legs[:index] + [exact_leg] \
                         + legs[index + 1:]
                     rows = proposal_refusals(
