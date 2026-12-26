@@ -424,6 +424,8 @@ def evaluate_aimode_entry_breach(
         if _malformed_top_level(value, kinds=(list, tuple))]
     if _malformed_top_level(lawful_counts, kinds=(dict,)):
         malformed_inputs.append("lawful_counts")
+    if _malformed_top_level(summary, kinds=(dict,)):
+        malformed_inputs.append("summary")
     breach_records = [r for r in (breach_records or [])
                       if isinstance(r, dict)] \
         if isinstance(breach_records, (list, tuple)) else []
