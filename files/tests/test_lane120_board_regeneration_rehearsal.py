@@ -47,6 +47,10 @@ MISSING_SPLIT_NOTE = (
     "selection. Only the combined cover chance is recorded, "
     "and the producer repair to record the split is queued.")
 WAT = timezone(timedelta(hours=1))
+# Fixture clock on the run date. The rehearsal must pass on any
+# real calendar date, while agreement still refuses a receipt
+# written on a different date.
+FIXED_NOW = datetime(2026, 12, 25, 12, 0, tzinfo=WAT)
 
 
 def canonical_bytes(value):
@@ -453,7 +457,7 @@ def build_rehearsal(folder):
     state_dir = os.path.join(folder, "sequencer-state")
     os.makedirs(state_dir)
     gate_code, receipt = worker_sequencer.gate_before_booking(
-        state_dir, RUN_DATE, quality_path)
+        state_dir, RUN_DATE, quality_path, now=FIXED_NOW)
     require_code, required = worker_sequencer.require_gate_receipt(
         state_dir, RUN_DATE)
     sequencer = {
@@ -515,6 +519,25 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
             self.assertEqual(record["artefact_sha256"],
                              result["artefact_sha256"])
             self.assertEqual(record["code_head"], CODE_HEAD)
+
+    def test_fixture_clock_passes_and_next_day_receipt_refuses(self):
+        artefacts, records = self.built()
+        receipt = records["sequencer"]["receipt"]
+        self.assertEqual(receipt["written_wat"],
+                         FIXED_NOW.isoformat())
+        result = self.assess(artefacts, records)
+        self.assertTrue(result["passed"], result)
+
+        changed = copy.deepcopy(records)
+        changed["sequencer"]["receipt"]["written_wat"] = (
+            "2026-12-26T12:00:00+01:00")
+        changed["sequencer"]["required_receipt"] = copy.deepcopy(
+            changed["sequencer"]["receipt"])
+        result = self.assess(artefacts, changed)
+        self.assertFalse(result["passed"], result)
+        self.assertTrue(any(
+            "sequencer receipt" in failure
+            for failure in result["failures"]), result["failures"])
 
     def test_stamp_record_does_not_mutate_source_record(self):
         artefacts, _records = self.built()
