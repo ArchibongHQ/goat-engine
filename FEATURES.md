@@ -9,7 +9,7 @@ This inventory records what surfaces exist in the repository and what state the 
 | Surface | Where it sits | State the packets prove |
 |---|---|---|
 | Board pipeline and slip building | Repository engine files | Built and merged in parts, held reflection and board proof still owed, no shippable board generated under the halt |
-| Arbiter reconciliation | Repository engine files | Exact-final coverage proven landed at 9199374f on 26 December 2026, held fixture and exact-final coverage 27 of 27 with codes zero. That closes no checklist row here, and the other gated issues stay open under the halt |
+| Arbiter reconciliation | Repository engine files | Exact-final coverage proven landed at 9199374f on 26 December 2026, held fixture and exact-final coverage 27 of 27 with codes zero. That closes no checklist row here. Zero of the eight gated issues are fully done, and the halt stands |
 | Website and public app | app/web-home, app/public-app | Repository copy only, no deployed surface, no public link byte proof, domain not bought |
 | Subscriber dashboard | app/user-dashboard | Repository surface only, no production readback, subscriber proof owed |
 | Admin and God Mode | app/admin, app/admin-ui, app/liveproof-admin | Repository surfaces only, owner route refusal proof owed at the security audit |
