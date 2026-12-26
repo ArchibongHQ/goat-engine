@@ -78,6 +78,30 @@ class EmptyBodyFetchTest(unittest.TestCase):
             self.assertIn("empty body", error)
             self.assertEqual(get.call_count, rss_news.RETRIES)
 
+    def test_whitespace_before_bom_body_is_empty(self):
+        (status, body, error), get, _ = self.run_fetch(
+            [(200, b" \n\t\xef\xbb\xbf")] * 3)
+        self.assertEqual(status, 200)
+        self.assertIsNone(body)
+        self.assertIn("empty body", error)
+        self.assertEqual(get.call_count, rss_news.RETRIES)
+
+    def test_bom_whitespace_bom_body_is_empty(self):
+        (status, body, error), get, _ = self.run_fetch(
+            [(200, b"\xef\xbb\xbf \xef\xbb\xbf")] * 3)
+        self.assertEqual(status, 200)
+        self.assertIsNone(body)
+        self.assertIn("empty body", error)
+        self.assertEqual(get.call_count, rss_news.RETRIES)
+
+    def test_interleaved_marks_and_whitespace_body_is_empty(self):
+        body_bytes = b" \xff\xfe\n\xef\xbb\xbf\t\xfe\xff "
+        (status, body, error), get, _ = self.run_fetch([(202, body_bytes)] * 3)
+        self.assertEqual(status, 202)
+        self.assertIsNone(body)
+        self.assertIn("empty body", error)
+        self.assertEqual(get.call_count, rss_news.RETRIES)
+
     def test_bom_prefixed_valid_body_unchanged_single_call(self):
         bom_valid = b"\xef\xbb\xbf" + VALID
         (status, body, error), get, sleep = self.run_fetch([(200, bom_valid)])
