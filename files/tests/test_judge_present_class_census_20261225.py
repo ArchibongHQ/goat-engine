@@ -506,7 +506,9 @@ class CanonicalIdentityTests(unittest.TestCase):
     is no identity, and the bucket identity is a plain string
     conversion, so a missing identity arrives as the string
     None. Canonical identity is the stripped spelling, with
-    zero-width characters removed, keyed everywhere.
+    invisible format characters removed (every Unicode
+    category Cf character plus U+034F, lane840), keyed
+    everywhere.
     """
 
     def assert_blocked(self, census, name):
@@ -613,6 +615,111 @@ class CanonicalIdentityTests(unittest.TestCase):
                 self.assertEqual(
                     census["classes"]["odds_anomaly"]
                     ["decided_event_ids"], ["sr:p-odds"])
+                self.assertTrue(
+                    census["non_audit_present_class_proof_met"])
+                self.assertEqual(census["gap_class"],
+                                 "audit_absence_only")
+                self.assertTrue(census["ruling_coverable"])
+
+    def test_invisible_format_duplicate_split_covers_neither(self):
+        # Lane840: every Unicode category Cf character plus
+        # U+034F combining grapheme joiner is invisible, so a
+        # spelling carrying one is the same fixture. Split
+        # across odds and no-bet it must cover neither class.
+        variants = (
+            "sr:dup\u2060", "sr:\u2060dup", "sr:dup\u00ad",
+            "sr:dup\u034f", "sr:\u034fdup", "sr:dup\u061c",
+            "sr:dup\u180e", "sr:dup\u2064", "sr:dup\ufff9",
+            "sr:dup\u0600",
+        )
+        for variant in variants:
+            with self.subTest(variant=repr(variant)):
+                rows = [
+                    judge_row("sr:dup", ["odds_anomaly", CONFLICT]),
+                    judge_row(variant, ["no_bet_vs_pick", CONFLICT]),
+                    judge_row("sr:margin",
+                              ["low_margin", "disagreement",
+                               CONFLICT]),
+                    judge_row("sr:disagree",
+                              ["disagreement", CONFLICT]),
+                ]
+                census = arb.present_class_census(rows)
+                self.assertEqual(census["duplicate_event_rows"], 2)
+                self.assertEqual(census["duplicate_event_ids"],
+                                 ["sr:dup"])
+                self.assertEqual(census["invalid_event_id_rows"], 0)
+                self.assertEqual(census["unknown"], 2)
+                self.assertEqual(
+                    census["classes"]["odds_anomaly"]["decided"], 0)
+                self.assertEqual(
+                    census["classes"]["no_bet_vs_pick"]["decided"],
+                    0)
+                self.assertEqual(census["distinct_decided_fixtures"],
+                                 2)
+                self.assertEqual(census["model_decided"], 2)
+                self.assert_blocked(
+                    census, "duplicate_event_rows_present")
+        # A trailing format variant beside covered primaries
+        # duplicates the primary and blocks proof.
+        census = arb.present_class_census(
+            decided_rows()
+            + [judge_row("sr:p-odds\u2060",
+                         ["disagreement", CONFLICT])])
+        self.assertEqual(census["duplicate_event_rows"], 2)
+        self.assertEqual(census["duplicate_event_ids"],
+                         ["sr:p-odds"])
+        self.assertEqual(census["unknown"], 2)
+        self.assertEqual(census["distinct_decided_fixtures"], 3)
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["decided"], 0)
+        self.assert_blocked(census, "duplicate_event_rows_present")
+
+    def test_format_only_and_format_none_rows_are_invalid(self):
+        rows = [
+            judge_row("\u2060", ["odds_anomaly", CONFLICT]),
+            judge_row("\u00ad\u034f\u061c",
+                      ["no_bet_vs_pick", CONFLICT]),
+            judge_row("No\u2060ne",
+                      ["low_margin", "disagreement", CONFLICT]),
+        ]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed_identity_valid"], 0)
+        self.assertEqual(census["invalid_event_id_rows"], 3)
+        self.assertEqual(census["duplicate_event_rows"], 0)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["distinct_decided_fixtures"], 0)
+        self.assertEqual(census["model_decided"], 0)
+        self.assert_blocked(census, "invalid_event_id_rows_present")
+
+    def test_named_invisible_limits_stay_distinct(self):
+        # Named limits, not folded: combining marks and
+        # variation selectors shape visible text, braille
+        # blank and object replacement are symbols, Hangul
+        # fillers are letters, and case and internal ordinary
+        # space have no producer folding evidence. Each
+        # spelling stays a distinct fixture beside sr:dup.
+        variants = (
+            "sr:dup\u0301", "sr:dup\ufe0f", "sr:dup\u2800",
+            "sr:dup\u3164", "sr:dup\uffa0", "sr:dup\ufffc",
+            "SR:DUP", "sr: dup",
+        )
+        for variant in variants:
+            with self.subTest(variant=repr(variant)):
+                rows = [
+                    judge_row("sr:dup", ["odds_anomaly", CONFLICT]),
+                    judge_row(variant, ["no_bet_vs_pick", CONFLICT]),
+                    judge_row("sr:margin",
+                              ["low_margin", "disagreement",
+                               CONFLICT]),
+                    judge_row("sr:disagree",
+                              ["disagreement", CONFLICT]),
+                ]
+                census = arb.present_class_census(rows)
+                self.assertEqual(census["duplicate_event_rows"], 0)
+                self.assertEqual(census["invalid_event_id_rows"], 0)
+                self.assertEqual(census["unknown"], 0)
+                self.assertEqual(census["distinct_decided_fixtures"],
+                                 4)
                 self.assertTrue(
                     census["non_audit_present_class_proof_met"])
                 self.assertEqual(census["gap_class"],
