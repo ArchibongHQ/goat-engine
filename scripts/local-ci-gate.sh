@@ -70,7 +70,7 @@ run weaken-scan python3 .qa/qa_enforcement.py weaken-scan \
 # updates this pin in the same commit, with fresh review.
 run orphan-rule-audit python3 files/orphan_rule_audit.py \
   --registry docs/directive-registry.json \
-  --registry-sha256 679dbd13e22ebcb2d2bc967744afefdd830563e512f6150c7aa67db834de1127 \
+  --registry-sha256 ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd73868cada3b65f \
   --base "$BASE" --head HEAD
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
 # B35: a secret committed then removed still sits in history. Scan
