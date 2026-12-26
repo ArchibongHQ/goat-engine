@@ -1128,7 +1128,9 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         if probability is not None:
             break
     fair = _fair_probability(fixture, leg)
-    probability_source = "verdict"
+    # A carried implied fallback stamp must never relabel as
+    # measured verdict; only a pivot made here outranks it.
+    probability_source = pick.get("probability_source") or "verdict"
     if probability is None:
         if fair is None:
             raise ProducerError("GOAT pick has no probability and no "
