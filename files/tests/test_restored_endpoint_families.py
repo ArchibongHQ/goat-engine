@@ -282,6 +282,101 @@ class TestAttach(unittest.TestCase):
             self.assertNotIn("source_length", row)
             self.assertNotIn("source_truncated", row)
 
+    def test_retrieved_at_huge_text_is_bounded_with_length(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("espn_fixture_discovery",
+                   retrieved_at="x" * 100000),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["retrieved_at"], "x" * 200)
+        self.assertEqual(row["retrieved_at_length"], 100000)
+        self.assertTrue(row["retrieved_at_truncated"])
+
+    def test_retrieved_at_huge_list_named_by_type_and_length(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("espn_fixture_discovery",
+                   retrieved_at=["y"] * 100000),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "present")
+        self.assertIsInstance(row["retrieved_at"], str)
+        self.assertIn("list", row["retrieved_at"])
+        self.assertIn("100000", row["retrieved_at"])
+        self.assertLessEqual(len(row["retrieved_at"]), 200)
+        self.assertEqual(row["retrieved_at_length"], 100000)
+
+    def test_retrieved_at_non_text_named_on_problem_row(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("gemini_odds_gap_fill",
+                   retrieved_at={"a": "b" * 5000},
+                   value={"odds": 1.9}),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "gemini_odds_gap_fill"]
+        self.assertEqual(row["status"], "missing")
+        self.assertIsInstance(row["retrieved_at"], str)
+        self.assertIn("dict", row["retrieved_at"])
+        self.assertLessEqual(len(row["retrieved_at"]), 200)
+        self.assertEqual(row["retrieved_at_length"], 1)
+
+    def test_caller_retrieved_at_huge_text_bounded_everywhere(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("live_odds_consensus",
+                           value={"lean": "home"}),
+            retrieved_at="x" * 100000)
+        block = events[0]["restored_endpoint_context"]
+        missing = block["espn_fixture_discovery"]
+        self.assertEqual(missing["retrieved_at"], "x" * 200)
+        self.assertEqual(missing["retrieved_at_length"], 100000)
+        self.assertTrue(missing["retrieved_at_truncated"])
+        for entry in out["consumption_ledger"]:
+            self.assertEqual(entry["recorded_at"], "x" * 200)
+            self.assertEqual(entry["recorded_at_length"], 100000)
+            self.assertTrue(entry["recorded_at_truncated"])
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["recorded_at"], "x" * 200)
+        self.assertEqual(signal["recorded_at_length"], 100000)
+        self.assertTrue(signal["recorded_at_truncated"])
+        self.assertEqual(out["retrieved_at"], "x" * 200)
+        self.assertEqual(out["retrieved_at_length"], 100000)
+        self.assertTrue(out["retrieved_at_truncated"])
+
+    def test_retrieved_at_lawful_and_exact_bound_unchanged(self):
+        for stamp in (NOW, "z" * 200):
+            events = [event()]
+            out = ref.attach_restored_context(
+                events,
+                record("espn_fixture_discovery",
+                       retrieved_at=stamp),
+                retrieved_at=stamp)
+            row = events[0]["restored_endpoint_context"][
+                "espn_fixture_discovery"]
+            self.assertEqual(row["retrieved_at"], stamp)
+            self.assertNotIn("retrieved_at_length", row)
+            self.assertNotIn("retrieved_at_truncated", row)
+            missing = events[0]["restored_endpoint_context"][
+                "betfair_exchange"]
+            self.assertEqual(missing["retrieved_at"], stamp)
+            self.assertNotIn("retrieved_at_length", missing)
+            self.assertEqual(out["retrieved_at"], stamp)
+            self.assertNotIn("retrieved_at_length", out)
+            for entry in out["consumption_ledger"]:
+                self.assertEqual(entry["recorded_at"], stamp)
+                self.assertNotIn("recorded_at_length", entry)
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["recorded_at"], stamp)
+            self.assertNotIn("recorded_at_length", signal)
+
 
 if __name__ == "__main__":
     unittest.main()
