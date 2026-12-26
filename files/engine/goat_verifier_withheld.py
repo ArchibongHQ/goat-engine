@@ -121,7 +121,13 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
     """Write withheld_<date>.json (the watcher's trigger). Atomic write.
     Returns the event path. A WITHHELD without an event is itself a gate
     failure, so the orchestrator calls this before returning exit 1."""
-    from datetime import datetime, timezone
+    from datetime import date as _date, datetime, timezone
+    try:
+        parsed = _date.fromisoformat(str(date))
+    except ValueError:
+        raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
+    if parsed.isoformat() != str(date):
+        raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
     event = {
         "date": date,
         "run_date": date,
