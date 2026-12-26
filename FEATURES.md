@@ -1,6 +1,6 @@
 # Features inventory, Defter
 
-Status of this file: landed at the repository root as FEATURES.md beside SECURITY-CHECKLIST.md, through its own serial slot after fresh review and Peter approval of these exact bytes. The approval record binds the file hash, landing date, and slot. Inventory only, taken from lane478 and lane701 packets, with inventory state dated 25 December 2026. Rows such as Arbiter exact-final coverage and vendor states stale after that date and must be re-read before audit reliance. Landing closes no checklist item.
+Status of this file: landed at the repository root as FEATURES.md beside SECURITY-CHECKLIST.md, through its own serial slot after fresh review and Peter approval of these exact bytes. The approval record binds the file hash, landing date, and slot. Inventory only, taken from lane478 and lane701 packets, with inventory state dated 25 December 2026, except the Arbiter row updated 26 December 2026. Vendor states and other rows stale after their dates and must be re-read before audit reliance. Landing closes no checklist item.
 
 This inventory records what surfaces exist in the repository and what state the packets prove. It claims nothing live, nothing deployed, nothing launched, and nothing proven for subscribers. Production does not exist, the domain is not bought, vendor proof is development, test, or local seam scope only, and launch is no-go with zero of 133 audit findings proven closed. The eight-issue halt stands and codes stay zero.
 
@@ -9,7 +9,7 @@ This inventory records what surfaces exist in the repository and what state the 
 | Surface | Where it sits | State the packets prove |
 |---|---|---|
 | Board pipeline and slip building | Repository engine files | Built and merged in parts, held reflection and board proof still owed, no shippable board generated under the halt |
-| Arbiter reconciliation | Repository engine files | Arithmetic repair merged and live synced to the local live directory, exact-final slip coverage still 16 of 27 until finality proof, Issue 2 open |
+| Arbiter reconciliation | Repository engine files | Exact-final coverage proven landed at 9199374f on 26 December 2026, held fixture and exact-final coverage 27 of 27 with codes zero. That closes no checklist row here, and the other gated issues stay open under the halt |
 | Website and public app | app/web-home, app/public-app | Repository copy only, no deployed surface, no public link byte proof, domain not bought |
 | Subscriber dashboard | app/user-dashboard | Repository surface only, no production readback, subscriber proof owed |
 | Admin and God Mode | app/admin, app/admin-ui, app/liveproof-admin | Repository surfaces only, owner route refusal proof owed at the security audit |
