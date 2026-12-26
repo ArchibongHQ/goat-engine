@@ -255,7 +255,7 @@ _RSS_ALIASES = {
 _RSS_NEGATIVE_PHRASES = {
     "inter": ["inter miami"],
     "ajax": ["ajax cape town"],
-    "sporting_cp": ["sporting kansas city"],
+    "sporting_cp": ["sporting kansas city", "sporting kc"],
 }
 
 
