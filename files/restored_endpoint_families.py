@@ -39,6 +39,7 @@ ledger entries that separate present, attached, consumed and
 affected, or name the honest gap. Attachment never proves
 consumption.
 """
+import math
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -334,9 +335,15 @@ Events are
                 raw = None
             if raw is not None:
                 try:
-                    raw = max(-1.0, min(1.0, float(raw)))
+                    raw = float(raw)
                 except (TypeError, ValueError):
                     continue
+                # Lane 1250: a non-finite value is meaningless,
+                # never a maximum lean. Refuse before clamping
+                # so the row reads attached only.
+                if not math.isfinite(raw):
+                    continue
+                raw = max(-1.0, min(1.0, raw))
             else:
                 lean = str(value.get("lean") or value.get(
                     "direction") or "").lower()
