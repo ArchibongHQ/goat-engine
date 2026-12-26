@@ -203,6 +203,25 @@ def _require_promoted_early_board(run_dir, doc):
     return verdicts
 
 
+def _judge_cli_args_from_env(environ=None):
+    """Forward judge route configuration, never a credential value."""
+    environ = os.environ if environ is None else environ
+    args = []
+    pairs = (
+        ("GOAT_JUDGE_ROUTE", "--judge-route"),
+        ("GOAT_JUDGE_GEMINI_CONNECTOR", "--judge-gemini-connector"),
+        ("GOAT_JUDGE_GEMINI_MODEL", "--judge-gemini-model"),
+        ("GOAT_JUDGE_GEMINI_THINKING_LEVEL",
+         "--judge-gemini-thinking-level"),
+        ("GOAT_JUDGE_TIMEOUT_S", "--judge-timeout-seconds"),
+    )
+    for env_name, flag in pairs:
+        value = str(environ.get(env_name) or "").strip()
+        if value:
+            args.append("%s=%s" % (flag, value))
+    return args
+
+
 def _run_arbiter_producer_or_die(run_dir):
     """Run the Arbiter producer on the early pair, bindingly.
 
@@ -221,10 +240,11 @@ def _run_arbiter_producer_or_die(run_dir):
             "beside merge_early.py, so no early board can be "
             "promoted." % script)
     try:
+        command = [sys.executable, script, "--run-dir", run_dir,
+                   "--early"]
+        command.extend(_judge_cli_args_from_env())
         proc = subprocess.run(
-            [sys.executable, script, "--run-dir", run_dir,
-             "--early"],
-            capture_output=True, text=True, timeout=1800)
+            command, capture_output=True, text=True, timeout=1800)
     except subprocess.TimeoutExpired:
         _withhold_early(
             run_dir,

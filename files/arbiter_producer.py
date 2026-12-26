@@ -74,6 +74,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
+import arbiter_core
 import board_generation
 import arbiter_judge
 import arbiter_live
@@ -1611,14 +1612,70 @@ def build(run_dir, now=None, future_only=True, checker=None,
         "oracle_picks": result["summary"]["oracle_picks"],
         "oracle_no_picks": result["summary"]["oracle_no_picks"],
     }
+    _checker_attrs = arbiter_core.identity_attributes(checker)
+    _checker_declared = arbiter_core.collect_declared_identity(
+        _checker_attrs)
+    _checker_identity_bad = _checker_declared["overflow"] or any(
+        arbiter_core.is_deepseek_text(value)
+        for values in (_checker_declared["provider"],
+                       _checker_declared["route"],
+                       _checker_declared["model"])
+        for value in values) or any(
+        len({str(value) for value in values}) > 1
+        for values in (_checker_declared["provider"],
+                       _checker_declared["route"],
+                       _checker_declared["model"]))
+    def _single(values):
+        distinct = {str(value) for value in values}
+        return next(iter(distinct)) if len(distinct) == 1 else None
+    _checker_route = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["route"]))
+    _checker_provider = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["provider"]))
+    _checker_model = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["model"]))
+    _records = [
+        fixture.get("record") or {}
+        for fixture in result.get("fixtures") or []
+        if isinstance(fixture, dict)]
+    _token_pass_purchased = \
+        arbiter_core.token_pass_purchase_state(_records)
     result["judge_contract"] = {
         "checker_injected": checker is not None,
+        "checker_route": _checker_route if _checker_route in (
+            "gemini_testing", "kimi_judge", "kimi_token_pass",
+            "deterministic_fallback", "deterministic",
+            "judge_route_misconfigured", "controlled_fake",
+            "injected_judge") else None,
+        "checker_provider": _checker_provider
+        if _checker_provider in (
+            "gemini_testing", "kimi_token_pass",
+            "deterministic_fallback", "deterministic",
+            "judge_route_misconfigured", "controlled_fake",
+            "injected_sender") else None,
+        "checker_intended_model": _checker_model
+        if _checker_model == "Kimi K3.1 Pro" or (
+            isinstance(_checker_model, str)
+            and arbiter_core._safe_judge_model(_checker_model)
+            is not None
+            and all(ch.isalnum() or ch in "._-"
+                    for ch in _checker_model)) else None,
+        "intended_launch_judge": "Kimi K3.1 Pro through Token Pass Plus",
+        # True only on an exact Kimi decision. False only on the
+        # exact not-purchased gate. None means the stamps do not
+        # prove the purchase state either way.
+        "token_pass_purchased": _token_pass_purchased,
+        "deepseek_fallback": False,
         "model_fact_checks_ran":
             result["summary"]["model_fact_checks_ran"],
         "deterministic_fallbacks":
             result["summary"]["deterministic_fallbacks"],
         "fallback_causes":
             result["summary"]["judge_fallback_causes"],
+        "judge_census": result["summary"].get("judge_census"),
     }
     applied = apply_to_verdicts(result, rows, now=now)
     slips_document = {}
@@ -2150,12 +2207,24 @@ def apply_to_verdicts(result, rows, now=None):
             # Oracle pick. The record eligibility keeps its
             # own name so it can never be read as board slip
             # eligibility.
+            _safe = arbiter_core.sanitise_judge_labels(record)
+            # Cohort comes from the shared coherent validator on
+            # the original record, never from the label
+            # sanitiser alone, so a conflicting identity field
+            # dropped by the stamp cannot manufacture a judge
+            # decision or purchase proof.
+            _safe["decision_cohort"] = \
+                arbiter_core.coherent_judge_cohort(record)
+            _agreement = arbiter_core.agreement_fact(record)
             new["arbiter"] = {
                 "mode": "live",
                 "chosen_engine": final["chosen_engine"],
                 "path": record.get("path"),
                 "reason": record.get("reason"),
-                "agreement": final.get("agreement"),
+                "agreement": _agreement,
+                "agreement_case": _agreement,
+                "strong_agreement":
+                    record.get("strong_agreement") is True,
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
                 "goat_decision": fixture["goat_card"].get("decision"),
@@ -2166,12 +2235,39 @@ def apply_to_verdicts(result, rows, now=None):
                 "oracle_engine_version": (
                     fixture["oracle_card"].get("core") or {}).get(
                         "engine_version"),
-                "judge_route": record.get("judge_route"),
-                "judge_model": record.get("judge_model"),
+                "judge_route": _safe["judge_route"],
+                "judge_route_attempted":
+                    _safe["judge_route_attempted"],
+                "judge_provider": _safe["judge_provider"],
+                "judge_model": _safe["judge_model"],
+                "intended_judge_model":
+                    _safe["intended_judge_model"],
+                "decision_cohort": _safe["decision_cohort"],
+                "judge_degraded": _safe["judge_degraded"],
+                "judge_triggers": _safe["judge_triggers"],
+                "judge_margin": record.get("margin"),
+                "judge_error_kind": _safe["judge_error_kind"],
+                "judge_latency_ms": record.get("judge_latency_ms"),
+                "judge_attempts": record.get("judge_attempts"),
+                "judge_transport_attempts": record.get(
+                    "judge_transport_attempts"),
+                "judge_verdict_engine": record.get(
+                    "judge_verdict_engine"),
+                "deterministic_winner_engine": record.get(
+                    "deterministic_winner_engine"),
+                "judge_overrode_deterministic":
+                    _safe["judge_overrode_deterministic"],
+                "agreement_audit_due": _safe["agreement_audit_due"],
                 "judge_fallback_cause":
-                    record.get("judge_fallback_cause"),
-                "model_fact_check_ran": bool(
-                    record.get("model_fact_check_ran")),
+                    _safe["judge_fallback_cause"],
+                "model_fact_check_ran":
+                    _safe["model_fact_check_ran"],
+                "judge_model_attempted":
+                    _safe["judge_model_attempted"],
+                "judge_model_response_received":
+                    _safe["judge_model_response_received"],
+                "judge_model_decided":
+                    _safe["judge_model_decided"],
                 "model_fact_check_note":
                     record.get("model_fact_check_note"),
                 "presentation": fixture.get("presentation"),
@@ -2183,6 +2279,11 @@ def apply_to_verdicts(result, rows, now=None):
                 "odds_source": final.get("odds_source"),
                 "final_pick": final,
             }
+            for _attempt_field in (
+                    "judge_latency_ms", "judge_attempts",
+                    "judge_transport_attempts"):
+                if new["arbiter"][_attempt_field] is None:
+                    del new["arbiter"][_attempt_field]
             new["arbiter_agreement"] = bool(final.get("agreement"))
             _headline_odds = final.get("odds")
             _headline_odds = (
@@ -3154,7 +3255,7 @@ def repository_slips(result, applied, now, run_dir=None,
     return built_record
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
@@ -3163,6 +3264,23 @@ def main(argv=None):
                                   "early"), default=None,
         help="declare the board type before slips are built; "
              "remaining-fixtures is never inferred after empties")
+    # Judge configuration is accepted as strings on purpose. The
+    # checker factory names misconfiguration and the Arbiter uses
+    # degraded deterministic fallback. Argument parsing must never
+    # crash the board for a lowercase thinking level, an invalid
+    # route, or an invalid timeout forwarded by a caller.
+    parser.add_argument(
+        "--judge-route", default=None,
+        help="judge route; Gemini is testing until launch and Kimi "
+             "through Token Pass Plus is the intended launch route")
+    parser.add_argument(
+        "--judge-gemini-connector", default=None,
+        help="registered connector name for Gemini testing; this is "
+             "configuration, never a credential value")
+    parser.add_argument("--judge-gemini-model", default=None)
+    parser.add_argument(
+        "--judge-gemini-thinking-level", default=None)
+    parser.add_argument("--judge-timeout-seconds", default=None)
     parser.add_argument(
         "--held", action="store_true",
         help="held proof only: build in memory with no judge "
@@ -3172,6 +3290,11 @@ def main(argv=None):
         "--early", action="store_true",
         help="promote the early pass files (early_verdicts.json "
              "and early_slips.json) instead of the main pair")
+    return parser
+
+
+def main(argv=None):
+    parser = _build_parser()
     args = parser.parse_args(argv)
     # A regeneration states its board time through the same
     # environment value the report builder reads for the release
@@ -3221,10 +3344,26 @@ def main(argv=None):
         return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
+    judge_environ = dict(os.environ)
+    if args.judge_route:
+        judge_environ["GOAT_JUDGE_ROUTE"] = args.judge_route
+    if args.judge_gemini_connector:
+        judge_environ["GOAT_JUDGE_GEMINI_CONNECTOR"] = (
+            args.judge_gemini_connector)
+    if args.judge_gemini_model:
+        judge_environ["GOAT_JUDGE_GEMINI_MODEL"] = (
+            args.judge_gemini_model)
+    if args.judge_gemini_thinking_level:
+        judge_environ["GOAT_JUDGE_GEMINI_THINKING_LEVEL"] = (
+            args.judge_gemini_thinking_level)
+    if args.judge_timeout_seconds is not None:
+        judge_environ["GOAT_JUDGE_TIMEOUT_S"] = str(
+            args.judge_timeout_seconds)
     result, rows, selected = build(
         args.run_dir, now=now,
         future_only=not args.all_fixtures,
-        checker=arbiter_judge.default_judge_checker(),
+        checker=arbiter_judge.default_judge_checker(
+            environ=judge_environ),
         early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
@@ -3440,6 +3579,8 @@ def main(argv=None):
                           result["summary"]["deterministic_fallbacks"],
                       "judge_fallback_causes":
                           result["summary"]["judge_fallback_causes"],
+                      "judge_census":
+                          result["summary"].get("judge_census"),
                       "factcheck_failed":
                           result["summary"]["factcheck_failed"],
                       "producer_faults": result["summary"]["producer_faults"],
