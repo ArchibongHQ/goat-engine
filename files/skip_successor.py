@@ -16,7 +16,10 @@ after the lane 1141 review:
   unjudged, never skipped and never passed. A failed or warned
   row refuses by name; no lawful warn rule exists here. A row
   with UNKNOWN owner or expiry refuses by name, placeholder
-  variants included; the tool invents no names. Expiry sits at
+  variants included wherever the placeholder word sits in an
+  identity field, combining-mark and dotted forms included;
+  reason text keeps first-token judgement. The tool invents
+  no names. Expiry sits at
   most ninety days after the board date.
 - Owner, producer, and evaluator stay pairwise separate after
   one canonical form, in the header and on every row. Row
@@ -73,37 +76,66 @@ MAX_EXPIRY_DAYS = 90
 _PLACEHOLDER_WORDS = {"unknown", "tbd", "n/a", "na", "none",
                       "null", "unset", "pending", "unassigned",
                       "to be named", "to be decided"}
-_PLACEHOLDER_LANE = re.compile(r"^lane[-_ ]?\d+$")
+_PLACEHOLDER_LANE = re.compile(r"\blane[-_ ]?\d+\b")
+_PLACEHOLDER_PHRASES = ("to be named", "to be decided", "n/a")
+_PLACEHOLDER_COMPACT = {re.sub(r"[^a-z0-9]+", "", word)
+                        for word in _PLACEHOLDER_WORDS}
 
 
 def _canonical(value):
     """One form for every identity judgement.
 
-    Format characters drop, case folds, whitespace collapses,
-    and surrounding punctuation strips, so UNKNOWN variants,
-    spacing variants, and case variants judge as one identity.
+    Format characters and combining marks drop, case folds,
+    whitespace collapses, and surrounding punctuation strips,
+    so UNKNOWN variants, spacing variants, case variants, and
+    combining-mark variants judge as one identity.
     """
     if not isinstance(value, str):
         return ""
-    kept = "".join(char for char in value
+    kept = "".join(char for char in unicodedata.normalize(
+                       "NFKD", value)
                    if unicodedata.category(char) != "Cf"
-                   and char != "\u034f")
+                   and not unicodedata.category(char).startswith("M"))
     folded = " ".join(kept.casefold().split())
     return folded.strip(" .()[]{}<>\"'`*_#-:;,|/\\")
 
 
-def _is_placeholder(value):
+def _compact(text):
+    return re.sub(r"[^a-z0-9]+", "", text)
+
+
+def _is_placeholder(value, reason=False):
     canon = _canonical(value)
     if not canon or canon in _PLACEHOLDER_WORDS:
         return True
-    if _PLACEHOLDER_LANE.match(canon):
+    if _compact(canon) in _PLACEHOLDER_COMPACT:
         return True
-    first = re.split(r"[\s\-_/]+", canon, maxsplit=1)[0]
-    return first in _PLACEHOLDER_WORDS
+    if reason:
+        # Reason text keeps first-token judgement, so a lawful
+        # reason mentioning a pending fix later still passes.
+        first = re.split(r"[\s\-_/]+", canon, maxsplit=1)[0]
+        first_word = canon.split(" ", maxsplit=1)[0]
+        return first in _PLACEHOLDER_WORDS \
+            or _compact(first_word) in _PLACEHOLDER_COMPACT \
+            or canon.startswith(tuple(
+                phrase + " " for phrase in _PLACEHOLDER_PHRASES))
+    # Identity fields refuse when any token is a placeholder
+    # word, wherever it sits. A placeholder moved to second
+    # position still means nobody is assigned.
+    tokens = [token for token in re.split(r"[^a-z0-9]+", canon)
+              if token]
+    if any(token in _PLACEHOLDER_WORDS for token in tokens):
+        return True
+    if _PLACEHOLDER_LANE.search(canon):
+        return True
+    padded = " " + re.sub(r"[^a-z0-9/]+", " ", canon) + " "
+    return any(" " + phrase + " " in padded
+               for phrase in _PLACEHOLDER_PHRASES)
 
 
-def _visible(value):
-    return isinstance(value, str) and not _is_placeholder(value)
+def _visible(value, reason=False):
+    return isinstance(value, str) \
+        and not _is_placeholder(value, reason=reason)
 
 
 def _exact_int(value):
@@ -214,7 +246,7 @@ def judge(record):
             refuse("row_duplicate", label)
         else:
             seen.add(_canonical(row["check_id"]))
-        if not _visible(row["reason"]):
+        if not _visible(row["reason"], reason=True):
             refuse("row_reason_unset", label)
         if row["result"] not in RESULT_WORDS:
             refuse("row_result_unknown_word", label)

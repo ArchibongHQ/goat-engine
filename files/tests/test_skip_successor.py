@@ -308,5 +308,60 @@ class ReviewBlockerTest(unittest.TestCase):
         self.assertEqual(rows[0]["owner"], "named-person")
 
 
+class SecondTokenPlaceholderTest(unittest.TestCase):
+    """Lane 1161 finding: placeholder word in second position."""
+
+    VARIANTS = ("owner UNKNOWN", "review pending",
+                "UNKNOWN\u0301", "UNKNOW\u0301N",
+                "U.N.K.N.O.W.N", "u.n.k.n.o.w.n",
+                "team TBD lead", "owner to be named",
+                "lead lane-280", "owner n/a")
+
+    def test_header_identity_any_token_placeholder_refuses(self):
+        for variant in self.VARIANTS:
+            record = clean_record()
+            record["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+            self.assertFalse(any(result["grants"].values()), variant)
+
+    def test_row_identity_any_token_placeholder_refuses(self):
+        for variant in self.VARIANTS:
+            record = clean_record()
+            record["rows"][0]["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("unknown_owner_or_expiry", found, variant)
+            record = clean_record()
+            record["rows"][0]["evaluator"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_evaluator_unset", found, variant)
+            record = clean_record()
+            record["rows"][0]["check_id"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_check_id_unset", found, variant)
+
+    def test_canonical_strips_combining_marks_for_separation(self):
+        record = clean_record()
+        record["evaluator"] = "lane-nightly-owner\u0301"
+        _, found = codes(record)
+        self.assertIn("owner_is_evaluator", found)
+
+    def test_reason_keeps_first_token_judgement(self):
+        record = clean_record()
+        record["rows"][0]["reason"] = \
+            "fixture absent on this machine, pending fix lands"
+        result, found = codes(record)
+        self.assertEqual(found, [])
+        self.assertTrue(result["ok"])
+        record = clean_record()
+        record["rows"][0]["reason"] = "pending fixture fix"
+        _, found = codes(record)
+        self.assertIn("row_reason_unset", found)
+
+
 if __name__ == "__main__":
     unittest.main()
