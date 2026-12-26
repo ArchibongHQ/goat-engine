@@ -25,8 +25,9 @@ Q17. At binding, each leg reprices at the bound odds. EV and joint
 probability recompute from bound odds. A leg below minus 21.8
 percent lower-bound EV at the bound price ships stamped and
 labelled negative lb_ev, on clean categories and Lottery alike.
-A leg drops outside the Lottery sanity fence, past the 25
-percent bind drift fence, or past the 25 point coherence fence. Analysed versus bound odds
+A leg drops outside the Lottery sanity fence or past the 25
+point coherence fence. Drift past 25 percent is flagged and
+kept at the bound price (Peter, 24 Dec 2026). Analysed versus bound odds
 and drop reasons publish in the booking manifest. The manifest
 carries a SHA-256 hash of its canonical form. No secret key is
 used: the hash catches a copy that was edited or corrupted
@@ -1251,8 +1252,8 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
     analysed versus bound odds, drift and the reason: missing
     price, Under direction, kickoff buffer, Slice D release gate,
     duplicate fixture, missing fixture id, over the 50 leg cap,
-    or the bound admission fences (Lottery sanity fence, 25
-    percent adverse drift, coherence). A leg repriced below the
+    or the bound admission fences (Lottery sanity fence,
+    coherence). Drift magnitude never drops. A leg repriced below the
     former clean floor ships stamped and labelled negative
     lb_ev. Metrics recompute from bound odds."""
     kept, dropped = [], []
