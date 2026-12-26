@@ -1496,6 +1496,121 @@ def held_envelope(result):
     return envelope
 
 
+def _fact_check_note_stamp(record, safe):
+    """Stamp summary and hash only, never the raw note text.
+
+    The core writes fixed plain note strings, but a forged or
+    future record could carry arbitrary text, including a
+    secret shaped path, and the stamp persists into verdicts.
+    The summary derives from the sanitised model flags, so it
+    can only ever name a known shape. The hash binds the exact
+    note the record carried without copying it, and no reader
+    surface needs the raw words.
+    """
+    record = record if isinstance(record, dict) else {}
+    safe = safe if isinstance(safe, dict) else {}
+    if safe.get("judge_model_decided") is True:
+        summary = "model_fact_check_ran_and_decided"
+    elif safe.get("model_fact_check_ran") is True:
+        summary = "model_fact_check_ran_but_did_not_decide"
+    elif safe.get("judge_degraded") is True:
+        summary = ("no_model_fact_check_decided_"
+                   "degraded_fallback")
+    else:
+        summary = "no_model_fact_check_ran"
+    note = record.get("model_fact_check_note")
+    return {
+        "model_fact_check_note_summary": summary,
+        "model_fact_check_note_sha256": (
+            hashlib.sha256(note.encode()).hexdigest()
+            if isinstance(note, str) and note else None),
+    }
+
+
+def _agreement_audit_seed_stamp(record):
+    """Validated audit seed provenance for the nested stamp.
+
+    Future records carry the full provenance block from the
+    core. The stamp copies only validated known shapes, drops
+    the event identifier itself because the verdict row already
+    binds the event, and records that the provenance was event
+    bound. A frozen record without provenance, or one whose
+    block does not validate, stamps missing named and is never
+    backfilled from the bucket hash or any later data. Invalid
+    values are never echoed into the stamp.
+    """
+    missing = {"state": "missing_frozen_record_not_backfilled"}
+    record = record if isinstance(record, dict) else {}
+    block = record.get("agreement_audit_seed")
+    if not isinstance(block, dict):
+        return missing
+    if block.get("state") in (
+            "missing_frozen_record_not_backfilled",
+            "missing_malformed_fixture_not_backfilled"):
+        return {"state": block["state"]}
+    rate = block.get("rate")
+    bucket = block.get("bucket")
+    digest = block.get("seed_sha256")
+    sampled = block.get("sampled")
+    strong = block.get("strong_agreement")
+    audit_due = block.get("audit_due")
+    source = block.get("source")
+    valid = (
+        block.get("formula")
+        == arbiter_core.AGREEMENT_AUDIT_SEED_FORMULA
+        and block.get("sampler")
+        == arbiter_core.AGREEMENT_AUDIT_SAMPLER
+        and block.get("mod") == arbiter_core.AGREEMENT_AUDIT_MOD
+        and block.get("denominator")
+        == arbiter_core.AGREEMENT_AUDIT_DENOMINATOR
+        and source in ("explicit_seed", "bucket_hash", "missing")
+        and (bucket is None or (isinstance(bucket, int)
+                                and not isinstance(bucket, bool)
+                                and 0 <= bucket < 10000))
+        and (digest is None or (isinstance(digest, str)
+                                and re.fullmatch(
+                                    r"[0-9a-f]{64}", digest)))
+        and (rate is None or (isinstance(rate, (int, float))
+                              and not isinstance(rate, bool)
+                              and rate == rate
+                              and abs(float(rate)) != float("inf")
+                              and 0.0 <= float(rate) <= 1.0))
+        and isinstance(sampled, bool)
+        and isinstance(strong, bool)
+        and isinstance(audit_due, bool)
+        and audit_due == bool(strong and sampled))
+    if not valid:
+        return missing
+    if source == "missing":
+        if bucket is not None or digest is not None \
+                or sampled or audit_due \
+                or block.get("missing_reason") != \
+                "seed_and_bucket_hash_missing":
+            return missing
+    else:
+        if bucket is None or digest is None or rate is None:
+            return missing
+        if int(digest, 16) % 10000 != bucket:
+            return missing
+        if sampled != bool(bucket < float(rate) * 10000):
+            return missing
+    stamp = {
+        "formula": block["formula"], "sampler": block["sampler"],
+        "bucket": bucket, "source": source,
+        "event_bound": bool(
+            isinstance(block.get("event_id"), str)
+            and block["event_id"].strip()),
+        "seed_sha256": digest,
+        "rate": float(rate) if rate is not None else None,
+        "mod": block["mod"], "sampled": sampled,
+        "strong_agreement": strong, "audit_due": audit_due,
+        "denominator": block["denominator"],
+    }
+    if source == "missing":
+        stamp["missing_reason"] = block["missing_reason"]
+    return stamp
+
+
 def build(run_dir, now=None, future_only=True, checker=None,
           early=False, board_type=None, held=False):
     """Build the live Arbiter record for one run folder.
@@ -2268,8 +2383,9 @@ def apply_to_verdicts(result, rows, now=None):
                     _safe["judge_model_response_received"],
                 "judge_model_decided":
                     _safe["judge_model_decided"],
-                "model_fact_check_note":
-                    record.get("model_fact_check_note"),
+                **_fact_check_note_stamp(record, _safe),
+                "agreement_audit_seed":
+                    _agreement_audit_seed_stamp(record),
                 "presentation": fixture.get("presentation"),
                 "record_slip_eligible": bool(
                     record.get("slip_eligible")),
@@ -3279,6 +3395,8 @@ def _build_parser():
              "configuration, never a credential value")
     parser.add_argument("--judge-gemini-model", default=None)
     parser.add_argument(
+        "--judge-gemini-thinking-level", default=None)
+    parser.add_argument(
         "--judge-claude-connector", default=None,
         help="registered connector name for the Claude route; "
              "configuration, never a credential value")
@@ -3288,8 +3406,6 @@ def _build_parser():
         help="registered connector name for the Vercel gateway "
              "route; configuration, never a credential value")
     parser.add_argument("--judge-gateway-model", default=None)
-    parser.add_argument(
-        "--judge-gemini-thinking-level", default=None)
     parser.add_argument("--judge-timeout-seconds", default=None)
     parser.add_argument(
         "--held", action="store_true",
@@ -3301,6 +3417,40 @@ def _build_parser():
         help="promote the early pass files (early_verdicts.json "
              "and early_slips.json) instead of the main pair")
     return parser
+
+
+def _judge_environ_from_args(args, environ=None):
+    """Judge environment writes in lane500 exact pair order.
+
+    Route, Gemini connector, Gemini model, Gemini thinking
+    level, Claude connector, Claude model, gateway connector,
+    gateway model, timeout. The same order as the parser flags
+    and both forwarding callers, so the four places read as one
+    checklist. Values are configuration names only, never a
+    credential value.
+    """
+    judge_environ = dict(environ or {})
+    pairs = (
+        ("judge_route", "GOAT_JUDGE_ROUTE"),
+        ("judge_gemini_connector", "GOAT_JUDGE_GEMINI_CONNECTOR"),
+        ("judge_gemini_model", "GOAT_JUDGE_GEMINI_MODEL"),
+        ("judge_gemini_thinking_level",
+         "GOAT_JUDGE_GEMINI_THINKING_LEVEL"),
+        ("judge_claude_connector", "GOAT_JUDGE_CLAUDE_CONNECTOR"),
+        ("judge_claude_model", "GOAT_JUDGE_CLAUDE_MODEL"),
+        ("judge_gateway_connector",
+         "GOAT_JUDGE_GATEWAY_CONNECTOR"),
+        ("judge_gateway_model", "GOAT_JUDGE_GATEWAY_MODEL"),
+        ("judge_timeout_seconds", "GOAT_JUDGE_TIMEOUT_S"),
+    )
+    for attr, env_name in pairs:
+        value = getattr(args, attr, None)
+        if attr == "judge_timeout_seconds":
+            if value is not None:
+                judge_environ[env_name] = str(value)
+        elif value:
+            judge_environ[env_name] = value
+    return judge_environ
 
 
 def main(argv=None):
@@ -3354,33 +3504,8 @@ def main(argv=None):
         return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
-    judge_environ = dict(os.environ)
-    if args.judge_route:
-        judge_environ["GOAT_JUDGE_ROUTE"] = args.judge_route
-    if args.judge_gemini_connector:
-        judge_environ["GOAT_JUDGE_GEMINI_CONNECTOR"] = (
-            args.judge_gemini_connector)
-    if args.judge_gemini_model:
-        judge_environ["GOAT_JUDGE_GEMINI_MODEL"] = (
-            args.judge_gemini_model)
-    if args.judge_claude_connector:
-        judge_environ["GOAT_JUDGE_CLAUDE_CONNECTOR"] = (
-            args.judge_claude_connector)
-    if args.judge_claude_model:
-        judge_environ["GOAT_JUDGE_CLAUDE_MODEL"] = (
-            args.judge_claude_model)
-    if args.judge_gateway_connector:
-        judge_environ["GOAT_JUDGE_GATEWAY_CONNECTOR"] = (
-            args.judge_gateway_connector)
-    if args.judge_gateway_model:
-        judge_environ["GOAT_JUDGE_GATEWAY_MODEL"] = (
-            args.judge_gateway_model)
-    if args.judge_gemini_thinking_level:
-        judge_environ["GOAT_JUDGE_GEMINI_THINKING_LEVEL"] = (
-            args.judge_gemini_thinking_level)
-    if args.judge_timeout_seconds is not None:
-        judge_environ["GOAT_JUDGE_TIMEOUT_S"] = str(
-            args.judge_timeout_seconds)
+    judge_environ = _judge_environ_from_args(
+        args, dict(os.environ))
     result, rows, selected = build(
         args.run_dir, now=now,
         future_only=not args.all_fixtures,

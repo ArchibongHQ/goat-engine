@@ -624,5 +624,211 @@ class IntendedModelNamingTests(unittest.TestCase):
         self.assertNotIn("intended_judge_model", request)
 
 
+class Lane715JudgeLowFixTests(unittest.TestCase):
+    """Lane 704 lows: pair order, dark fence, wording, stamp."""
+
+    def test_producer_pair_order_matches_lane500_exact(self):
+        import arbiter_producer as producer
+        parser = producer._build_parser()
+        dests = [action.dest for action in parser._actions
+                 if action.dest.startswith("judge_")]
+        self.assertEqual(dests, [
+            "judge_route", "judge_gemini_connector",
+            "judge_gemini_model", "judge_gemini_thinking_level",
+            "judge_claude_connector", "judge_claude_model",
+            "judge_gateway_connector", "judge_gateway_model",
+            "judge_timeout_seconds"])
+        args = parser.parse_args([
+            "--run-dir", "run", "--judge-route", "gemini_testing",
+            "--judge-gemini-connector", "gemini-connector",
+            "--judge-gemini-model", "gemini-3.5-flash",
+            "--judge-gemini-thinking-level", "MINIMAL",
+            "--judge-claude-connector", "claude-connector",
+            "--judge-claude-model", "claude-sonnet-4-5",
+            "--judge-gateway-connector", "gateway-connector",
+            "--judge-gateway-model", "anthropic/claude-sonnet-4-5",
+            "--judge-timeout-seconds", "75"])
+        environ = producer._judge_environ_from_args(args, {})
+        self.assertEqual(list(environ), [
+            "GOAT_JUDGE_ROUTE", "GOAT_JUDGE_GEMINI_CONNECTOR",
+            "GOAT_JUDGE_GEMINI_MODEL",
+            "GOAT_JUDGE_GEMINI_THINKING_LEVEL",
+            "GOAT_JUDGE_CLAUDE_CONNECTOR", "GOAT_JUDGE_CLAUDE_MODEL",
+            "GOAT_JUDGE_GATEWAY_CONNECTOR",
+            "GOAT_JUDGE_GATEWAY_MODEL", "GOAT_JUDGE_TIMEOUT_S"])
+
+    def test_dark_routes_need_explicit_slot_flag(self):
+        cases = (
+            ("claude_connector", "ClaudeConnectorTransport",
+             "GOAT_JUDGE_CLAUDE_CONNECTOR", "claude-connector",
+             "GOAT_JUDGE_CLAUDE_MODEL", "claude-sonnet-4-5",
+             "vercel_gateway"),
+            ("vercel_gateway", "VercelGatewayTransport",
+             "GOAT_JUDGE_GATEWAY_CONNECTOR", "gateway-connector",
+             "GOAT_JUDGE_GATEWAY_MODEL",
+             "anthropic/claude-sonnet-4-5", "claude_connector"))
+        for (route, class_name, connector_env, connector,
+             model_env, model, other) in cases:
+            built = []
+
+            class FakeTransport:
+                def __init__(self, **kwargs):
+                    built.append(kwargs)
+
+                def __call__(self, request):
+                    raise judge.JudgeUnavailable(
+                        "credential_route_unavailable")
+
+            original = getattr(judge, class_name)
+            setattr(judge, class_name, FakeTransport)
+            try:
+                base = {"GOAT_JUDGE_ROUTE": route,
+                        connector_env: connector, model_env: model}
+                for flag in (None, other, "yes"):
+                    environ = dict(base)
+                    if flag is not None:
+                        environ["GOAT_JUDGE_DARK_SLOT"] = flag
+                    checker = judge.default_judge_checker(
+                        environ=environ)
+                    with self.assertRaises(
+                            judge.JudgeUnavailable) as caught:
+                        checker(_packet())
+                    self.assertEqual(
+                        caught.exception.kind,
+                        "judge_route_dark_slot_required",
+                        (route, flag))
+                    self.assertEqual(
+                        caught.exception.transport_attempts, 0)
+                self.assertEqual(built, [], route)
+                environ = dict(base, GOAT_JUDGE_DARK_SLOT=route)
+                checker = judge.default_judge_checker(
+                    environ=environ)
+                with self.assertRaises(
+                        judge.JudgeUnavailable) as caught:
+                    checker(_packet())
+                self.assertEqual(
+                    caught.exception.kind,
+                    "credential_route_unavailable", route)
+                self.assertEqual(len(built), 1, route)
+            finally:
+                setattr(judge, class_name, original)
+            record = _arbitrate(judge.default_judge_checker(
+                environ={"GOAT_JUDGE_ROUTE": route,
+                         connector_env: connector,
+                         model_env: model}))
+            self.assertEqual(
+                record["judge_error_kind"],
+                "judge_route_dark_slot_required", route)
+            self.assertEqual(
+                arb.coherent_judge_cohort(record),
+                "deterministic_fallback_degraded", route)
+            self.assertIn("stayed dark",
+                          record["model_fact_check_note"])
+
+    def test_mixed_kimi_wording_counts_only_kimi_fixtures(self):
+        import build_report
+        kimi = {"arbiter": {
+            "decision_cohort": "judge", "judge_route": "kimi_judge",
+            "judge_route_attempted": "kimi_judge",
+            "judge_provider": "kimi_token_pass",
+            "judge_model": "kimi-k3.1-pro",
+            "judge_triggers": ["disagreement"],
+            "judge_model_attempted": True,
+            "judge_model_response_received": True,
+            "judge_model_decided": True,
+            "model_fact_check_ran": True, "judge_attempts": 1,
+            "judge_transport_attempts": 1,
+            "judge_latency_ms": 900}}
+        gemini = {"arbiter": {
+            "decision_cohort": "judge",
+            "judge_route": "gemini_testing",
+            "judge_route_attempted": "gemini_testing",
+            "judge_provider": "gemini_testing",
+            "judge_model": "gemini-3.5-flash",
+            "judge_triggers": ["disagreement"],
+            "judge_model_attempted": True,
+            "judge_model_response_received": True,
+            "judge_model_decided": True,
+            "model_fact_check_ran": True, "judge_attempts": 1,
+            "judge_transport_attempts": 1,
+            "judge_latency_ms": 800}}
+        line = build_report.arbiter_disclosure_line(
+            [kimi, gemini], {})
+        self.assertIn(
+            "Kimi through Token Pass Plus decided 1 of 2 "
+            "judge fixtures", line)
+        self.assertNotIn("decided the judge fixtures", line)
+
+    def test_fact_check_note_stamp_hash_summary_only(self):
+        import hashlib
+        import arbiter_producer as producer
+        marker = "raw-note-marker-must-not-copy"
+        stamp = producer._fact_check_note_stamp(
+            {"model_fact_check_note": marker},
+            {"model_fact_check_ran": True,
+             "judge_model_decided": True,
+             "judge_degraded": False})
+        self.assertEqual(stamp, {
+            "model_fact_check_note_summary":
+                "model_fact_check_ran_and_decided",
+            "model_fact_check_note_sha256":
+                hashlib.sha256(marker.encode()).hexdigest()})
+        self.assertNotIn(marker, json.dumps(stamp))
+        stamp = producer._fact_check_note_stamp(
+            {"model_fact_check_note": marker},
+            {"model_fact_check_ran": False,
+             "judge_model_decided": False,
+             "judge_degraded": True})
+        self.assertEqual(
+            stamp["model_fact_check_note_summary"],
+            "no_model_fact_check_decided_degraded_fallback")
+        self.assertNotIn(marker, json.dumps(stamp))
+
+    def test_seed_provenance_fresh_and_frozen_missing(self):
+        import hashlib
+        import arbiter_producer as producer
+        record = _arbitrate(None)
+        provenance = record["agreement_audit_seed"]
+        digest = hashlib.sha256(b"adapter").hexdigest()
+        self.assertEqual(provenance["formula"],
+                         "agreement-audit-seed-v1")
+        self.assertEqual(provenance["sampler"],
+                         "sha256_mod_10000")
+        self.assertEqual(provenance["bucket"],
+                         int(digest, 16) % 10000)
+        self.assertEqual(provenance["source"], "explicit_seed")
+        self.assertEqual(provenance["event_id"], "sr:1")
+        self.assertEqual(provenance["seed_sha256"], digest)
+        self.assertEqual(provenance["rate"], 0.0)
+        self.assertEqual(provenance["mod"], 10000)
+        self.assertIs(provenance["sampled"], False)
+        self.assertIs(provenance["strong_agreement"], False)
+        self.assertIs(provenance["audit_due"], False)
+        self.assertEqual(provenance["denominator"],
+                         "strong_agreement_fixtures")
+        stamp = producer._agreement_audit_seed_stamp(record)
+        self.assertNotIn("event_id", stamp)
+        self.assertIs(stamp["event_bound"], True)
+        self.assertEqual(stamp["seed_sha256"], digest)
+        self.assertEqual(
+            producer._agreement_audit_seed_stamp({}),
+            {"state": "missing_frozen_record_not_backfilled"})
+        missing = arb.agreement_audit_seed_provenance(
+            seed=None, source="missing", event_id="sr:1",
+            rate=0.10, strong_agreement=True)
+        self.assertIsNone(missing["bucket"])
+        self.assertIsNone(missing["seed_sha256"])
+        self.assertIs(missing["sampled"], False)
+        self.assertIs(missing["audit_due"], False)
+        self.assertEqual(missing["missing_reason"],
+                         "seed_and_bucket_hash_missing")
+
+    def test_forged_stamp_limit_documented(self):
+        import inspect
+        source = inspect.getsource(arb._coherent_judge_cohort)
+        self.assertIn("stamp alone is never proof", source)
+        self.assertIn("census recompute", source)
+
+
 if __name__ == "__main__":
     unittest.main()
