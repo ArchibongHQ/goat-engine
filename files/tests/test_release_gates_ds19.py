@@ -280,8 +280,10 @@ class TestCoordinatorRulings(unittest.TestCase):
         worse = card(odds=2.0, bound_odds=1.4)
         worse["goal_verifier"]["evidence_audit"][
             "audited_odds"] = 2.0
-        self.assertIn("bind_drift",
-                      rg.slip_leg_violations("steady_2", worse))
+        # Peter 24 Dec 2026: adverse drift flags, never violates.
+        self.assertNotIn("bind_drift",
+                         rg.slip_leg_violations("steady_2", worse))
+        self.assertFalse(rg.bind_drift_flag(worse)["favourable"])
 
     def test_structured_artefact_and_strict_config(self):
         cfg = rg.load_config()
@@ -314,8 +316,8 @@ class TestGatesReviewFixes(unittest.TestCase):
         cfg = rg.load_config()
         # Test-change-reason, lane 197 on 25 Dec 2026: gate
         # config 1.6.0 records the label-only rule above.
-        self.assertEqual(cfg["version"], "1.6.0")
-        self.assertEqual(cfg["changelog"][-1]["version"], "1.6.0")
+        self.assertEqual(cfg["version"], "1.7.0")
+        self.assertEqual(cfg["changelog"][-1]["version"], "1.7.0")
         checker = cfg["checker"]
         self.assertEqual(checker["audit_fresh_hours"], 4)
         self.assertEqual(checker["approved_reason_codes"], [
@@ -577,15 +579,13 @@ class TestOwnerApprovalFold(unittest.TestCase):
 
     def test_changelog_source_date_version_and_hash(self):
         cfg = rg.load_config()
-        # Test-change-reason, lane 197 on 25 Dec 2026: gate
-        # config 1.6.0 is the newest entry. The 1.5.0 buffer
-        # entry and the 1.4.0 approval entry stay on record.
-        self.assertEqual(cfg["version"], "1.6.0")
+        # Lane 3373, 26 Dec 2026: config 1.7.0 records drift
+        # flag-only. Earlier entries stay on record.
+        self.assertEqual(cfg["version"], "1.7.0")
         last = cfg["changelog"][-1]
-        self.assertEqual(last["version"], "1.6.0")
-        self.assertEqual(last["date"], "2026-12-25")
-        self.assertIn("UNVERIFIABLE", last["note"])
-        self.assertIn("ranking penalty", last["note"])
+        self.assertEqual(last["version"], "1.7.0")
+        self.assertEqual(last["date"], "2026-12-26")
+        self.assertIn("flagging threshold only", last["note"])
         buffer_entry = [e for e in cfg["changelog"]
                         if e["version"] == "1.5.0"][0]
         self.assertIn("thirty minutes", buffer_entry["note"])
@@ -600,7 +600,7 @@ class TestOwnerApprovalFold(unittest.TestCase):
         changed["provisional"] = []
         self.assertNotEqual(rg.config_hash(changed),
                             rg.config_hash(cfg))
-        self.assertIn("1.6.0", rg.board_config_line(cfg))
+        self.assertIn("1.7.0", rg.board_config_line(cfg))
 
 
 if __name__ == "__main__":

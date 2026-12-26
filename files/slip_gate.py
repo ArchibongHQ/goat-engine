@@ -482,20 +482,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                         f"{_leg_outcome(leg)!r} ({', '.join(_reasons)}) "
                         f"({(leg or {}).get('home')} v "
                         f"{(leg or {}).get('away')})")
-            if _bound and category != "overnight" and \
-                    not _parity.drift_admission_ok(
-                        category, leg or {}, float(_bound)):
-                _drift, _an, _bo = _parity.bind_drift(
-                    leg or {}, float(_bound))
-                violations.append(
-                    f"bind drift: {_leg_market(leg)} "
-                    f"{_leg_outcome(leg)!r} analysed {_an} bound "
-                    f"{_bo} drift "
-                    f"{'unjudgeable' if _drift is None else format(_drift, '.1%')} "
-                    f"and bound-price "
-                    f"re-evaluation fails the {category} gate "
-                    f"({(leg or {}).get('home')} v "
-                    f"{(leg or {}).get('away')})")
+            # Drift magnitude never violates (Peter, 24 Dec 2026).
     shares = {}
     if pairs:
         counts = Counter(_family_name(leg) for leg, _ in pairs)
@@ -579,7 +566,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     excess, always from the end of the slip (lowest-ranked last).
     Returns (kept_pairs, removed, gate_record) where removed is a
     list of (leg, reason) with reason in slip_definition /
-    coherence_quarantine / lottery_fence / bind_drift /
+    coherence_quarantine / lottery_fence /
     handicap_cap / family_cap / band_ceiling / overfill_cap, and
     gate_record judges the KEPT legs (with the removals and any
     shortfall named). The slip ships short and renamed rather than
@@ -639,11 +626,6 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                           if isinstance(sel, dict)
                           and sel.get("odds") else None))[0]:
             removed.append((leg, "lottery_fence"))
-        elif _parity is not None and category != "overnight" \
-                and isinstance(sel, dict) and sel.get("odds") \
-                and not _parity.drift_admission_ok(
-                    category, leg or {}, float(sel["odds"])):
-            removed.append((leg, "bind_drift"))
         elif _parity is not None and not _parity.clean_lb_ok(
                 category, leg or {}):
             removed.append((leg, "negative_lb_ev"))

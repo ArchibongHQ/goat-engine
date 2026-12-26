@@ -92,11 +92,8 @@ def verify_run(frozen_legs, card_legs, slip_legs, manifest, now):
         kickoff = leg.get("kickoff")
         if kickoff is not None and not bookable(kickoff, now):
             failures.append("cutoff_refused:" + identity)
-        bound = leg.get("bound_odds")
-        if bound is not None:
-            drift = (leg["odds"] - bound) / leg["odds"]
-            if drift > DRIFT_MAX:
-                failures.append("drift_drop:" + identity)
+        # Drift magnitude never withholds (Peter, 24 Dec 2026);
+        # it is recorded and flagged by the booking paths.
         joint *= chance
     if failures:
         return {"verdict": "withheld", "failures": failures, "codes": [],
