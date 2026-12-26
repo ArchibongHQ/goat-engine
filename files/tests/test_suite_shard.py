@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from suite_shard import plan_shards, validate_slow_registry
+import run_tests
 
 
 class PlanShardsTests(unittest.TestCase):
@@ -60,6 +61,23 @@ class SlowRegistryTests(unittest.TestCase):
         rows = [{"module": "test_x", "owner": "suite lane",
                  "reason": "rebuilds a report fixture"}]
         self.assertEqual(validate_slow_registry(rows), ["test_x"])
+
+
+class BindingGuardTests(unittest.TestCase):
+    def test_non_finite_load_ceiling_refused(self):
+        for value in ("nan", "inf", "-1", "junk"):
+            os.environ["GOAT_SUITE_LOAD_CEILING"] = value
+            try:
+                self.assertIsNotNone(run_tests._check_bindings(), value)
+            finally:
+                os.environ.pop("GOAT_SUITE_LOAD_CEILING", None)
+
+    def test_wrong_expected_head_refused(self):
+        os.environ["GOAT_EXPECTED_HEAD"] = "0" * 40
+        try:
+            self.assertIn("mismatch", run_tests._check_bindings())
+        finally:
+            os.environ.pop("GOAT_EXPECTED_HEAD", None)
 
 
 if __name__ == "__main__":
