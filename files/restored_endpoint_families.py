@@ -695,3 +695,149 @@ def attach_restored_context(events, records_by_family=None,
             "eligible_fixtures": len(eligible),
             "families": len(REGISTRY),
             "retrieved_at": retrieved_at}
+
+
+def _parse_instant(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(
+            value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def records_from_livescore_diff(work_dir, events, retrieved_at,
+                                run_date=None):
+    """Fixture discovery records from the livescore crosscheck.
+
+    The lawful route for this family is the SportyBet livescore
+    record already in the pipeline, keyed by the Sportradar event
+    identifier. The crosscheck step writes
+    livescore_diff_<run date>.json in the run folder, and its
+    in_both rows name fixtures the livescore day list and the
+    SportyBet sweep both carry, with kickoff agreement judged
+    there. This reads only the file for the run date the caller
+    passes, validates the payload date and step against it, and
+    stamps records with the payload generated time, never with
+    now. A stale, future, misnamed, or date-mismatched file
+    yields no records and the family reads missing.
+
+    A row becomes an identity cross-check only when its event
+    identifier is an exact string match for one eligible fixture
+    and kickoff agreement is true. Identity is the Sportradar
+    identifier itself, so no team text is matched and seniority
+    is the fixture own: a senior row can never mark a youth or
+    reserve fixture, because the identifier names one fixture.
+    The record names both sides from that fixture, so the
+    opponent is always named. Duplicate rows for one identifier
+    dedupe when identical and emit nothing when they conflict.
+    A duplicate fixture identifier with conflicting teams emits
+    nothing. Simulated fixtures are excluded and fixtures the
+    sweep did not list are never added: livescore-only rows are
+    not read. Context only at weight zero. Returns a mapping of
+    family identifier to records, empty when nothing earned a
+    record.
+    """
+    import json
+    import os
+    if not run_date:
+        run_date = str(retrieved_at or "")[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(run_date)):
+        return {}
+    try:
+        datetime.strptime(run_date, "%Y-%m-%d")
+    except ValueError:
+        return {}
+    path = os.path.join(
+        work_dir, "livescore_diff_%s.json" % run_date)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    if payload.get("date") != run_date:
+        return {}
+    if payload.get("step") != "crosscheck":
+        return {}
+    generated_at = payload.get("generated_at_wat")
+    generated = _parse_instant(generated_at)
+    if generated is None:
+        return {}
+    retrieved = _parse_instant(retrieved_at)
+    if retrieved is not None and generated > retrieved:
+        return {}
+    rows = payload.get("in_both")
+    if not isinstance(rows, list):
+        return {}
+
+    eligible = {}
+    conflict_ids = set()
+    for event in events or []:
+        if not isinstance(event, dict) or _is_simulated(event):
+            continue
+        event_id = event.get("eventId")
+        if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        if event_id in eligible:
+            kept = eligible[event_id]
+            if (kept.get("home"), kept.get("away")) != (
+                    event.get("home"), event.get("away")):
+                conflict_ids.add(event_id)
+            continue
+        eligible[event_id] = event
+    for event_id in conflict_ids:
+        eligible.pop(event_id, None)
+
+    assigned = {}
+    conflicting = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        event_id = row.get("event_id")
+        if not isinstance(event_id, str):
+            continue
+        if event_id not in eligible:
+            continue
+        if row.get("kickoff_match") is not True:
+            continue
+        value = {
+            "identity_cross_check": True,
+            "kickoff_wat": row.get("kickoff_wat")
+            if isinstance(row.get("kickoff_wat"), str) else None,
+            "fixture_kickoff": row.get("fixture_kickoff")
+            if isinstance(row.get("fixture_kickoff"), str)
+            else None,
+            "status": row.get("status")
+            if isinstance(row.get("status"), str) else None,
+            "matched_sides": ["home", "away"],
+        }
+        if event_id in assigned and assigned[event_id] != value:
+            conflicting.add(event_id)
+            continue
+        assigned[event_id] = value
+    for event_id in conflicting:
+        assigned.pop(event_id, None)
+
+    records = []
+    for event_id in eligible:
+        value = assigned.get(event_id)
+        if value is None:
+            continue
+        event = eligible[event_id]
+        records.append({
+            "eventId": event_id,
+            "home": event.get("home"), "away": event.get("away"),
+            "retrieved_at": generated_at,
+            "source": ("SportyBet livescore crosscheck already "
+                       "in the pipeline, keyed by the Sportradar "
+                       "event identifier"),
+            "value": value})
+    if not records:
+        return {}
+    return {"livescore_fixture_discovery": records}

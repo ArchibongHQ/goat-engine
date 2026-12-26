@@ -1134,6 +1134,12 @@ try:
     for _family, _rows in _ref.records_from_rss_news(
             WORK, events, TS(), run_date=RUN_DATE).items():
         _ref_records.setdefault(_family, _rows)
+    # Livescore crosscheck rows already in the run folder become
+    # identity cross-check records. Context only at weight zero,
+    # no fixture added and no selection moved.
+    for _family, _rows in _ref.records_from_livescore_diff(
+            WORK, events, TS(), run_date=RUN_DATE).items():
+        _ref_records.setdefault(_family, _rows)
     restored_summary = _ref.attach_restored_context(
         events, _ref_records, retrieved_at=TS())
     atomic_write(os.path.join(
