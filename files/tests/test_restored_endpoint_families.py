@@ -147,5 +147,118 @@ class TestAttach(unittest.TestCase):
         self.assertGreater(signal["score"], 0.0)
 
 
+
+class TestLivescoreProducer(unittest.TestCase):
+    """Synthetic livescore diff rows only. No network."""
+
+    def _write(self, work, payload, name="livescore_diff_2026-12-25.json"):
+        import json
+        with open(os.path.join(work, name), "w",
+                  encoding="utf-8") as handle:
+            json.dump(payload, handle)
+
+    def _payload(self, rows, **kw):
+        base = {"schema_version": 1, "step": "crosscheck",
+                "date": "2026-12-25",
+                "generated_at_wat": "2026-12-25T01:03:53+01:00",
+                "in_both": rows}
+        base.update(kw)
+        return base
+
+    def _row(self, **kw):
+        base = {"event_id": "sr:match:12345678",
+                "kickoff_wat": "2026-12-25T18:00:00+01:00",
+                "fixture_kickoff": "2026-12-25T18:00:00+01:00",
+                "kickoff_match": True, "status": "Not started"}
+        base.update(kw)
+        return base
+
+    def test_exact_identity_row_attaches_present_weight_zero(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            self._write(work, self._payload([self._row()]))
+            events = [event(), event(eventId="sr:match:87654321",
+                                     home="Gamma FC",
+                                     away="Delta United")]
+            records = ref.records_from_livescore_diff(
+                work, events, "2026-12-25T02:00:00+01:00", run_date="2026-12-25")
+            rows = records["livescore_fixture_discovery"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["home"], "Alpha FC")
+            self.assertEqual(rows[0]["away"], "Beta United")
+            self.assertEqual(rows[0]["retrieved_at"],
+                             "2026-12-25T01:03:53+01:00")
+            out = ref.attach_restored_context(
+                events, records, retrieved_at=NOW)
+            block = events[0]["restored_endpoint_context"]
+            row = block["livescore_fixture_discovery"]
+            self.assertEqual(row["status"], "present")
+            self.assertEqual(row["weight"], 0.0)
+            self.assertFalse(row["affects_selections"])
+            self.assertEqual(
+                out["coverage"]["livescore_fixture_discovery"]
+                ["present"], 1)
+            self.assertEqual(
+                out["coverage"]["livescore_fixture_discovery"]
+                ["eligible"], 2)
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["score"], 0.0)
+            self.assertEqual(signal["contributions"], [])
+
+    def test_stale_misnamed_future_and_wrong_step_yield_nothing(self):
+        import tempfile
+        cases = [
+            (self._payload([self._row()], date="2026-12-24"),
+             "livescore_diff_2026-12-25.json"),
+            (self._payload([self._row()], step="morning"),
+             "livescore_diff_2026-12-25.json"),
+            (self._payload(
+                [self._row()],
+                generated_at_wat="2026-12-26T01:03:53+01:00"),
+             "livescore_diff_2026-12-25.json"),
+            (self._payload([self._row()]),
+             "livescore_diff_2026-12-24.json"),
+            (self._payload([self._row()]),
+             "livescore_diff_2026-12-25_midday.json"),
+        ]
+        for payload, name in cases:
+            with tempfile.TemporaryDirectory() as work:
+                self._write(work, payload, name=name)
+                self.assertEqual(
+                    ref.records_from_livescore_diff(
+                        work, [event()], "2026-12-25T02:00:00+01:00",
+                        run_date="2026-12-25"), {})
+
+    def test_duplicate_conflict_malformed_and_simulated(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            self._write(work, self._payload(
+                [self._row(), self._row()]))
+            records = ref.records_from_livescore_diff(
+                work, [event()], "2026-12-25T02:00:00+01:00", run_date="2026-12-25")
+            self.assertEqual(
+                len(records["livescore_fixture_discovery"]), 1)
+        with tempfile.TemporaryDirectory() as work:
+            self._write(work, self._payload([
+                self._row(),
+                self._row(status="Finished"),
+                self._row(event_id=["sr:match:12345678"]),
+                self._row(event_id={"id": "sr:match:12345678"}),
+                self._row(event_id="sr:match:99999999"),
+                self._row(kickoff_match=False),
+            ]))
+            self.assertEqual(
+                ref.records_from_livescore_diff(
+                    work, [event()], "2026-12-25T02:00:00+01:00", run_date="2026-12-25"),
+                {})
+        with tempfile.TemporaryDirectory() as work:
+            self._write(work, self._payload([self._row()]))
+            simulated = event(league="SRL Simulated League")
+            self.assertEqual(
+                ref.records_from_livescore_diff(
+                    work, [simulated], "2026-12-25T02:00:00+01:00",
+                    run_date="2026-12-25"), {})
+
+
 if __name__ == "__main__":
     unittest.main()
