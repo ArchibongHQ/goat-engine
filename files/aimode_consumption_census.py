@@ -416,12 +416,37 @@ def evaluate_aimode_entry_breach(
     is coherent. It never closes Issue 5 and never grants ship
     permission.
     """
+    malformed_inputs = [
+        name for name, value in (
+            ("breach_records", breach_records),
+            ("duplicate_records", duplicate_records),
+            ("aggregate_claims", aggregate_claims))
+        if _malformed_top_level(value, kinds=(list, tuple))]
+    if _malformed_top_level(lawful_counts, kinds=(dict,)):
+        malformed_inputs.append("lawful_counts")
     breach_records = [r for r in (breach_records or [])
-                      if isinstance(r, dict)]
+                      if isinstance(r, dict)] \
+        if isinstance(breach_records, (list, tuple)) else []
     duplicate_records = [r for r in (duplicate_records or [])
-                         if isinstance(r, dict)]
+                         if isinstance(r, dict)] \
+        if isinstance(duplicate_records, (list, tuple)) else []
+    if not isinstance(aggregate_claims, (list, tuple)):
+        aggregate_claims = []
+    if lawful_counts is not None \
+            and not isinstance(lawful_counts, dict):
+        lawful_counts = {}
     breach_summary = _summary_breach(summary)
     findings = []
+
+    if malformed_inputs:
+        findings.append({
+            "code": "BE1_malformed_breach_evidence",
+            "message": (
+                "Breach evaluator input %s is in a malformed "
+                "top-level shape, refused by name "
+                "(aimode_malformed_input) with no credit granted."
+                % ", ".join(malformed_inputs)),
+        })
 
     def fail(code, message):
         findings.append({"code": code, "message": message})
@@ -716,8 +741,32 @@ def evaluate_aimode_entry_breach(
     }
 
 
+def _malformed_top_level(value, kinds=(dict, list, tuple)):
+    """True when a present top-level input is the wrong shape.
+
+    Absence (None) is lawful. Anything else outside the named
+    kinds refuses by name instead of crashing or being silently
+    ignored, and grants no credit.
+    """
+    return value is not None and not isinstance(value, kinds)
+
+
+def _malformed_census_lines():
+    return [
+        "aimode_malformed_input: census is not a record, so it "
+        "is refused by name and no consumption count is claimed. "
+        "Entry breach block: consumed 0 beside breach 0, never "
+        "netted. Breach joined 0, breach consumed 0, breach "
+        "affected 0. Structured beside breach 0. Breach "
+        "identifiers: none. Evaluator failed. "
+        "closes Issue 5 false; ship permission false.",
+    ]
+
+
 def format_aimode_entry_breach_block(census):
     """Print breach beside consumed, even when breach is zero."""
+    if _malformed_top_level(census, kinds=(dict,)):
+        return _malformed_census_lines()
     census = census or {}
     verdict = census.get("breach_evaluation")
     if not isinstance(verdict, dict):
@@ -1520,6 +1569,39 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     join, and every joined unit that does not consume, needs a
     named lawful reason or it is a defect count and an alarm.
     """
+    malformed = [
+        name for name, value, kinds in (
+            ("records", records, (dict, list, tuple)),
+            ("verdicts", verdicts, (dict, list, tuple)),
+            ("events", events, (dict, list, tuple)),
+            ("slips", slips, (dict, list, tuple)),
+            ("summary", summary, (dict,)))
+        if _malformed_top_level(value, kinds=kinds)]
+    if malformed:
+        breach_evaluation = evaluate_aimode_entry_breach(
+            consumed_count=0)
+        return {
+            "fields": [],
+            "alarms": [{
+                "code": "aimode_malformed_input",
+                "field": "expected_goals",
+                "message": (
+                    "Census input %s is in a malformed top-level "
+                    "shape, refused by name with no credit "
+                    "granted and no consumption count claimed. "
+                    "closes Issue 5 false; ship permission false."
+                    % ", ".join(malformed)),
+            }],
+            "warnings": [],
+            "passed": False,
+            "fixtures": 0,
+            "teams": 0,
+            "breach_evaluation": breach_evaluation,
+            "breach_block": format_aimode_entry_breach_block({
+                "fields": [],
+                "breach_evaluation": breach_evaluation,
+            }),
+        }
     explicit_summary, claims = _summary_parts(summary)
     raw_unit_rows = _records_from_input(records) + explicit_summary
     breach_rows = []
@@ -2147,6 +2229,10 @@ def format_aimode_consumption_census(census):
     No source tag and no confidence wording rides on these lines.
     Provenance is rendered separately as an audit appendix.
     """
+    if _malformed_top_level(census, kinds=(dict,)):
+        return (["AI Mode backfill census: no backfill record in "
+                 "this run, so no consumption count is claimed."]
+                + _malformed_census_lines())
     census = census or {}
     fields = census.get("fields") or []
     if not fields:
@@ -2172,6 +2258,12 @@ def render_aimode_consumption_html(census):
     """Responsive report table. The wrapper scrolls sideways on a
     phone instead of pushing the page wide, and every count keeps
     its denominator in the same row."""
+    if _malformed_top_level(census, kinds=(dict,)):
+        return ("<p>AI Mode backfill census: no backfill record "
+                "in this run, so no consumption count is "
+                "claimed.</p>" + "".join(
+                    "<p>%s</p>" % html.escape(line)
+                    for line in _malformed_census_lines()))
     census = census or {}
     fields = census.get("fields") or []
     breach_block = "".join(
@@ -2241,6 +2333,10 @@ def render_aimode_consumption_html(census):
 def render_provenance_appendix_html(census):
     """Audit appendix only. Query and cache provenance lives here,
     never on the board face beside a selection."""
+    if _malformed_top_level(census, kinds=(dict,)):
+        return "".join(
+            "<p>%s</p>" % html.escape(line)
+            for line in _malformed_census_lines())
     entries = []
     for rec in (census or {}).get("fields") or []:
         for item in rec.get("provenance") or []:
