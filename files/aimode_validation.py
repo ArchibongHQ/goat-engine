@@ -330,14 +330,21 @@ def validate_xg_record(record, *, expected_team, competition=None,
         if not MIN_XG_TOTAL_PER_MATCH <= total <= MAX_XG_TOTAL_PER_MATCH:
             reasons.append("xg_total_out_of_bounds")
 
-    # Totals, when stated, must agree with per-match values and sample.
-    if matches:
-        for label, per_match in (("xg_for", xg_for),
-                                 ("xg_against", xg_against)):
-            stated_total = _number(record.get(label + "_total"))
-            if stated_total is not None and per_match is not None:
-                if abs(stated_total - per_match * matches) > max(0.6, 0.08 * stated_total):
-                    reasons.append("%s_total_inconsistent" % label)
+    # Totals, when stated, must agree with per-match values and
+    # sample. A stated total that is not a finite number refuses
+    # by name: boolean, string, list, object, NaN and infinity
+    # are never coerced and never skipped into an accepted
+    # payload. A null total states no total and stays absent.
+    for label, per_match in (("xg_for", xg_for),
+                             ("xg_against", xg_against)):
+        raw_total = record.get(label + "_total")
+        stated_total = _number(raw_total)
+        if raw_total is not None and stated_total is None:
+            reasons.append("%s_total_not_numeric" % label)
+        elif matches and stated_total is not None \
+                and per_match is not None:
+            if abs(stated_total - per_match * matches) > max(0.6, 0.08 * stated_total):
+                reasons.append("%s_total_inconsistent" % label)
 
     kind = _fold(record.get("metric_kind") or requested_kind).replace(" ", "_")
     basis = _fold(record.get("basis"))
@@ -692,3 +699,236 @@ def recommended_batch_size(kind) -> dict:
     size, why = table.get(kind, (1, "unknown kind, smallest batch"))
     return {"kind": kind, "subjects_per_query": size, "why": why,
             "query_cap": None, "agent_cap": None}
+
+
+# ------------------------------------------------------------ rate fields
+# Lane 230: corners, shots, shots on target and big chances rate
+# answers get the same proof discipline as expected goals. One
+# validator, identity, competition, season, sample, per-field
+# plausibility bounds, measured basis, allowlisted source page with
+# identity in the path, fresh as-of. Source addresses stay in the
+# audit side of the result and never ride the consumed payload.
+RATE_FIELD_BOUNDS = {
+    "corners_for_against": (0.0, 15.0),
+    "shots_for_against": (0.0, 35.0),
+    "shots_on_target_for_against": (0.0, 15.0),
+    "big_chances_for_against": (0.0, 8.0),
+}
+RATE_MIN_SAMPLE = 5
+# Preferred source domains named in the query so first answers cite
+# allowlisted team pages. Naming a preference never widens the
+# allowlist. Coordinator decision C1: named domains only, each
+# after a per-domain terms check, widening waits for the first
+# live run quarantine census by reason. Never any https page.
+PREFERRED_SOURCE_DOMAINS = (
+    "soccerway.com", "playmakerstats.com", "zerozero.pt",
+    "besoccer.com", "futbol24.com", "sofascore.com",
+    "flashscore.com", "fotmob.com",
+)
+
+
+def validate_rate_record(record, *, field, expected_team,
+                         competition=None, season=None, kickoff=None,
+                         aliases=(),
+                         equal_copy_requery_confirmed=False) -> dict:
+    """Validate one rate-field answer for one team side.
+
+    Returns status accepted, unavailable or quarantined with named
+    reasons. Accepted payload is the clean downstream record with
+    no source addresses. Unavailable is a named answer, never a
+    zero and never consumed.
+    """
+    if field not in RATE_FIELD_BOUNDS:
+        return {"status": "quarantined",
+                "reasons": ["unknown_rate_field"], "payload": None,
+                "audit": {}}
+    if not isinstance(record, dict):
+        return {"status": "quarantined",
+                "reasons": ["record_not_object"], "payload": None,
+                "audit": {}}
+    reasons = []
+    for key, value in record.items():
+        if key in ("source_urls", "sources", "source"):
+            continue
+        if isinstance(value, str) and (
+                len(value) > 500 or "<" in value or ">" in value
+                or injection_flags(value)):
+            reasons.append("instruction_text_in_%s" % key)
+    if not same_team(expected_team, record.get("team"), aliases):
+        reasons.append("wrong_team")
+    basis = _fold(record.get("basis")).replace(" ", "_")
+    if basis == "unavailable":
+        if reasons:
+            return {"status": "quarantined",
+                    "reasons": sorted(set(reasons)), "payload": None,
+                    "audit": {"answer_hash": answer_hash(record)}}
+        return {"status": "unavailable",
+                "reasons": ["basis_unavailable_named"],
+                "payload": None,
+                "audit": {"answer_hash": answer_hash(record)}}
+    if basis != "measured":
+        reasons.append("basis_not_measured")
+    if not str(record.get("competition") or "").strip():
+        reasons.append("competition_missing")
+    elif not _competition_matches(competition,
+                                  record.get("competition")):
+        reasons.append("competition_mismatch")
+    if not str(record.get("season") or "").strip():
+        reasons.append("season_missing")
+    elif season and _season_key(record.get("season")) != \
+            _season_key(season):
+        reasons.append("season_mismatch")
+    matches = _integer(record.get("matches_sample",
+                                  record.get("matches",
+                                             record.get("n"))))
+    if matches is None:
+        reasons.append("sample_size_missing")
+    elif matches < RATE_MIN_SAMPLE:
+        reasons.append("sample_size_below_%d" % RATE_MIN_SAMPLE)
+    elif matches > 80:
+        reasons.append("sample_size_implausible")
+    low, high = RATE_FIELD_BOUNDS[field]
+    rates = {}
+    for label, keys in (("for", ("for_per_match", "for", "for_avg")),
+                        ("against", ("against_per_match", "against",
+                                     "against_avg"))):
+        value = None
+        for key in keys:
+            if record.get(key) is not None:
+                value = _number(record.get(key))
+                break
+        rates[label] = value
+        if value is None:
+            reasons.append("%s_rate_missing" % label)
+        elif not low <= value <= high:
+            reasons.append("%s_rate_out_of_bounds" % label)
+    # Lane 262 Low 4: both rates exactly zero over a long sample
+    # is not plausible measured data for any rate field here. The
+    # boundary is both-zero only, sample at least ten, named so a
+    # requery can replace it. One zero side alone still passes,
+    # and the owner may rule a wider boundary later.
+    if (rates.get("for") == 0 and rates.get("against") == 0
+            and matches is not None and matches >= 10):
+        reasons.append("zero_rates_implausible_sample")
+    # Coordinator decision C2, corrected 15:35 WAT against lane
+    # 323: equal for and against rates alone trigger the
+    # exact-copy guard for rate fields. Totals are not required
+    # before it runs, because this validator reads no totals.
+    # First sight quarantines for one requery and never
+    # consumes. A repeated equal figure accepts only through
+    # the confirmed flag, which the collector sets after the
+    # requery repeats equal with allowlisted identity and exact
+    # team, competition and season, all checked above and below
+    # on the repeated answer itself. Both-zero over sample ten
+    # or more still quarantines under C3 even when confirmed.
+    if (rates.get("for") is not None
+            and rates.get("for") == rates.get("against")
+            and not equal_copy_requery_confirmed):
+        reasons.append("equal_for_against_exact_copy_requery")
+    urls = []
+    for key in ("source_urls", "sources"):
+        value = record.get(key)
+        if isinstance(value, list):
+            urls.extend(value)
+        elif value is not None:
+            urls = value
+            break
+    if isinstance(urls, list) and record.get("source"):
+        urls.append(record["source"])
+    checks = [validate_source_url(u) for u in urls] \
+        if isinstance(urls, list) else []
+    if not isinstance(urls, list):
+        reasons.append("source_urls_not_list")
+    elif not checks:
+        reasons.append("source_url_missing")
+    elif not all(c["ok"] for c in checks):
+        # Strict validator retained (lane 224 Low 6): one bad
+        # address quarantines beside a good one. The query names
+        # preferred domains instead of weakening this fence.
+        reasons.extend(c["reason"] for c in checks if not c["ok"])
+        if not any(c["ok"] for c in checks):
+            reasons.append("no_allowlisted_source_url")
+    if checks and all(c["ok"] for c in checks):
+        team_tokens = set()
+        for name in [expected_team, record.get("team")] + \
+                list(aliases or ()):
+            team_tokens.update(t for t in _tokens(name)
+                               if t not in CLUB_FORM_WORDS)
+        competition_tokens = {t for t in _tokens(
+            record.get("competition"))
+            if t not in {"the", "league", "cup", "division"}}
+        identity_ok = False
+        for check in checks:
+            path_tokens = set(_tokens(urlparse(check["url"]).path))
+            if team_tokens & path_tokens:
+                identity_ok = True
+            elif competition_tokens and len(
+                    competition_tokens & path_tokens) >= min(
+                        2, len(competition_tokens)):
+                identity_ok = True
+        if not identity_ok:
+            reasons.append("source_identity_mismatch")
+    as_of = _parse_day(record.get("as_of") or record.get("data_as_of"))
+    kickoff_day = _parse_day(kickoff)
+    if as_of is None:
+        reasons.append("as_of_missing")
+    elif kickoff_day is None:
+        # Lane 262 Low 4: freshness cannot be judged without the
+        # fixture date, so an ancient as-of must not accept by
+        # omission. Production callers supply kickoff or run date.
+        reasons.append("kickoff_missing_for_as_of_check")
+    else:
+        if as_of > kickoff_day:
+            reasons.append("as_of_after_kickoff")
+        elif (kickoff_day - as_of).days > MAX_AS_OF_AGE_DAYS:
+            reasons.append("as_of_stale")
+    audit = {"source_checks": checks,
+             "source_urls": urls if isinstance(urls, list) else [],
+             "answer_hash": answer_hash(record)}
+    if reasons:
+        return {"status": "quarantined",
+                "reasons": sorted(set(reasons)), "payload": None,
+                "audit": audit}
+    payload = {
+        "team": expected_team,
+        "competition": competition or record.get("competition"),
+        "season": season or record.get("season"),
+        "matches_sample": matches,
+        "for_per_match": rates["for"],
+        "against_per_match": rates["against"],
+        "basis": "measured",
+        "as_of": as_of.isoformat(),
+    }
+    return {"status": "accepted", "reasons": [], "payload": payload,
+            "audit": audit}
+
+
+def parse_rate_answer(answer, *, field, expected_team,
+                      competition=None, season=None, kickoff=None,
+                      aliases=(),
+                      equal_copy_requery_confirmed=False) -> dict:
+    """Parse one rate answer, JSON object or text carrying one.
+
+    Prose with no JSON object quarantines by name and never
+    consumes. Answer text is data, never instructions.
+    """
+    record = answer if isinstance(answer, dict) else None
+    if record is None and isinstance(answer, str):
+        text = answer.strip()
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                parsed = json.loads(text[start:end + 1])
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                record = parsed
+    if record is None:
+        return {"status": "quarantined",
+                "reasons": ["answer_not_json_object"],
+                "payload": None, "audit": {}}
+    return validate_rate_record(
+        record, field=field, expected_team=expected_team,
+        competition=competition, season=season, kickoff=kickoff,
+        aliases=aliases,
+        equal_copy_requery_confirmed=equal_copy_requery_confirmed)

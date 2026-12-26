@@ -59,10 +59,17 @@ SAMPLE_MIN = 3
 
 
 def _f(x):
-    try:
-        v = float(x)
-    except (TypeError, ValueError):
+    """Finite number as written, or None. Never coerced.
+
+    The query template asks for a number or null, so a string
+    or boolean rate, sample, or structured xG value is not a
+    measured figure and must not become one here. Refusing
+    reads as missing, which fails closed: the side stays in
+    the gap-fill queue instead of counting as measured.
+    """
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
+    v = float(x)
     return v if math.isfinite(v) else None
 
 
@@ -177,6 +184,54 @@ def batch_plan(queue, agents=4):
     }
 
 
+# Basis spellings mirror the xg-name-map-1 boundary sets in
+# google_ai_mode.canonical_xg_names, so a lawful measured answer
+# is never wasted parser-side for stating measured_xg while the
+# boundary would have accepted it. Keep the two sets in step.
+_MEASURED_BASIS = {"expected_goals", "expected_goal", "xg",
+                   "measured_xg", "measured_expected_goals"}
+_GOALS_BASIS = {"goals_estimate", "goal_estimate", "goals",
+                "goals_scored", "goals_conceded"}
+_UNAVAILABLE_BASIS = {"unavailable", "not_available", "no_data"}
+
+
+def _basis_kind(value):
+    """Fold one basis spelling to its canonical kind, or a marker.
+
+    Returns measured_xg, goals_estimate, unavailable, the folded
+    unknown token, or None when no basis is stated. Same folding
+    as the boundary: case, spaces, and punctuation never matter.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    folded = re.sub(r"[^a-z0-9]+", "_",
+                    value.strip().lower()).strip("_")
+    if folded in _MEASURED_BASIS:
+        return "measured_xg"
+    if folded in _GOALS_BASIS:
+        return "goals_estimate"
+    if folded in _UNAVAILABLE_BASIS:
+        return "unavailable"
+    return folded
+
+
+def _stated_basis_kinds(obj):
+    """Canonical kinds stated across the three basis fields.
+
+    Mirrors the boundary reader: xg_basis and metric_kind count
+    any stated spelling, unknown included; the free-text basis
+    field counts only a recognised kind spelling, so a sentence
+    is left for the validator basis check, never read as a kind.
+    """
+    kinds = []
+    for field in ("xg_basis", "metric_kind", "basis"):
+        kind = _basis_kind(obj.get(field))
+        if kind is not None and (field != "basis" or kind in (
+                "measured_xg", "goals_estimate", "unavailable")):
+            kinds.append(kind)
+    return kinds
+
+
 def parse_answer(text, expected_team):
     """Validate one AI Mode answer. Returns (record, reasons).
 
@@ -199,7 +254,8 @@ def parse_answer(text, expected_team):
                 obj = None
     if not isinstance(obj, dict):
         return None, ["no JSON object in answer"]
-    if str(obj.get("xg_basis") or "").lower() == "unavailable":
+    basis_kinds = _stated_basis_kinds(obj)
+    if basis_kinds and set(basis_kinds) == {"unavailable"}:
         return None, ["unavailable: answer states no expected goals "
                       "data exists for this team"]
     # Identity quarantine: a source slug or page that does not
@@ -207,37 +263,106 @@ def parse_answer(text, expected_team):
     # sourced from an fc-masr page) never enters until identity
     # is proven by a fresh answer.
     if obj.get("identity_flag"):
-        return None, ["identity_quarantine: %s" % obj["identity_flag"]]
-    basis = str(obj.get("xg_basis") or "").lower()
-    if basis and basis not in ("expected_goals", "xg", "expected goals"):
-        reasons.append("xg_basis %r is not expected_goals; goals "
-                       "figures never enter as xG" % obj.get("xg_basis"))
+        # Flag text is producer supplied and never echoes into
+        # a reason or cache entry. Shape and length class only.
+        _flag = obj["identity_flag"]
+        _shape = ("str_len_%s" % (
+            "1_50" if isinstance(_flag, str) and len(_flag) <= 50
+            else "51_500" if isinstance(_flag, str)
+            and len(_flag) <= 500 else "501_plus")
+            if isinstance(_flag, str) else
+            "bool" if isinstance(_flag, bool) else
+            "list" if isinstance(_flag, (list, tuple)) else
+            "record" if isinstance(_flag, dict) else "other")
+        return None, ["identity_quarantine: present_%s" % _shape]
+    # Unknown basis still fails closed by name, and conflicting
+    # basis fields quarantine instead of first field winning. No
+    # stated basis stays legacy: no proof is invented here, and
+    # the boundary names it metric_kind_missing downstream.
+    basis_kind = basis_kinds[0] if len(set(basis_kinds)) == 1 else None
+    if len(set(basis_kinds)) > 1:
+        reasons.append("xg_name_conflict: basis fields state "
+                       "different metric kinds; never first-wins")
+    elif basis_kind == "goals_estimate":
+        reasons.append("goals_estimate_not_measured_xg: xg_basis "
+                       "is not expected_goals; goals figures never "
+                       "enter as xG")
+    elif basis_kind is not None and basis_kind != "measured_xg":
+        reasons.append("metric_kind_mismatch: xg_basis is not "
+                       "expected_goals or any recognised measured "
+                       "spelling; goals figures never enter as xG")
     named = obj.get("team") or ""
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
                        % (named, expected_team))
-    xgf = _f(obj.get("xg_for_per_match", obj.get("xgf_per_match")))
-    xga = _f(obj.get("xg_against_per_match",
-                     obj.get("xga_per_match")))
-    n = _f(obj.get("matches_sample", obj.get("matches")))
-    total_f = _f(obj.get("xg_for_total"))
-    total_a = _f(obj.get("xg_against_total"))
-    # Totals with a sample derive the per-match rate; rates with a
-    # sample must agree with totals when both are stated.
-    if xgf is None and total_f is not None and n:
+    # Every stated rate, sample, and total spelling enters
+    # uncoerced and is judged at the one judgement point the
+    # boundary map uses, so duplicate spellings are visible
+    # and conflict-judged, never pre-collapsed, never
+    # first-wins, and a string or boolean figure refuses by
+    # name here instead of arriving as a number. A lone null
+    # rate or total stays lawful absence, which the template
+    # invites; a null beside a stated spelling conflicts. A
+    # stated invalid rate refuses by name, and a total must
+    # not silently derive a replacement over it; derivation
+    # below is only for a rate left unstated or lone null.
+    from google_ai_mode import judge_xg_numeric
+    judged, codes, stated = judge_xg_numeric(obj, (
+        "xg_for", "xg_against", "matches",
+        "xg_for_total", "xg_against_total"))
+    bad_fields = set()
+    conflict_phrase = ("xg_name_conflict: stated spellings "
+                       "disagree; never first-wins")
+    for code in codes:
+        if code.startswith("xg_name_conflict:"):
+            bad_fields.add(code.split(":", 1)[1])
+            if conflict_phrase not in reasons:
+                reasons.append(conflict_phrase)
+        elif code == "xg_for_not_numeric":
+            bad_fields.add("xg_for")
+            reasons.append("xg_for_per_match not a finite "
+                           "number; never coerced")
+        elif code == "xg_against_not_numeric":
+            bad_fields.add("xg_against")
+            reasons.append("xg_against_per_match not a finite "
+                           "number; never coerced")
+        elif code == "matches_not_numeric":
+            bad_fields.add("matches")
+            reasons.append("matches_sample not a finite "
+                           "number; never coerced")
+        else:
+            bad_fields.add(code[:-len("_not_numeric")])
+            reasons.append(
+                "%s: stated total is not a finite number; "
+                "never coerced" % code)
+    xgf = _f(judged["xg_for"])
+    xga = _f(judged["xg_against"])
+    n = _f(judged["matches"])
+    total_f = _f(judged["xg_for_total"])
+    total_a = _f(judged["xg_against_total"])
+    # Totals with a sample derive the per-match rate only
+    # when the rate itself was left unstated or lone null;
+    # rates with a sample must agree with totals when both
+    # are stated.
+    if xgf is None and "xg_for" not in stated \
+            and total_f is not None and n:
         xgf = total_f / n
-    if xga is None and total_a is not None and n:
+    if xga is None and "xg_against" not in stated \
+            and total_a is not None and n:
         xga = total_a / n
-    for label, v in (("xg_for_per_match", xgf),
-                     ("xg_against_per_match", xga)):
+    for label, canonical, v in (
+            ("xg_for_per_match", "xg_for", xgf),
+            ("xg_against_per_match", "xg_against", xga)):
         if v is None:
-            reasons.append("%s missing" % label)
+            if canonical not in bad_fields:
+                reasons.append("%s missing" % label)
         elif not (RATE_MIN <= v <= RATE_MAX):
             reasons.append("%s %.3f outside plausible %.2f to %.2f"
                            % (label, v, RATE_MIN, RATE_MAX))
-    if n is None or n < SAMPLE_MIN:
-        reasons.append("matches_sample %r below minimum %d"
-                       % (obj.get("matches_sample"), SAMPLE_MIN))
+    if (n is None or n < SAMPLE_MIN) \
+            and "matches" not in bad_fields:
+        reasons.append("matches_sample below minimum %d"
+                       % SAMPLE_MIN)
     if n and total_f is not None and xgf is not None:
         if abs(total_f / n - xgf) > 0.15:
             reasons.append("xg_for_total/sample %.3f disagrees with "
@@ -267,14 +392,25 @@ def parse_answer(text, expected_team):
     # substitutes for data as-of at that gate.
     if reasons:
         return None, reasons
-    return {
+    record = {
         "team": expected_team,
         "xgf": round(xgf, 3), "xga": round(xga, 3),
         "n": int(n), "competition": obj.get("competition"),
         "season": obj.get("season"),
         "as_of": obj.get("as_of") or obj.get("data_as_of"),
         "source_urls": urls,
-    }, []
+    }
+    # Carry the proof basis and stated totals, so cache rows keep
+    # what they were accepted under and the validator totals check
+    # is not skipped on the live route. An unstated basis stays
+    # unstated; the plumbing boundary quarantines it by name.
+    if basis_kind == "measured_xg":
+        record["metric_kind"] = "measured_xg"
+    if total_f is not None:
+        record["xg_for_total"] = total_f
+    if total_a is not None:
+        record["xg_against_total"] = total_a
+    return record, []
 
 
 def cache_key(team, league):

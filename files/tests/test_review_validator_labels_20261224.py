@@ -30,7 +30,7 @@ def event(**over):
 def record(team="Alpha FC", **over):
     row = {"team": team, "xgf": 1.6, "xga": 1.0, "matches": 12,
            "competition": "Test League", "season": "2026/27",
-           "as_of": "2026-12-23",
+           "metric_kind": "measured_xg", "as_of": "2026-12-23",
            "source_urls": ["https://footystats.org/clubs/alpha-fc"]}
     row.update(over)
     return row

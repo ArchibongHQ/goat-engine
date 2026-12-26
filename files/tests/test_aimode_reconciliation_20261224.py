@@ -29,7 +29,7 @@ def event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
 def xg_record(team, xgf=1.6, xga=1.0, source=None, **extra):
     row = {"team": team, "xgf": xgf, "xga": xga, "matches": 12,
            "competition": "Test League", "season": "2026/27",
-           "as_of": "2026-12-23",
+           "metric_kind": "measured_xg", "as_of": "2026-12-23",
            "source": source or
            "https://footystats.org/clubs/%s-1" % team.split()[0].lower()}
     row.update(extra)
@@ -82,6 +82,7 @@ class EvidenceGateTest(unittest.TestCase):
             "fixture": "Alpha FC vs Beta FC",
             "xg": [{"team": "Alpha FC", "xgf": 1.6, "xga": 1.0,
                     "n": 12, "competition": "Test Premier League 2026/27",
+                    "metric_kind": "measured_xg",
                     "source_urls": [
                         "https://footystats.org/clubs/alpha-1"]}]}]}
         out, applied, records = self.ingest(payload)
@@ -92,7 +93,7 @@ class EvidenceGateTest(unittest.TestCase):
         cache = {"alpha fc|premier league": {
             "record": {"team": "Alpha FC", "xgf": 1.6, "xga": 1.0,
                        "n": 12, "competition": "Test Premier League",
-                       "season": None,
+                       "metric_kind": "measured_xg", "season": None,
                        "source_urls": [
                            "https://footystats.org/clubs/alpha-1"]},
             "fetched_at": DATE + "T13:39:00+01:00"}}

@@ -1708,11 +1708,510 @@ def _xg_validation_context(event, side):
     }
 
 
+def _xg_pack_query(team, fixture):
+    """Atomic exact expected-goals query for one team side.
+
+    Same template as the live route, so pack answers and route
+    answers carry identical proof fields for the validator.
+    """
+    import aimode_xg as _xg_query_lane
+    league = ""
+    if isinstance(fixture, dict):
+        league = str(fixture.get("league") or
+                     fixture.get("competition") or "").strip()
+    return _xg_query_lane.QUERY_TEMPLATE.format(
+        team=team, league=league or "their league")
+
+
+def _scope_league(team_scopes, team):
+    """League name from a team scope tuple, or None.
+
+    Scopes carry (competition, season) in the xG route; older
+    callers may pass a plain league string. Anything else is
+    unknown and the query falls back to a generic league phrase,
+    never an invented competition.
+    """
+    scope = (team_scopes or {}).get(team)
+    if isinstance(scope, str) and scope.strip():
+        return scope.strip()
+    if isinstance(scope, (list, tuple)) and scope:
+        first = scope[0]
+        if isinstance(first, str) and first.strip():
+            return first.strip()
+    return None
+
+
+XG_NAME_MAP_VERSION = "xg-name-map-1"
+
+_XG_NAME_SPELLINGS = {
+    "matches": ("matches_sample", "matches", "n"),
+    "xg_for": ("xg_for_per_match", "xgf_per_match", "xg_for", "xgf"),
+    "xg_against": ("xg_against_per_match", "xga_per_match",
+                   "xg_against", "xga"),
+    "xg_for_total": ("xg_for_total", "xgf_total", "total_xg_for",
+                     "xg_for_season_total"),
+    "xg_against_total": ("xg_against_total", "xga_total",
+                         "total_xg_against",
+                         "xg_against_season_total"),
+}
+_XG_MEASURED_KINDS = {"expected_goals", "expected_goal", "xg",
+                      "measured_xg", "measured_expected_goals"}
+_XG_GOALS_KINDS = {"goals_estimate", "goal_estimate", "goals",
+                   "goals_scored", "goals_conceded"}
+_XG_UNAVAILABLE_KINDS = {"unavailable", "not_available", "no_data"}
+
+
+def _xg_kind_token(value):
+    """Fold one basis spelling to its canonical kind, or a marker.
+
+    Returns measured_xg, goals_estimate, unavailable, the folded
+    unknown token, or None when no basis is stated. Only a
+    recognised expected-goals spelling becomes measured_xg.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    token = re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
+    if token in _XG_MEASURED_KINDS:
+        return "measured_xg"
+    if token in _XG_GOALS_KINDS:
+        return "goals_estimate"
+    if token in _XG_UNAVAILABLE_KINDS:
+        return "unavailable"
+    return token
+
+
+def _xg_spellings_equal(first, second):
+    """True only when two duplicate spellings state the same value.
+
+    A boolean is never a number, so True beside 1.0 conflicts.
+    NaN and infinity never collapse, even beside themselves. An
+    unparseable value beside a parseable number conflicts; a lone
+    unparseable value passes through for the validator to refuse.
+    """
+    if isinstance(first, bool) or isinstance(second, bool):
+        return isinstance(first, bool) and isinstance(second, bool) \
+            and first == second
+    numbers = [isinstance(v, (int, float)) for v in (first, second)]
+    if any(numbers):
+        if not all(numbers):
+            return False
+        return all(v == v and v not in (float("inf"), float("-inf"))
+                   for v in (first, second)) \
+            and float(first) == float(second)
+    return type(first) is type(second) and first == second
+
+
+def _judge_xg_spellings(canonical, spellings, rec):
+    """Judge every stated spelling of one canonical field.
+
+    Returns (value, reasons, conflict). Equal duplicate
+    spellings collapse to the stated value; different duplicates
+    conflict, never first-wins. Every canonical field here is
+    numeric: sample, both per-match rates, and both totals. A
+    stated value that is not a finite number, boolean, string,
+    list, object, NaN or infinity under any spelling,
+    quarantines by its not-numeric name and the value is None,
+    so the raw value cannot travel and is never coerced or
+    echoed. A lone null is lawful absence where the template
+    asks number or null; a null beside a stated spelling
+    disagrees with that spelling and conflicts. This is the
+    one judgement point: the boundary map below and the answer
+    parser both call it, so a rate, sample, or total is judged
+    identically however it arrives.
+    """
+    present = [rec[name] for name in spellings
+               if rec.get(name) is not None]
+    reasons = []
+    bad = False
+    if present and any(name in rec and rec[name] is None
+                       for name in spellings):
+        reasons.append("xg_name_conflict")
+        bad = True
+    if any(isinstance(value, bool) or
+           not isinstance(value, (int, float)) or
+           value != value or
+           value in (float("inf"), float("-inf"))
+           for value in present):
+        reasons.append("%s_not_numeric" % canonical)
+        bad = True
+    conflict = bool(present) and not all(
+        _xg_spellings_equal(present[0], value)
+        for value in present[1:])
+    if not present or bad or conflict:
+        return None, reasons, conflict
+    return present[0], reasons, conflict
+
+
+def judge_xg_numeric(rec, canonicals):
+    """Judge stated numeric fields in one answer record.
+
+    Returns (values, reasons, stated) for the named canonical
+    fields under every spelling, through the same
+    _judge_xg_spellings the boundary map uses. The parser
+    hands stated values through exactly as written, so a
+    string or boolean rate, sample, or total refuses by name
+    here instead of arriving as a number, and duplicate
+    spellings are visible and conflict-judged, never
+    pre-collapsed and never first-wins. A conflict reason
+    carries its canonical field after a colon so the parser
+    can phrase it per field; stated names the fields with any
+    non-null spelling, which is how the parser tells a stated
+    invalid rate from a lone null it may derive over.
+    """
+    rec = rec if isinstance(rec, dict) else {}
+    values = {}
+    reasons = []
+    stated = set()
+    for canonical in canonicals:
+        spellings = _XG_NAME_SPELLINGS[canonical]
+        value, judged, conflict = _judge_xg_spellings(
+            canonical, spellings, rec)
+        for reason in judged:
+            reasons.append(
+                "xg_name_conflict:%s" % canonical
+                if reason == "xg_name_conflict" else reason)
+        if conflict:
+            tag = "xg_name_conflict:%s" % canonical
+            if tag not in reasons:
+                reasons.append(tag)
+        if any(rec.get(name) is not None for name in spellings):
+            stated.add(canonical)
+        values[canonical] = value
+    return values, reasons, stated
+
+
+def judge_xg_totals(rec):
+    """Judge stated totals in one answer record, uncoerced.
+
+    Returns (xg_for_total, xg_against_total, reasons) under
+    every spelling, through judge_xg_numeric. Conflict
+    reasons lose their field tag here, keeping the codes the
+    totals route has always printed.
+    """
+    values, tagged, _stated = judge_xg_numeric(
+        rec, ("xg_for_total", "xg_against_total"))
+    reasons = []
+    for reason in tagged:
+        plain = ("xg_name_conflict"
+                 if reason.startswith("xg_name_conflict:")
+                 else reason)
+        if plain not in reasons:
+            reasons.append(plain)
+    return (values["xg_for_total"], values["xg_against_total"],
+            reasons)
+
+
+def canonical_xg_names(rec):
+    """xg-name-map-1: one canonical name map for every caller.
+
+    Pure. Returns (mapped, reasons, unavailable). Template, parser,
+    cache, fallback and manifest rows all enter validated_xg_record,
+    so mapping here binds the whole caller chain. Equal duplicate
+    spellings collapse; different duplicates quarantine by name as
+    xg_name_conflict, never first-wins. Totals spellings are
+    conflict-judged the same way, and the collapsed total still
+    reaches the validator, which judges it against the per-match
+    rate and sample. Rate and sample spellings are judged to the
+    same standard: equal duplicates collapse, different
+    duplicates conflict, and a null beside a stated spelling
+    conflicts. A stated sample, rate, or total that is not a
+    finite number, boolean, string, list, object, NaN or
+    infinity under any spelling, quarantines by name as
+    matches_not_numeric, xg_for_not_numeric,
+    xg_against_not_numeric, xg_for_total_not_numeric, or
+    xg_against_total_not_numeric, never coerced, never echoed,
+    and never carried raw into an accepted payload. A lone null
+    rate or total stays lawful absence, because the query
+    template asks number or null and season total or null.
+    Missing basis
+    quarantines metric_kind_missing and unknown basis
+    metric_kind_mismatch;
+    legacy rows without metric proof flip on replay, named.
+    Unavailable short-circuits and never becomes zero.
+    """
+    rec = rec if isinstance(rec, dict) else {}
+    mapped = {}
+    reasons = []
+    for canonical, spellings in _XG_NAME_SPELLINGS.items():
+        value, judged, conflict = _judge_xg_spellings(
+            canonical, spellings, rec)
+        reasons.extend(judged)
+        if conflict and "xg_name_conflict" not in reasons:
+            reasons.append("xg_name_conflict")
+        mapped[canonical] = value
+    kinds = []
+    for name in ("xg_basis", "metric_kind", "basis"):
+        token = _xg_kind_token(rec.get(name))
+        # Free-text basis, such as a goals-scored sentence, is not
+        # a kind spelling; the validator still reads it as basis.
+        if token is not None and (name != "basis" or token in (
+                "measured_xg", "goals_estimate", "unavailable")):
+            kinds.append(token)
+    unavailable = False
+    if not kinds:
+        mapped["metric_kind"] = None
+        reasons.append("metric_kind_missing")
+    elif len(set(kinds)) > 1:
+        mapped["metric_kind"] = None
+        reasons.append("xg_name_conflict")
+    elif kinds[0] == "unavailable":
+        mapped["metric_kind"] = None
+        unavailable = True
+    elif kinds[0] in ("measured_xg", "goals_estimate"):
+        mapped["metric_kind"] = kinds[0]
+    else:
+        mapped["metric_kind"] = kinds[0]
+        reasons.append("metric_kind_mismatch")
+    return mapped, reasons, unavailable
+
+
+def _stated_text_shape(value):
+    """Closed shape and length class for stated free text.
+
+    Flag, note, and conflict text is producer supplied and may
+    carry anything, so reasons and cache entries name only the
+    shape and a length class, never the text itself.
+    """
+    if isinstance(value, str):
+        size = len(value)
+        band = ("0" if size == 0 else "1_50" if size <= 50
+                else "51_500" if size <= 500 else "501_plus")
+        return "str_len_%s" % band
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (list, tuple)):
+        return "list_len_%d" % min(len(value), 999)
+    if isinstance(value, dict):
+        return "record_keys_%d" % min(len(value), 999)
+    if isinstance(value, (int, float)):
+        return "number"
+    return "other"
+
+
+# Exact reason codes the boundary and validator emit. A cached
+# reason travels verbatim only when it is one of these codes or
+# one of the closed shape families below. A prefix is not an
+# allowlist: an invented code under a known prefix is producer
+# text and is shape-named, never echoed on replay. A code this
+# set misses still quarantines; only its wording is shape-named.
+_SAFE_REASON_CODES = frozenset({
+    "record_missing", "record_not_object", "team_missing",
+    "wrong_team", "source_urls_not_list", "source_url_not_string",
+    "source_url_missing", "missing_source_url",
+    "source_url_not_https", "source_url_has_credentials",
+    "source_url_host_not_public_name",
+    "source_domain_not_allowlisted",
+    "generic_source_url_no_team_page",
+    "source_url_instruction_or_oversized",
+    "no_allowlisted_source_url", "source_identity_mismatch",
+    "basis_unavailable_named", "basis_not_measured",
+    "metric_kind_missing", "metric_kind_mismatch",
+    "xg_name_conflict", "matches_not_numeric",
+    "xg_for_not_numeric", "xg_against_not_numeric",
+    "xg_for_total_not_numeric", "xg_against_total_not_numeric",
+    "matches_out_of_bounds", "xg_for_out_of_bounds",
+    "xg_against_out_of_bounds", "xg_for_total_out_of_bounds",
+    "xg_against_total_out_of_bounds", "xg_total_out_of_bounds",
+    "xg_for_total_inconsistent", "xg_against_total_inconsistent",
+    "xg_for_missing", "xg_against_missing",
+    "expected_competition_missing", "expected_season_missing",
+    "competition_missing", "competition_mismatch",
+    "season_missing", "season_mismatch",
+    "sample_size_missing", "sample_size_below_3",
+    "sample_size_implausible", "goals_estimate_not_measured_xg",
+    "as_of_missing", "as_of_after_kickoff", "as_of_stale",
+    "contradicts_reference_xg_for",
+    "contradicts_reference_xg_against",
+    "fetched_at_invalid", "fetched_at_after_generation",
+    "fetched_at_after_kickoff", "fetched_at_before_as_of",
+    "generation_stamp_invalid", "instruction_text_in_record_field",
+    "oversized_nesting_in_record", "quarantined_in_cache",
+    "not_needed_existing", "conflicting_duplicate_payload_quarantined",
+    "conflicting_existing_cache_quarantined",
+    "conflicting_cache_quarantine_sticky",
+    "validator_quarantine_no_candidate",
+    "identity_flag:binding_mismatch",
+})
+_SAFE_REASON_SHAPE = (
+    r"(?:str_len_(?:0|1_50|51_500|501_plus)|bool|"
+    r"list_len_\d{1,3}|record_keys_\d{1,3}|number|other)")
+_SAFE_REASON_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"(?:identity_flag|source_flag|matches_flag|conflict|"
+    r"xg_conflict):present_" + _SAFE_REASON_SHAPE,
+    r"duplicate_conflict_quarantined:present_" + _SAFE_REASON_SHAPE,
+    r"quarantine_reason_present_" + _SAFE_REASON_SHAPE,
+    r"xg_name_conflict:(?:matches|xg_for|xg_against|"
+    r"xg_for_total|xg_against_total)",
+))
+
+
+def _safe_quarantine_reason(reason):
+    """Keep exact known reason codes, shape-name anything else.
+
+    Cached quarantine reasons are producer-adjacent text. Only
+    an exact code this boundary or the validator emits, or a
+    closed shape family, travels; every other string, phrase
+    or invented code under a known prefix alike, is named by
+    shape and length class so it cannot echo on replay.
+    """
+    text = str(reason or "")
+    if text in _SAFE_REASON_CODES or any(
+            pattern.fullmatch(text)
+            for pattern in _SAFE_REASON_PATTERNS):
+        return text
+    return "quarantine_reason_present_%s" % _stated_text_shape(text)
+
+
+def _safe_finite_float(value, bound=1000000.0):
+    """Finite float inside a bound, or None without overflow.
+
+    JSON integers are unbounded. Converting one directly can
+    raise OverflowError before any named refusal, so magnitude
+    is judged on the integer itself first.
+    """
+    if isinstance(value, bool) or \
+            not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int) and abs(value) > bound:
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    if number != number or number in (float("inf"),
+                                       float("-inf")) or \
+            abs(number) > bound:
+        return None
+    return number
+
+
+def _parse_fetched_stamp(value):
+    """Parse a full fetched stamp, or return None.
+
+    Returns (day, instant, normalized). A date alone stays a
+    date. A time must carry Z or an explicit offset and is
+    normalized to a UTC instant. Any suffix text, invalid
+    time, or naive time refuses, so no fetched text travels
+    raw into a record or cache.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").date()
+        except ValueError:
+            return None
+        if day.strftime("%Y-%m-%d") != text:
+            return None
+        return day, None, text
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})"
+        r"(?::(\d{2})(?:\.(\d{1,6}))?)?"
+        r"(Z|[+-]\d{2}:?\d{2})", text)
+    if not match:
+        return None
+    zone = match.group(6)
+    if zone == "Z":
+        offset_minutes = 0
+        zone = "+00:00"
+    else:
+        digits = zone[1:].replace(":", "")
+        offset_minutes = (1 if zone[0] == "+" else -1) * (
+            int(digits[:2]) * 60 + int(digits[2:]))
+        # Real retrieval zones only, minus 12:00 to plus 14:00.
+        # A fictional offset keeps instant arithmetic correct
+        # but is not a stamp any retrieval produced.
+        if int(digits[2:]) > 59 or \
+                not -720 <= offset_minutes <= 840:
+            return None
+        if ":" not in zone:
+            zone = zone[:3] + ":" + zone[3:]
+    fraction = (match.group(5) or "0").ljust(6, "0")
+    stamp = "%sT%s:%s:%s.%s%s" % (
+        match.group(1), match.group(2), match.group(3),
+        match.group(4) or "00", fraction, zone)
+    try:
+        instant = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    instant = instant.astimezone(timezone.utc)
+    # Fractional seconds are part of the stated instant and
+    # survive normalization, so audit stamps differing only
+    # below one second still conflict by exact instant.
+    normalized = instant.strftime("%Y-%m-%dT%H:%M:%S")
+    if instant.microsecond:
+        normalized += ".%06d" % instant.microsecond
+    return instant.date(), instant, normalized + "Z"
+
+
+def _parse_generation_stamp(value):
+    """Parse an answered or generation stamp as an exact bound.
+
+    Returns (day, instant, normalized) like the fetched parser,
+    or None. The freshness gate allows a date alone, a naive
+    Nigerian time, WAT, UTC, GMT, Z, a numeric offset, and a
+    same-day time range such as 13:38-13:40. Each form reads
+    as the instant it names: naive and range stamps are
+    Nigerian time, a range bound is its end, and no form falls
+    back to a date prefix that would let a later same-day
+    fetch pass. A space-separated range is the cloud batch
+    form; a T-separated minus form with an end after its start
+    inside six hours is a range, otherwise a numeric offset.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    range_match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})([ T])(\d{2}):(\d{2})"
+        r"-(\d{2}):(\d{2})"
+        r"(?:\s*(WAT|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?", text)
+    if range_match:
+        start = int(range_match.group(3)) * 60 + \
+            int(range_match.group(4))
+        end = int(range_match.group(5)) * 60 + \
+            int(range_match.group(6))
+        if range_match.group(2) == " " or \
+                0 < end - start <= 360:
+            zone = range_match.group(7) or "WAT"
+            end_day = range_match.group(1)
+            if end <= start:
+                # A range crossing midnight ends the next day.
+                try:
+                    end_day = (datetime.strptime(
+                        end_day, "%Y-%m-%d").date() +
+                        timedelta(days=1)).isoformat()
+                except ValueError:
+                    return None
+            return _parse_fetched_stamp(
+                "%sT%s:%s:00%s" % (
+                    end_day, range_match.group(5),
+                    range_match.group(6),
+                    {"WAT": "+01:00", "UTC": "Z", "GMT": "Z",
+                     "Z": "Z"}.get(zone, zone)))
+    fetched = _parse_fetched_stamp(text)
+    if fetched is not None:
+        return fetched
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})"
+        r"(?::(\d{2})(?:\.(\d{1,6}))?)?"
+        r"(?:\s*(WAT|UTC|GMT))?", text)
+    if not match:
+        return None
+    zone = {"WAT": "+01:00", "UTC": "Z", "GMT": "Z"}.get(
+        match.group(6) or "WAT")
+    fraction = ("." + match.group(5)) if match.group(5) else ""
+    return _parse_fetched_stamp(
+        "%sT%s:%s:%s%s%s" % (
+            match.group(1), match.group(2), match.group(3),
+            match.group(4) or "00", fraction, zone))
+
+
 def validated_xg_record(record, expected_team, kickoff=None,
                         competition=None, season=None,
                         existing=None, reference=None,
                         aliases=(), expected_competition=None,
-                        expected_season=None):
+                        expected_season=None, generation=None):
     """Lane H validation at the plumbing boundary.
 
     Returns (payload, reasons). Payload is the clean downstream
@@ -1731,14 +2230,42 @@ def validated_xg_record(record, expected_team, kickoff=None,
     reasons = []
     for flag in ("identity_flag", "source_flag", "matches_flag",
                  "conflict", "xg_conflict"):
-        if rec.get(flag) or envelope.get(flag):
-            reasons.append("%s: %s" % (flag, rec.get(flag) or
-                                       envelope.get(flag)))
+        stated_flag = rec.get(flag) or envelope.get(flag)
+        if stated_flag:
+            # Flag text is producer supplied. The reason names
+            # the flag and a closed shape and length class,
+            # never the stated text, in records or cache.
+            reasons.append("%s:present_%s" % (
+                flag, _stated_text_shape(stated_flag)))
+    # A generic flag or note is a source flag on every route,
+    # envelope inner record included, judged here at the one
+    # boundary so no route can carry it unjudged. The reason
+    # names the shape only, never the stated text.
+    _holders = [rec] if envelope is rec else [rec, envelope]
+    _generic_flag = next(
+        (holder.get(name) for holder in _holders
+         for name in ("flag", "note") if holder.get(name)), None)
+    if _generic_flag and not any(
+            holder.get("source_flag") for holder in _holders):
+        reasons.append("source_flag:present_%s" %
+                       _stated_text_shape(_generic_flag))
+    # Acquisition is judged on every route, not only beside an
+    # envelope record: the one lawful value is the exact
+    # ai_mode the producer writes. Any other stated value
+    # quarantines by identity, shape-named, never echoed.
+    for holder in _holders:
+        if "acquisition" in holder and \
+                holder.get("acquisition") != "ai_mode":
+            reasons.append("identity_flag:present_%s" %
+                           _stated_text_shape(
+                               holder.get("acquisition")))
+            break
     if rec.get("status") == "quarantined" or \
             envelope.get("status") == "quarantined":
-        reasons.extend(rec.get("quarantine_reasons") or
-                       envelope.get("quarantine_reasons") or
-                       ["quarantined_in_cache"])
+        reasons.extend(_safe_quarantine_reason(reason) for reason in
+                       (rec.get("quarantine_reasons") or
+                        envelope.get("quarantine_reasons") or
+                        ["quarantined_in_cache"]))
     urls = []
     for _key in ("source_urls", "sources"):
         _value = rec.get(_key)
@@ -1777,14 +2304,24 @@ def validated_xg_record(record, expected_team, kickoff=None,
     elif any(not isinstance(u, str) for u in urls):
         reasons.append("source_url_not_string")
         urls = [u for u in urls if isinstance(u, str)]
+    # xg-name-map-1 binds every caller shape to canonical names
+    # before validation. Unavailable short-circuits here: honest
+    # missing data, never a zero rate and never consumed.
+    mapped, map_reasons, unavailable = canonical_xg_names(rec)
+    reasons.extend(map_reasons)
+    if unavailable:
+        return None, sorted(set(
+            str(r) for r in reasons + ["basis_unavailable_named"]))
     candidate = {
         "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
         "season": rec.get("season") or _season_from_text(
             rec.get("competition") or rec.get("div")),
-        "matches": rec.get("matches", rec.get("n")),
-        "xgf": rec.get("xgf", rec.get("xgf_per_match")),
-        "xga": rec.get("xga", rec.get("xga_per_match")),
+        "matches": mapped["matches"],
+        "xg_for": mapped["xg_for"],
+        "xg_against": mapped["xg_against"],
+        "xg_for_total": mapped["xg_for_total"],
+        "xg_against_total": mapped["xg_against_total"],
         "source_urls": urls,
         # Data as-of stays separate from fetched-at. Answered or
         # fetched date never substitutes for the data date.
@@ -1795,24 +2332,132 @@ def validated_xg_record(record, expected_team, kickoff=None,
         "source_team_match": bool(
             rec.get("source_team_match") or
             envelope.get("source_team_match")),
-        "metric_kind": rec.get("metric_kind") or rec.get("xg_basis"),
+        "metric_kind": mapped["metric_kind"],
         "basis": rec.get("basis"),
     }
+    # Totals with a sample derive the per-match rate at this
+    # boundary, the same rule the answer parser applies, only
+    # when the rate was left unstated or lone null. A stated
+    # invalid or conflicting rate never derives over: its
+    # not-numeric or conflict reason is already named above
+    # and the rate stays missing for the validator.
+    _sample = _safe_finite_float(mapped["matches"], 100000.0)
+    if mapped["matches"] is not None and _sample is None and \
+            "matches_not_numeric" not in map_reasons:
+        reasons.append("matches_out_of_bounds")
+    if _sample is not None and _sample > 0:
+        for _rate, _total in (("xg_for", "xg_for_total"),
+                              ("xg_against", "xg_against_total")):
+            _total_value = _safe_finite_float(
+                mapped[_total], 1000000.0)
+            if mapped[_total] is not None and \
+                    _total_value is None and \
+                    "%s_not_numeric" % _total not in map_reasons:
+                reasons.append("%s_out_of_bounds" % _total)
+            if candidate[_rate] is None and \
+                    _total_value is not None and \
+                    "%s_not_numeric" % _rate not in map_reasons and \
+                    "%s_not_numeric" % _total not in map_reasons and \
+                    "xg_name_conflict" not in map_reasons:
+                candidate[_rate] = _total_value / _sample
+    for _rate in ("xg_for", "xg_against"):
+        if candidate[_rate] is not None and \
+                _safe_finite_float(candidate[_rate]) is None and \
+                "%s_not_numeric" % _rate not in map_reasons:
+            reasons.append("%s_out_of_bounds" % _rate)
+            candidate[_rate] = None
     expected_competition = expected_competition or competition
     expected_season = expected_season or season
     if not expected_competition:
         reasons.append("expected_competition_missing")
     if not expected_season:
         reasons.append("expected_season_missing")
-    _fetched_day = str(rec.get("fetched_at") or
-                       envelope.get("fetched_at") or "")[:10]
+    # Stated fetched_at is a full stamp, bounded in time.
+    # Retrieval after generation or kickoff, or before the
+    # data as-of, is not evidence for this board. Instants
+    # compare as instants, so an offset cannot hide a fetch
+    # after kickoff behind a same-day date prefix. Season
+    # inference below reads the same bounded stamp.
+    _fetched_raw = rec.get("fetched_at") or \
+        envelope.get("fetched_at")
+    _fetched = _parse_fetched_stamp(_fetched_raw) \
+        if _fetched_raw else None
+    _fetched_date = _fetched[0] if _fetched else None
+    _fetched_instant = _fetched[1] if _fetched else None
+    _fetched_normalized = _fetched[2] if _fetched else None
+    if _fetched_raw and _fetched is None:
+        reasons.append("fetched_at_invalid")
+    _explicit_as_of = (rec.get("as_of") or rec.get("data_as_of")
+                       or envelope.get("as_of")
+                       or envelope.get("data_as_of"))
+    if not _explicit_as_of:
+        candidate["as_of"] = (_fetched_date.isoformat()
+                              if _fetched_date else None)
+    _kickoff = _parse_fetched_stamp(str(kickoff)) if kickoff else None
+    _kickoff_date = _kickoff[0] if _kickoff else None
+    _kickoff_instant = _kickoff[1] if _kickoff else None
+    _generation = _parse_generation_stamp(str(generation)) \
+        if generation else None
+    if generation and _generation is None:
+        reasons.append("generation_stamp_invalid")
+    if _generation is None and not generation:
+        _now = datetime.now(timezone.utc)
+        _generation = (_now.date(), _now,
+                       _now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def _after_bound(bound):
+        # Precision-aware: two instants compare as instants, so
+        # an offset date prefix cannot refuse a fetch that
+        # precedes the bound. A date-only side compares by day,
+        # so a same-day fetch beside a date bound still passes
+        # and a later-day fetch still refuses.
+        if _fetched_date is None or bound is None:
+            return False
+        if _fetched_instant is not None and bound[1] is not None:
+            return _fetched_instant > bound[1]
+        return _fetched_date > bound[0]
+
+    if _after_bound(_generation):
+        reasons.append("fetched_at_after_generation")
+    if _after_bound(_kickoff):
+        reasons.append("fetched_at_after_kickoff")
+    _as_of = _parse_fetched_stamp(str(candidate.get("as_of"))) \
+        if candidate.get("as_of") else None
+    if _fetched_date is not None and _as_of is not None and \
+            _fetched_date < _as_of[0]:
+        reasons.append("fetched_at_before_as_of")
+    # Named season window, never calendar years alone. A split
+    # season such as 2026/27 runs 1 August 2026 to 31 July
+    # 2027, the same August start the expected-scope derivation
+    # uses, so January 2026 and November 2027 infer nothing
+    # for 2026/27. A single-year season runs its calendar year.
+    _season_window = None
+    _split_season = _season_from_text(expected_season)
+    if _split_season:
+        _start_year = int(_split_season[:4])
+        _season_window = (
+            datetime(_start_year, 8, 1).date(),
+            datetime(_start_year + 1, 7, 31).date())
+    elif expected_season and re.fullmatch(
+            r"(?:19|20)\d{2}", str(expected_season).strip()):
+        _only_year = int(str(expected_season).strip())
+        _season_window = (datetime(_only_year, 1, 1).date(),
+                          datetime(_only_year, 12, 31).date())
     if not candidate.get("season") and expected_season and \
-            re.fullmatch(r"\d{4}-\d{2}-\d{2}", _fetched_day):
-        # Evidence retrieved on a named day from a club or league
-        # page shows the current season. Season unstated in that
-        # answer means the expected current season, never a prior
+            _fetched_date is not None and \
+            (_kickoff_date is None or
+             _fetched_date <= _kickoff_date) and \
+            _season_window is not None and \
+            _season_window[0] <= _fetched_date <= _season_window[1] and \
+            "fetched_at_after_generation" not in reasons and \
+            "fetched_at_before_as_of" not in reasons:
+        # Evidence retrieved on a named day inside the expected
+        # season window from a club or league page shows the
+        # current season. Season unstated in that answer means
+        # the expected current season, never a prior or next
         # season: a stated prior season still mismatches below,
-        # and a dateless record still quarantines season_missing.
+        # a fetched day outside the window infers nothing, and
+        # a dateless record still quarantines season_missing.
         candidate["season"] = expected_season
     if not candidate.get("season"):
         reasons.append("season_missing")
@@ -1828,18 +2473,23 @@ def validated_xg_record(record, expected_team, kickoff=None,
         return None, sorted(set(str(r) for r in reasons)) or \
             [str(verdict.get("status"))]
     payload = verdict["payload"]
-    return {"team": expected_team, "xgf": payload["xg_for"],
-            "xga": payload["xg_against"], "n": payload["matches"],
-            "competition": payload["competition"],
-            "season": payload["season"],
-            "as_of": payload["as_of"],
-            # Audit-side only: cache keeps the source page so apply
-            # can revalidate; the event shape never carries it.
-            "source_urls": [c["url"] for c in
-                            verdict["audit"]["source_checks"]
-                            if c["ok"]],
-            "fetched_at": rec.get("fetched_at") or
-            envelope.get("fetched_at")}, []
+    accepted = {"team": expected_team, "xgf": payload["xg_for"],
+                "xga": payload["xg_against"], "n": payload["matches"],
+                "competition": payload["competition"],
+                "season": payload["season"],
+                "as_of": payload["as_of"],
+                # Audit-side only: cache keeps the source page and
+                # the metric proof so apply can revalidate under
+                # xg-name-map-1; the event shape never carries it.
+                "metric_kind": "measured_xg",
+                "source_urls": [c["url"] for c in
+                                verdict["audit"]["source_checks"]
+                                if c["ok"]],
+                "fetched_at": _fetched_normalized}
+    for total in ("xg_for_total", "xg_against_total"):
+        if mapped[total] is not None:
+            accepted[total] = mapped[total]
+    return accepted, []
 
 
 def merge_xg_tables(structured_table, ai_table) -> dict:
@@ -1991,12 +2641,15 @@ def collect_xg(teams, structured_table, cache_path: Path,
                deadline_epoch: Optional[float] = None,
                ask_routes=None,
                team_priorities=None, team_scopes=None,
-               date=None) -> dict:
+               date=None, now=None) -> dict:
     """Expected goals for every team still missing structured data.
 
     Both teams from every daily fixture enter the queue when their
     structured record is absent. No query cap and no fixed budget
-    cap apply by default. max_queries and budget_s remain explicit
+    cap apply by default. now, when given, stamps fetched_at so a
+    replay or test fixture never reads as fetched after kickoff;
+    production callers leave it unset and the wall clock stamps.
+    max_queries and budget_s remain explicit
     caller controls for tests or a named stage window, never the
     default policy. Cached teams are not re-queried. Empty answers
     do not stop later teams. A captcha blocks that route and the
@@ -2016,6 +2669,13 @@ def collect_xg(teams, structured_table, cache_path: Path,
     table = load_json(cache_path, {})
     residual = residual_xg_teams(teams, structured_table)
     funnel = oracle_tool("xg_funnel")
+    # Stamp each record as it lands: the injected clock when the
+    # caller supplies one, else the wall clock at landing time,
+    # exactly as production stamped before the clock existed.
+    def fetched_stamp():
+        if now is not None:
+            return now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return utc_now_iso()
     def _needs_query(team):
         found = funnel.find_record(table, team)
         if found is None:
@@ -2065,7 +2725,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["parsed"] += 1
             if payload:
                 table[key] = dict(payload, src=SOURCE_XG,
-                                  fetched_at=payload.get("fetched_at") or utc_now_iso())
+                                  fetched_at=payload.get("fetched_at") or fetched_stamp())
                 stats["matched"] += 1
             else:
                 table[key] = dict(rec, status="quarantined",
@@ -2092,7 +2752,19 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["deferred"] += 1
             stats["remaining_teams"].append(team)
             continue
-        query = xg_tool._QUERY_TMPL.format(team=team)
+        # Lane 215: the imported Oracle prose template asks for no
+        # team, competition, season, sample, source page or as-of,
+        # so every answer it produced quarantined for exactly those
+        # missing proof fields and zero sides consumed. The query
+        # GOAT sends is plumbing: use the atomic exact JSON template
+        # that demands every proof field the validator requires.
+        # Oracle code itself is untouched; its prose extractor stays
+        # a quarantined-candidate fallback only.
+        import aimode_xg as _xg_query_lane
+        _league = ((_scope_league(team_scopes, team))
+                   or "their league")
+        query = _xg_query_lane.QUERY_TEMPLATE.format(
+            team=team, league=_league)
         found = None
         # A quarantined candidate from one route is retained,
         # never terminal. Acquisition must not cap at the
@@ -2241,8 +2913,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 "div": "", "src": SOURCE_XG,
                 "status": "quarantined",
                 "quarantine_reasons": found["_quarantine"],
-                "fetched_at": datetime.now(
-                    tz=timezone.utc).date().isoformat(),
+                "fetched_at": fetched_stamp()[:10],
             }
             stats["parsed"] += 1
             _xg_stamp_classification(
@@ -2252,7 +2923,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             continue
         accepted_record = dict(
             found, src=SOURCE_XG,
-            fetched_at=found.get("fetched_at") or utc_now_iso())
+            fetched_at=found.get("fetched_at") or fetched_stamp())
         if candidate_reasons:
             # The accepted later route stands. The rejected
             # earlier candidates stay named on the record for
@@ -3850,7 +4521,8 @@ def ingest_cloud_stats_answers(events, date: str, run_dir,
 
 
 def _pack_entry(rank, tier, fixture, query, cache_path, validation,
-                side=None, team=None, severity=0, gap_reasons=None):
+                side=None, team=None, severity=0, gap_reasons=None,
+                field=None):
     entry = {"rank": rank, "tier": tier,
              "eventId": fixture.get("eventId"),
              "home": fixture.get("home"), "away": fixture.get("away"),
@@ -3867,6 +4539,8 @@ def _pack_entry(rank, tier, fixture, query, cache_path, validation,
         entry["side"] = side
     if team:
         entry["team"] = team
+    if field:
+        entry["field"] = field
     return entry
 
 
@@ -3970,12 +4644,65 @@ def build_cloud_query_pack(events, date: str, run_dir,
         side = "home" if fixture.get("home") == team else "away"
         xg_entries.append(_pack_entry(
             rank, "xg_all_fixtures", fixture,
-            xg_tool._QUERY_TMPL.format(team=team),
+            _xg_pack_query(team, fixture),
             root / "xg" / "ai_mode_xg.json",
-            "Oracle expected-goals prose extractor, figures bounded "
-            "0 to 6; structured record always wins and is not queried",
+            "Atomic exact JSON query demanding team, competition, "
+            "season, sample, source page and as-of; prose answers "
+            "quarantine for requery and never consume; structured "
+            "record always wins and is not queried",
             side=side, team=team, severity=2,
             gap_reasons=["structured_xg_missing"]))
+
+    # Rate fields tier, lane 230: corners, shots, shots on target
+    # and big chances gaps execute through the same pack as every
+    # other tier. One atomic exact query per field and team side,
+    # deduplicated across fixtures, structured supply closes the
+    # gap and is never queried. Answers land through
+    # collect_rate_fields and the one apply path.
+    import aimode_gapfill as _rate_gapfill
+    _enrich_by_id = {str(e.get("eventId") or e.get("event_id") or ""):
+                     e.get("enrichment") or {}
+                     for e in events or [] if isinstance(e, dict)}
+    _rate_gaps = [g for g in _rate_gapfill.detect_gaps(
+        list(originals.values()), _enrich_by_id, {})
+        if g["field"] in _rate_gapfill.RATE_FIELDS]
+    _eligible_ids = {f["eventId"] for f in eligible_shaped}
+    rate_entries = []
+    _rate_by_key = {}
+    for gap in _rate_gaps:
+        if str(gap["eventId"]) not in _eligible_ids:
+            continue
+        # Lane 315 Medium 4: competition and season are part of
+        # the rate question identity in the pack too, matching
+        # the queue dedupe, so a cup fixture is asked its own
+        # query instead of quarantining on the league answer.
+        key = (gap["field"], str(gap["team"] or "").lower(),
+               str(gap.get("competition") or gap.get("league")
+                   or "").lower(),
+               str(gap.get("season") or "").lower())
+        if key in _rate_by_key:
+            # Lane 262 High 1: the deduped query serves every
+            # fixture this team appears in, and the side is
+            # recorded per event because home in one fixture can
+            # be away in another.
+            _rate_by_key[key]["event_sides"][
+                str(gap["eventId"])] = gap["side"]
+            continue
+        fixture = by_id.get(str(gap["eventId"])) or {}
+        entry = _pack_entry(
+            len(rate_entries) + 1, "rate_fields", fixture,
+            gap["query"], root / "gapfill_answers.json",
+            "Rate validator: exact team, competition, season, "
+            "sample at least five, per-field bounds, measured "
+            "basis, allowlisted source page with identity in "
+            "path, fresh as-of; unavailable stays unavailable, "
+            "prose quarantines and never consumes",
+            side=gap["side"], team=gap["team"],
+            severity=gap.get("priority", 0),
+            gap_reasons=[gap["reason"]], field=gap["field"])
+        entry["event_sides"] = {str(gap["eventId"]): gap["side"]}
+        _rate_by_key[key] = entry
+        rate_entries.append(entry)
 
     tiers = [
         {"tier": "stats_gap_thin", "fixtures": len(gap_fixtures),
@@ -3997,6 +4724,15 @@ def build_cloud_query_pack(events, date: str, run_dir,
          "note": "both teams on every daily fixture where the "
                  "team has no structured expected-goals record",
          "entries": xg_entries},
+        {"tier": "rate_fields",
+         "fixtures": len({eid for e in rate_entries
+                          for eid in e.get("event_sides") or
+                          {e["eventId"]: e.get("side")}}),
+         "queries": len(rate_entries), "deferred": 0,
+         "note": "corners, shots, shots on target and big "
+                 "chances gaps only, one atomic exact query per "
+                 "field and team side, structured supply wins",
+         "entries": rate_entries},
     ]
     if max_queries is not None:
         # Explicit caller window only. Default policy never truncates.
@@ -4027,6 +4763,225 @@ def build_cloud_query_pack(events, date: str, run_dir,
             excluded_stats + excluded_shared + excluded_xg}.values()),
     }
 
+
+
+
+def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
+                        deadline_epoch=None, now=None) -> dict:
+    """Execute rate-field gap queries and land validated answers.
+
+    Corners, shots, shots on target and big chances. Gap detection
+    is the gap engine, so structured supply closes a field and it
+    is never queried. Each answer parses and validates through
+    aimode_validation.parse_rate_answer. Accepted entries land in
+    gapfill_answers.json with the clean payload as value and the
+    source addresses audit side only, for the one apply path to
+    revalidate and write. Unavailable and quarantined answers are
+    counted by name and write nothing. No answer is estimated and
+    no field is capped.
+    """
+    import aimode_gapfill as _gapfill
+    import aimode_validation as _val
+    rows = [e for e in events or [] if isinstance(e, dict)]
+    enrich_by_id = {str(e.get("eventId") or e.get("event_id") or ""):
+                    e.get("enrichment") or {} for e in rows}
+    gaps = [g for g in _gapfill.detect_gaps(rows, enrich_by_id, {})
+            if g["field"] in _gapfill.RATE_FIELDS]
+    queue = _gapfill.build_queue(gaps)
+    by_id = {str(e.get("eventId") or e.get("event_id") or ""): e
+             for e in rows}
+    routes = list(ask_routes or [])
+    counts = {"gap": len(gaps), "queued": len(queue), "queried": 0,
+              "answered": 0, "parsed": 0, "accepted": 0,
+              "unavailable": 0, "quarantined": 0, "remaining": [],
+              "requeried": 0,
+              "equal_copy_quarantined": 0}
+    root = cache_root(run_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    doc = load_json(root / "gapfill_answers.json", {"entries": []})
+    entries = [e for e in (doc.get("entries") or [])
+               if isinstance(e, dict)]
+    index = {(str(e.get("eventId")), e.get("field"), e.get("side")): i
+             for i, e in enumerate(entries)}
+    for item in queue:
+        if deadline_epoch is not None and \
+                _clock_for(now)() > deadline_epoch:
+            counts["remaining"].append(item["dedupe_key"])
+            continue
+        answer = None
+        for _name, route in routes:
+            try:
+                answer = route(item["query"])
+            except Exception:
+                answer = None
+            if answer is not None:
+                break
+        counts["queried"] += 1
+        if answer is None:
+            counts["remaining"].append(item["dedupe_key"])
+            continue
+        counts["answered"] += 1
+        _requery = {"done": False, "answer": None}
+        for event_id in item["event_ids"]:
+            event = by_id.get(str(event_id)) or {}
+            # Lane 262 High 1 plus lane 315 Low 7: the queue
+            # knows the side per event in event_sides, and that
+            # recorded side wins. Name derivation is fallback
+            # only, and a name matching both sides with no
+            # recorded side quarantines by name instead of
+            # taking home first. The same team can be home in
+            # one fixture and away in the next.
+            side = (item.get("event_sides") or {}).get(
+                str(event_id))
+            if side not in ("home", "away"):
+                matches = [candidate
+                           for candidate in ("home", "away")
+                           if _val.same_team(event.get(candidate),
+                                             item.get("team"))]
+                if len(matches) == 1:
+                    side = matches[0]
+                elif len(matches) > 1:
+                    counts["quarantined"] += 1
+                    counts.setdefault(
+                        "quarantine_reasons", []).append({
+                            "field": item["field"],
+                            "team": item["team"],
+                            "eventId": str(event_id),
+                            "reasons": [
+                                "side_ambiguous_for_event"]})
+                    continue
+                else:
+                    side = None
+            if side is None:
+                counts["quarantined"] += 1
+                counts.setdefault("quarantine_reasons", []).append({
+                    "field": item["field"], "team": item["team"],
+                    "eventId": str(event_id),
+                    "reasons": ["side_unmatched_for_event"]})
+                continue
+            _kickoff = str(event.get("kickoff_wat")
+                           or event.get("kickoff") or "")[:10] or date
+            verdict = _val.parse_rate_answer(
+                answer, field=item["field"],
+                expected_team=item["team"],
+                competition=event.get("league") or None,
+                season=event.get("season") or None,
+                kickoff=_kickoff)
+            _equal_confirmed = False
+            _first_hash = None
+            if "equal_for_against_exact_copy_requery" in \
+                    (verdict.get("reasons") or []):
+                # C2: one requery per deduped question. The
+                # repeated answer is validated in full with the
+                # confirmed flag, so allowlisted identity and
+                # exact team, competition and season must hold
+                # on the repeat itself. No second requery.
+                counts["equal_copy_quarantined"] += 1
+                if not _requery["done"]:
+                    _requery["done"] = True
+                    counts["requeried"] += 1
+                    counts["queried"] += 1
+                    for _name, route in routes:
+                        try:
+                            _requery["answer"] = route(
+                                item["query"])
+                        except Exception:
+                            _requery["answer"] = None
+                        if _requery["answer"] is not None:
+                            break
+                    if _requery["answer"] is not None:
+                        counts["answered"] += 1
+                    else:
+                        counts["remaining"].append(
+                            item["dedupe_key"])
+                if _requery["answer"] is not None:
+                    _first_hash = (verdict.get("audit") or {}).get(
+                        "answer_hash")
+                    verdict = _val.parse_rate_answer(
+                        _requery["answer"], field=item["field"],
+                        expected_team=item["team"],
+                        competition=event.get("league") or None,
+                        season=event.get("season") or None,
+                        kickoff=_kickoff,
+                        equal_copy_requery_confirmed=True)
+                    _equal_confirmed = (
+                        verdict["status"] == "accepted"
+                        and verdict["payload"]["for_per_match"]
+                        == verdict["payload"]["against_per_match"])
+                    if _equal_confirmed:
+                        verdict["audit"][
+                            "equal_copy_first_answer_hash"] = \
+                            _first_hash
+            if verdict["status"] == "accepted":
+                counts["parsed"] += 1
+                counts["accepted"] += 1
+                entry = {
+                    "eventId": str(event_id), "field": item["field"],
+                    "side": side, "status": "accepted",
+                    "value": verdict["payload"],
+                    "audit": {
+                        "validator": "accepted",
+                        "source_urls": verdict["audit"].get(
+                            "source_urls") or [],
+                        "answer_hash": verdict["audit"].get(
+                            "answer_hash"),
+                        # C2 provenance: repeated equal figure
+                        # accepted after one requery. Lane 354
+                        # Medium 3: the flag alone is
+                        # self-asserted, so the bound record
+                        # below ties it to the first answer
+                        # hash, the repeat answer hash and a
+                        # value hash apply recomputes. Cache
+                        # trust boundary named in
+                        # aimode_gapfill.equal_copy_requery_record.
+                        "equal_copy_requery_confirmed":
+                            bool(_equal_confirmed),
+                        "equal_copy_first_answer_hash":
+                            verdict["audit"].get(
+                                "equal_copy_first_answer_hash"),
+                        "equal_copy_requery": (
+                            _gapfill.equal_copy_requery_record(
+                                str(event_id), item["field"], side,
+                                verdict["payload"], _first_hash,
+                                verdict["audit"].get("answer_hash"))
+                            if _equal_confirmed else None)}}
+                key = (str(event_id), item["field"], side)
+                if key in index:
+                    entries[index[key]] = entry
+                else:
+                    index[key] = len(entries)
+                    entries.append(entry)
+            elif verdict["status"] == "unavailable":
+                counts["parsed"] += 1
+                counts["unavailable"] += 1
+            else:
+                counts["quarantined"] += 1
+                counts.setdefault("quarantine_reasons", []).append({
+                    "field": item["field"], "team": item["team"],
+                    "reasons": verdict["reasons"]})
+    write_json_atomic(root / "gapfill_answers.json",
+                      {"entries": entries})
+    counts["route_blocked"] = bool(counts["remaining"]) and not routes
+    # Lane 262 High 1: funnel units differ by layer and are now
+    # labelled in the counts themselves. Gap counts fixture
+    # sides, queried and answered count deduped queries, parsed,
+    # accepted, unavailable and quarantined count event entries.
+    counts["units"] = {
+        "gap": "fixture_sides", "queued": "deduped_queries",
+        "queried": "deduped_queries",
+        "answered": "deduped_queries", "parsed": "event_entries",
+        "accepted": "event_entries",
+        "unavailable": "event_entries",
+        "quarantined": "event_entries"}
+    counts["gap_fixture_sides"] = counts["gap"]
+    counts["queued_deduped_queries"] = counts["queued"]
+    counts["queried_deduped_queries"] = counts["queried"]
+    counts["answered_deduped_queries"] = counts["answered"]
+    counts["parsed_event_entries"] = counts["parsed"]
+    counts["accepted_event_entries"] = counts["accepted"]
+    counts["unavailable_event_entries"] = counts["unavailable"]
+    counts["quarantined_event_entries"] = counts["quarantined"]
+    return counts
 
 
 # ---------------------------------------------------------------- census
@@ -4068,7 +5023,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
     injuries_by_id = _by_id_unique(injuries_detail)
     consumed = {"stats": stats_result["filled"], "xg": 0,
                 "xg_teams": 0, "referee": 0, "injuries": 0,
-                "corners": 0, "halves": 0, "clean_sheets": 0,
+                "corners": 0, "shots_for_against": 0,
+                "shots_on_target_for_against": 0,
+                "big_chances_for_against": 0,
+                "halves": 0, "clean_sheets": 0,
                 "btts_rate": 0, "home_away_splits": 0,
                 "rest_congestion": 0, "lineups_availability": 0}
     for row in rows:
@@ -4241,11 +5199,203 @@ def apply_backfill_to_events(events, date: str, run_dir,
     import aimode_gapfill as _gapfill
     gap_answers = load_json(root / "gapfill_answers.json", {})
     entries_by_id = {}
-    _gap_fields = {"corners_for_against", "halves", "clean_sheets",
-                   "btts_rate", "home_away_splits", "rest_congestion",
-                   "lineups_availability"}
+    _gap_fields = {"corners_for_against", "shots_for_against",
+                   "shots_on_target_for_against",
+                   "big_chances_for_against", "halves",
+                   "clean_sheets", "btts_rate", "home_away_splits",
+                   "rest_congestion", "lineups_availability"}
+    # Lane 412: one shared present-key identifier reader, so
+    # event_id spelling and identifier 0 or false pair with
+    # their entry, and conflicting dual identifiers pair with
+    # nothing instead of silently picking one spelling.
+    _rows_by_id = {}
+    for _row in rows:
+        if isinstance(_row, dict):
+            _row_id = _gapfill.event_identifier(_row)
+            if isinstance(_row_id, str):
+                _rows_by_id[_row_id] = _row
+    _evidence_manifest = load_json(
+        root / "aimode" / ("evidence_manifest_%s.json" % date), {})
+    # Duplicate manifest identity refuses by name through the
+    # rejected side pair. File order never decides which of
+    # two rows for one derived entry binds it.
+    _manifest_derived = {}
+    _manifest_duplicate_keys = set()
+    _manifest_malformed_events = set()
+    _manifest_malformed_all = False
+    for _m in (_evidence_manifest.get("entries") or []):
+        if not (isinstance(_m, dict)
+                and _m.get("status") == "accepted"
+                and _m.get("derived_kind")
+                == "profile_truth_gate"):
+            continue
+        # Manifest identity fields are strings or the row is
+        # malformed. An unhashable field, side, or hash shape
+        # from untrusted cache JSON must reject the derived
+        # side by name, never crash the duplicate key. A
+        # malformed row cannot be scoped to one field or side,
+        # so it fails closed for its event, or for every
+        # derived entry when its own event names nothing.
+        _m_event = _gapfill.event_identifier(_m)
+        if not isinstance(_m_event, str) or not all(
+                isinstance(_m.get(_identity), str)
+                for _identity in ("field", "side", "rows_hash",
+                                  "value_hash")):
+            if isinstance(_m_event, str):
+                _manifest_malformed_events.add(_m_event)
+            else:
+                _manifest_malformed_all = True
+            continue
+        _key = (_m_event, _m.get("field"),
+                _m.get("side"), _m.get("rows_hash"),
+                _m.get("value_hash"))
+        if _key in _manifest_derived or \
+                _key in _manifest_duplicate_keys:
+            _manifest_duplicate_keys.add(_key)
+            _manifest_derived.pop(_key, None)
+        else:
+            _manifest_derived[_key] = _m
+    def _derived_value_shape_ok(field, value, confirmed):
+        """Per-field exact shape and plausible bounds for a
+        profile-derived value, lane 315 High 2. Sample counts
+        never exceed the confirmed rows they were derived from,
+        lane 315 Medium 3."""
+        def _num(v):
+            return _safe_finite_float(v)
+        def _matches(v, low=5):
+            return (type(v) is int and low <= v <= confirmed)
+        if not isinstance(value, dict):
+            return False
+        if field == "corners_for_against":
+            import aimode_validation as _val
+            low, high = _val.RATE_FIELD_BOUNDS[field]
+            return (set(value) == {"for", "against", "matches"}
+                    and _num(value["for"]) is not None
+                    and low <= _num(value["for"]) <= high
+                    and _num(value["against"]) is not None
+                    and low <= _num(value["against"]) <= high
+                    and _matches(value["matches"]))
+        if field == "halves":
+            keys = {"avg_1h_goals_for", "avg_1h_goals_against",
+                    "avg_2h_goals_for", "avg_2h_goals_against",
+                    "matches"}
+            return (set(value) == keys
+                    and all(_num(value[k]) is not None
+                            and 0 <= _num(value[k]) <= 4
+                            for k in keys - {"matches"})
+                    and _matches(value["matches"]))
+        if field == "clean_sheets":
+            return (set(value) == {"clean_sheet_rate", "matches"}
+                    and _num(value["clean_sheet_rate"]) is not None
+                    and 0 <= _num(value["clean_sheet_rate"]) <= 1
+                    and _matches(value["matches"]))
+        if field == "btts_rate":
+            return (set(value) == {"btts_rate", "matches"}
+                    and _num(value["btts_rate"]) is not None
+                    and 0 <= _num(value["btts_rate"]) <= 1
+                    and _matches(value["matches"]))
+        if field == "home_away_splits":
+            if not set(value) <= {"home", "away", "matches"}:
+                return False
+            if not _matches(value.get("matches")):
+                return False
+            venues = [value[k] for k in ("home", "away")
+                      if k in value]
+            if not venues:
+                return False
+            for venue in venues:
+                if not isinstance(venue, dict) or \
+                        set(venue) != {"gf", "ga", "matches"}:
+                    return False
+                if not (_num(venue["gf"]) is not None
+                        and 0 <= _num(venue["gf"]) <= 6
+                        and _num(venue["ga"]) is not None
+                        and 0 <= _num(venue["ga"]) <= 6
+                        and type(venue["matches"]) is int
+                        and 1 <= venue["matches"]
+                        <= value["matches"]):
+                    return False
+            return True
+        return False
+
+    def _derived_entry_ok(entry):
+        # Lane 262 Medium 3 generalised by lane 315 High 2 and
+        # Medium 3: every profile-derived field, corners, halves,
+        # clean sheets, both-teams-to-score rate and splits, must
+        # bind to the judged profile rows it was derived from.
+        # Team identity matches this fixture side, the value
+        # carries the exact per-field shape inside plausible
+        # bounds with sample never above confirmed, and the
+        # manifest row matches team, confirmed and conflict
+        # exactly beside the rows hash and value hash. A
+        # self-asserted truth block alone refuses, and a
+        # self-authored manifest whose team or counts disagree
+        # refuses. Named provenance limit: entry and manifest
+        # are both cache files and the judged rows are not
+        # persisted for recomputation, so cache-folder write
+        # access sits inside the trust boundary. This gate stops
+        # stale and forged single-file entries and mismatched
+        # pairs. It does not prove rows were judged.
+        entry_id = _gapfill.event_identifier(entry)
+        if not isinstance(entry_id, str):
+            return False
+        if _manifest_malformed_all or \
+                entry_id in _manifest_malformed_events:
+            return False
+        event = _rows_by_id.get(entry_id) or {}
+        side = entry.get("side")
+        import aimode_validation as _val
+        if not _val.same_team(event.get(side), entry.get("team")):
+            return False
+        truth = entry.get("truth") or {}
+        derived = entry.get("derived") or {}
+        if not (isinstance(truth, dict)
+                and type(truth.get("confirmed")) is int
+                and truth["confirmed"] >= 5
+                and truth.get("conflict") == 0):
+            return False
+        if not _derived_value_shape_ok(
+                entry.get("field"), entry.get("value"),
+                truth["confirmed"]):
+            return False
+        if not (isinstance(derived, dict)
+                and derived.get("kind") == "profile_truth_gate"
+                and derived.get("confirmed") == truth["confirmed"]
+                and derived.get("conflict") == 0
+                and isinstance(derived.get("rows_hash"), str)
+                and len(derived["rows_hash"]) == 64
+                and all(c in "0123456789abcdef"
+                        for c in derived["rows_hash"])):
+            return False
+        expected_hash = _canonical_hash({
+            "eventId": entry_id,
+            "field": entry.get("field"), "side": side,
+            "team": entry.get("team"), "value": entry.get("value"),
+            "truth": truth, "rows_hash": derived["rows_hash"]})
+        if derived.get("value_hash") != expected_hash:
+            return False
+        manifest_row = _manifest_derived.get(
+            (entry_id, entry.get("field"), side,
+             derived["rows_hash"], expected_hash))
+        if not isinstance(manifest_row, dict):
+            return False
+        return (_val.same_team(manifest_row.get("team"),
+                               entry.get("team"))
+                and manifest_row.get("confirmed")
+                == truth["confirmed"]
+                and manifest_row.get("conflict") == 0)
+
     def _gap_entry_ok(entry):
-        if not isinstance(entry, dict) or not entry.get("eventId"):
+        # Lane 230: rate fields enter only through the rate
+        # validator verdict, revalidated here against the fixture
+        # side. The truth block shape belongs to profile-derived
+        # fields and is never demanded of a rate answer, and a
+        # rate answer never borrows it. Legacy truth-derived
+        # corners keep their truth gate.
+        if not isinstance(entry, dict):
+            return False
+        entry_id = _gapfill.event_identifier(entry)
+        if not isinstance(entry_id, str):
             return False
         if entry.get("field") not in _gap_fields:
             return False
@@ -4253,6 +5403,46 @@ def apply_backfill_to_events(events, date: str, run_dir,
             return False
         if entry.get("status") not in ("accepted", "found"):
             return False
+        if entry.get("field") in _gapfill.RATE_FIELDS and \
+                isinstance(entry.get("audit"), dict):
+            import aimode_validation as _val
+            audit = entry["audit"]
+            if audit.get("validator") != "accepted":
+                return False
+            event = _rows_by_id.get(entry_id) or {}
+            value = entry.get("value")
+            if not isinstance(value, dict):
+                return False
+            record = dict(value,
+                          source_urls=audit.get("source_urls") or [])
+            verdict = _val.validate_rate_record(
+                record, field=entry["field"],
+                expected_team=event.get(entry["side"]),
+                competition=event.get("league") or None,
+                season=event.get("season") or None,
+                kickoff=str(event.get("kickoff_wat")
+                            or event.get("kickoff") or "")[:10]
+                or date,
+                # Lane 354 Medium 3: confirmed only when the
+                # bound requery record recomputes. A flag with
+                # no first hash or no record is self-asserted
+                # cache text and the equal figure quarantines.
+                equal_copy_requery_confirmed=(
+                    _gapfill.equal_copy_binding_ok(entry, event)))
+            if verdict["status"] != "accepted":
+                return False
+            entry["value"] = dict(
+                verdict["payload"],
+                source_urls=audit.get("source_urls") or [])
+            return True
+        if entry.get("field") in ("shots_for_against",
+                                  "shots_on_target_for_against",
+                                  "big_chances_for_against"):
+            return False
+        if entry.get("field") in ("corners_for_against", "halves",
+                                  "clean_sheets", "btts_rate",
+                                  "home_away_splits"):
+            return _derived_entry_ok(entry)
         truth = entry.get("truth") or {}
         if not (isinstance(truth, dict)
                 and isinstance(truth.get("confirmed"), int)
@@ -4284,27 +5474,133 @@ def apply_backfill_to_events(events, date: str, run_dir,
             else:
                 return False
         return True
+    # Lane 423: grouping and row lookup read the same shared
+    # present-key identifier the gate accepted through, string
+    # results only, so event_id only, exact 0 or false, string
+    # and numeric zero, and None or blank beside a valid
+    # spelling land on their row. The old eventId spelling
+    # raised KeyError and the truthiness row lookup turned 0
+    # and false into an empty string that matched nothing.
+    # Attempted gap fields per row, judged or not. The apply
+    # contract stamps named defaults for an attempted row:
+    # backfill_fields always present as a list, and
+    # gapfill_rejected_fields naming every attempted field the
+    # gate refused. An unbound entry therefore reads as a
+    # named rejection with zero consumption, never as a
+    # missing key, and never as invented consumption proof.
+    attempted_by_id = {}
     for entry in (gap_answers.get("entries") or []):
+        if isinstance(entry, dict) and \
+                entry.get("field") in _gap_fields:
+            _attempt_id = _gapfill.event_identifier(entry)
+            if isinstance(_attempt_id, str):
+                attempted_by_id.setdefault(
+                    _attempt_id, set()).add(
+                        (entry["field"], entry.get("side")))
         if _gap_entry_ok(entry):
-            entries_by_id.setdefault(str(entry["eventId"]), []).append(entry)
+            _entry_id = _gapfill.event_identifier(entry)
+            if isinstance(_entry_id, str):
+                entries_by_id.setdefault(_entry_id, []).append(entry)
     field_label = {"corners_for_against": "corners"}
+    # Lane 315 Medium 6: consumed counts fixtures with a landed
+    # field, and the side-level counts ride beside it in their
+    # own units, never mixed into the fixture number. Joined
+    # sides landed in a reader shape; consumed sides are the
+    # source the reader picks. Shots and big chances join only.
+    consumed_sides = {}
+    joined_sides = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
-        entries = entries_by_id.get(
-            str(row.get("eventId") or row.get("event_id") or "")) or []
+        _row_id = _gapfill.event_identifier(row)
+        entries = (entries_by_id.get(_row_id)
+                   if isinstance(_row_id, str) else None) or []
+        attempted = (attempted_by_id.get(_row_id)
+                     if isinstance(_row_id, str) else None) or set()
         if not entries:
+            if attempted:
+                if not isinstance(row.get("backfill_fields"), list):
+                    row["backfill_fields"] = []
+                row["gapfill_rejected_fields"] = sorted(
+                    {field for field, _side in attempted})
+                row["gapfill_rejected_field_sides"] = [
+                    {"field": field, "side": side}
+                    for field, side in sorted(
+                        attempted,
+                        key=lambda pair: (pair[0],
+                                          str(pair[1])))]
             continue
-        trace = _gapfill.apply_gapfill(row, entries)
-        landed = {t["field"] for t in trace if t.get("written_to")}
+        trace = _gapfill.apply_gapfill(row, entries, run_date=date)
+        joined_fields = {t["field"] for t in trace
+                         if t.get("joined",
+                                  t.get("consumed",
+                                        bool(t.get("written_to"))))}
+        consumed_fields = {t["field"] for t in trace
+                           if t.get("consumed")}
+        for t in trace:
+            label = field_label.get(t["field"], t["field"])
+            if t.get("joined"):
+                joined_sides[label] = joined_sides.get(label, 0) + 1
+            if t.get("consumed"):
+                consumed_sides[label] = \
+                    consumed_sides.get(label, 0) + 1
         fields = row.setdefault("backfill_fields", [])
-        for field in sorted(landed):
+        if not isinstance(fields, list):
+            fields = row["backfill_fields"] = []
+        _joined_pairs = {
+            (t["field"], t.get("side")) for t in trace
+            if t.get("joined",
+                     t.get("consumed",
+                           bool(t.get("written_to"))))}
+        _rejected_pairs = sorted(
+            attempted - _joined_pairs,
+            key=lambda pair: (pair[0], str(pair[1])))
+        _rejected = sorted(
+            {field for field, _side in _rejected_pairs})
+        if _rejected:
+            row["gapfill_rejected_fields"] = _rejected
+            row["gapfill_rejected_field_sides"] = [
+                {"field": field, "side": side}
+                for field, side in _rejected_pairs]
+        for field in sorted(joined_fields):
             label = field_label.get(field, field)
             if label not in fields:
                 fields.append(label)
-            if label in consumed:
-                consumed[label] += 1
+        for field in sorted(consumed_fields):
+            label = field_label.get(field, field)
+            if label not in consumed:
+                continue
+            if field == "corners_for_against":
+                # Fixture consumption aligns with census: the
+                # lambda reads both sides or neither. One
+                # landed side is joined, named in joined_sides
+                # and in the rejected pair for the other side,
+                # never fixture consumption.
+                _consumed_sides_here = {
+                    t.get("side") for t in trace
+                    if t["field"] == field and t.get("consumed")}
+                if _consumed_sides_here != {"home", "away"}:
+                    _ngr = ((row.get("enrichment") or {})
+                            .get("non_goal_rates") or {})
+                    try:
+                        import goat_scoring as _gs
+                        _readable = all(
+                            _gs._ng_side_rates(
+                                _ngr.get(_side), "corners",
+                                _side)[0] is not None
+                            for _side in ("home", "away"))
+                    except Exception:
+                        _readable = False
+                    if not (_consumed_sides_here and _readable):
+                        continue
+            consumed[label] += 1
     return {"events": rows, "consumed": consumed,
+            "consumed_sides": consumed_sides,
+            "joined_sides": joined_sides,
+            "consumed_units": {
+                "consumed": "fixtures_with_consumed_field",
+                "consumed_sides": "fixture_sides",
+                "joined_sides": "fixture_sides"},
             "stats": stats_result}
 
 
@@ -4439,6 +5735,90 @@ def _manifest_binding(meta, *, event_id, team, side, field, raw, query=None):
     return binding, "manifest_binding_mismatch_quarantined"
 
 
+_XG_RATE_SPELLINGS = (_XG_NAME_SPELLINGS["xg_for"] +
+                      _XG_NAME_SPELLINGS["xg_against"])
+_XG_TOTAL_SPELLINGS = (_XG_NAME_SPELLINGS["xg_for_total"] +
+                       _XG_NAME_SPELLINGS["xg_against_total"])
+_XG_GENERIC_SCOPES = {"side", "fixture", "all", "team", "match"}
+# Cache envelope audit keys beside the record. Any other
+# stated key beside an envelope record is producer data the
+# validator unwrap would ignore, so it quarantines by
+# identity instead of travelling unjudged.
+_XG_ENVELOPE_AUDIT_KEYS = {"record", "query", "fetched_at",
+                           "binding", "acquisition"}
+
+
+def _xg_row_stated(rec):
+    """True when a row states rates, totals, or a wrapper.
+
+    Presence judges every spelling, so a row stating only
+    xg_for or xg_against_per_match is a candidate and a null
+    first spelling never hides a numeric alternate. Totals
+    spellings count too: a totals-only or lone-null row is a
+    candidate whose rates derive at the boundary, never a
+    silent drop. A record wrapper counts, so a wrapper with
+    no outer team or rates still emits a named identity
+    record instead of vanishing from the census.
+    """
+    return isinstance(rec, dict) and (
+        any(rec.get(name) is not None
+            for name in _XG_RATE_SPELLINGS + _XG_TOTAL_SPELLINGS)
+        or isinstance(rec.get("record"), dict))
+
+
+def _xg_producer_row(team, value, answered, flag_value=None):
+    """Carry one whole stated producer row to the boundary.
+
+    Every spelling of sample, rates, totals, basis, metric,
+    season, as-of, source, and proof fields travels exactly
+    as stated, so validated_xg_record judges disagreement by
+    name instead of a construction pick deciding first-wins
+    or dropping proof. The route key names the team; a
+    stated inner team or a stated scope naming a different
+    competition quarantines by identity_flag, never silently
+    overwritten. Competition fills from scope only when
+    absent, with scope preserved beside it. A stated flag
+    carries to source_flag only when source_flag is absent.
+    Stated fetched_at is preserved; otherwise the answered
+    day stamps the row. The raw row stays for manifest
+    binding.
+    """
+    row = dict(value)
+    if isinstance(row.get("record"), dict):
+        # The validator unwraps a record envelope and would
+        # judge the inner row alone, ignoring outer stated
+        # spellings. A wrapped producer row fails closed.
+        row.setdefault("identity_flag",
+                       "producer_record_wrapper_unjudged")
+    stated_team = row.get("team")
+    row["team"] = team
+    if stated_team and _fold_team(str(stated_team)) != \
+            _fold_team(str(team)):
+        row.setdefault("identity_flag",
+                       "producer_row_team_mismatch")
+    scope = row.get("scope")
+    competition = row.get("competition")
+    if not competition and scope:
+        row["competition"] = scope
+    elif competition and isinstance(scope, str) and scope.strip():
+        folded_scope = _fold_team(scope)
+        folded_comp = _fold_team(str(competition))
+        if folded_scope not in _XG_GENERIC_SCOPES and \
+                folded_scope != folded_comp and \
+                folded_scope not in folded_comp and \
+                folded_comp not in folded_scope:
+            row.setdefault(
+                "identity_flag",
+                "producer_scope_competition_mismatch")
+    flag = flag_value if flag_value is not None else (
+        row.get("flag") or row.get("note"))
+    if flag and not row.get("source_flag"):
+        row["source_flag"] = flag
+    row.setdefault("fetched_at", answered)
+    row["_raw"] = value
+    return row
+
+
 def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     """Ingest cached cloud evidence through validator/truth gates.
 
@@ -4562,6 +5942,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         meta = {"file": path.name,
                 "file_sha256": hashlib.sha256(raw_bytes).hexdigest(),
                 "fetched_at": answered,
+                "answered_text": answered_text,
                 "producer_manifest": producer_manifest}
         _prev["meta"] = meta
         manifest_files.append({"file": path.name,
@@ -4572,27 +5953,92 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         for key, envelope in data.items():
             if isinstance(envelope, dict) and isinstance(
                     envelope.get("record"), dict):
+                if "_xg_" in key.lower() and _xg_row_stated(
+                        envelope) and _team_named_in_key(
+                        events, key):
+                    # The Q-key route below owns this unit and
+                    # emits it once with the route team bound.
+                    # Counting the envelope route too would
+                    # double the census unit as a duplicate.
+                    continue
                 rec = dict(envelope["record"])
+                # The whole envelope is judged. Any key beside
+                # the record outside the audit set, null or
+                # stated, a nested record wrapper, a spoofed
+                # acquisition value, or an audit value that
+                # conflicts with the inner record fails closed
+                # by identity. The one lawful acquisition
+                # shape is the exact ai_mode value the producer
+                # writes beside record, fetched_at, and query.
+                _audit_conflict = False
+                for _audit_key in ("query", "binding"):
+                    if envelope.get(_audit_key) is not None and \
+                            rec.get(_audit_key) is not None and \
+                            envelope[_audit_key] != rec[_audit_key]:
+                        _audit_conflict = True
+                if envelope.get("fetched_at") and \
+                        rec.get("fetched_at"):
+                    _outer_stamp = _parse_fetched_stamp(
+                        envelope["fetched_at"])
+                    _inner_stamp = _parse_fetched_stamp(
+                        rec["fetched_at"])
+                    # Exact instant agreement, fractional
+                    # seconds included. A date beside an
+                    # instant is a precision conflict, never
+                    # same-day agreement.
+                    if _outer_stamp is None or \
+                            _inner_stamp is None or \
+                            ((_outer_stamp[1] is None) !=
+                             (_inner_stamp[1] is None)) or \
+                            (_outer_stamp[1] != _inner_stamp[1]
+                             if _outer_stamp[1] is not None
+                             else _outer_stamp[0]
+                             != _inner_stamp[0]):
+                        _audit_conflict = True
+                if any(name not in _XG_ENVELOPE_AUDIT_KEYS
+                       for name in envelope) or \
+                        isinstance(rec.get("record"), dict) or \
+                        ("acquisition" in envelope and
+                         envelope.get("acquisition") != "ai_mode") or \
+                        _audit_conflict:
+                    rec.setdefault(
+                        "identity_flag",
+                        "producer_record_wrapper_unjudged")
                 rec["_raw"] = envelope["record"]
                 if envelope.get("query"):
                     rec.setdefault("query", envelope["query"])
-                rec.setdefault("fetched_at", str(
-                    envelope.get("fetched_at") or answered)[:10])
+                if envelope.get("binding"):
+                    rec.setdefault("binding", envelope["binding"])
+                if not rec.get("fetched_at"):
+                    _outer_stamp = _parse_fetched_stamp(
+                        envelope.get("fetched_at"))
+                    rec["fetched_at"] = (
+                        _outer_stamp[2] if _outer_stamp
+                        else envelope.get("fetched_at")
+                        or answered)
                 xg_candidates.append(rec)
         for fixture in (data.get("fixtures") if isinstance(data.get("fixtures"), list) else []):
             if not isinstance(fixture, dict):
                 continue
             event = _event_for_fixture(events, fixture.get("fixture"))
-            for rec in (fixture.get("xg") or fixture.get("teams")
-                        or []):
-                if isinstance(rec, dict) and (
-                        rec.get("xgf") is not None or
-                        rec.get("xgf_per_match") is not None or
-                        rec.get("xga") is not None):
+            fixture_rows = []
+            for list_key in ("xg", "teams"):
+                stated_list = fixture.get(list_key)
+                if isinstance(stated_list, list):
+                    fixture_rows.extend(stated_list)
+            for rec in fixture_rows:
+                if _xg_row_stated(rec):
                     row = dict(rec)
+                    if isinstance(row.get("record"), dict):
+                        row.setdefault(
+                            "identity_flag",
+                            "producer_record_wrapper_unjudged")
                     row["_raw"] = rec
                     if fixture.get("query"):
                         row.setdefault("query", fixture["query"])
+                    _stated_flag = row.get("flag") or row.get("note")
+                    if _stated_flag and not row.get("source_flag"):
+                        row["source_flag"] = _stated_flag
                     row.setdefault("fetched_at", answered)
                     if fixture.get("identity_flag"):
                         row.setdefault("identity_flag",
@@ -4604,8 +6050,8 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                     fixture.get("fixture"), "answered": 1,
                     "accepted": 0, "still_missing": 2,
                     "still_missing_reason":
-                    "duplicate_conflict_quarantined: %s"
-                    % fixture["xg_conflict"]})
+                    "duplicate_conflict_quarantined:present_%s"
+                    % _stated_text_shape(fixture["xg_conflict"])})
             if any(k in fixture for k in
                    ("referee", "home_out", "away_out", "absences")):
                 referee_rows.append((event, fixture, answered))
@@ -4621,19 +6067,10 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         "team": team, "xgf": value[0], "xga": value[1],
                         "n": value[2], "fetched_at": answered})
                 elif isinstance(value, dict):
-                    xg_candidates.append({
-                        "team": team,
-                        "xgf": value.get("xgf", value.get("xg_for")),
-                        "xga": value.get("xga",
-                                         value.get("xg_against")),
-                        "n": value.get("n", value.get("sample")),
-                        "competition": value.get("competition") or
-                        value.get("scope"),
-                        "source": value.get("source"),
-                        "source_urls": value.get("source_urls") or
-                        value.get("sources"),
-                        "source_flag": value.get("flag"),
-                        "fetched_at": answered})
+                    # Whole stated row: every spelling and proof
+                    # field reaches the boundary judgement.
+                    xg_candidates.append(_xg_producer_row(
+                        team, value, answered))
         if isinstance(data.get("profiles"), list):
             for profile in data["profiles"]:
                 if isinstance(profile, dict):
@@ -4652,25 +6089,16 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if not isinstance(value, dict):
                 continue
             lowered = key.lower()
-            if "_xg_" in lowered and ("xg_for" in value or
-                                      "xgf" in value):
+            if "_xg_" in lowered and _xg_row_stated(value):
                 team = _team_named_in_key(events, key)
                 if team:
-                    xg_candidates.append({
-                        "team": team,
-                        "xgf": value.get("xg_for", value.get("xgf")),
-                        "xga": value.get("xg_against",
-                                         value.get("xga")),
-                        "n": value.get("sample", value.get("n")),
-                        "competition": value.get("scope") or
-                        value.get("competition"),
-                        "source": value.get("source"),
-                        "source_urls": value.get("sources") or
-                        value.get("source_urls"),
-                        "source_flag": value.get("flag") or
-                        value.get("note") if value.get("xg_for")
-                        is None else value.get("flag"),
-                        "fetched_at": answered})
+                    # Whole stated row, as the xg dict route.
+                    # A note still flags the row when no xg_for
+                    # is stated, the prior producer meaning.
+                    xg_candidates.append(_xg_producer_row(
+                        team, value, answered,
+                        flag_value=value.get("flag") or
+                        value.get("note")))
             elif "_profile_" in lowered:
                 team = _team_named_in_key(events, key)
                 profile_rows.append(_profile_record(
@@ -4735,10 +6163,18 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         for team_row in (data.get("teams") if isinstance(data.get("teams"), list) else []):
             if isinstance(team_row, dict) and team_row.get("rows"):
                 stats_rows.append(team_row)
-            elif isinstance(team_row, dict) and (
-                    team_row.get("xgf") is not None or
-                    team_row.get("xgf_per_match") is not None):
-                xg_candidates.append(dict(team_row, fetched_at=answered))
+            elif _xg_row_stated(team_row):
+                row = dict(team_row)
+                if isinstance(row.get("record"), dict):
+                    row.setdefault(
+                        "identity_flag",
+                        "producer_record_wrapper_unjudged")
+                _stated_flag = row.get("flag") or row.get("note")
+                if _stated_flag and not row.get("source_flag"):
+                    row["source_flag"] = _stated_flag
+                row.setdefault("fetched_at", answered)
+                row["_raw"] = team_row
+                xg_candidates.append(row)
         if data.get("rows") and data.get("team"):
             stats_rows.append({"team": data["team"],
                                "rows": data["rows"]})
@@ -4750,26 +6186,138 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "unit_id": data.get("query") or path.name,
                 "answered": 1, "accepted": 0, "still_missing": 1,
                 "still_missing_reason":
-                "quarantine_date_conflict: %s" % data.get("note")})
+                "quarantine_date_conflict:present_%s"
+                % _stated_text_shape(data.get("note"))})
     _tag_previous()
     records = list(file_records)
     manifest_entries = []
     # --- expected goals: dedupe, conflict quarantine, validate
     by_team = {}
-    for rec in xg_candidates:
+    for _candidate_index, rec in enumerate(xg_candidates):
         team = rec.get("team") or ""
+        if not team and isinstance(rec.get("record"), dict):
+            # A wrapper with no outer team is still one census
+            # unit. The inner team names the unit for grouping
+            # only; the identity flag already set on the row
+            # quarantines it at validation, and an unnamed
+            # wrapper groups alone so it emits a named identity
+            # record instead of dropping silently.
+            team = rec["record"].get("team") or ""
+            if team:
+                rec.setdefault("team", team)
         if team:
             by_team.setdefault(_fold_team(team), []).append(rec)
+        else:
+            # A stated row with no team is still one census
+            # unit, grouped alone and named at judgement,
+            # never dropped by shape.
+            by_team.setdefault(
+                "__missing_team_%d" % _candidate_index,
+                []).append(rec)
     root = cache_root(run_dir)
     cache_path = root / "xg" / "ai_mode_xg.json"
     table = load_json(cache_path, {})
     accepted_xg = {}
     for folded, group in sorted(by_team.items()):
-        numeric = [r for r in group if r.get(
-            "xgf", r.get("xgf_per_match")) is not None]
-        values = {(repr(r.get("xgf", r.get("xgf_per_match"))),
-                   repr(r.get("xga", r.get("xga_per_match"))))
-                  for r in numeric}
+        # Presence and duplicate judgement read every rate
+        # spelling through the canonical map, so a null first
+        # spelling hides no numeric alternate and an alternate
+        # spelling candidate is never read as a null answer.
+        # A candidate whose own spellings conflict maps to no
+        # pair; alone it reaches validation, which names the
+        # conflict, and beside a stated pair it quarantines
+        # here with the map reason names carried, no values.
+        numeric = [r for r in group if _xg_row_stated(r)]
+        # Duplicate judgement compares stated sides by numeric
+        # value, never by repr: integer 2 beside float 2.0 is
+        # the same figure. A partial candidate stating one
+        # side beside a full candidate agrees when its stated
+        # side matches and conflicts only when that side
+        # differs, so an agreeing partial never quarantines
+        # both into a sticky cache entry. An unjudged, flagged,
+        # or invalid-spelling candidate beside a stated pair
+        # still conflicts by name.
+        pairs = []
+        mapped_by_id = {}
+        map_reason_names = []
+        duplicate_conflict = False
+        for rec in numeric:
+            mapped, map_reasons, _unavailable = \
+                canonical_xg_names(rec)
+            # Effective pair: stated rate, or lawful total
+            # divided by sample where the rate is unstated or
+            # lone null. Duplicate judgement compares the
+            # figure each candidate would actually carry, so
+            # totals and partial-plus-total candidates cannot
+            # hide behind an empty stated pair. Magnitude is
+            # bounded before conversion, so a huge integer
+            # refuses by name instead of overflowing.
+            _sample = _safe_finite_float(
+                mapped["matches"], 100000.0)
+            _invalid = []
+            if mapped["matches"] is not None and _sample is None:
+                _invalid.append("matches_out_of_bounds")
+            _effective = []
+            for _rate, _total in (
+                    ("xg_for", "xg_for_total"),
+                    ("xg_against", "xg_against_total")):
+                _rate_value = _safe_finite_float(mapped[_rate])
+                if mapped[_rate] is not None and \
+                        _rate_value is None:
+                    _invalid.append("%s_out_of_bounds" % _rate)
+                if _rate_value is not None:
+                    _effective.append(_rate_value)
+                    continue
+                _total_value = _safe_finite_float(
+                    mapped[_total], 1000000.0)
+                if mapped[_total] is not None and \
+                        _total_value is None:
+                    _invalid.append("%s_out_of_bounds" % _total)
+                _bad_spelling = any(
+                    reason == "xg_name_conflict" or
+                    reason.endswith("_not_numeric")
+                    for reason in map_reasons)
+                if mapped[_rate] is None and \
+                        _total_value is not None and \
+                        _sample is not None and _sample > 0 and \
+                        not _bad_spelling:
+                    _effective.append(_total_value / _sample)
+                else:
+                    _effective.append(None)
+            pair = tuple(_effective)
+            for name in list(map_reasons) + _invalid:
+                if name not in map_reason_names:
+                    map_reason_names.append(name)
+            mapped_by_id[id(rec)] = (
+                mapped, pair, map_reasons, _invalid)
+            if pair[0] is not None or pair[1] is not None:
+                pairs.append(pair)
+        for _side_index in (0, 1):
+            _stated_side = [pair[_side_index] for pair in pairs
+                            if pair[_side_index] is not None]
+            if _stated_side and \
+                    max(_stated_side) - min(_stated_side) > 1e-9:
+                duplicate_conflict = True
+        if pairs and len(numeric) > 1:
+            for rec in numeric:
+                _mapped, _pair, _reasons, _invalid = \
+                    mapped_by_id[id(rec)]
+                _bad = bool(_invalid) or any(
+                    reason == "xg_name_conflict" or
+                    reason.endswith("_not_numeric")
+                    for reason in _reasons)
+                _flagged = any(rec.get(flag) for flag in (
+                    "identity_flag", "source_flag", "matches_flag",
+                    "conflict", "xg_conflict"))
+                _unjudged = _pair == (None, None) and \
+                    bool(_reasons or _invalid)
+                if _bad or _flagged or _unjudged:
+                    # A lone candidate reaches validation and is
+                    # named there. Beside a stated pair it
+                    # conflicts, unless it is itself the only
+                    # stated pair and validation will name it.
+                    if len(pairs) > 1 or _pair == (None, None):
+                        duplicate_conflict = True
         team = (numeric or group)[0].get("team")
         matches = []
         for candidate_event in events or []:
@@ -4790,9 +6338,13 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 if event else None,
                 "gap_before": 1, "queried": 1, "answered": 1,
                 "parsed": 1}
-        if len(values) > 1:
-            reason = ("conflicting_duplicate_answers_quarantined %s"
-                      % sorted(str(v) for v in values))
+        if duplicate_conflict:
+            # Names and count only; conflicting values are
+            # never echoed into the record or the cache.
+            reason = ("conflicting_duplicate_answers_quarantined"
+                      " candidates=%d" % len(numeric))
+            if map_reason_names:
+                reason += " " + "; ".join(map_reason_names)
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=reason))
             if event is not None:
@@ -4800,7 +6352,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                     "status": "quarantined",
                     "quarantine_reasons": [reason],
                     "team": event.get(side),
-                    "conflict_values": sorted(str(v) for v in values)}
+                    "conflict_candidates": len(numeric)}
             continue
         if not numeric:
             records.append(dict(base, accepted=0, still_missing=1,
@@ -4808,15 +6360,29 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                                 "expected_goals_not_publicly_"
                                 "available_null_answer"))
             continue
-        # Prefer the candidate carrying source and sample metadata.
+        def _candidate_complete(rec):
+            _mapped, _pair, _reasons, _invalid = \
+                mapped_by_id[id(rec)]
+            return _pair[0] is not None and _pair[1] is not None
+        # Prefer a complete or totals-derivable candidate
+        # carrying source and sample metadata. An agreeing
+        # partial beside a complete candidate was judged at
+        # dedupe and does not enter the validation loop, where
+        # its missing side would quarantine the full figure.
         numeric.sort(key=lambda r: (
+            _candidate_complete(r),
             bool(r.get("source_urls") or r.get("source")),
-            bool(r.get("competition")), bool(r.get("n") or
-                                             r.get("matches"))),
+            bool(r.get("competition")), bool(
+                r.get("n") or r.get("matches") or
+                r.get("matches_sample"))),
             reverse=True)
+        _complete_candidates = [r for r in numeric
+                                if _candidate_complete(r)]
         if event is None:
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=
+                                "team_missing_identity_quarantine"
+                                if not team else
                                 "ambiguous_team_event_binding_quarantine"
                                 if ambiguous else
                                 "team_not_matched_to_acquired_"
@@ -4834,42 +6400,145 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                                 "conflicting_cache_quarantine_sticky"))
             continue
         payload, why, binding = None, [], None
-        _provenance = {(r.get("competition"), r.get("season"),
-                        repr(r.get("source_urls") or r.get("source")))
-                       for r in numeric}
+        # Every duplicate candidate is judged, complete or
+        # partial. A partial beside a complete candidate is
+        # exempt only from its missing side; its competition,
+        # season, source, sample, fetched stamp, and flags
+        # must still pass. Accepted payload cores are compared
+        # across candidates, so route order and provenance
+        # sets never decide between different figures, samples,
+        # or as-of dates.
+        _judged_payloads = []
+        _judgement_failures = []
+        _partial_missing = []
         for rec in numeric:
             raw = rec.get("_raw") or {k: v for k, v in rec.items()
                                       if not k.startswith("_")}
-            binding, bind_error = _manifest_binding(
+            _binding, bind_error = _manifest_binding(
                 rec.get("_evidence"), event_id=event.get("eventId"),
                 team=event.get(side), side=side,
                 field="expected_goals", raw=raw,
                 query=rec.get("query"))
             if bind_error:
-                why = [bind_error]
+                _judgement_failures.append(bind_error)
+                binding = _binding
                 continue
+            # A stated binding is judged against the resolved
+            # fixture on every route, envelope binding with no
+            # inner binding included. Naming another event,
+            # team, or side quarantines by identity; the
+            # generated binding never silently replaces a
+            # stated one that disagrees.
+            _stated_binding = rec.get("binding")
+            if _stated_binding is not None:
+                _binding_event = (
+                    _stated_binding.get("eventId")
+                    if isinstance(_stated_binding, dict) else None)
+                if _binding_event is None and isinstance(
+                        _stated_binding, dict):
+                    _binding_event = _stated_binding.get("event_id")
+                _binding_bad = not isinstance(
+                    _stated_binding, dict) or (
+                    _binding_event is not None and
+                    str(_binding_event) !=
+                    str(event.get("eventId") or "")) or (
+                    isinstance(_stated_binding, dict) and
+                    _stated_binding.get("team") is not None and
+                    _fold_team(str(_stated_binding["team"])) !=
+                    _fold_team(str(event.get(side) or ""))) or (
+                    isinstance(_stated_binding, dict) and
+                    _stated_binding.get("side") is not None and
+                    _stated_binding["side"] != side)
+                if _binding_bad:
+                    _judgement_failures.append(
+                        "identity_flag:binding_mismatch")
+                    binding = _binding
+                    continue
             exp_comp, exp_season = _expected_xg_scope(
                 event, side, date, rec.get("competition"))
             clean = {k: v for k, v in rec.items()
                      if not k.startswith("_")}
-            payload, why = validated_xg_record(
+            _generation = ((rec.get("_evidence") or {}).get(
+                "answered_text") or
+                (rec.get("_evidence") or {}).get("fetched_at")
+                or date)
+            _payload, _why = validated_xg_record(
                 clean, event.get(side),
-                kickoff=_kickoff_utc(event, date)[:10],
+                kickoff=_kickoff_utc(event, date),
+                generation=_generation,
                 **dict(_xg_validation_context(event, side),
                        competition=exp_comp or _xg_validation_context(
                            event, side).get("competition"),
                        season=exp_season or _xg_validation_context(
                            event, side).get("season")))
-            if payload and len(_provenance) <= 1:
-                break
-            if payload and len(_provenance) > 1:
-                # Same values, conflicting provenance: every candidate
-                # must validate; loop continues and last failure wins.
-                _all_payload = payload
-                payload = None
+            if _payload:
+                _judged_payloads.append((_payload, _binding))
                 continue
-        if len(_provenance) > 1 and not why:
-            payload = _all_payload
+            if len(numeric) > 1 and not _candidate_complete(rec):
+                _partial_missing.extend(
+                    reason for reason in _why
+                    if reason in ("xg_for_missing",
+                                  "xg_against_missing"))
+                _why = [reason for reason in _why
+                        if reason not in ("xg_for_missing",
+                                          "xg_against_missing")]
+                if not _why:
+                    # Exempt only from its missing side. Stated
+                    # sample and as-of agree with the complete
+                    # payload core under the same rule a total
+                    # partial meets as a complete candidate, so
+                    # shape never changes the agreement rule.
+                    # An unstated as-of stays exempt: validation
+                    # already bounded the fetched stamp it
+                    # would read as the data date.
+                    _core = (_judged_payloads[0][0]
+                             if _judged_payloads else None)
+                    _partial_sample = mapped_by_id[
+                        id(rec)][0]["matches"]
+                    _partial_as_of = (rec.get("as_of") or
+                                      rec.get("data_as_of"))
+                    if _core is not None and (
+                            (_partial_sample is not None and
+                             _safe_finite_float(
+                                 _partial_sample, 100000.0) !=
+                             _safe_finite_float(
+                                 _core.get("n"), 100000.0)) or
+                            (_partial_as_of is not None and
+                             str(_partial_as_of)[:10] !=
+                             str(_core.get("as_of") or "")[:10])):
+                        _judgement_failures.append(
+                            "conflicting_duplicate_payload_"
+                            "quarantined")
+                        binding = _binding
+                    continue
+            _judgement_failures.extend(_why)
+            binding = _binding
+        if _judgement_failures:
+            why = list(dict.fromkeys(_judgement_failures))
+            payload = None
+        elif _judged_payloads:
+            def _payload_core(item):
+                # Totals presence is shape, not figure: a rates
+                # candidate beside an agreeing totals candidate
+                # carries the same effective pair, already
+                # compared above with tolerance.
+                return (item.get("competition"), item.get("season"),
+                        item.get("as_of"), item.get("n"))
+            _first = _judged_payloads[0][0]
+            _payload_conflict = any(
+                _payload_core(other) != _payload_core(_first) or
+                abs(other["xgf"] - _first["xgf"]) > 1e-9 or
+                abs(other["xga"] - _first["xga"]) > 1e-9
+                for other, _b in _judged_payloads[1:])
+            if _payload_conflict:
+                why = ["conflicting_duplicate_payload_quarantined"]
+                payload = None
+                binding = _judged_payloads[0][1]
+            else:
+                payload, binding = _judged_payloads[0]
+        else:
+            why = list(dict.fromkeys(_partial_missing)) or \
+                ["validator_quarantine_no_candidate"]
         if binding:
             manifest_entries.append(dict(
                 binding, status="accepted" if payload else "quarantined",
@@ -4898,14 +6567,12 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             table[key] = {
                 "status": "quarantined", "quarantine_reasons": [reason],
                 "team": event.get(side),
-                "conflict": {
-                    "existing": {k: existing.get(k) for k in
-                                 ("xgf", "xga", "competition", "season",
-                                  "as_of", "source_urls", "binding")},
-                    "new": {k: payload.get(k) for k in
-                            ("xgf", "xga", "competition", "season",
-                             "as_of", "source_urls")},
-                    "new_binding": binding}}
+                # Names and count only. Conflicting value sets
+                # are never written into the cache conflict
+                # block, matching the duplicate quarantine.
+                "conflict_candidates": 2,
+                "conflict": {"existing_present": True,
+                             "new_present": True}}
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=reason))
             if manifest_entries:
@@ -5301,14 +6968,38 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if _splits:
                 _derived.append(("home_away_splits",
                                  dict(_splits, matches=_n)))
+        _rows_hash = _canonical_hash(_confirmed)
         for _field, _value in _derived:
+            _truth = {"confirmed": _judged["counts"]["confirmed"],
+                      "conflict": 0}
+            _value_hash = _canonical_hash({
+                "eventId": str(_rec.get("eventId")),
+                "field": _field, "side": _side,
+                "team": _rec.get("team"), "value": _value,
+                "truth": _truth, "rows_hash": _rows_hash})
             _entry = {"eventId": _rec.get("eventId"), "field": _field,
-                      "side": _side, "value": _value,
+                      "side": _side, "team": _rec.get("team"),
+                      "value": _value,
                       "status": "accepted",
-                      "truth": {"confirmed": _judged["counts"]["confirmed"],
-                                "conflict": 0}}
+                      "truth": _truth,
+                      "derived": {
+                          "kind": "profile_truth_gate",
+                          "rows_hash": _rows_hash,
+                          "confirmed": _truth["confirmed"],
+                          "conflict": 0,
+                          "value_hash": _value_hash}}
             if _entry not in _gap_entries:
                 _gap_entries.append(_entry)
+            _manifest_row = {
+                "eventId": str(_rec.get("eventId")),
+                "field": _field, "side": _side,
+                "team": _rec.get("team"), "status": "accepted",
+                "derived_kind": "profile_truth_gate",
+                "rows_hash": _rows_hash,
+                "confirmed": _truth["confirmed"], "conflict": 0,
+                "value_hash": _value_hash}
+            if _manifest_row not in manifest["entries"]:
+                manifest["entries"].append(_manifest_row)
         if _derived:
             _rec.update({"accepted": 1, "still_missing": 0,
                          "still_missing_reason": None,
@@ -5318,6 +7009,11 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "profile_rows_no_derivable_field_sample_below_5")
         records.append(_rec)
     write_json_atomic(_gap_path, {"entries": _gap_entries})
+    # Lane 262 Medium 3: derived bindings join the evidence
+    # manifest the apply gate checks legacy corners against.
+    write_json_atomic(
+        root / "aimode" / ("evidence_manifest_%s.json" % date),
+        manifest)
     for row in stats_rows:
         records.append({
             "field": "recent_results", "unit_id": row.get("team") or row.get("query_team") or row.get("named"),
@@ -5827,6 +7523,11 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
     # consumed dressed as a data gap.
     gap_fields = {}
     for field, label in (("corners_for_against", "corners"),
+                         ("shots_for_against", "shots_for_against"),
+                         ("shots_on_target_for_against",
+                          "shots_on_target_for_against"),
+                         ("big_chances_for_against",
+                          "big_chances_for_against"),
                          ("halves", "halves"),
                          ("clean_sheets", "clean_sheets"),
                          ("btts_rate", "btts_rate"),
@@ -5834,10 +7535,91 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
                          ("rest_congestion", "rest_congestion"),
                          ("lineups_availability",
                           "lineups_availability")):
-        gap_fields[field] = {
-            "status": "wired", "of": total,
-            "consumed": sum(1 for e in rows
-                            if label in (e.get("backfill_fields") or []))}
+        landed = sum(1 for e in rows
+                     if label in (e.get("backfill_fields") or []))
+        # Lane 315 Medium 6: side counts come from the apply
+        # trace, and lambda-field consumed counts fixtures where
+        # the lambda can actually read both sides with at least
+        # one backfill side consumed. One landed side beside a
+        # missing other side is joined, never consumed, because
+        # the lambda returns none for that fixture.
+        joined_sides = 0
+        consumed_sides = 0
+        consumed_fixtures = 0
+        for e in rows:
+            trace = [t for t in (e.get("gapfill_trace") or [])
+                     if isinstance(t, dict)
+                     and t.get("field") == field]
+            joined_sides += sum(1 for t in trace if t.get("joined"))
+            side_consumed = sum(1 for t in trace
+                                if t.get("consumed"))
+            consumed_sides += side_consumed
+            if not side_consumed:
+                continue
+            if field in ("corners_for_against",
+                         "shots_on_target_for_against"):
+                stem = field[:-len("_for_against")]
+                ngr = ((e.get("enrichment") or {})
+                       .get("non_goal_rates") or {})
+                try:
+                    import goat_scoring as _gs
+                    readable = all(
+                        _gs._ng_side_rates(ngr.get(side), stem,
+                                           side)[0] is not None
+                        for side in ("home", "away"))
+                except Exception:
+                    readable = False
+                if readable:
+                    consumed_fixtures += 1
+            elif field not in ("shots_for_against",
+                               "big_chances_for_against"):
+                consumed_fixtures += 1
+        if field in ("shots_for_against", "big_chances_for_against"):
+            # Joined is not consumed. No lambda caller reads
+            # shots or big chances today, so the census names
+            # that state instead of dressing landed as consumed.
+            gap_fields[field] = {
+                "status": "joined_not_consumed_no_lambda_caller",
+                "of": total, "joined": landed, "consumed": 0,
+                "joined_fixtures": landed,
+                "joined_sides": joined_sides,
+                "consumed_fixtures": 0,
+                "consumed_sides": 0,
+                "units": {
+                    "joined": "fixtures_with_landed_field",
+                    "joined_sides": "fixture_sides",
+                    "consumed": "fixtures_lambda_reads_backfill",
+                    "consumed_sides": "fixture_sides"}}
+        else:
+            # Events landed by an older apply carry no trace.
+            # Their fixture count stands as before, named joined,
+            # and consumed falls back to it only where no trace
+            # exists at all for the field.
+            has_trace = any(
+                t.get("field") == field
+                for e in rows
+                for t in (e.get("gapfill_trace") or [])
+                if isinstance(t, dict))
+            gap_fields[field] = {
+                "status": "wired", "of": total,
+                "joined": landed,
+                "consumed": (consumed_fixtures if has_trace
+                             else landed),
+                "joined_fixtures": landed,
+                "joined_sides": joined_sides,
+                "consumed_fixtures": (consumed_fixtures
+                                      if has_trace else landed),
+                "consumed_sides": consumed_sides,
+                "units": {
+                    "joined": "fixtures_with_landed_field",
+                    "joined_sides": "fixture_sides",
+                    "consumed": ("fixtures_lambda_reads_backfill"
+                                 if field in (
+                                     "corners_for_against",
+                                     "shots_on_target_for_against")
+                                 else
+                                 "fixtures_with_consumed_field"),
+                    "consumed_sides": "fixture_sides"}}
     census["gap_fields"] = gap_fields
     if funnel:
         census["backfill_funnel"] = normalise_downstream(funnel)
@@ -5962,7 +7744,16 @@ def run_backfill_stage(events, date: str, run_dir,
         cache_root(run_dir) / "xg" / "ai_mode_xg.json",
         ask_routes=xg_routes, live=False,
         deadline_epoch=deadline, team_priorities=team_priorities,
-        team_scopes=_team_xg_scopes(events, date), date=date)
+        team_scopes=_team_xg_scopes(events, date), date=date,
+        now=now)
+    rate_routes = []
+    if cloud_answers:
+        rate_routes.append(("cloud", cloud_route))
+    if live:
+        rate_routes.append(("vm-child", live_route))
+    rate_fields = collect_rate_fields(
+        events, date, run_dir, ask_routes=rate_routes,
+        deadline_epoch=deadline, now=now)
     applied = apply_backfill_to_events(
         events, date, run_dir, structured_xg=structured_xg)
     consumption_records = stamp_consumption_records(
@@ -5994,6 +7785,54 @@ def run_backfill_stage(events, date: str, run_dir,
                "consumed": applied["consumed"]["xg_teams"],
                "remaining": xg["remaining_teams"],
                "route_blocked": xg["route_blocked"]},
+        "rate_fields": {
+            "gap": rate_fields["gap"],
+            "queried": rate_fields["queried"],
+            "answered": rate_fields["answered"],
+            "parsed": rate_fields["parsed"],
+            "accepted": rate_fields["accepted"],
+            "unavailable": rate_fields["unavailable"],
+            "quarantined": rate_fields["quarantined"],
+            "consumed": sum(applied["consumed"].get(k, 0) for k in (
+                "corners", "shots_on_target_for_against")),
+            "joined_not_consumed": sum(
+                applied["consumed"].get(k, 0) for k in (
+                    "shots_for_against",
+                    "big_chances_for_against")),
+            # Lane 315 Medium 6: fixture counts and side counts
+            # are separate units, each labelled where it prints.
+            "consumed_sides": sum(
+                (applied.get("consumed_sides") or {}).get(k, 0)
+                for k in ("corners",
+                          "shots_on_target_for_against")),
+            "joined_not_consumed_sides": sum(
+                (applied.get("joined_sides") or {}).get(k, 0)
+                for k in ("shots_for_against",
+                          "big_chances_for_against")),
+            "remaining": rate_fields["remaining"],
+            "units": dict(
+                rate_fields.get("units") or {},
+                consumed="fixtures_with_consumed_field",
+                consumed_sides="fixture_sides",
+                joined_not_consumed="fixtures_with_landed_field",
+                joined_not_consumed_sides="fixture_sides"),
+            "gap_fixture_sides":
+                rate_fields.get("gap_fixture_sides"),
+            "queued_deduped_queries":
+                rate_fields.get("queued_deduped_queries"),
+            "queried_deduped_queries":
+                rate_fields.get("queried_deduped_queries"),
+            "answered_deduped_queries":
+                rate_fields.get("answered_deduped_queries"),
+            "parsed_event_entries":
+                rate_fields.get("parsed_event_entries"),
+            "accepted_event_entries":
+                rate_fields.get("accepted_event_entries"),
+            "unavailable_event_entries":
+                rate_fields.get("unavailable_event_entries"),
+            "quarantined_event_entries":
+                rate_fields.get("quarantined_event_entries"),
+            "route_blocked": rate_fields["route_blocked"]},
         "cloud_queue": {"queried": cloud_queue.get("queried", 0),
                         "answered": cloud_queue.get("answered", 0),
                         "blocked_routes": cloud_queue.get(
@@ -6080,7 +7919,7 @@ def main(argv=None) -> int:
                     help="Structured expected-goals table JSON. "
                          "Covered teams are not queried.")
     ap.add_argument("--mode", default="backfill",
-                    choices=("backfill", "all", "stats", "xg",
+                    choices=("backfill", "all", "stats", "xg", "rate-fields",
                              "referee-injuries"))
     ap.add_argument("--max-queries", type=int, default=None,
                     help="Explicit caller window only. Default "
@@ -6234,9 +8073,11 @@ def main(argv=None) -> int:
         write_json_atomic(run_dir / "google_ai_mode.json", summary)
         funnel = result["funnel"]
         queried = sum(funnel[t]["queried"] for t in
-                      ("referee_injuries", "stats", "xg"))
+                      ("referee_injuries", "stats", "xg",
+                       "rate_fields"))
         remaining = sum(len(funnel[t]["remaining"]) for t in
-                        ("referee_injuries", "stats", "xg"))
+                        ("referee_injuries", "stats", "xg",
+                         "rate_fields"))
         print("[google-ai-mode] %s backfill queried=%d remaining=%d "
               "consumed=%s -> %s"
               % (args.date, queried, remaining,
@@ -6262,6 +8103,7 @@ def main(argv=None) -> int:
                 events, args.date, run_dir, structured_xg=structured)
             tier_name = {"stats": "stats_gap_thin",
                          "referee-injuries": "referee_injuries_shared",
+                         "rate-fields": "rate_fields",
                          "xg": "xg_all_fixtures"}[args.mode]
             entries = [entry for tier in pack["tiers"]
                        if tier["tier"] == tier_name
@@ -6287,6 +8129,10 @@ def main(argv=None) -> int:
             summary["referee_injuries"] = {
                 k: v for k, v in result.items()
                 if k not in ("injuries", "referee")}
+        elif args.mode == "rate-fields":
+            summary["rate_fields"] = collect_rate_fields(
+                events, args.date, run_dir, ask_routes=routes,
+                deadline_epoch=deadline)
         elif args.mode == "stats":
             result = collect_stats(
                 events, args.date, run_dir, ask_routes=routes,
