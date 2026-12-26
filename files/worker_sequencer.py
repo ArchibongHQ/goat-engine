@@ -393,13 +393,13 @@ def _file_sha256(path):
 
 
 def write_heartbeat(state_dir, run_date, verdict, stage=None,
-                    fault=None, gate_receipt=None):
+                    fault=None, gate_receipt=None, now=None):
     if verdict not in ("delivered", "withheld", "missing"):
         raise ValueError("unknown heartbeat verdict %s" % verdict)
     heartbeat = {"run_date": run_date, "verdict": verdict,
                  "stage": stage, "fault": fault,
                  "timezone": "Africa/Lagos",
-                 "written_wat": now_wat().isoformat()}
+                 "written_wat": now_wat(now).isoformat()}
     if gate_receipt:
         heartbeat["gate_qc_path"] = gate_receipt.get("qc_path")
         heartbeat["gate_qc_sha256"] = gate_receipt.get("qc_sha256")
@@ -759,13 +759,15 @@ def _qc_assess(qc, _depth=0):
     return status, failures
 
 
-def gate_before_booking(state_dir, run_date, qc_path):
+def gate_before_booking(state_dir, run_date, qc_path, now=None):
     """Live gate. Pass writes a receipt bound to the QC file hash.
 
     Missing QC, unreadable QC, or a QC status that is not a pass
     is WITHHELD. Nested release, checklist, validator and suite
     failures withhold even beside a planted top level pass.
-    Booking must call require_gate_receipt first.
+    Booking must call require_gate_receipt first. The optional
+    now injects a fixture clock for rehearsal tests. Production
+    callers pass nothing and keep the real Nigerian clock.
     """
     fault = None
     if not qc_path or not os.path.exists(qc_path):
@@ -797,15 +799,16 @@ def gate_before_booking(state_dir, run_date, qc_path):
         except FileNotFoundError:
             pass
         write_heartbeat(state_dir, run_date, "withheld",
-                        stage="gate", fault=fault)
+                        stage="gate", fault=fault, now=now)
         return EXIT_WITHHELD, {"verdict": "withheld", "fault": fault}
     receipt = {"run_date": run_date, "qc_path": os.path.abspath(qc_path),
                "qc_sha256": _file_sha256(qc_path),
-               "written_wat": now_wat().isoformat(),
+               "written_wat": now_wat(now).isoformat(),
                "timezone": "Africa/Lagos"}
     atomic_write_json(os.path.join(state_dir, "gate-receipt.json"),
                       receipt)
-    write_heartbeat(state_dir, run_date, "missing", stage="gate")
+    write_heartbeat(state_dir, run_date, "missing", stage="gate",
+                    now=now)
     return 0, receipt
 
 

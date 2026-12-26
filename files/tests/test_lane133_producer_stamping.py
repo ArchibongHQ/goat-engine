@@ -93,7 +93,7 @@ def fresh_raw(folder, ledger=None):
     state_dir = os.path.join(folder, "sequencer-state-133")
     os.makedirs(state_dir, exist_ok=True)
     gate_code, receipt = worker_sequencer.gate_before_booking(
-        state_dir, RUN_DATE, quality_path)
+        state_dir, RUN_DATE, quality_path, now=LANE120.FIXED_NOW)
     require_code, required = worker_sequencer.require_gate_receipt(
         state_dir, RUN_DATE)
     records["sequencer"] = producers.build_sequencer_record(
