@@ -28,18 +28,32 @@ def _recorded_probability(value):
     return round(number, 6)
 
 
+ECHO_LIMIT = 200
+
+
+def _bound_echo(row, field, value):
+    if isinstance(value, str) and len(value) > ECHO_LIMIT:
+        row[field] = value[:ECHO_LIMIT]
+        row[field + "_full_length"] = len(value)
+    elif isinstance(value, (list, dict, tuple)):
+        row[field] = None
+        row[field + "_full_length"] = len(value)
+    else:
+        row[field] = value
+
+
 def _pick_row(event_id, source, pick):
     probability = _recorded_probability(pick.get("confidence"))
-    return {
-        "event_id": event_id,
-        "source": source,
-        "market": pick.get("market"),
-        "outcome": pick.get("outcome"),
-        "confidence_state": "recorded" if probability is not None
-        else "missing",
-        "probability": probability,
-        "would_default_to_half": probability is None,
-    }
+    row = {}
+    _bound_echo(row, "event_id", event_id)
+    row["source"] = source
+    _bound_echo(row, "market", pick.get("market"))
+    _bound_echo(row, "outcome", pick.get("outcome"))
+    row["confidence_state"] = "recorded" if probability is not None \
+        else "missing"
+    row["probability"] = probability
+    row["would_default_to_half"] = probability is None
+    return row
 
 
 def evaluate_rows(rows):

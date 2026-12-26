@@ -81,6 +81,37 @@ class ArbiterDefaultHeldTest(unittest.TestCase):
         self.assertEqual(story_row["confidence_state"], "missing")
         self.assertIsNone(story_row["probability"])
 
+    def test_huge_echo_bounded_full_length_named_short_unchanged(self):
+        huge = "x" * 100000
+        report = held.evaluate_rows([
+            {"eventId": huge, "market": huge, "outcome": huge,
+             "odds": 2.0},
+            {"eventId": "sr:match:11", "market": "Over/Under",
+             "outcome": "Over 1.5", "odds": 1.4, "confidence": 71},
+        ])
+        row = report["rows"][0]
+        for field in ("event_id", "market", "outcome"):
+            self.assertLessEqual(len(row[field]), 200)
+            self.assertEqual(row[field + "_full_length"], 100000)
+        lawful = report["rows"][1]
+        self.assertEqual(lawful["event_id"], "sr:match:11")
+        self.assertEqual(lawful["market"], "Over/Under")
+        self.assertEqual(lawful["outcome"], "Over 1.5")
+        for field in ("event_id", "market", "outcome"):
+            self.assertNotIn(field + "_full_length", lawful)
+        for value in report["grants"].values():
+            self.assertIs(value, False)
+        nested = held.evaluate_rows([
+            {"eventId": ["x"] * 5000, "market": ["M"] * 5000,
+             "outcome": {"O": 1}, "odds": 2.0},
+        ])["rows"][0]
+        self.assertIsNone(nested["event_id"])
+        self.assertEqual(nested["event_id_full_length"], 5000)
+        self.assertIsNone(nested["market"])
+        self.assertEqual(nested["market_full_length"], 5000)
+        self.assertIsNone(nested["outcome"])
+        self.assertEqual(nested["outcome_full_length"], 1)
+
     def test_malformed_rows_do_not_crash(self):
         report = held.evaluate_rows([None, "junk", 7,
                                      {"story_pick": "junk"}])
