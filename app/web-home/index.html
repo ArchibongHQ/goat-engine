@@ -1432,10 +1432,6 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .stack-plate{transition:transform .4s ease,border-color .4s ease}
 .stack-layer:hover .stack-plate{transform:translateX(6px)}
 
-.country-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:26px auto 0;max-width:760px}
-.country-chips span{padding:7px 13px;border:1px solid var(--line2);border-radius:999px;color:var(--muted);font-size:13px;font-weight:700;animation:mr-chip-drift 6s ease-in-out infinite alternate}
-.country-chips span:nth-child(2n){animation-delay:-2s}.country-chips span:nth-child(3n){animation-delay:-4s}
-@keyframes mr-chip-drift{from{transform:translateY(0)}to{transform:translateY(-5px)}}
 .ch-banner{animation:mr-card-glow 5s ease-in-out infinite}
 @keyframes mr-card-glow{0%,100%{box-shadow:0 26px 64px rgba(0,0,0,.42)}50%{box-shadow:0 30px 76px rgba(0,0,0,.46),0 0 40px rgba(143,216,220,.22)}}
 .ch-mult,.ch-prize{transition:transform .35s ease}
@@ -1463,8 +1459,8 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .motion-pause-btn{position:static;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:700 13px var(--font);cursor:pointer;box-shadow:0 16px 40px rgba(0,0,0,.4)}
 .motion-pause-btn:hover{border-color:var(--green2)}
 /* Pause scopes exclude the frozen ticker and phone internals. */
-body.site-motion-paused .sec *,body.site-motion-paused .cta-band,body.site-motion-paused .ch-banner,body.site-motion-paused .book-chip,body.site-motion-paused .ambient-orb,body.site-motion-paused .phone-frame,body.site-motion-paused .hero .badge,body.site-motion-paused .hero h1 .grad,body.site-motion-paused .country-chips span,
-body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-banner,body.motion-hidden .book-chip,body.motion-hidden .ambient-orb,body.motion-hidden .phone-frame,body.motion-hidden .hero .badge,body.motion-hidden .hero h1 .grad,body.motion-hidden .country-chips span,
+body.site-motion-paused .sec *,body.site-motion-paused .cta-band,body.site-motion-paused .ch-banner,body.site-motion-paused .book-chip,body.site-motion-paused .ambient-orb,body.site-motion-paused .phone-frame,body.site-motion-paused .hero .badge,body.site-motion-paused .hero h1 .grad,
+body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-banner,body.motion-hidden .book-chip,body.motion-hidden .ambient-orb,body.motion-hidden .phone-frame,body.motion-hidden .hero .badge,body.motion-hidden .hero h1 .grad,
 .motion-offscreen *{animation-play-state:paused!important}
 @media(max-width:600px){.hero h1{font-size:clamp(46px,13.5vw,64px)}}
 @media(max-width:1320px){.nav-links a{font-size:13px;padding-inline:6px}.wordmark small{display:none}.nav-age{display:none}.nav-login{white-space:nowrap}}
@@ -1542,8 +1538,6 @@ body.site-motion-paused .reel-skeleton i,body.site-motion-paused .flap-char{anim
 #stackBlock.reel-exploded .stack-plate{box-shadow:inset 0 0 0 1px var(--reel-sky),0 18px 40px rgba(0,0,0,.28)}
 #stackBlock.reel-exploded .stack-label small{color:var(--reel-sky);opacity:1}
 
-.reel-tab-pill{position:absolute;left:0;top:0;z-index:0;background:var(--reel-sky);border-radius:999px;transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1);pointer-events:none}
-
 .hub-search-row .hub-field:first-child{max-width:none}
 .reel-search-row{display:flex;gap:8px;align-items:center;min-width:0}
 .reel-search-toggle{flex:none}
@@ -1559,7 +1553,7 @@ body.site-motion-paused .reel-skeleton i,body.site-motion-paused .flap-char{anim
 .reel-bookie-menu button:hover,.reel-bookie-menu button:focus-visible{background:rgba(46,150,255,.16)}
 .reel-bookie-status{min-height:24px;margin:8px 0 0;color:inherit;font-size:14px}
 .book.reel-bookie-hit{outline:2px solid var(--reel-sky);outline-offset:3px}
-body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expand{transition:none}
+body.site-motion-paused .reel-search-expand{transition:none}
 
 @media(max-width:600px){
  .nav-in{gap:8px;padding:0 12px;flex-wrap:nowrap}
@@ -2669,7 +2663,7 @@ if('IntersectionObserver' in window){
  var nio=new IntersectionObserver(function(es){es.forEach(function(e){
   if(e.isIntersecting){document.querySelectorAll('[data-nav]').forEach(function(a){a.classList.toggle('active',a.getAttribute('data-nav')===e.target.id)})}
  })},{rootMargin:'-40% 0px -55% 0px'});
- ['why','features','how','books','pricing','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
+ ['why','features','how','books','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
 }
 sweepMotion();
 
@@ -2682,7 +2676,7 @@ addEventListener('scroll',function(){
 },{passive:true});
 if(!reduced){
  /* Spotlight follows a finger as well as a cursor (pointerdown covers tap). */
- document.querySelectorAll('.feat,.plan,.way').forEach(function(el){
+ document.querySelectorAll('.feat,.way').forEach(function(el){
   function spot(e){var r=el.getBoundingClientRect();el.style.setProperty('--mx',((e.clientX-r.left)/r.width*100)+'%');el.style.setProperty('--my',((e.clientY-r.top)/r.height*100)+'%')}
   el.addEventListener('pointermove',spot,{passive:true});
   el.addEventListener('pointerdown',spot,{passive:true});
@@ -3741,15 +3735,6 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   var glass=document.createElement('span');glass.className='phone-glass';glass.setAttribute('aria-hidden','true');
   frame.appendChild(glass);
  }
- /* Country chips under pricing, drifting gently. */
- var note=document.querySelector('#pricing .pay-note');
- if(note){
-  var chips=document.createElement('div');chips.className='country-chips';
-  chips.setAttribute('aria-label','Countries served');
-  ['Nigeria','Ghana','Kenya','South Africa',"Côte d'Ivoire",'Senegal','Cameroon','Tanzania','Uganda','Zambia','Worldwide by stablecoin']
-   .forEach(function(c){var s=document.createElement('span');s.textContent=c;chips.appendChild(s);});
-  note.parentNode.insertBefore(chips,note.nextSibling);
- }
  /* Ways: auto-cycle with progress, manual choice holds the cycle. */
  var ways=Array.prototype.slice.call(document.querySelectorAll('.way'));
  if(ways.length){
@@ -3891,19 +3876,6 @@ if(stack){var exBtn=document.createElement('button');exBtn.type='button';exBtn.c
 var stackHead=stack.querySelector('.stack-head');if(stackHead)stackHead.appendChild(exBtn);
 exBtn.addEventListener('click',function(){var on=stack.classList.toggle('reel-exploded');exBtn.setAttribute('aria-pressed',on?'true':'false');exBtn.textContent=on?'Assemble the slip':'Explode the slip';
 if(!reduced&&!paused()){stack.classList.add('reel-explode-anim');setTimeout(function(){stack.classList.remove('reel-explode-anim')},500)}});}
-/* Tab pill glide: one pill slides under the active duration. */
-document.querySelectorAll('.durs').forEach(function(group){
-var pill=document.createElement('span');pill.className='reel-tab-pill';pill.setAttribute('aria-hidden','true');group.insertBefore(pill,group.firstChild);group.classList.add('reel-pill-ready');
-function movePill(){var active=group.querySelector('button[aria-pressed="true"]');if(!active)return;
-pill.style.width=active.offsetWidth+'px';pill.style.height=active.offsetHeight+'px';
-pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';}
-group.addEventListener('click',function(){requestAnimationFrame(movePill)});
-group.addEventListener('keydown',function(e){var btns=Array.prototype.slice.call(group.querySelectorAll('button'));var i=btns.indexOf(document.activeElement);if(i<0)return;
-var next=null;if(e.key==='ArrowRight')next=btns[(i+1)%btns.length];else if(e.key==='ArrowLeft')next=btns[(i-1+btns.length)%btns.length];
-else if(e.key==='Home')next=btns[0];else if(e.key==='End')next=btns[btns.length-1];
-if(next){e.preventDefault();next.focus();next.click();}});
-addEventListener('resize',movePill);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(movePill);
-new IntersectionObserver(function(es){if(es[0].isIntersecting)movePill()}).observe(group);movePill();});
 /* Code Hub search expand: icon pill opens the real feed search. */
 var hubSearch=document.getElementById('hubSearch');
 if(hubSearch){var field=hubSearch.closest('.hub-field');

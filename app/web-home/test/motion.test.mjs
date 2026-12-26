@@ -70,6 +70,13 @@ const checks = [
   // Test-change-reason: pricing section removed 26 Dec 2026, so the
   // segment toggle markup and its dead CSS are gone; pin the absence.
   ['segment tabs motion removed with pricing', !html.includes('.seg .thumb')],
+  // Test-change-reason: pricing section removed 26 Dec 2026, so its
+  // dead JavaScript queries are removed too; pin each absence and the
+  // live neighbours that must stay.
+  ['dead plan spotlight query removed', !html.includes("'.feat,.plan,.way'") && html.includes("'.feat,.way'")],
+  ['dead durs handler removed', !html.includes("querySelectorAll('.durs')") && !html.includes('.reel-tab-pill')],
+  ['dead pricing pay-note query removed', !html.includes("'#pricing .pay-note'") && !html.includes('.country-chips') && html.includes('class="pay-note reveal"')],
+  ['dead pricing nav observer removed', !html.includes("'books','pricing','faq'") && html.includes("'books','faq','contact'")],
   ['loop count honest floor', (html.match(/infinite/g) || []).length >= 32],
 ];
 let failed = 0;
