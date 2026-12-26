@@ -346,7 +346,7 @@ class PlumbingTest(unittest.TestCase):
             return {"alpha fc": {
                 "team": "Alpha FC", "xgf": 1.4, "xga": 1.1, "n": 11,
                 "competition": "Test League", "season": "2026/27",
-                "as_of": "2026-12-23",
+                "metric_kind": "measured_xg", "as_of": "2026-12-23",
                 "source_urls": ["https://footystats.org/clubs/alpha-1"],
                 "src": "google_ai", "fetched_at": DATE}}
 
@@ -570,8 +570,12 @@ class CloudEgressTest(unittest.TestCase):
             teams = [e["team"] for e in xg["entries"]]
             self.assertNotIn("Kappa FC", teams)
             self.assertIn("Lambda FC", teams)
-            self.assertIn("football xG and xGA",
-                          xg["entries"][0]["query"])
+            # Lane 215: pack query is the atomic exact JSON
+            # template demanding every validator proof field.
+            for _key in ("football expected goals", "competition",
+                         "season", "matches_sample", "as_of",
+                         "source_urls"):
+                self.assertIn(_key, xg["entries"][0]["query"])
             self.assertIsNone(pack["execution"]["query_cap"])
             self.assertIsNone(pack["execution"]["budget_cap_s"])
             self.assertTrue(pack["execution"]["same_page_multi_query"])
@@ -948,7 +952,8 @@ class BackfillPolicyTest(unittest.TestCase):
                 ["Alpha FC", "Beta FC"], {},
                 Path(tmp) / "ai_mode_xg.json", None,
                 ask_routes=routes, sleep_s=0, sleep=lambda s: None,
-                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE,
+                now=FIXED_NOW)
             self.assertFalse(stats["blocked"])
             self.assertTrue(stats["route_blocked"])
             self.assertEqual(stats["blocked_routes"], ["vm"])
@@ -1069,7 +1074,8 @@ class BackfillPolicyTest(unittest.TestCase):
                 Path(tmp) / "google_ai_mode" / "xg" /
                 "ai_mode_xg.json", xg_ask, sleep_s=0,
                 sleep=lambda s: None,
-                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE,
+                now=FIXED_NOW)
             applied = gam.apply_backfill_to_events([event], DATE, tmp)
             filled = applied["events"][0]
             self.assertEqual(applied["consumed"]["stats"], 1)
@@ -1109,7 +1115,7 @@ class BackfillPolicyTest(unittest.TestCase):
                 team = ("Alpha FC" if "Alpha FC" in query
                         else "Beta FC")
                 return stats_answer(team)
-            if "football xG and xGA" in query:
+            if "football expected goals" in query:
                 return xg_json_answer(query, 1.80, 1.00)
             return ("Referee: John Brooks. He averages 4.2 yellow "
                     "cards per match.\nAlpha FC:\n"

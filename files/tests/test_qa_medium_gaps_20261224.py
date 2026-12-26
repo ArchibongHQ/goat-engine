@@ -231,7 +231,7 @@ class ProvenanceAppendixOnlyTest(unittest.TestCase):
         fixture = {
             "fixture": "Alpha FC vs Beta FC",
             "xg": [{"team": "Alpha FC", "xgf": 1.6, "xga": 1.0,
-                    "matches": 12,
+                    "matches": 12, "metric_kind": "measured_xg",
                     "competition": "Test League 2026/27",
                     "source": "https://footystats.org/clubs/alpha-1"}]}
         out, applied, cache = ingest_fixture(fixture)
