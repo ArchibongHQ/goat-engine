@@ -253,6 +253,24 @@ def _http_get(url):
         return resp.status, resp.read()
 
 
+_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff",  # UTF-32 LE, BE
+         b"\xef\xbb\xbf",                          # UTF-8
+         b"\xff\xfe", b"\xfe\xff")                 # UTF-16 LE, BE
+
+
+def _body_is_empty(body):
+    """True when a body holds only byte order marks and whitespace."""
+    core = body or b""
+    changed = True
+    while changed:
+        changed = False
+        for bom in _BOMS:
+            if core.startswith(bom):
+                core = core[len(bom):]
+                changed = True
+    return not core.strip()
+
+
 def fetch_feed(feed):
     """GET a feed with retries + backoff. Returns (status, body, error).
     status is the HTTP status on success, else None; error is a short
@@ -262,11 +280,12 @@ def fetch_feed(feed):
     for attempt in range(1, RETRIES + 1):
         try:
             status, body = _http_get(feed["url"])
-            if body and body.strip():
+            if not _body_is_empty(body):
                 return status, body, None
-            # Empty or whitespace body is not a feed, whatever the
-            # status (ESPN answered HTTP 202 with no body). Retry
-            # inside the existing paced route, then fail named.
+            # Empty, whitespace, or byte-order-mark-only body is not
+            # a feed, whatever the status (ESPN answered HTTP 202
+            # with no body). Retry inside the existing paced route,
+            # then fail named.
             last_error = "HTTP %s empty body" % status
         except urllib.error.HTTPError as e:
             status, last_error = e.code, "HTTP %s %s" % (e.code, e.reason)
