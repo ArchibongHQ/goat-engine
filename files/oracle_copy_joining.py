@@ -14,8 +14,11 @@ folder into the restored endpoint record shape so the named decision
 weights in decision_sources can move probability, market selection,
 confidence, and slip ranking.
 
-The odds estimate route is approved by the owner as a decision
-input. Booking uses exact SportyBet Nigeria offered legs only,
+The language model families are provenance audit only at this
+bridge: no model odds estimate enters as a decision input here,
+and whether either family should ever vote is the owner rule
+decision, not decided in this module. Booking uses exact
+SportyBet Nigeria offered legs only,
 because a code can only load a leg the bookmaker offers. Any terms
 risk found while wiring in is named plainly for the owner with the
 exact source and exact risk, and the owner decision governs. The
@@ -153,6 +156,15 @@ def _team_slug(team):
     return re.sub(r"_{2,}", "_", text).strip("_")
 
 
+def _bounded(value):
+    # Refusals are noted verbatim by acquisition, so an echoed
+    # key or identifier is bounded with its full length named.
+    text = str(value)
+    if len(text) <= 64:
+        return text
+    return "%s... (full length %d)" % (text[:64], len(text))
+
+
 def _banned_field(value):
     if not isinstance(value, dict):
         return None
@@ -194,13 +206,13 @@ def _perplexity_rows(payload, events, retrieved_at, filename,
     for key, preds in payload.items():
         matches = by_slug.get(key) or []
         if not matches:
-            refuse(family, "outside fixture universe: %s" % key)
+            refuse(family, "outside fixture universe: %s" % _bounded(key))
             continue
         if len(matches) > 1:
-            refuse(family, "ambiguous slug fixture: %s" % key)
+            refuse(family, "ambiguous slug fixture: %s" % _bounded(key))
             continue
         if not isinstance(preds, list) or not preds:
-            refuse(family, "malformed prediction list: %s" % key)
+            refuse(family, "malformed prediction list: %s" % _bounded(key))
             continue
         counts = {"H": 0, "D": 0, "A": 0}
         ou_counts = {"over": 0, "under": 0}
@@ -219,7 +231,7 @@ def _perplexity_rows(payload, events, retrieved_at, filename,
             ou = pred.get("ou25Lean")
             btts = pred.get("bttsLean")
             if (not isinstance(platform, str) or not platform
-                    or pick not in counts
+                    or not isinstance(pick, str) or pick not in counts
                     or ou not in (None, "over", "under")
                     or btts not in (None, "yes", "no")):
                 problem = "malformed prediction row"
@@ -231,7 +243,7 @@ def _perplexity_rows(payload, events, retrieved_at, filename,
             if btts:
                 btts_counts[btts] += 1
         if problem:
-            refuse(family, "%s: %s" % (problem, key))
+            refuse(family, "%s: %s" % (problem, _bounded(key)))
             continue
         rows.append(_record(family, filename, matches[0],
                             retrieved_at, {
@@ -254,10 +266,10 @@ def _gemini_rows(payload, events, retrieved_at, filename, refuse):
         event = by_id.get(event_id)
         if event is None:
             refuse(family, "outside fixture universe: %s"
-                   % event_id)
+                   % _bounded(event_id))
             continue
         if not isinstance(value, dict) or not value:
-            refuse(family, "malformed gemini record: %s" % event_id)
+            refuse(family, "malformed gemini record: %s" % _bounded(event_id))
             continue
         problem = _banned_field(value)
         if problem is None and all(
@@ -266,13 +278,13 @@ def _gemini_rows(payload, events, retrieved_at, filename, refuse):
                 for k in ("home", "draw", "away")):
             problem = "odds field refused at this bridge"
         if problem:
-            refuse(family, "%s: %s" % (problem, event_id))
+            refuse(family, "%s: %s" % (problem, _bounded(event_id)))
             continue
         stamp = str(value.get("date")
                     or value.get("retrieved_at") or "")[:10]
         if stamp and stamp != str(retrieved_at)[:10]:
             refuse(family, "stale gemini record dated %s: %s"
-                   % (stamp, event_id))
+                   % (stamp, _bounded(event_id)))
             continue
         context = {}
         sources = value.get("sources")
@@ -281,7 +293,7 @@ def _gemini_rows(payload, events, retrieved_at, filename, refuse):
                     or not all(isinstance(s, str) and s
                                for s in sources)):
                 refuse(family, "malformed gemini sources: %s"
-                       % event_id)
+                       % _bounded(event_id))
                 continue
             context["sources"] = sources
         confidence = value.get("confidence")
@@ -290,19 +302,19 @@ def _gemini_rows(payload, events, retrieved_at, filename, refuse):
                     or not isinstance(confidence, (int, float))
                     or not 0.0 <= float(confidence) <= 1.0):
                 refuse(family, "malformed gemini confidence: %s"
-                       % event_id)
+                       % _bounded(event_id))
                 continue
             context["confidence"] = float(confidence)
         briefing = value.get("briefing")
         if briefing is not None:
             if not isinstance(briefing, str) or not briefing:
                 refuse(family, "malformed gemini briefing: %s"
-                       % event_id)
+                       % _bounded(event_id))
                 continue
             context["briefing"] = briefing[:300]
         if not context:
             refuse(family, "malformed gemini record, no audit "
-                           "context: %s" % event_id)
+                           "context: %s" % _bounded(event_id))
             continue
         rows.append(_record(family, filename, event, retrieved_at,
                             context))

@@ -204,6 +204,44 @@ class LlmWriterBridgeTest(unittest.TestCase):
                 any(needle in r for r in refusals),
                 (payload, refusals))
 
+    def test_perplexity_unhashable_pick_refused_lawful_lands(self):
+        # Lane 1205: a list or record pick crashed the counts
+        # membership test and lost the whole restored block.
+        for pick in (["H"], {"pick": "H"}):
+            records, refusals = self.read({
+                "platform_predictions.json": {
+                    "alpha_fc|beta_united": [
+                        {"platform": "Forebet", "pred1x2": pick}],
+                    "gamma|delta": [
+                        {"platform": "PredictZ", "pred1x2": "A"}]}})
+            rows = records["perplexity_platform_predictions"]
+            self.assertEqual([r["eventId"] for r in rows],
+                             ["sr:match:2"], pick)
+            self.assertTrue(
+                any("malformed prediction row" in r
+                    for r in refusals), (pick, refusals))
+
+    def test_refusal_echo_bounded_with_full_length(self):
+        # Lane 1205: long slug keys and identifiers echoed whole
+        # into refusals that acquisition notes verbatim.
+        long_slug = "x" * 5000
+        records, refusals = self.read({
+            "platform_predictions.json": {
+                long_slug: [{"platform": "Forebet",
+                             "pred1x2": "H"}]}})
+        self.assertEqual(records, {})
+        self.assertEqual(len(refusals), 1)
+        self.assertLess(len(refusals[0]), 300)
+        self.assertIn("5000", refusals[0])
+        long_id = "y" * 5000
+        records, refusals = self.read({
+            "gemini_odds_estimates.json": {
+                long_id: {"sources": ["a"]}}})
+        self.assertEqual(records, {})
+        self.assertEqual(len(refusals), 1)
+        self.assertLess(len(refusals[0]), 300)
+        self.assertIn("5000", refusals[0])
+
     def test_unreadable_and_zero_honest_missing(self):
         records, refusals = self.read(
             {"platform_predictions.json": "{not json",
