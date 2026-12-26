@@ -9008,3 +9008,41 @@ class RoundFortyFiveRegressionTests(unittest.TestCase):
                  judge_transport_attempts=1,
                  judge_latency_ms=1000.0,
                  proxy_name="anthropic")]))
+
+
+class Lane1239NoteStampSubclassTests(unittest.TestCase):
+    def test_always_equal_subclass_refuses_both_stamp_fields(self):
+        class AlwaysEqual(str):
+            def __eq__(self, other):
+                return True
+
+            __hash__ = str.__hash__
+
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        lawful = dict(
+            base,
+            model_fact_check_note_summary=(
+                "model_fact_check_ran_and_decided"),
+            model_fact_check_note_sha256="a" * 64)
+        self.assertEqual(
+            arb.coherent_judge_cohort(lawful), "judge")
+        for field, value in (
+                ("model_fact_check_note_summary",
+                 AlwaysEqual("kimi-k3.1-pro")),
+                ("model_fact_check_note_summary",
+                 AlwaysEqual(
+                     "model_fact_check_ran_and_decided")),
+                ("model_fact_check_note_sha256",
+                 AlwaysEqual("kimi-k3.1-pro")),
+                ("model_fact_check_note_sha256",
+                 AlwaysEqual("a" * 64))):
+            record = dict(lawful)
+            record[field] = value
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+        record = dict(lawful)
+        record[AlwaysEqual("judge_attempt_log")] = {
+            "attempts": 99}
+        self.assertIsNone(arb.coherent_judge_cohort(record))
