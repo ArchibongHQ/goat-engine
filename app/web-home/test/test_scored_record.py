@@ -1106,6 +1106,20 @@ class Lane2579ParserBoundsTest(unittest.TestCase):
                          ["parse_integer_too_large"])
         self.assertEqual(result["refusals"][0]["field"], "a")
 
+    def test_input_at_byte_bound_still_parses(self):
+        raw = b"{}" + b" " * (1048576 - 2)
+        value, refusals = sr.strict_load_bundle_bytes(raw)
+        self.assertEqual(value, {})
+        self.assertEqual(refusals, [])
+
+    def test_input_over_byte_bound_refuses_by_name(self):
+        raw = b"{}" + b" " * (1048576 - 1)
+        result = sr.validate_bundle(raw)
+        self.assertEqual(result["exit"], 2)
+        self.assertEqual([r["code"] for r in result["refusals"]],
+                         ["parse_input_too_large"])
+        self.assertEqual(result["refusals"][0]["field"], "$")
+
 
 if __name__ == "__main__":
     unittest.main()

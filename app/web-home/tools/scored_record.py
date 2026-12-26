@@ -121,6 +121,7 @@ REPAIRS = {
     "parse_non_finite": "Emit finite JSON values only.",
     "parse_too_deep": "Emit the flat bundle shape the schema names.",
     "parse_integer_too_large": "Emit counts within the schema range.",
+    "parse_input_too_large": "Emit one bundle under the byte bound.",
     "float_forbidden": "Emit a decimal string, never a JSON float.",
     "unknown_field": "Remove the field or version the schema.",
     "missing_field": "Emit the full object under schema version 1.",
@@ -195,6 +196,7 @@ class _ParseRefusal(Exception):
 
 MAX_PARSE_DEPTH = 100
 MAX_INTEGER_DIGITS = 30
+MAX_INPUT_BYTES = 1048576
 
 
 class _Parser:
@@ -319,6 +321,8 @@ def strict_load_bundle_bytes(raw):
     """Return (object, refusals). Refusals empty means parsed."""
     if isinstance(raw, str):
         raw = raw.encode("utf-8")
+    if isinstance(raw, (bytes, bytearray)) and len(raw) > MAX_INPUT_BYTES:
+        return None, [_refusal("parse_input_too_large", "$")]
     try:
         text = raw.decode("utf-8")
     except (UnicodeDecodeError, AttributeError):
@@ -1529,6 +1533,11 @@ def render_result(result):
                       ensure_ascii=False)
 
 
+def _read_bounded_bytes(path):
+    with Path(path).open("rb") as handle:
+        return handle.read(MAX_INPUT_BYTES + 1)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Judge a scored record bundle. Writes nothing.")
@@ -1550,7 +1559,7 @@ def main(argv=None):
             return 2
         bundle_result = result
     else:
-        bundle_result = validate_bundle(bundle_path.read_bytes())
+        bundle_result = validate_bundle(_read_bounded_bytes(bundle_path))
         if args.mode == "bundle":
             print(render_result(bundle_result))
             return bundle_result["exit"]
@@ -1560,7 +1569,7 @@ def main(argv=None):
         print(render_result(result))
         return 2
     parsed, refusals = strict_load_bundle_bytes(
-        Path(args.input).read_bytes())
+        _read_bounded_bytes(args.input))
     if refusals:
         result = _result(args.mode, 2, refusals=[
             _refusal("input_invalid", "input")])
