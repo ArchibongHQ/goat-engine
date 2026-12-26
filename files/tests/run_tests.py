@@ -169,7 +169,7 @@ def _module_weight(mod):
 
 
 def _load_json(path, default):
-    """Read a JSON cache or registry; corrupt data falls back.
+    """Read the JSON duration cache; corrupt data falls back.
 
     The duration cache is an optimisation only, so a bad file
     must never break the gate or change which tests run.
