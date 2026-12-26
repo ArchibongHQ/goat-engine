@@ -146,6 +146,30 @@ class TestAttach(unittest.TestCase):
         self.assertLessEqual(signal["score"], ref.DECISION_SIGNAL_CAP)
         self.assertGreater(signal["score"], 0.0)
 
+    def test_duplicate_records_first_wins_and_is_named(self):
+        events = [event()]
+        first = {"eventId": "sr:match:12345678", "home": "Alpha FC",
+                 "away": "Beta United", "retrieved_at": NOW,
+                 "source": "first lawful source",
+                 "value": {"market": "1X2",
+                           "fair_probs": {"Home": 0.60}}}
+        second = dict(first, source="second lawful source",
+                      value={"market": "1X2",
+                             "fair_probs": {"Home": 0.40}})
+        summary = ref.attach_restored_context(
+            events, {"live_odds_consensus": [first, second]},
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "live_odds_consensus"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["source"], "first lawful source")
+        self.assertEqual(row["value"]["fair_probs"]["Home"], 0.60)
+        self.assertEqual(row["duplicate_records"], 1)
+        self.assertEqual(row["duplicate_sources"],
+                         ["second lawful source"])
+        coverage = summary["coverage"]["live_odds_consensus"]
+        self.assertEqual(coverage["duplicate_records"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
