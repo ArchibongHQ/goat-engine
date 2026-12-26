@@ -67,7 +67,33 @@ const checks = [
   ['testimonials removed for now', !html.includes('id="voicesRow"') && !html.includes('Example testimonials')],
   ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
   ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
-  ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],
+  // Test-change-reason: pricing section removed 26 Dec 2026, so the
+  // segment toggle markup and its dead CSS are gone; pin the absence.
+  ['segment tabs motion removed with pricing', !html.includes('.seg .thumb')],
+  // Test-change-reason: pricing section removed 26 Dec 2026, so its
+  // dead JavaScript queries are removed too; pin each absence and the
+  // live neighbours that must stay.
+  ['dead plan spotlight query removed', !html.includes("'.feat,.plan,.way'") && html.includes("'.feat,.way'")],
+  ['dead durs handler removed', !html.includes("querySelectorAll('.durs')") && !html.includes('.reel-tab-pill')],
+  ['dead pricing pay-note query removed', !html.includes("'#pricing .pay-note'") && !html.includes('.country-chips') && html.includes('class="pay-note reveal"')],
+  // Test-change-reason: lane 1223, 26 Dec 2026, the nav observer now
+  // watches scored-proof and rewards beside the existing six, so the
+  // live neighbour pin moves to the new tail of the list.
+  ['dead pricing nav observer removed', !html.includes("'books','pricing','faq'") && html.includes("'rewards','faq','contact'")],
+  // Test-change-reason: lane 1216 named limit, 26 Dec 2026. The nav
+  // observer omitted scored-proof and rewards, so those two links never
+  // took the active state. Pin that every data-nav value is watched
+  // exactly once and names a real section id.
+  ['nav observer watches every data-nav section', (() => {
+    const nav = [...html.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1]);
+    const list = html.match(/\[([^\]]+)\]\.forEach\(function\(id\)\{var el=document\.getElementById\(id\);if\(el\)nio\.observe\(el\)\}\)/);
+    if (!list) return false;
+    const watched = [...list[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+    return nav.length === 8 && watched.length === 8
+      && new Set(watched).size === 8
+      && nav.every(v => watched.includes(v))
+      && watched.every(v => html.includes('id="' + v + '"'));
+  })()],
   ['loop count honest floor', (html.match(/infinite/g) || []).length >= 32],
 ];
 let failed = 0;

@@ -184,36 +184,7 @@ nav{position:sticky;top:0;z-index:60;background:rgba(0,0,0,.7);backdrop-filter:b
 @keyframes scrollx{from{transform:translate3d(0,0,0)}to{transform:translate3d(-50%,0,0)}}
 .mq{font-family:var(--mono);font-size:13px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:9px 18px;white-space:nowrap}
 .mq b{color:var(--green2)}
-.cur-toggle{display:flex;justify-content:center;margin:0 auto 14px}
-.seg{position:relative;display:inline-flex;background:var(--panel);border:1px solid var(--line2);border-radius:999px;padding:5px;gap:4px}
-.seg button{position:relative;z-index:1;border:0;background:none;color:var(--muted);font-family:var(--font);font-weight:800;font-size:15px;min-height:48px;padding:11px 24px;border-radius:999px;cursor:pointer;transition:color .25s var(--ease),transform .22s cubic-bezier(.34,1.56,.64,1);white-space:nowrap}
-.seg button[aria-pressed="true"]{color:#00101F}
-.seg .thumb{position:absolute;top:5px;bottom:5px;border-radius:999px;background:var(--green);transition:left .3s cubic-bezier(.34,1.56,.64,1),width .3s cubic-bezier(.34,1.56,.64,1);box-shadow:0 6px 20px rgba(46,150,255,.35)}
-.cur-note{text-align:center;color:var(--faint);font-size:14.5px;margin:0 auto 38px;max-width:620px}
-.plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:stretch}
-.plan{background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:27px 24px;display:flex;flex-direction:column;position:relative;overflow:hidden;transition:transform .3s cubic-bezier(.22,1,.36,1),border-color .25s}
-.plan:hover{transform:translateY(-6px)}
-.plan.pop{border-color:rgba(125,195,255,.6);background:linear-gradient(180deg,rgba(46,150,255,.14),var(--panel) 55%);box-shadow:0 24px 60px rgba(46,150,255,.14)}
-.plan.max{border-color:rgba(245,196,81,.45);background:linear-gradient(180deg,rgba(245,196,81,.08),var(--panel) 55%)}
-.pop-tag{display:inline-flex;align-self:flex-start;margin-bottom:16px;background:var(--dim);border:1px solid rgba(125,195,255,.4);color:var(--green2);font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:5px 11px;border-radius:999px}
-.plan.pop .pop-tag{background:var(--green);border-color:var(--green);color:#00101F}
-.pop-tag.gold{background:var(--amber);border-color:var(--amber);color:#00101F}
-.plan h3{font-size:23px;font-weight:800;line-height:1.12}
-.plan .for{color:var(--muted);font-size:15px;margin:8px 0 20px;min-height:48px}
-.durs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:20px}
-.durs button{border:1px solid var(--line2);background:rgba(0,0,0,.22);color:var(--muted);font-family:var(--font);font-weight:700;font-size:13.5px;min-height:44px;padding:9px 15px;border-radius:999px;cursor:pointer;transition:border-color .22s var(--ease),background .22s var(--ease),color .22s var(--ease),transform .22s cubic-bezier(.34,1.56,.64,1)}
-.durs button:hover{border-color:var(--green);color:var(--ink)}
-.durs button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#00101F}
-.price{font-family:var(--disp);font-size:42px;font-weight:900;line-height:1;display:inline-block}
-.price small{font-family:var(--font);font-size:14px;font-weight:600;color:var(--faint)}
-.price.flip{animation:flip .45s cubic-bezier(.22,1,.36,1)}
-@keyframes flip{0%{transform:translateY(10px) rotateX(55deg);opacity:0}100%{transform:none;opacity:1}}
-.perday{color:var(--green2);font-weight:700;font-size:14.5px;margin-top:9px;min-height:22px}
-.perday span{color:var(--faint);font-weight:600}
-.plan ul{list-style:none;margin:22px 0 28px;padding:0;display:grid;gap:12px;color:var(--muted);font-size:15.5px}
-.plan li{display:flex;gap:11px;align-items:flex-start}
-.plan li.off{color:var(--faint)}
-.plan .btn{margin-top:auto;width:100%}
+
 .pay-note{text-align:center;color:var(--faint);font-size:14.5px;margin-top:26px;max-width:760px;margin-inline:auto}
 .pay-note b{color:var(--muted)}
 .regions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:20px}
@@ -277,8 +248,8 @@ footer{border-top:1px solid var(--line);padding:58px 0 calc(42px + max(env(safe-
 .sheet-close:hover{transform:rotate(90deg);border-color:var(--green)}
 .confetti{position:fixed;width:9px;height:14px;z-index:95;pointer-events:none;border-radius:2px}
 @media(min-width:761px){.sheet{bottom:auto;top:50%;border-bottom:1px solid var(--line2);border-radius:26px;transform:translate(-50%,-50%) scale(.9);opacity:0;pointer-events:none;transition:transform .3s cubic-bezier(.34,1.56,.64,1),opacity .3s var(--ease)}.sheet.open{transform:translate(-50%,-50%) scale(1);opacity:1;pointer-events:auto}.sheet .grab{display:none}}
-@media(max-width:960px){.nav-links{display:none}.hero{padding:122px 0 60px}.phone{width:376px;height:672px}.hero-grid{grid-template-columns:minmax(0,1fr);gap:46px}.feat-grid,.ways,.plans{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.feat.big{grid-column:span 2}.books{grid-template-columns:repeat(3,minmax(0,1fr))}.report-in{grid-template-columns:minmax(0,1fr)}.sec{padding:66px 0}}
-@media(max-width:600px){.wrap,.nav-in{padding:0 18px}.phone{width:354px;height:652px;border-radius:44px}.screen{padding:12px 16px 16px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.feat-grid,.ways,.plans{grid-template-columns:minmax(0,1fr)}.feat.big,.plan.pop{grid-column:span 1}.books{grid-template-columns:repeat(2,minmax(0,1fr))}.book.roadmap{grid-column:span 2}.pf-row{grid-template-columns:minmax(0,1fr)}.pf-arrow{border-inline:0;border-block:1px solid var(--line);padding:3px;transform:rotate(90deg)}.hero-ctas .btn{flex:1;padding:13px 12px;font-size:14.5px;white-space:nowrap}.wordmark small{display:none}.nav-cta{margin-left:auto;padding:9px 15px;font-size:14px}.report-in{padding:28px 24px}.plan .for{min-height:0}.seg button{padding:11px 18px;font-size:14px}.methods{grid-template-columns:minmax(0,1fr)}.cta-row .btn{flex:1 1 100%}}
+@media(max-width:960px){.nav-links{display:none}.hero{padding:122px 0 60px}.phone{width:376px;height:672px}.hero-grid{grid-template-columns:minmax(0,1fr);gap:46px}.feat-grid,.ways{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.feat.big{grid-column:span 2}.books{grid-template-columns:repeat(3,minmax(0,1fr))}.report-in{grid-template-columns:minmax(0,1fr)}.sec{padding:66px 0}}
+@media(max-width:600px){.wrap,.nav-in{padding:0 18px}.phone{width:354px;height:652px;border-radius:44px}.screen{padding:12px 16px 16px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.feat-grid,.ways{grid-template-columns:minmax(0,1fr)}.feat.big{grid-column:span 1}.books{grid-template-columns:repeat(2,minmax(0,1fr))}.book.roadmap{grid-column:span 2}.pf-row{grid-template-columns:minmax(0,1fr)}.pf-arrow{border-inline:0;border-block:1px solid var(--line);padding:3px;transform:rotate(90deg)}.hero-ctas .btn{flex:1;padding:13px 12px;font-size:14.5px;white-space:nowrap}.wordmark small{display:none}.nav-cta{margin-left:auto;padding:9px 15px;font-size:14px}.report-in{padding:28px 24px}.methods{grid-template-columns:minmax(0,1fr)}.cta-row .btn{flex:1 1 100%}}
 @media(max-width:380px){.phone{height:628px}.predict{padding:14px}.msg{font-size:14.5px}.pill{display:none}.island{width:72px}}
 /* ---- Motion, iOS/WebKit first ------------------------------------------
    Why this block is LAST and carries extra specificity: the reveal rules
@@ -321,7 +292,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 @media(hover:none){
 .marquee-track{animation-play-state:running}
 .hero-ctas .btn-primary::after{animation:ctaSweep 4.5s cubic-bezier(.22,1,.36,1) infinite}
-.feat:active,.way:active,.plan:active,.book:active{border-color:rgba(125,195,255,.55);transform:scale(.99)}
+.feat:active,.way:active,.book:active{border-color:rgba(125,195,255,.55);transform:scale(.99)}
 .feat:active::after{opacity:1}
 .feat:active .icon{transform:translateY(-4px) rotate(-6deg) scale(1.06)}
 }
@@ -350,8 +321,8 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 @keyframes chipCycle{0%{opacity:0;transform:translate3d(0,14px,0) scale(.7) rotate(-6deg)}6%,22%{opacity:1;transform:translate3d(0,0,0) scale(1) rotate(-3deg)}28%,100%{opacity:0;transform:translate3d(0,-10px,0) scale(.85) rotate(2deg)}}
 .pill.pop{animation:pillPop .45s cubic-bezier(.34,1.56,.64,1)}
 @keyframes pillPop{0%{transform:scale(.8)}100%{transform:scale(1)}}
-.feat,.plan,.rule,.voice,.book,.faq-item,.pf{border-radius:16px}
-.feat,.plan,.rule{display:flex;flex-direction:column;border-bottom:4px solid rgba(0,0,0,.55)}
+.feat,.rule,.voice,.book,.faq-item,.pf{border-radius:16px}
+.feat,.rule{display:flex;flex-direction:column;border-bottom:4px solid rgba(0,0,0,.55)}
 .feat:nth-child(2){background:linear-gradient(160deg,rgba(245,196,81,.13),var(--panel) 62%)}
 .feat:nth-child(3){background:linear-gradient(160deg,rgba(125,195,255,.12),var(--panel) 62%)}
 .feat:nth-child(5){background:linear-gradient(160deg,rgba(182,240,156,.10),var(--panel) 62%)}
@@ -389,9 +360,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 .rule-vis{font-family:var(--disp);font-weight:900;font-size:44px;line-height:1;color:var(--green2);margin:22px 0 16px}
 .rule h3{font-size:20px;font-weight:800}
 .rule p{color:var(--muted);margin:7px 0 0;font-size:15px}
-/* pricing grammar */
-.plan{border-radius:16px}
-.plan.pop{transform:translateY(-8px)}
+
 /* one-row voices marquee */
 .voices-sec{overflow:hidden}
 .voices{overflow:hidden;padding:6px 0 10px;mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
@@ -410,7 +379,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 .voice blockquote{margin:0;font-family:var(--disp);font-size:19px;font-weight:700;line-height:1.35;flex:1}
 .voice figcaption{display:flex;gap:8px;align-items:baseline}
 .voice figcaption span{color:var(--faint);font-size:13.5px;font-weight:600}
-@media(max-width:960px){.rules{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sec{padding:76px 0}.plan.pop{transform:none}}
+@media(max-width:960px){.rules{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sec{padding:76px 0}}
 @media(max-width:600px){.rules{grid-template-columns:minmax(0,1fr)}.rule{min-height:0}.way-pad{padding:2px 22px 24px 22px}.way-head{padding:20px 22px;gap:14px}.way-head .n{min-width:44px;font-size:28px}.voice{width:272px}.book-chip{font-size:12px;padding:7px 12px}.book-chip.c1{left:0}.book-chip.c2{right:0}.book-chip.c3{left:0}.book-chip.c4{right:0}}
 
 /* ---- animated visuals throughout (transform/opacity only) ---- */
@@ -471,7 +440,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 @keyframes ruleBar{0%,100%{transform:scaleX(.18)}50%{transform:scaleX(1)}}
 .way.active .n{animation:ruleVis 3s ease-in-out infinite}
 .way.active .quote{animation:popIn .65s cubic-bezier(.34,1.56,.64,1) both}
-.plan.pop::before,.cta-band::before{content:"";position:absolute;top:0;bottom:0;width:45%;left:-60%;background:linear-gradient(100deg,transparent,rgba(182,240,156,.14),transparent);transform:skewX(-18deg);animation:bandShine 5.5s ease-in-out infinite;pointer-events:none}
+.cta-band::before{content:"";position:absolute;top:0;bottom:0;width:45%;left:-60%;background:linear-gradient(100deg,transparent,rgba(182,240,156,.14),transparent);transform:skewX(-18deg);animation:bandShine 5.5s ease-in-out infinite;pointer-events:none}
 @keyframes bandShine{0%,55%{left:-60%}88%,100%{left:125%}}
 .book small::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green2);margin-right:7px;animation:pulse 1.8s infinite}
 .voice-av{animation:iconBob 5s ease-in-out infinite}
@@ -504,22 +473,15 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 @media(max-width:960px){.hero{padding-top:54px}}
 @media(max-width:600px){.hits-ticker{height:44px}.hit{font-size:13.5px;gap:8px;padding-right:36px}.hit .hit-check{width:16px;height:16px}}
 
-/* ---- stationary ticker badge, bookie logos, compact plan benefits ---- */
+/* ---- stationary ticker badge, bookie logos ---- */
 .ticker-badge{position:absolute;right:0;top:0;bottom:0;z-index:3;display:flex;align-items:center;gap:9px;padding:0 16px 0 14px;background:var(--bg);border-left:1px solid rgba(125,195,255,.45);box-shadow:-18px 0 24px rgba(0,0,0,.85);font-family:var(--disp);font-weight:900;font-size:14px;letter-spacing:.02em;color:var(--ink);white-space:nowrap}
 .ticker-badge img{width:34px;height:34px;object-fit:cover;border-radius:50%;background:#fff;flex:none}
 .book{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px 14px}
 .book-logo{display:flex;align-items:center;justify-content:center;width:100%;height:58px;background:#fff;border-radius:10px;padding:8px 14px}
 .book-logo img{max-width:100%;max-height:42px;width:auto;height:auto;object-fit:contain;display:block}
 .book small{margin-top:0}
-.plan{padding:22px 20px}
-.plan .for{font-size:14px;margin:6px 0 14px;min-height:42px}
-.durs{margin-bottom:14px}
-.plan ul{margin:14px 0 18px;gap:6px;font-size:13px;line-height:1.42}
-.plan li{gap:8px}
-.plan .tick,.plan .cross{width:17px;height:17px;margin-top:1px}
-.plan .tick svg{width:9px;height:9px}
-.plan .cross{font-size:9px}
-@media(max-width:600px){.ticker-badge{gap:6px;padding:0 10px;font-size:12.5px}.ticker-badge img{width:28px;height:28px}.plan .for{min-height:0}.book-logo{height:52px;padding:7px 10px}}
+
+@media(max-width:600px){.ticker-badge{gap:6px;padding:0 10px;font-size:12.5px}.ticker-badge img{width:28px;height:28px}.book-logo{height:52px;padding:7px 10px}}
 /* ---- motion fixes (reel Dgw94UMBJPl): press feedback everywhere ----
    Every button presses to scale(.96) and springs back (the transform
    leg of each button's transition is the spring curve). This block is
@@ -530,7 +492,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
    stay linear and ambient loops stay ease-in-out, as before; the
    900-950ms entrances stay too - they are the iPhone visibility fix. */
 .foot-col button{transition:color .2s var(--ease),transform .22s cubic-bezier(.34,1.56,.64,1)}
-.btn:active,.seg button:active,.durs button:active,.methods button:active,.faq-q:active,.way-head:active,.send:active,.sheet-close:active,.feat-cta:active,.foot-col button:active{transform:scale(.96)}
+.btn:active,.methods button:active,.faq-q:active,.way-head:active,.send:active,.sheet-close:active,.feat-cta:active,.foot-col button:active{transform:scale(.96)}
 
 /* ---- sequenced batch (reels DgtLoz2p3c7 / Del7XTgsuwI / Dgsz_x1Bd42 /
    Dfpl-7yxTA7): borders, accent isolation, hit areas, press squash ----
@@ -562,14 +524,13 @@ footer{border-top:0}
 .pf-row+.pf-row{border-top:0}
 .pf-row+.pf-row::before{content:"";position:absolute;top:0;left:26px;right:26px;height:1px;background:var(--line)}
 .pf-arrow{border:0;color:var(--sage)}
-.feat,.plan,.rule{border:0;border-bottom:4px solid rgba(0,0,0,.55)}
+.feat,.rule{border:0;border-bottom:4px solid rgba(0,0,0,.55)}
 .way,.faq-item,.book,.legal{border:0}
 .voice{border:0;border-bottom:5px solid var(--vc)}
 .sec.alt .way,.sec.alt .book{background:var(--panel2)}
 .rule{background:var(--panel)}
 .legal{background:var(--panel2)}
-.plan.pop{border:1px solid rgba(125,195,255,.6);border-bottom:4px solid rgba(0,0,0,.55)}
-.plan.max{border:1px solid rgba(245,196,81,.45);border-bottom:4px solid rgba(0,0,0,.55)}
+
 .book.roadmap{border:1px dashed var(--line2)}
 .feat{transition:box-shadow .25s var(--ease),transform .3s cubic-bezier(.22,1,.36,1)}
 .way{transition:transform .3s cubic-bezier(.22,1,.36,1),box-shadow .25s var(--ease),background .25s var(--ease)}
@@ -578,10 +539,10 @@ footer{border-top:0}
 .sec.alt .way.active{box-shadow:inset 0 0 0 1px rgba(125,195,255,.5);background:linear-gradient(140deg,rgba(46,150,255,.08),var(--panel2) 60%)}
 .faq-item.open{box-shadow:inset 0 0 0 1px rgba(125,195,255,.45)}
 .book.roadmap:hover{box-shadow:none}
-@media(hover:none){.feat:active,.way:active,.plan:active,.book:active{box-shadow:inset 0 0 0 1px rgba(125,195,255,.55)}}
+@media(hover:none){.feat:active,.way:active,.book:active{box-shadow:inset 0 0 0 1px rgba(125,195,255,.55)}}
 .chat-head{position:relative;border-bottom:0}
 .chat-head::after{content:"";position:absolute;left:56px;right:0;bottom:0;height:1px;background:var(--line)}
-.mini,.way .quote,.icon,.badge,.pill,.avatar,.pop-tag,.example span,.regions span,.mq,.ph-tags span{border:0}
+.mini,.way .quote,.icon,.badge,.pill,.avatar,.example span,.regions span,.mq,.ph-tags span{border:0}
 .regions span{background:var(--panel)}
 .mq{background:var(--panel2)}
 .ph-tags span{background:rgba(255,255,255,.05);color:var(--sage)}
@@ -605,7 +566,7 @@ footer{border-top:0}
 .msg.user{background:#1d3a28;color:var(--ink)}
 .typing i{background:var(--sage)}
 .predict{border-color:rgba(156,203,255,.35)}
-.predict .odds,.mini .mono,.hit .hit-odds,.perday,.stat b em,.good .lab{color:var(--sage)}
+.predict .odds,.mini .mono,.hit .hit-odds,.stat b em,.good .lab{color:var(--sage)}
 .meter i{background:#5B93C4}
 .caret{background:var(--sage)}
 .icon{background:var(--sage-dim)}
@@ -621,7 +582,7 @@ footer{border-top:0}
 .way .quote b{color:var(--ink)}
 .tick{background:var(--sage-dim);color:var(--sage)}
 .mq b{color:var(--faint)}
-.pop-tag{background:var(--sage-dim);color:var(--sage)}
+
 .faq-q .chev,.way-chev{background:var(--sage-dim);color:var(--sage)}
 .sum-row.total b{color:var(--ink)}
 .book-chip,.book-chip.c2,.book-chip.c3,.book-chip.c4{color:var(--ink);box-shadow:0 14px 34px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.08)}
@@ -634,16 +595,12 @@ footer{border-top:0}
 .float-obj{background:#10161D;color:var(--muted)}
 .float-obj.f1{background:#16202B}.float-obj.f2{background:#16202B}
 .stat::after{background:linear-gradient(90deg,transparent,rgba(156,203,255,.5),transparent)}
-.plan.pop::before,.cta-band::before{background:linear-gradient(100deg,transparent,rgba(182,240,156,.08),transparent)}
+.cta-band::before{background:linear-gradient(100deg,transparent,rgba(182,240,156,.08),transparent)}
 .hit .hit-check{stroke:var(--sage)}
 .hit-lead b{color:var(--ink)}
 .ticker-badge{border-left:1px solid var(--line)}
-/* change blindness: one-shot flash behind a changed price, flip kept */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.price{position:relative;z-index:0}
-.price::before{content:"";position:absolute;inset:-5px -9px;border-radius:10px;background:rgba(46,150,255,.2);opacity:0;z-index:-1;pointer-events:none}
-.price.flash::before{animation:priceFlash .3s cubic-bezier(.22,1,.36,1)}
-@keyframes priceFlash{0%{opacity:1}100%{opacity:0}}
+
 /* hit areas: 44px floor by padding, never by font size */
 .book-chip{display:inline-flex;align-items:center;min-height:44px}
 .mq{display:inline-flex;align-items:center;min-height:44px}
@@ -791,73 +748,18 @@ footer{border-top:0}
 .markets-badge{padding:0 12px;font-size:12.5px}
 }
 
-/* ---- pricing digit roll (clean-room adaptation of the Annnimate
-   pricing patterns studied 13 Dec 2026; vanilla CSS + WAAPI, no
-   library) ----
-   Each price digit lives in its own overflow-hidden cell over a 0-9
-   strip (repeated, so a digit can keep rolling the way the value
-   moved instead of stopping at 9 or 0). Cells are keyed by place
-   value, so ₦9,999 -> $9.99 closes the thousands, hundreds and tens
-   while the units roll and the kobo/cents open. Width animates with
-   the roll (0 <-> 1ch per digit, narrower for , and .), so the
-   currency symbol and the /duration suffix glide and never hop.
-   The price line and the per-day line both reserve their height, so
-   no toggle can shape-shift a card or push the content below pricing.
-   Transitions, not keyframes, carry the strips: a new toggle
-   mid-roll retargets every digit from wherever it currently is, so
-   rapid toggling never locks. No prefers-reduced-motion gate, per
-   the owner's explicit 12 Dec 2026 order above. */
-.price-line{height:42px;display:flex;align-items:flex-start}
-.price{display:inline-flex;height:1em;white-space:nowrap;font-variant-numeric:tabular-nums}
-.price-vis{display:inline-flex;height:1em;align-items:flex-start}
-.price-cur{flex:none;height:1em;line-height:1;overflow:hidden;transition:width .54s cubic-bezier(.22,1,.36,1)}
-.price-digits{display:inline-flex;height:1em}
-.p-cell{flex:none;width:0;height:1em;overflow:hidden;transition:width .54s cubic-bezier(.22,1,.36,1);transition-delay:var(--rd,0ms)}
-.p-cell.open{width:1ch}
-.p-cell.sep.open{width:.42ch}
-.p-cell.sep{text-align:center;line-height:1}
-.p-strip{display:flex;flex-direction:column;transition:transform .54s cubic-bezier(.22,1,.36,1);transition-delay:var(--rd,0ms);will-change:transform}
-.p-strip span{height:1em;line-height:1;text-align:center;font-variant-numeric:tabular-nums}
-.price-suffix{flex:none;align-self:flex-end;margin-left:.22em;margin-bottom:5px;font-family:var(--font);font-size:14px;font-weight:600;line-height:1;color:var(--faint)}
-.price-measure{position:absolute;visibility:hidden;white-space:nowrap;pointer-events:none}
-.price.no-anim .p-cell,.price.no-anim .p-strip,.price.no-anim .price-cur{transition:none}
 /* two per-day lines are reserved at every width: the longest note in
    either currency fits, so a toggle never grows or shrinks a card.
    The currency note above the cards reserves its lines the same way -
    the Naira wording runs a line longer than the stablecoin one on a
    phone, and without this the whole section jumped on every toggle. */
-.perday{line-height:1.45;min-height:42px}
-.cur-note{min-height:3.2em}
-@media(max-width:600px){.cur-note{min-height:4.8em}}
-@media(max-width:440px){.cur-note{min-height:6.4em}}
-.perday .save-chip{display:inline-flex;align-items:center;background:rgba(245,196,81,.13);color:var(--amber);font-size:12.5px;font-weight:800;line-height:1.2;border-radius:999px;padding:2px 9px;white-space:nowrap;vertical-align:1px}
-.perday .save-chip.pop{animation:savePop .3s cubic-bezier(.34,1.56,.64,1)}
+
 @keyframes savePop{0%{transform:scale(.8)}55%{transform:scale(1.05)}100%{transform:scale(1)}}
-/* one-shot shimmer across the plan name, on toggle only - never a
-   constant loop in a read/compare surface. Neutral white, gold on
-   Òdógwú only; green stays action-only. */
-.plan-name{position:relative;display:inline-block}
-.plan-name::after{content:attr(data-name);content:attr(data-name) / "";position:absolute;inset:0;pointer-events:none;opacity:0;background:linear-gradient(100deg,transparent 38%,rgba(255,255,255,.95) 50%,transparent 62%);background-size:260% 100%;background-position:130% 0;-webkit-background-clip:text;background-clip:text;color:transparent}
-.plan.max .plan-name::after{background-image:linear-gradient(100deg,transparent 38%,rgba(245,196,81,.95) 50%,transparent 62%)}
-.plan-name.shimmer::after{animation:nameShimmer .7s cubic-bezier(.22,1,.36,1)}
+
 @keyframes nameShimmer{0%{opacity:0;background-position:130% 0}18%{opacity:1}82%{opacity:1}100%{opacity:0;background-position:-30% 0}}
 /* subtle transform-only card lift; the raised Best-value card lifts
    from its own raised rest position on desktop */
-@media(hover:hover) and (pointer:fine){
-.plan:hover{transform:translateY(-6px)}
-}
-@media(hover:hover) and (pointer:fine) and (min-width:961px){
-.plan.pop:hover{transform:translateY(-14px)}
-}
-/* press: every pricing button and toggle scales to .96 and springs
-   back on its existing spring transition; :active wins over :hover,
-   including the primary CTA's squash elsewhere on the page */
-#pricing .btn:active,#pricing .seg button:active,#pricing .durs button:active{transform:scale(.96)}
-/* four cards only just fit above 960px, and two only just fit at
-   601px: the price steps down there so symbol, digits and suffix
-   stay on the one reserved line instead of clipping */
-@media(min-width:961px) and (max-width:1220px){.price{font-size:33px}.price-line{height:33px}.price-suffix{font-size:13px;margin-bottom:4px}}
-@media(min-width:601px) and (max-width:720px){.price{font-size:36px}.price-line{height:36px}}
+
 /* support response ladder (13 Dec 2026): one compact panel above the FAQ,
    big windows first, gold on Òdógwú only, sage elsewhere. Bars are a
    decorative speed cue, hidden from assistive tech; the exact windows are
@@ -1529,15 +1431,7 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .book small::before{animation:pulse 2.2s ease-in-out infinite}
 .stack-plate{transition:transform .4s ease,border-color .4s ease}
 .stack-layer:hover .stack-plate{transform:translateX(6px)}
-.plan{transition:transform .45s cubic-bezier(.22,1,.36,1),border-color .45s ease}
-.plan:hover{transform:translateY(-6px)}
-.plan.pop{animation:mr-best-glow 3.6s ease-in-out infinite}
-@keyframes mr-best-glow{0%,100%{box-shadow:0 24px 60px rgba(0,0,0,.4),0 0 0 1px rgba(125,195,255,.35)}50%{box-shadow:0 28px 70px rgba(0,0,0,.45),0 0 34px 2px rgba(125,195,255,.4)}}
-.seg .thumb{transition:transform .45s cubic-bezier(.34,1.4,.64,1)}
-.country-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:26px auto 0;max-width:760px}
-.country-chips span{padding:7px 13px;border:1px solid var(--line2);border-radius:999px;color:var(--muted);font-size:13px;font-weight:700;animation:mr-chip-drift 6s ease-in-out infinite alternate}
-.country-chips span:nth-child(2n){animation-delay:-2s}.country-chips span:nth-child(3n){animation-delay:-4s}
-@keyframes mr-chip-drift{from{transform:translateY(0)}to{transform:translateY(-5px)}}
+
 .ch-banner{animation:mr-card-glow 5s ease-in-out infinite}
 @keyframes mr-card-glow{0%,100%{box-shadow:0 26px 64px rgba(0,0,0,.42)}50%{box-shadow:0 30px 76px rgba(0,0,0,.46),0 0 40px rgba(143,216,220,.22)}}
 .ch-mult,.ch-prize{transition:transform .35s ease}
@@ -1565,8 +1459,8 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .motion-pause-btn{position:static;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:700 13px var(--font);cursor:pointer;box-shadow:0 16px 40px rgba(0,0,0,.4)}
 .motion-pause-btn:hover{border-color:var(--green2)}
 /* Pause scopes exclude the frozen ticker and phone internals. */
-body.site-motion-paused .sec *,body.site-motion-paused .cta-band,body.site-motion-paused .ch-banner,body.site-motion-paused .book-chip,body.site-motion-paused .ambient-orb,body.site-motion-paused .phone-frame,body.site-motion-paused .hero .badge,body.site-motion-paused .hero h1 .grad,body.site-motion-paused .country-chips span,
-body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-banner,body.motion-hidden .book-chip,body.motion-hidden .ambient-orb,body.motion-hidden .phone-frame,body.motion-hidden .hero .badge,body.motion-hidden .hero h1 .grad,body.motion-hidden .country-chips span,
+body.site-motion-paused .sec *,body.site-motion-paused .cta-band,body.site-motion-paused .ch-banner,body.site-motion-paused .book-chip,body.site-motion-paused .ambient-orb,body.site-motion-paused .phone-frame,body.site-motion-paused .hero .badge,body.site-motion-paused .hero h1 .grad,
+body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-banner,body.motion-hidden .book-chip,body.motion-hidden .ambient-orb,body.motion-hidden .phone-frame,body.motion-hidden .hero .badge,body.motion-hidden .hero h1 .grad,
 .motion-offscreen *{animation-play-state:paused!important}
 @media(max-width:600px){.hero h1{font-size:clamp(46px,13.5vw,64px)}}
 @media(max-width:1320px){.nav-links a{font-size:13px;padding-inline:6px}.wordmark small{display:none}.nav-age{display:none}.nav-login{white-space:nowrap}}
@@ -1622,8 +1516,7 @@ body.site-motion-paused .text-logo,body.motion-hidden .text-logo{animation-play-
 .hub-search-row .hub-field:first-child{transition:max-width .3s cubic-bezier(.22,1,.36,1)}
 @media(min-width:721px){.hub-search-row .hub-field:first-child{max-width:220px}.hub-search-row .hub-field:first-child:focus-within{max-width:520px}}
 .faq-search{width:100%;min-height:48px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);padding:0 18px;margin:0 0 18px;font:inherit}
-.durs button{transition:background .25s,transform .25s cubic-bezier(.34,1.56,.64,1)}
-.durs button[aria-pressed="true"]{background:var(--reel-sky);color:#fff;border-radius:999px}
+
 .pause-toggle.squash{animation:reelSquash .32s cubic-bezier(.34,1.56,.64,1)}
 @keyframes reelSquash{35%{transform:scale(1.18,.78)}70%{transform:scale(.92,1.08)}100%{transform:scale(1)}}
 .mobile-menu{transform-origin:var(--menu-ox,90%) 0}
@@ -1644,10 +1537,7 @@ body.site-motion-paused .reel-skeleton i,body.site-motion-paused .flap-char{anim
 #stackBlock.reel-exploded .stack-layer{transform:translate3d(0,calc(var(--m) * -16px),0)}
 #stackBlock.reel-exploded .stack-plate{box-shadow:inset 0 0 0 1px var(--reel-sky),0 18px 40px rgba(0,0,0,.28)}
 #stackBlock.reel-exploded .stack-label small{color:var(--reel-sky);opacity:1}
-.durs{position:relative}
-.reel-tab-pill{position:absolute;left:0;top:0;z-index:0;background:var(--reel-sky);border-radius:999px;transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1);pointer-events:none}
-.durs button{position:relative;z-index:1}
-.durs.reel-pill-ready button[aria-pressed="true"]{background:transparent;border-color:transparent;color:#fff;text-decoration:underline;text-underline-offset:3px}
+
 .hub-search-row .hub-field:first-child{max-width:none}
 .reel-search-row{display:flex;gap:8px;align-items:center;min-width:0}
 .reel-search-toggle{flex:none}
@@ -1663,7 +1553,7 @@ body.site-motion-paused .reel-skeleton i,body.site-motion-paused .flap-char{anim
 .reel-bookie-menu button:hover,.reel-bookie-menu button:focus-visible{background:rgba(46,150,255,.16)}
 .reel-bookie-status{min-height:24px;margin:8px 0 0;color:inherit;font-size:14px}
 .book.reel-bookie-hit{outline:2px solid var(--reel-sky);outline-offset:3px}
-body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expand{transition:none}
+body.site-motion-paused .reel-search-expand{transition:none}
 
 @media(max-width:600px){
  .nav-in{gap:8px;padding:0 12px;flex-wrap:nowrap}
@@ -1682,7 +1572,6 @@ body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expa
  .theme-toggle{min-width:44px;padding:0 6px;font-size:12px}
  .nav-cta{padding:9px 8px;font-size:12px}
 }
-
 
 /* Reel intensify 19 Dec 2026: Peter feedback effect not much felt. */
 .hero{position:relative;overflow:hidden}
@@ -1705,7 +1594,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 
 @media(max-width:600px){.liquid-orb.a{width:240px;height:240px;left:-110px}.liquid-orb.b{width:190px;height:190px;right:-80px}#reelParticleD{height:210px!important}}
 </style>
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "Defter", "description": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "Defter", "description": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can Defter guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is Defter?", "acceptedAnswer": {"@type": "Answer", "text": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support."}}, {"@type": "Question", "name": "What are the plans, quotas and response times?", "acceptedAnswer": {"@type": "Answer", "text": "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can Defter analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What is our gate for slip builders?", "acceptedAnswer": {"@type": "Answer", "text": "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use Defter?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How do I pay?", "acceptedAnswer": {"@type": "Answer", "text": "Prices are shown in full before you choose a pass. Access starts once your pass is active."}}, {"@type": "Question", "name": "Can I get a refund?", "acceptedAnswer": {"@type": "Answer", "text": "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "How to Cancel", "acceptedAnswer": {"@type": "Answer", "text": "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "Defter", "description": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "Defter", "description": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can Defter guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is Defter?", "acceptedAnswer": {"@type": "Answer", "text": "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can Defter analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What is our gate for slip builders?", "acceptedAnswer": {"@type": "Answer", "text": "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use Defter?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How to Cancel", "acceptedAnswer": {"@type": "Answer", "text": "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
 </head>
 <body>
 <section class="hits-bar" id="hitsBar" aria-label="Yesterday's football hits, 15 December 2026, 36 hits">
@@ -1716,7 +1605,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <nav aria-label="Main"><div class="nav-in">
 <a class="wordmark" href="#top" aria-label="Defter home"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#05080C" stroke="rgba(255,255,255,.12)"/><path d="M14 10c8 2 12 7 13 14M50 10c-8 2-12 7-13 14" stroke="#9CCBFF" stroke-width="5" fill="none" stroke-linecap="round"/><text x="32" y="51" font-family="Archivo,Arial" font-size="27" font-weight="900" fill="#FFFFFF" text-anchor="middle">D</text></svg><span>Defter<small>Defter</small></span></a>
 <div class="nav-links">
-<a href="#why" data-nav="why">Why</a><a href="#features" data-nav="features">Features</a><a href="#how" data-nav="how">How</a><a href="#books" data-nav="books">Bookies</a><a href="#pricing" data-nav="pricing">Pricing</a><a href="#challenge" data-challenge-open>Challenge</a><a href="#rewards" data-nav="rewards">Rewards</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#faq" data-nav="faq">FAQ</a><a href="#contact" data-nav="contact">Contact</a></div>
+<a href="#why" data-nav="why">Why</a><a href="#features" data-nav="features">Features</a><a href="#how" data-nav="how">How</a><a href="#books" data-nav="books">Bookies</a><a href="#scored-proof" data-nav="scored-proof">Proof</a><a href="#challenge" data-challenge-open>Challenge</a><a href="#rewards" data-nav="rewards">Rewards</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#faq" data-nav="faq">FAQ</a><a href="#contact" data-nav="contact">Contact</a></div>
 <button class="menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></button>
 <a class="nav-login" href="#">Log in</a><span class="nav-age" aria-label="Adults only, 18 plus">18+</span><button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch to light theme">Light</button><a class="btn btn-primary nav-cta" href="#">Try Free Trial</a>
 </div>
@@ -1724,7 +1613,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <a href="#why">Why Defter <span aria-hidden="true">&rarr;</span></a>
 <a href="#features">Features <span aria-hidden="true">&rarr;</span></a>
 <a href="#how">How it works <span aria-hidden="true">&rarr;</span></a>
-<a href="#pricing">Pricing <span aria-hidden="true">&rarr;</span></a>
+<a href="#scored-proof">Proof <span aria-hidden="true">&rarr;</span></a>
 <a class="hub-menu-link" href="#code-hub" data-hub-open>Code Hub <span aria-hidden="true">&rarr;</span></a>
 <a href="#challenge" data-challenge-open>Weekly Challenge <span aria-hidden="true">&rarr;</span></a>
 <a href="#rewards">Rewards <span aria-hidden="true">&rarr;</span></a>
@@ -1802,7 +1691,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 
 <section class="sec" id="features"><div class="wrap">
 <div class="sec-head editorial-head reveal"><p class="sec-index"><span>02</span> Features</p><h2>Everything you need, in one chat.</h2><p class="lede">Research a game, edit a ticket, check a code, or book a fresh slip. One chat does all four, in the web app or on Telegram. One account, one plan, one history.</p></div>
-<div class="feat-grid" id="featGrid"></div><p class="lede">Also in the same chat: check codes in local shape, import a screenshot, type your picks, book by strategy, and keep one account across the web app and Telegram.</p><div class="cta-row"><a class="btn btn-primary" href="#">Try Free Trial</a><a class="btn btn-ghost" href="#pricing">See pricing</a></div>
+<div class="feat-grid" id="featGrid"></div><p class="lede">Also in the same chat: check codes in local shape, import a screenshot, type your picks, book by strategy, and keep one account across the web app and Telegram.</p><div class="cta-row"><a class="btn btn-primary" href="#">Try Free Trial</a><a class="btn btn-ghost" href="#scored-proof">See proof</a></div>
 <dl class="definitions" aria-label="Defter terms">
 <div><dt>Punter Report</dt><dd>The daily curated slip codes.</dd></div>
 <div><dt>All Fixtures</dt><dd>The full analysed fixture list.</dd></div>
@@ -1879,18 +1768,15 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <p class="pay-note reveal" style="text-align:left">Listed bookmakers, with the true state of each route shown in the open. Local shape is not a live route. Always check a loaded slip before staking. Odds move, and a market can suspend after a code is built.</p>
 </div></section>
 
-<section class="sec" id="pricing"><div class="wrap">
-<div class="sec-head editorial-head center reveal"><p class="sec-index"><span>05</span> Pricing</p><h2>Choose your access.</h2><p class="lede">Pick a window. Cancel when it stops paying for itself. Prices are shown in full, with query and conversion limits on every card. 18+.</p></div>
-<div class="cur-toggle reveal" role="group" aria-label="Choose currency">
-<div class="seg" id="curSeg"><span class="thumb" id="curThumb" aria-hidden="true"></span>
-<button type="button" data-cur="ngn" aria-pressed="true">₦ Naira</button>
-<button type="button" data-cur="crypto" aria-pressed="false">Dollars $</button>
-</div></div>
-<p class="cur-note reveal" id="curNote">Prices are shown in full before you choose a pass.</p>
-<p class="sr-only" id="priceLive" aria-live="polite" aria-atomic="true"></p>
-<div class="plans" id="planGrid"></div><noscript><div class="plans-raw"><article><h3>Free Trial</h3><p>₦0. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.</p></article><article><h3>JJC</h3><p>₦200 for one day. Full daily report, 10 queries, 1 conversion. </p></article><article><h3>Ọbọñg Owo (Pro)</h3><p>₦1,899 for 7 days or ₦5,999 for 30 days. Analysis, conversion and booking, 10-second chat delay.</p></article><article><h3>Òdógwú (Premium)</h3><p>₦599 for one day, ₦3,499 for 7 days or ₦9,999 for 30 days. Instant chat and priority support.</p></article></div></noscript>
-<p class="pay-note reveal">Quota reached? You still get an answer, with the reset time.</p>
-</div></section>
+<!-- scored-proof:start -->
+<section id="scored-proof">
+<h2>Scored record</h2>
+<p>Hit rate: Not publicly available. Claimed confidence: Not publicly available. Mean closing line value: Not publicly available.</p>
+<p>Confidence is interim judgement until about 30 scored days. No proven edge is claimed.</p>
+<p>Free Trial gives one coded Free Trial opportunity in total, the 3 odds code. A day with no code does not use it up.</p>
+<p>18+. Bet responsibly. No pick is a guaranteed win. <a href="terms.html">Terms</a> <a href="privacy.html">Privacy</a> <a href="responsible.html">Responsible Betting</a> <a href="claims-policy.html">Claims and Proof Policy</a></p>
+</section>
+<!-- scored-proof:end -->
 
 <section class="sec challenge-rewards" id="challenge-rewards" aria-labelledby="challengeRewardsTitle"><div class="wrap">
 <div class="sec-head editorial-head reveal"><p class="sec-index"><span>06</span> Challenge and Rewards</p><h2 id="challengeRewardsTitle">Play the week. Keep the streak.</h2><p class="lede">Daily, weekly and monthly boards, five odds categories, and rewards for showing up.</p></div>
@@ -1942,7 +1828,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 
 <section class="sec alt" id="faq"><div class="wrap">
 <div class="sec-head editorial-head center reveal"><p class="sec-index"><span>08</span> FAQ</p><h2>Questions, answered straight.</h2><p class="lede">Short answers, without the repeats.</p></div>
-<div class="faq" id="faqList"></div><noscript><div class="faq-raw"><details><summary>Can Defter guarantee a win?</summary><p>No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly.</p></details><details><summary>What is Defter?</summary><p>Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.</p></details><details><summary>Why we built this</summary><p>Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only.</p></details><details><summary>What does Free Trial include?</summary><p>Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support.</p></details><details><summary>What are the plans, quotas and response times?</summary><p>Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither.</p></details><details><summary>Which bookies are supported?</summary><p>SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven.</p></details><details><summary>How does conversion work?</summary><p>Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named.</p></details><details><summary>Can Defter analyse games for me?</summary><p>Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve.</p></details><details><summary>What is our gate for slip builders?</summary><p>The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day.</p></details><details><summary>What does importing mean?</summary><p>Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code.</p></details><details><summary>Where do I use Defter?</summary><p>One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers.</p></details><details><summary>How do I pay?</summary><p>Prices are shown in full before you choose a pass. Access starts once your pass is active.</p></details><details><summary>Can I get a refund?</summary><p>Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account.</p></details><details><summary>How to Cancel</summary><p>Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account.</p></details><details><summary>Which sports are supported?</summary><p>Football only. Every fixture, market, example and report is football.</p></details></div></noscript>
+<div class="faq" id="faqList"></div><noscript><div class="faq-raw"><details><summary>Can Defter guarantee a win?</summary><p>No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly.</p></details><details><summary>What is Defter?</summary><p>Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.</p></details><details><summary>Why we built this</summary><p>Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only.</p></details><details><summary>What does Free Trial include?</summary><p>Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support.</p></details><details><summary>Which bookies are supported?</summary><p>SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven.</p></details><details><summary>How does conversion work?</summary><p>Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named.</p></details><details><summary>Can Defter analyse games for me?</summary><p>Yes. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve.</p></details><details><summary>What is our gate for slip builders?</summary><p>The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day.</p></details><details><summary>What does importing mean?</summary><p>Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code.</p></details><details><summary>Where do I use Defter?</summary><p>One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers.</p></details><details><summary>How to Cancel</summary><p>Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account.</p></details><details><summary>Which sports are supported?</summary><p>Football only. Every fixture, market, example and report is football.</p></details></div></noscript>
 </div></section>
 
 <section class="sec" id="contact"><div class="wrap">
@@ -1950,8 +1836,8 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <div class="cta-band reveal" id="start">
 <p class="kicker">Free Trial</p>
 <h3>Your one coded 3 odds pick is free.</h3>
-<p>Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.</p>
-<div class="cta-row"><a class="btn btn-primary" href="#">Try Free Trial</a><a class="btn btn-ghost" href="#pricing">Compare plans</a></div>
+<p>Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day..</p>
+<div class="cta-row"><a class="btn btn-primary" href="#">Try Free Trial</a><a class="btn btn-ghost" href="#scored-proof">See proof</a></div>
 <p class="form-note">No card needed. 18+ only. Bet responsibly.</p>
 </div>
 <div class="contact-grid">
@@ -1975,9 +1861,8 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <li>Scored days: <a href="ledger.html#scored-days"><strong id="calDays">17 of 30</strong></a></li>
 <li>Hit rate vs claimed confidence: <strong id="calHit">not printed yet, sample bars not met</strong> (<a href="ledger.html#decisive-picks"><span id="calDecisive">2,620</span> decisive picks so far</a>)</li>
 <li>Closing-line value: <strong id="calClv">not printed yet</strong>, coverage under the 80 percent bar, mean <strong id="calMean">withheld</strong> until coverage passes and the figure is labelled soft</li>
-<li>Latest scored date: <strong id="calDate">2026-12-17</strong>. Updated <span id="calUpdated">2026-12-18</span> from scored records, auto-updated after daily scoring.</li>
+<li>Latest scored date: <strong id="calDate">2026-12-17</strong>. Updated <span id="calUpdated">2026-12-18</span> from scored records. This is a dated snapshot, replaced only through the signed proof bundle build.</li>
 </ul></div></section>
-<script>fetch('calibration.json').then(r=>r.json()).then(c=>{calDays.textContent=c.scored_days+' of '+c.target_days;calDecisive.textContent=c.decisive_picks.toLocaleString('en-US');if(c.scored_days>=30&&c.per_bin_min_resolved>=300&&c.hit_rate_ci){calHit.textContent=c.hit_rate_pct+'% hit, '+c.claimed_confidence_pct+'% claimed, interval '+c.hit_rate_ci}else{calHit.textContent='not printed yet, sample bars not met'}if(c.clv_coverage_pct>=80){calClv.textContent=c.clv_coverage_pct+'% (SportyBet close)';calMean.textContent=c.mean_clv_pct+'% (SportyBet close)'}else{calClv.textContent='not printed yet';calMean.textContent='withheld'}calDate.textContent=c.latest_scored_date;calUpdated.textContent=c.updated_at.slice(0,10);calClaim.textContent=c.claim}).catch(()=>{})</script>
 </main>
 <footer><div class="wrap">
 <div class="foot">
@@ -1987,7 +1872,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <div class="socials"><a href="#contact" aria-label="Contact Defter on Telegram">TG</a></div>
 </div>
 <div class="foot-col"><h4>Product</h4>
-<a href="#features">Features</a><a href="#how">Book it your way</a><a href="#pricing">Pricing</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#challenge" data-challenge-open>Weekly Challenge</a><a href="#rewards">Rewards</a><a href="#books">Bookies</a><a href="#">Try Free Trial</a><a href="#contact">Contact</a><a href="https://muse.ai/s/goat-brand-guide-xqg6xaxc2nnmxqxw/-Jej2a7M4ET7n4qqdTKdDS0h8zufye1pD_5mKyNzMGc" target="_blank" rel="noopener noreferrer">Brand Guide</a>
+<a href="#features">Features</a><a href="#how">Book it your way</a><a href="#scored-proof">Proof</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#challenge" data-challenge-open>Weekly Challenge</a><a href="#rewards">Rewards</a><a href="#books">Bookies</a><a href="#">Try Free Trial</a><a href="#contact">Contact</a><a href="https://muse.ai/s/goat-brand-guide-xqg6xaxc2nnmxqxw/-Jej2a7M4ET7n4qqdTKdDS0h8zufye1pD_5mKyNzMGc" target="_blank" rel="noopener noreferrer">Brand Guide</a>
 </div>
 <div class="foot-col"><h4>Account</h4>
 <a href="#">Web app</a>
@@ -2016,26 +1901,12 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 </div>
 </div>
 <div class="legal" id="legal-privacy"><h3>Privacy Policy</h3><p>Defter collects only what your account needs: contact details you provide, the tickets and requests you send in chat, and payment confirmations. It is used to run your account, deliver the daily report and improve the engine: never sold. You can request export or deletion of your data at any time from your account settings.</p></div>
-<div class="legal" id="legal-terms"><h3>Terms &amp; Conditions</h3><p>Defter provides football analysis and ticket tools for information only. It is not financial advice and no pick, slip or report is a guaranteed win. Odds move, lines suspend and codes expire at kickoff: always check a loaded slip before staking. You must be 18 or older and legally allowed to use AI football analysis service in your jurisdiction. Not a financial service. Yesterday's hits and winnings are not a guarantee that today or tomorrow will be a hit. Bet responsibly only with money you can afford to lose. This platform is a football analysis and ticket-building service; we do not offer gambling, bet placement, lottery operations and processing services. Daily quotas apply to every plan: Free Trial, JJC and Ọbọñg Owo (Pro) exactly as shown in pricing, and Òdógwú (Premium) exact daily query and conversion numbers shown on your plan card before you subscribe; reaching a quota still returns an answer with the reset time. Instant acknowledgement for all tiers: Òdógwú (Premium) priority chat and email support with instant response, Ọbọñg Owo (Pro) within 4 hours, and JJC within 24 hours. Free Trial has no support window. Chat response is separate from support: Òdógwú (Premium) is instant, Ọbọñg Owo (Pro) has a 10-second delay, JJC has a 60-second delay, and Free Trial has no chat. Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. Ọbọñg Owo (Pro) and Òdógwú (Premium) include analysis, code conversion and code booking. Conversion coverage is best-effort, substitutions are equivalent-only and flagged, and partial conversions come with a per-leg report. Merch is included only when available, T&amp;Cs apply. Stake only what you can afford to lose.</p></div>
+<div class="legal" id="legal-terms"><h3>Terms &amp; Conditions</h3><p>Defter provides football analysis and ticket tools for information only. It is not financial advice and no pick, slip or report is a guaranteed win. Odds move, lines suspend and codes expire at kickoff: always check a loaded slip before staking. You must be 18 or older and legally allowed to use AI football analysis service in your jurisdiction. Not a financial service. Yesterday's hits and winnings are not a guarantee that today or tomorrow will be a hit. Bet responsibly only with money you can afford to lose. This platform is a football analysis and ticket-building service; we do not offer gambling, bet placement, lottery operations and processing services. Daily quotas apply to every plan: Free Trial, JJC and Ọbọñg Owo (Pro) exactly as shown in pricing, and Òdógwú (Premium) exact daily query and conversion numbers shown on your plan card before you subscribe; reaching a quota still returns an answer with the reset time. Instant acknowledgement for all tiers: Òdógwú (Premium) priority chat and email support with instant response, Ọbọñg Owo (Pro) within 4 hours, and JJC within 24 hours. Free Trial has no support window. Chat response is separate from support: Òdógwú (Premium) is instant, Ọbọñg Owo (Pro) has a 10-second delay, JJC has a 60-second delay, and Free Trial has no chat. Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.. Ọbọñg Owo (Pro) and Òdógwú (Premium) include analysis, code conversion and code booking. Conversion coverage is best-effort, substitutions are equivalent-only and flagged, and partial conversions come with a per-leg report. Merch is included only when available, T&amp;Cs apply. Stake only what you can afford to lose.</p></div>
 <div class="legal" id="legal-refunds"><h3>Refund Policy</h3><p>All payments are final and plans are not refundable once access starts, so start with Free Trial or a one-day JJC pass and make sure Defter fits how you bet before subscribing for longer. If a payment succeeds but access does not activate, contact support with your payment reference and it will be fixed or credited.</p></div>
 <div class="legal" id="legal-responsible"><h3>Responsible Betting</h3><p>Set a budget before you bet and treat it as the cost of entertainment, never as income. Never chase losses, never bet borrowed money, and take breaks. If betting stops being fun, stop and talk to someone you trust, or contact a local support organisation in your country. Defter labels weak signals honestly: skipping a day is a legitimate decision.</p></div>
 <div class="motion-control-slot" data-motion-control></div>
 <div class="beta-note"><span>© Defter. Football analysis for a global community.</span><span>Football only. No pick is a guaranteed win. 18+. Bet responsibly.</span></div>
 </div></footer>
-
-<div class="sheet-back" id="sheetBack"></div>
-<div class="sheet" id="paySheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
-<div class="grab" aria-hidden="true"></div>
-<button class="sheet-close" type="button" id="sheetClose" aria-label="Close payment summary">×</button>
-<p class="kicker" style="margin-bottom:8px">Plan summary</p>
-<h3 id="sheetTitle">Ọbọñg Owo (Pro): 30 days</h3>
-<p class="sub" id="sheetSub">Punter Report slip codes, All Fixtures and 50 queries a day. Analyse, check code and book code. Chat response has a 10-second delay. Support within 4 hours.</p>
-<div id="sheetRows"></div>
-<div class="methods" id="sheetMethods" role="group" aria-label="Payment method"></div>
-<button class="btn btn-ghost" id="sheetPay" type="button" disabled aria-disabled="true">Checkout coming in the web app</button>
-<p class="sheet-note" id="sheetNote">Access activates on your account, on web and chat, once your pass is active.</p>
-</div>
-
 
 <main id="challengePage" hidden aria-labelledby="chTitle">
 <div class="ch-hero">
@@ -2557,391 +2428,6 @@ function setPhoneState(i){stateAt=i;statePill.textContent=STATES[i];
  statePill.classList.remove('pop');void statePill.offsetWidth;statePill.classList.add('pop')}
 setInterval(function(){if(document.body.classList.contains('motion-paused'))return;setPhoneState((stateAt+1)%STATES.length)},2900);
 
-/* pricing: Free Trial / JJC / Ọbọñg Owo (Pro) / Òdógwú (Premium) */
-var PLANS=[
-{id:'free',name:'Free Trial',tag:'One coded day',cls:'',for:'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No payment required.',cta:'Try Free Trial',href:'#',
- durs:[['1','One day']],
- prices:{ngn:{'1':['₦0','1 pick · 0 queries']},crypto:{'1':['$0','1 pick · 0 queries']}},
- yes:['One coded 3 odds opportunity in total','Days with no code before your first coded day do not use it up','Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date','If you miss that day, there is no second chance. A replacement board on the same date is the same coded day','The pick, with the reasoning shown'],
- no:['Queries, chat and support','Full daily report','Import, split, trim and conversion']},
-{id:'jjc',name:'JJC',tag:'One-day taste',cls:'',for:'The full daily report for one matchday, for ₦200.',cta:'Get JJC',
- durs:[['1','1 day']],
- prices:{ngn:{'1':['₦200','₦200 for one day','Local payment rails only']},
-         crypto:{'1':['₦200','₦200 for one day','Local payment rails only: no stablecoin JJC']}},
- yes:['Full daily report that day','10 queries','1 conversion','Once per identity per 7 days','Local payment rails only','Chat response: 60-second delay','Support within 24 hours'],
- no:['Feeling Lucky','Priority queue']},
-{id:'pro',name:'Ọbọñg Owo (Pro)',tag:'Most complete',cls:'pop',for:'The daily reports and ticket tools, for about ₦200 a day on 30 days.',cta:'Get Ọbọñg Owo',
- durs:[['7','7 days'],['30','30 days']],
- prices:{ngn:{'7':['₦1,899','₦271/day','Naira checkout'],'30':['₦5,999','₦200/day','Naira checkout']},
-         crypto:{'7':['$1.99','$0.28/day','Stablecoin checkout'],'30':['$4.99','$0.17/day','Stablecoin checkout']}},
- yes:['Punter Report slip codes, standard categories','All Fixtures Report','50 queries/day','Analyse games','Conversion tools in local shape, 0 live routes proven yet','Screenshot and paste import','Split and trim, within your query quota','Chat response: 10-second delay','Email support within 4 hours'],
- no:['Instant chat response','Specialist/corners slips, early report and Feeling Lucky']},
-{id:'max',name:'Òdógwú (Premium)',tag:'Everything',cls:'max',for:'Everything in Ọbọñg Owo, plus instant chat response and the specialist slips.',cta:'Get Òdógwú',
- durs:[['1','1 day'],['7','7 days'],['30','30 days']],
- prices:{ngn:{'1':['₦599','₦599 for one big matchday',''],'7':['₦3,499','₦500/day','Save 17% vs the daily rate'],'30':['₦9,999','₦333/day','Save 44% vs the daily rate']},
-         crypto:{'1':['$0.99','$0.99 for one big matchday',''],'7':['$3.99','$0.57/day','Stablecoin checkout'],'30':['$9.99','$0.33/day','Stablecoin checkout']}},
- yes:['Everything in Ọbọñg Owo (Pro)','Analyse games','Conversion tools: SportyBet source, 6 local shape targets, 0 live routes proven yet','Instant chat response','Generous daily query and conversion quotas, published in the web app','Score Card and audio inputs','Specialist/corners slips and early report','Feeling Lucky via Telegram/web','Priority queue and community','Priority chat and email support, instant response','Founding badge','Merch when available, T&Cs apply'],
- no:[]}
-];
-var cur='ngn',selDur={free:'1',jjc:'1',pro:'30',max:'30'};
-var planGrid=document.getElementById('planGrid');
-PLANS.forEach(function(p,i){
- var card=el('article','plan reveal '+p.cls);
- card.setAttribute('data-card',p.id);
- card.style.setProperty('--d',(i*.04)+'s');
- if(p.tag)card.appendChild(el('span','pop-tag'+(p.id==='max'?' gold':''),p.tag));
- var name=el('span','plan-name',p.name);name.setAttribute('data-name',p.name);
- var h3=el('h3');h3.appendChild(name);
- card.append(h3,el('p','for',p.for));
- if(p.durs.length>1){
-  var durs=el('div','durs');durs.setAttribute('role','group');
-  durs.setAttribute('aria-label',p.name+' duration');
-  p.durs.forEach(function(d){
-   var b=el('button',null,d[1]);b.type='button';
-   b.setAttribute('data-plan',p.id);b.setAttribute('data-dur',d[0]);
-   b.setAttribute('aria-pressed',selDur[p.id]===d[0]?'true':'false');
-   durs.appendChild(b);
-  });
-  card.appendChild(durs);
- }
- var price=el('span','price num');price.setAttribute('data-price','');
- var priceLine=el('div','price-line');priceLine.appendChild(price);
- var perday=el('div','perday');perday.setAttribute('data-perday','');
- card.append(priceLine,perday);
- var ul=el('ul');
- p.yes.forEach(function(li){var n=el('li');n.append(tick(),document.createTextNode(li));ul.appendChild(n)});
- p.no.forEach(function(li){
-  var n=el('li','off'),cross=el('span','cross','\u2717');
-  cross.setAttribute('aria-hidden','true');
-  n.append(cross,document.createTextNode(li));ul.appendChild(n);
- });
- card.appendChild(ul);
- var cta=el('a','btn '+(p.href?'btn-ghost':(p.id==='pro'?'btn-primary':'btn-ghost')),p.cta);
- cta.href=p.href||'#';
- if(!p.href)cta.setAttribute('data-buy',p.id);
- card.appendChild(cta);
- planGrid.appendChild(card);
-});
-
-function planById(id){return PLANS.filter(function(p){return p.id===id})[0]}
-function durLabel(p){return p.durs.filter(function(d){return d[0]===selDur[p.id]})[0][1]}
-
-/* Digit roll. Cells persist across toggles and are keyed by place
-   value (thousands, hundreds, tens, units, tenths, hundredths, plus
-   the comma and the point), so a toggle never rebuilds the price:
-   strips retarget from wherever they currently are and widths open
-   or close in the same 540ms. Direction comes from the values, not
-   the toggle - a bigger number rolls every digit up its strip, a
-   smaller one rolls them down, wrapping through 9 or 0 when that is
-   the way the value moved. The strips are aria-hidden; the real
-   price sits beside them as visually-hidden text, written exactly
-   on every toggle, and the settle pass leaves only the exact final
-   digits in the DOM. */
-var priceStates={};
-function parsePrice(s){
- var m=s.match(/^([^0-9]*)([0-9][0-9,]*)(?:\.([0-9]+))?$/),tokens=[];
- var place=m[2].replace(/,/g,'').length-1;
- m[2].split('').forEach(function(ch){
-  if(ch===',')tokens.push({key:'c'+place,seq:(10-place)*2-1,sep:','});
-  else{tokens.push({key:'d'+place,seq:(10-place)*2,digit:+ch});place--}
- });
- if(m[3]){
-  tokens.push({key:'dot',seq:21,sep:'.'});
-  m[3].split('').forEach(function(ch,i){
-   tokens.push({key:'d'+(-1-i),seq:(11+i)*2,digit:+ch});
-  });
- }
- return {symbol:m[1],value:parseFloat(s.replace(/[^0-9.]/g,'')),tokens:tokens};
-}
-function makePriceCell(t){
- var cell=document.createElement('span');
- cell.className='p-cell'+(t.sep?' sep':'');cell._seq=t.seq;cell._key=t.key;
- if(t.sep)cell.textContent=t.sep;
- else{
-  /* 0-9 three times over: the middle run is home, the runs either
-     side are the room a wrapping roll needs */
-  var strip=document.createElement('span');
-  strip.className='p-strip';
-  for(var c=0;c<3;c++)for(var d=0;d<10;d++)strip.appendChild(el('span',null,String(d)));
-  cell.appendChild(strip);
-  cell._strip=strip;cell._index=10+t.digit;
-  strip.style.transform='translateY('+(-cell._index)+'em)';
- }
- return cell;
-}
-function recentreStrip(priceEl,cell){
- /* Repeated rolls in one direction walk a strip towards its end.
-    Shift it back by whole 0-9 runs before retargeting: the glyph
-    under the window is identical, mid-roll included, so the shift
-    is invisible and the strip can never run out of digits. */
- var shift=Math.round((15-cell._index)/10)*10;
- if(!shift)return;
- var t=getComputedStyle(cell._strip).transform,ty=0;
- if(t&&t!=='none'){var parts=t.match(/-?[\d.]+(?:e-?\d+)?/g);ty=parseFloat(parts[parts.length-1])}
- var em=parseFloat(getComputedStyle(priceEl).fontSize)||42;
- cell._strip.style.transition='none';
- cell._strip.style.transform='translateY('+(-(-ty/em+shift))+'em)';
- cell._index+=shift;
- void cell._strip.offsetWidth;
- cell._strip.style.transition='';
-}
-function renderPrice(p,priceEl,amount,suffix,animate){
- var st=priceStates[p.id];
- if(!st){
-  var priceText=el('span','sr-only');priceText.setAttribute('data-price-text','');
-  var priceVis=el('span','price-vis');priceVis.setAttribute('aria-hidden','true');
-  priceVis.append(el('span','price-cur'),el('span','price-digits'),el('span','price-suffix'));
-  priceEl.replaceChildren(priceText,priceVis);
-  st=priceStates[p.id]={cells:{},value:null,token:0,sym:null,
-   text:priceEl.querySelector('[data-price-text]'),cur:priceEl.querySelector('.price-cur'),
-   digits:priceEl.querySelector('.price-digits'),suffix:priceEl.querySelector('.price-suffix')};
- }
- var parsed=parsePrice(amount),wanted={};
- parsed.tokens.forEach(function(t){wanted[t.key]=t});
- st.text.textContent=amount+' / '+suffix;
- var dir=st.value===null?0:(parsed.value>st.value?1:parsed.value<st.value?-1:0);
- if(!animate)priceEl.classList.add('no-anim');
- parsed.tokens.forEach(function(t){
-  if(st.cells[t.key])return;
-  var cell=makePriceCell(t);
-  /* a new digit opens from nothing while already rolling in */
-  if(animate&&cell._strip&&dir){
-   cell._index=10+t.digit-dir*4;
-   cell._strip.style.transform='translateY('+(-cell._index)+'em)';
-  }
-  st.cells[t.key]=cell;
-  var before=null;
-  Array.prototype.forEach.call(st.digits.children,function(c){if(!before&&c._seq>t.seq)before=c});
-  st.digits.insertBefore(cell,before);
- });
- var all=Object.keys(st.cells).map(function(k){return st.cells[k]})
-  .sort(function(a,b){return a._seq-b._seq});
- all.forEach(function(cell,i){cell.style.setProperty('--rd',(Math.min(i,7)*35)+'ms')});
- if(animate)all.forEach(function(cell){if(cell._strip)recentreStrip(priceEl,cell)});
- void priceEl.offsetWidth; /* closed new cells paint before their targets */
- if(st.sym!==parsed.symbol){
-  if(animate&&st.sym!==null){
-   /* ₦ and $ are different widths: animate the symbol cell too, so
-      the digits glide instead of hopping sideways */
-   var from=st.cur.offsetWidth,meas=document.createElement('span');
-   meas.className='price-measure';meas.textContent=parsed.symbol;
-   priceEl.appendChild(meas);var to=meas.offsetWidth;meas.remove();
-   st.cur.style.width=from+'px';st.cur.textContent=parsed.symbol;
-   void st.cur.offsetWidth;st.cur.style.width=to+'px';
-  }else{st.cur.textContent=parsed.symbol;st.cur.style.width=''}
-  st.sym=parsed.symbol;
- }
- if(st.suffix.textContent!=='/ '+suffix){
-  st.suffix.textContent='/ '+suffix;
-  if(animate&&st.suffix.animate){
-   if(st._sufAnim)st._sufAnim.cancel();
-   st._sufAnim=st.suffix.animate([{opacity:.2},{opacity:1}],
-    {duration:320,easing:'cubic-bezier(.22,1,.36,1)'});
-  }
- }
- all.forEach(function(cell){
-  var t=wanted[cell._key];
-  if(t){
-   cell.classList.add('open');
-   if(cell._strip){
-    var here=((cell._index%10)+10)%10,delta;
-    if(dir>0)delta=(t.digit-here+10)%10;
-    else if(dir<0)delta=-((here-t.digit+10)%10);
-    else delta=t.digit-here;
-    cell._index+=delta;
-    cell._strip.style.transform='translateY('+(-cell._index)+'em)';
-   }
-  }else{
-   cell.classList.remove('open');
-   if(cell._strip&&dir){ /* a dropped digit rolls away as it closes */
-    cell._index+=dir*3;
-    cell._strip.style.transform='translateY('+(-cell._index)+'em)';
-   }
-  }
- });
- st.value=parsed.value;
- var token=++st.token;
- function settle(){
-  if(st.token!==token)return; /* a newer toggle owns the price now */
-  priceEl.classList.add('no-anim');
-  Object.keys(st.cells).forEach(function(k){
-   var cell=st.cells[k];
-   if(!wanted[k]){cell.remove();delete st.cells[k];return}
-   if(cell._strip){
-    cell._index=10+wanted[k].digit;
-    cell._strip.style.transform='translateY('+(-cell._index)+'em)';
-   }
-  });
-  st.cur.style.width='';
-  void priceEl.offsetWidth;
-  priceEl.classList.remove('no-anim');
- }
- if(animate)setTimeout(settle,540+Math.min(all.length,8)*35+90);else settle();
-}
-function renderPerday(host,pr,pop){
- host.replaceChildren();
- if(!pr[2]){host.textContent=pr[1];return}
- var m=pr[2].match(/^(Save \d+%)(.*)$/);
- if(!m){
-  host.append(document.createTextNode(pr[1]+' '),el('span',null,'\u00b7 '+pr[2]));
-  return;
- }
- host.append(document.createTextNode(pr[1]+' '),el('span',null,'\u00b7'),
-  document.createTextNode(' '),
-  el('span','save-chip'+(pop?' pop':''),m[1]),el('span',null,m[2]));
-}
-function updatePrices(flip){
- /* Change blindness: only a price whose amount or duration actually
-    changed rolls, flashes, shimmers its plan name and pops its
-    savings chip, and only those are announced. The first call
-    (flip=false) paints silently - the live region starts empty. */
- var changed=[];
- PLANS.forEach(function(p){
-  var card=document.querySelector('[data-card="'+p.id+'"]');
-  var pr=p.prices[cur][selDur[p.id]];
-  var priceEl=card.querySelector('[data-price]');
-  var shown=pr[0]+'|'+durLabel(p);
-  var didChange=priceEl.getAttribute('data-shown')!==shown;
-  priceEl.setAttribute('data-shown',shown);
-  if(didChange)renderPrice(p,priceEl,pr[0],durLabel(p).toLowerCase(),flip);
-  renderPerday(card.querySelector('[data-perday]'),pr,flip&&didChange);
-  if(flip&&didChange){
-   changed.push(p.name+' '+pr[0]+' per '+durLabel(p).toLowerCase());
-   var name=card.querySelector('.plan-name');
-   priceEl.classList.remove('flash');name.classList.remove('shimmer');
-   void priceEl.offsetWidth;
-   priceEl.classList.add('flash');name.classList.add('shimmer');
-  }
- });
- if(flip&&changed.length)document.getElementById('priceLive').textContent='Prices updated: '+changed.join('. ')+'.';
-}
-updatePrices(false);
-document.querySelectorAll('.durs button').forEach(function(b){
- b.addEventListener('click',function(){
-  selDur[b.getAttribute('data-plan')]=b.getAttribute('data-dur');
-  document.querySelectorAll('.durs button[data-plan="'+b.getAttribute('data-plan')+'"]').forEach(function(x){
-   x.setAttribute('aria-pressed',x===b?'true':'false')});
-  updatePrices(true);
- });
-});
-
-/* currency toggle */
-var seg=document.getElementById('curSeg'),thumb=document.getElementById('curThumb');
-function moveThumb(){
- var active=seg.querySelector('button[aria-pressed="true"]');
- thumb.style.left=active.offsetLeft+'px';thumb.style.width=active.offsetWidth+'px';
-}
-function setCur(next){
- cur=next;
- seg.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-cur')===cur?'true':'false')});
- moveThumb();updatePrices(true);
- document.getElementById('curNote').textContent=cur==='ngn'
-  ?'Prices are shown in full before you choose a pass.'
-  :'Pay in stablecoins in the web app. JJC stays ₦200: local payment rails only.';
-}
-seg.querySelectorAll('button').forEach(function(b){
- b.addEventListener('click',function(){setCur(b.getAttribute('data-cur'))});
-});
-moveThumb();addEventListener('resize',moveThumb);
-if(document.fonts&&document.fonts.ready)document.fonts.ready.then(moveThumb);
-
-/* payment summary sheet */
-var sheet=document.getElementById('paySheet'),back=document.getElementById('sheetBack'),lastFocus=null,sheetPlan=null;
-/* Dim must equal inert: while the sheet is open every other page element
-   is inert, so Tab, clicks and assistive tech cannot reach the dimmed
-   page. The sheet itself is inert while closed (its buttons used to stay
-   tabbable off-screen). A Tab trap below covers browsers without inert
-   and wraps focus inside the dialog either way. */
-var sheetSiblings=Array.prototype.slice.call(document.body.children).filter(function(el){
- return el!==sheet&&el!==back&&el.tagName!=='SCRIPT'});
-function setPageInert(on){sheetSiblings.forEach(function(el){el.inert=on})}
-sheet.inert=true;
-var METHODS={
- ngn:[['Naira checkout','Hosted NGN checkout: card or bank transfer'],['Pay with stablecoins instead','Stablecoin checkout in the web app','crypto']],
- crypto:[['Stablecoin checkout','Stablecoin checkout in the web app'],['Pay in Naira instead','Naira checkout','ngn']]};
-function openSheet(id,trigger){
- var p=planById(id);sheetPlan=p;
- if(!sheet.classList.contains('open'))lastFocus=trigger||document.activeElement;
- if(p.id==='jjc'&&cur!=='ngn')setCur('ngn');
- var pr=p.prices[cur][selDur[p.id]];
- document.getElementById('sheetTitle').textContent=p.name+': '+durLabel(p);
- document.getElementById('sheetSub').textContent={
-  jjc:'Full daily report that day, 10 queries and 1 conversion. Chat response has a 60-second delay. Support within 24 hours. Once per identity per 7 days; local payment rails only.',
-  pro:'Punter Report slip codes, All Fixtures, 50 queries/day, screenshot and paste import, split and trim. Analyse, check code and book code. Chat response has a 10-second delay. Support within 4 hours.',
-  max:'Everything in Ọbọñg Owo. Analyse, convert code and book code with instant chat response and instant support, plus Score Card, audio, specialist/corners slips, early report and Feeling Lucky via Telegram/web.'
- }[p.id]||p.for;
- var sheetRows=document.getElementById('sheetRows');
- sheetRows.replaceChildren();
- [['Plan',p.name],['Duration',durLabel(p)],['Works out at',pr[1]],
-  ['Paying in',cur==='ngn'?'Naira (\u20a6)':'Stablecoins ($)']]
- .forEach(function(row){
-  var n=el('div','sum-row');n.append(el('span',null,row[0]),el('b',null,row[1]));
-  sheetRows.appendChild(n);
- });
- var totalRow=el('div','sum-row total');
- totalRow.append(el('span',null,'Total today'),el('b','num',pr[0]));
- sheetRows.appendChild(totalRow);
- var sheetMethods=document.getElementById('sheetMethods');
- sheetMethods.replaceChildren();
- METHODS[cur].filter(function(m){return p.id!=='jjc'||!m[2]}).forEach(function(m,i){
-  var b=el('button');b.type='button';
-  b.setAttribute('aria-pressed',i===0?'true':'false');
-  if(m[2])b.setAttribute('data-switch',m[2]);
-  b.append(document.createTextNode(m[0]),el('small',null,m[1]));
-  sheetMethods.appendChild(b);
- });
- document.querySelectorAll('#sheetMethods button').forEach(function(b){
-  b.addEventListener('click',function(){
-   var sw=b.getAttribute('data-switch');
-   if(sw){setCur(sw);openSheet(sheetPlan.id);return}
-   document.querySelectorAll('#sheetMethods button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
-  });
- });
- var pay=document.getElementById('sheetPay');
- pay.disabled=true;
- pay.textContent='Checkout coming in the web app';
- document.getElementById('sheetNote').textContent='All subscriptions happen in the web app. Access activates on your web + Telegram account only after payment is confirmed.';
- /* Grow from the tapped button: anchor transform-origin to its centre,
-    measured against the sheet's final (open) box. Desktop scales/fades
-    from there; the mobile bottom sheet keeps its conventional slide-up
-    (a pure translate ignores origin), with the origin set all the same.
-    Re-opens without a trigger (currency switch) keep the last origin. */
- if(trigger){
-  var tr=trigger.getBoundingClientRect(),w=sheet.offsetWidth,h=sheet.offsetHeight,
-      vw=document.documentElement.clientWidth,vh=document.documentElement.clientHeight,
-      left=vw/2-w/2,top=window.matchMedia('(min-width:761px)').matches?vh/2-h/2:vh-h;
-  sheet.style.transformOrigin=(tr.left+tr.width/2-left)+'px '+(tr.top+tr.height/2-top)+'px';
-  void sheet.offsetWidth;
- }
- sheet.inert=false;setPageInert(true);
- sheet.classList.add('open');back.classList.add('open');
- sheet.setAttribute('aria-hidden','false');document.body.style.overflow='hidden';
- document.getElementById('sheetClose').focus();
-}
-function closeSheet(){
- if(!sheet.classList.contains('open'))return;
- setPageInert(false);
- sheet.classList.remove('open');back.classList.remove('open');
- sheet.setAttribute('aria-hidden','true');sheet.inert=true;document.body.style.overflow='';
- if(lastFocus)lastFocus.focus();
-}
-document.querySelectorAll('[data-buy]').forEach(function(b){
- b.addEventListener('click',function(){openSheet(b.getAttribute('data-buy'),b)});
-});
-document.getElementById('sheetClose').addEventListener('click',closeSheet);
-back.addEventListener('click',closeSheet);
-addEventListener('keydown',function(e){
- if(!sheet.classList.contains('open'))return;
- if(e.key==='Escape'){closeSheet();return}
- if(e.key!=='Tab')return;
- var f=Array.prototype.slice.call(sheet.querySelectorAll('button,a[href],[tabindex]:not([tabindex="-1"])'))
-  .filter(function(el){return !el.disabled&&el.getClientRects().length});
- if(!f.length)return;
- var first=f[0],last=f[f.length-1];
- if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
- else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
- else if(!sheet.contains(document.activeElement)){e.preventDefault();first.focus()}
-});
 /* Bookies wall + marquee */
 var BOOKS=[['SportyBet','sportybet','Source bookmaker'],['Bet9ja','bet9ja','Local shape only'],['1xBet','xbet','Local shape only'],['BetKing','betking','Local shape only'],['MSport','msport','Local shape only'],['Betano','betano','Local shape only'],['Premier Bet','premier-bet','Local shape only']];
 var bookGrid=document.getElementById('bookGrid');
@@ -2973,7 +2459,7 @@ if('IntersectionObserver' in window){
 document.querySelectorAll('.rule').forEach(function(el,i){el.style.setProperty('--d',(i*.04)+'s')});
 
 /* FAQ */
-var FAQS=[["Can Defter guarantee a win?", "No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."], ["What is Defter?", "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."], ["Why we built this", "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."], ["What does Free Trial include?", "Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support."], ["What are the plans, quotas and response times?", "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."], ["Which bookies are supported?", "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."], ["How does conversion work?", "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."], ["Can Defter analyse games for me?", "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."], ["What is our gate for slip builders?", "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."], ["What does importing mean?", "Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code."], ["Where do I use Defter?", "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."], ["How do I pay?", "Prices are shown in full before you choose a pass. Access starts once your pass is active."], ["Can I get a refund?", "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."], ["How to Cancel", "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."], ["Which sports are supported?", "Football only. Every fixture, market, example and report is football."]];
+var FAQS=[["Can Defter guarantee a win?", "No. No pick is a guaranteed win. Defter shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."], ["What is Defter?", "Defter is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."], ["Why we built this", "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. Defter shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."], ["What does Free Trial include?", "Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown in the app, with the reasoning shown. No queries, chat or support."], ["Which bookies are supported?", "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."], ["How does conversion work?", "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."], ["Can Defter analyse games for me?", "Yes. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."], ["What is our gate for slip builders?", "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."], ["What does importing mean?", "Send a ticket screenshot, paste the text, or paste an X post link. Defter extracts the games and markets, flags weak legs, and returns a ready-to-load code."], ["Where do I use Defter?", "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."], ["How to Cancel", "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."], ["Which sports are supported?", "Football only. Every fixture, market, example and report is football."]];
 var faqList=document.getElementById('faqList');
 FAQS.forEach(function(f,i){
  var item=el('div','faq-item reveal');item.style.setProperty('--d',(i*.04)+'s');
@@ -3176,7 +2662,7 @@ if('IntersectionObserver' in window){
  var nio=new IntersectionObserver(function(es){es.forEach(function(e){
   if(e.isIntersecting){document.querySelectorAll('[data-nav]').forEach(function(a){a.classList.toggle('active',a.getAttribute('data-nav')===e.target.id)})}
  })},{rootMargin:'-40% 0px -55% 0px'});
- ['why','features','how','books','pricing','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
+ ['why','features','how','books','scored-proof','rewards','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
 }
 sweepMotion();
 
@@ -3189,7 +2675,7 @@ addEventListener('scroll',function(){
 },{passive:true});
 if(!reduced){
  /* Spotlight follows a finger as well as a cursor (pointerdown covers tap). */
- document.querySelectorAll('.feat,.plan,.way').forEach(function(el){
+ document.querySelectorAll('.feat,.way').forEach(function(el){
   function spot(e){var r=el.getBoundingClientRect();el.style.setProperty('--mx',((e.clientX-r.left)/r.width*100)+'%');el.style.setProperty('--my',((e.clientY-r.top)/r.height*100)+'%')}
   el.addEventListener('pointermove',spot,{passive:true});
   el.addEventListener('pointerdown',spot,{passive:true});
@@ -4248,15 +3734,6 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   var glass=document.createElement('span');glass.className='phone-glass';glass.setAttribute('aria-hidden','true');
   frame.appendChild(glass);
  }
- /* Country chips under pricing, drifting gently. */
- var note=document.querySelector('#pricing .pay-note');
- if(note){
-  var chips=document.createElement('div');chips.className='country-chips';
-  chips.setAttribute('aria-label','Countries served');
-  ['Nigeria','Ghana','Kenya','South Africa',"Côte d'Ivoire",'Senegal','Cameroon','Tanzania','Uganda','Zambia','Worldwide by stablecoin']
-   .forEach(function(c){var s=document.createElement('span');s.textContent=c;chips.appendChild(s);});
-  note.parentNode.insertBefore(chips,note.nextSibling);
- }
  /* Ways: auto-cycle with progress, manual choice holds the cycle. */
  var ways=Array.prototype.slice.call(document.querySelectorAll('.way'));
  if(ways.length){
@@ -4398,19 +3875,6 @@ if(stack){var exBtn=document.createElement('button');exBtn.type='button';exBtn.c
 var stackHead=stack.querySelector('.stack-head');if(stackHead)stackHead.appendChild(exBtn);
 exBtn.addEventListener('click',function(){var on=stack.classList.toggle('reel-exploded');exBtn.setAttribute('aria-pressed',on?'true':'false');exBtn.textContent=on?'Assemble the slip':'Explode the slip';
 if(!reduced&&!paused()){stack.classList.add('reel-explode-anim');setTimeout(function(){stack.classList.remove('reel-explode-anim')},500)}});}
-/* Tab pill glide: one pill slides under the active duration. */
-document.querySelectorAll('.durs').forEach(function(group){
-var pill=document.createElement('span');pill.className='reel-tab-pill';pill.setAttribute('aria-hidden','true');group.insertBefore(pill,group.firstChild);group.classList.add('reel-pill-ready');
-function movePill(){var active=group.querySelector('button[aria-pressed="true"]');if(!active)return;
-pill.style.width=active.offsetWidth+'px';pill.style.height=active.offsetHeight+'px';
-pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';}
-group.addEventListener('click',function(){requestAnimationFrame(movePill)});
-group.addEventListener('keydown',function(e){var btns=Array.prototype.slice.call(group.querySelectorAll('button'));var i=btns.indexOf(document.activeElement);if(i<0)return;
-var next=null;if(e.key==='ArrowRight')next=btns[(i+1)%btns.length];else if(e.key==='ArrowLeft')next=btns[(i-1+btns.length)%btns.length];
-else if(e.key==='Home')next=btns[0];else if(e.key==='End')next=btns[btns.length-1];
-if(next){e.preventDefault();next.focus();next.click();}});
-addEventListener('resize',movePill);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(movePill);
-new IntersectionObserver(function(es){if(es[0].isIntersecting)movePill()}).observe(group);movePill();});
 /* Code Hub search expand: icon pill opens the real feed search. */
 var hubSearch=document.getElementById('hubSearch');
 if(hubSearch){var field=hubSearch.closest('.hub-field');
@@ -4458,7 +3922,7 @@ document.addEventListener('click',function(e){if(!menuEl.hidden&&!wrap.contains(
  var magH=document.querySelector('#features h2');var mag=split(magH,'mag-char');
  function repel(x,y){if(reduced||paused())return;mag.forEach(function(sp){var r=sp.getBoundingClientRect();var dx=(r.left+r.width/2)-x,dy=(r.top+r.height/2)-y;var d=Math.max(24,Math.hypot(dx,dy));var f=Math.max(0,1-d/190)*20;sp.style.transform='translate('+(dx/d*f)+'px,'+(dy/d*f-4)+'px) rotate('+(dx/d*f*.7)+'deg)';});}
  if(magH){magH.addEventListener('pointermove',function(e){repel(e.clientX,e.clientY)});magH.addEventListener('pointerleave',function(){mag.forEach(function(sp){sp.style.transform=''})});magH.addEventListener('click',function(e){repel(e.clientX,e.clientY);setTimeout(function(){mag.forEach(function(sp){sp.style.transform=''})},650);});}
- var gravH=document.querySelector('#pricing h2');split(gravH,'grav-char');
+ var gravH=document.querySelector('#scored-proof h2');split(gravH,'grav-char');
  if(gravH){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting&&!reduced&&!paused()){gravH.classList.remove('gravity-on');void gravH.offsetWidth;gravH.classList.add('gravity-on');}})},{threshold:.5});io.observe(gravH);gravH.addEventListener('click',function(){gravH.classList.remove('gravity-on');void gravH.offsetWidth;gravH.classList.add('gravity-on');});}
  var lastY=window.scrollY,cards=document.querySelectorAll('#features .feat');
  window.addEventListener('scroll',function(){var v=Math.max(-7,Math.min(7,(window.scrollY-lastY)*.12));lastY=window.scrollY;if(reduced||paused())return;cards.forEach(function(c,i){c.style.transform='perspective(700px) rotateX('+v+'deg) rotateY('+(i%2?v*.6:-v*.6)+'deg)';});clearTimeout(window.__tiltT);window.__tiltT=setTimeout(function(){cards.forEach(function(c){c.style.transform=''})},180);},{passive:true});

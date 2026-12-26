@@ -24,7 +24,10 @@ const checks = [
   ['no preview label', !/preview only|Preview, no live|in this preview/i.test(html)],
   ['bookmaker proven wording', html.includes('Conversion routes, stated plainly') && html.includes('SportyBet is the source') && html.includes('0 live routes are proven') && !html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
-  ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
+  // Test-change-reason: 26 Dec 2026 homepage wiring. Prices and payment
+  // FAQ copy are off the homepage; the scored section renders only from
+  // the signed bundle between its markers, unavailable never zero.
+  ['scored proof markers, no prices', html.includes('<!-- scored-proof:start -->') && html.includes('id="scored-proof"') && !html.includes('id="planGrid"') && !/₦[\d,]/.test(html) && !html.includes('How do I pay?')],
   // Test-change-reason: strengthened, not weakened. The full honest phrase
   // must appear in all three surfaces (schema, noscript, rendered list),
   // matching the three question and floor counts already guarded here.
@@ -47,8 +50,8 @@ const checks = [
   // honesty feed must ship in the same copy. Publishing either half alone
   // is a regression, so both are pinned together here.
   ['how to cancel hard wall in all three faq surfaces', (html.match(/How to Cancel/g) || []).length === 3 && (html.match(/Chat with support to cancel/g) || []).length === 3 && (html.match(/no self-serve cancel button/g) || []).length === 3],
-  ['confidence honesty feed beside cancel', html.includes('Confidence honesty') && html.includes("fetch('calibration.json')") && html.includes('No proven edge yet.')],
-  ['honesty fallback matches calibration snapshot', html.includes('id="calDays">' + cal.scored_days + ' of ' + cal.target_days) && html.includes('id="calDecisive">' + cal.decisive_picks.toLocaleString('en-US')) && html.includes('id="calDate">' + cal.latest_scored_date) && html.includes('calDecisive.textContent=c.decisive_picks')],
+  ['confidence honesty beside cancel, no unsigned fetch', html.includes('Confidence honesty') && !html.includes("fetch('calibration.json')") && !html.includes('calibration.json') && html.includes('No proven edge yet.')],
+  ['honesty snapshot is static and dated, not auto-updated', html.includes('id="calDays">' + cal.scored_days + ' of ' + cal.target_days) && html.includes('id="calDecisive">' + cal.decisive_picks.toLocaleString('en-US')) && html.includes('id="calDate">' + cal.latest_scored_date) && !html.includes('auto-updated')],
   ['compact faq on mobile', html.includes('@media(max-width:600px){.faq-item{margin-bottom:8px')],
   ['no banned dash', !html.includes('\u2014')],
   // Pattern built from parts so the literal never ships in this file and
