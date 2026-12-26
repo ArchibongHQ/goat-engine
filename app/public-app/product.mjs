@@ -308,13 +308,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     + `the local adapters make no live bookmaker call. ${cap.used} of ${cap.dailyCap} free guest conversions used today, ${cap.remaining} left. `
     + `Proven wording: ${PROVEN_WORDING}.`;
 
-  // B8 Free Trial: one coded opportunity total. Withheld, empty,
-  // unknown, and identity-unbound days before the first coded day
-  // do not consume the reveal. The next coded day is the sole
-  // reveal day and expires at the end of that Lagos board date if
-  // unrevealed. A coded first day missed gets no second coded day.
-  // Same-date replacement generation is the same coded day. The
-  // registry and claim journal store hashes only, never the code.
+  // Free Trial, Peter four steps 26 Dec 2026: sign up, the next
+  // day 3 odds code is sent one time only to a trial user who has
+  // never received it, it shows on the signed-in dashboard for
+  // 24 hours, then disappears. The claim journal stores hashes
+  // only, never the code. Registry helpers below are retained
+  // board-identity plumbing; they do not gate the trial.
   const lagosDateOf = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
   // Lane774: shape plus Date.parse is not a calendar check, because
   // Date.parse rolls overflow days forward instead of refusing, so
@@ -509,7 +508,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // Records one registry row per board date and generation, hashes
   // only. Returns true on identity mismatch: same generation bound
   // to different leg or code hashes. A replacement generation on
-  // the same date is a new row on the same coded day, not mismatch.
+  // the same date is a new registry row for that date, not mismatch.
   const recordObservation = (data, obs) => {
     if (!obs.boardDate) return false;
     // A mismatched board records nothing: recording it as an
@@ -570,23 +569,16 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     }
     return false;
   };
-  // Publication seam, lane752. The board publication step calls
-  // this after generation and before serving, once per board date
-  // and generation, in date order. The serving entry calls it
-  // before any trial reveal. Recording is idempotent on exact
-  // republication, a same-date replacement generation is the same
-  // coded day with its own row, and withheld, empty, unknown, and
-  // identity-unbound days record truthfully and consume nothing.
-  // A date earlier than the latest recorded registry date refuses
-  // by name and records nothing, exact republication aside, so a
-  // late empty record can never cure a skipped day that may in
-  // truth have been the coded day that was missed. Record failure
-  // fails closed by name; the caller keeps the board readable
-  // without the trial code. Downside: a registry outage delays
-  // the reveal until recording succeeds, and a day missed before
-  // any later day is recorded can still arrive late in order,
-  // because order is the only proof this seam holds. The producer
-  // publication step remains the real fix for missed days.
+  // Publication seam, lane752, retained board-identity plumbing.
+  // Since Peter four steps on 26 Dec 2026 this registry does not
+  // gate the Free Trial: signup, next day code once, dashboard,
+  // gone after 24 hours. Recording stays idempotent on exact
+  // republication, a same-date replacement generation gets its
+  // own row, and withheld, empty, unknown, and unbound days
+  // record truthfully. A date earlier than the latest recorded
+  // registry date refuses by name and records nothing, exact
+  // republication aside. Record failure is named for the board
+  // identity path only; it never blocks the simple trial code.
   // Lane759 date guard: a board dated after Lagos today refuses
   // board_publication_future_date and records nothing, with no
   // complete-history exception, because one early or misdated

@@ -441,7 +441,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null) {
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
-      ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
+      ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
   };
 }

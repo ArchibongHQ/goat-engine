@@ -20,7 +20,7 @@ export const TIERS = Object.freeze({
     supportWindowMs: null, queueRank: 4,
     prices: [{ days: 1, naira: 0 }],
     reports: ['odds-3'],
-    deliveryNote: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat.',
+    deliveryNote: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. No chat.',
   }),
   jjc: Object.freeze({
     id: 'jjc', displayName: 'JJC', chatDelayMs: 60e3,
@@ -59,7 +59,7 @@ export const REPORT_CATALOGUE = Object.freeze([
   { id: 'specialist', name: 'Specialist slips', promise: 15, note: 'Themed slips where every leg agrees with the verdict.' },
   { id: 'corners', name: 'Corners slip', promise: 15, note: 'Corners slip from the daily board when it qualifies. Empty days ship empty, never padded.' },
   { id: 'feeling-lucky', name: 'Feeling Lucky', promise: 17, note: 'Once daily on WhatsApp only. It is never served in the app or dashboard.' },
-  { id: 'free-trial-pick', name: 'Free Trial 3 odds code', promise: 22, note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No other code. No chat.' },
+  { id: 'free-trial-pick', name: 'Free Trial 3 odds code', promise: 22, note: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. No other code. No chat.' },
 ]);
 
 export const BOOKMAKERS = Object.freeze(['SportyBet', 'Bet9ja', '1xBet', 'Betway', 'BetKing', 'MSport', 'Other']);

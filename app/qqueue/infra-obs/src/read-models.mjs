@@ -3,13 +3,9 @@
 // publishedAt, so a leaked early view cannot be produced by this layer.
 // Tier delays match the decided subscriber tiers (15 Dec 2026).
 
-// Free Trial is one coded 3 odds opportunity in total.
-// Days with no code before your first coded day do not use it up.
-// Your first coded day is your only chance to reveal it.
-// It expires at the end of that Lagos board date.
-// If you miss that day, there is no second chance.
+// Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.
 export const TIERS = {
-  free_trial: { delaySeconds: null, chat: false, label: "Free Trial (one coded 3 odds opportunity in total, no chat)" },
+  free_trial: { delaySeconds: null, chat: false, label: "Free Trial (next day 3 odds code once, visible 24 hours, no chat)" },
   jjc: { delaySeconds: 60, chat: true, label: "JJC" },
   obong_owo: { delaySeconds: 10, chat: true, label: "Obong Owo" },
   odogwu: { delaySeconds: 0, chat: true, label: "Odogwu" },

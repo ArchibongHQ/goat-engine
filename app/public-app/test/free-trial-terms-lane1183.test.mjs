@@ -1,12 +1,11 @@
-// Lane1183 Free Trial truthful terms surfaces.
-// Every user-facing Free Trial wording surface in this tree must
-// state the B8 rule: one coded opportunity total, days with no
-// code before the first coded day do not consume it, the first
-// coded day is the only reveal chance expiring at the end of
-// that Lagos board date, a missed coded day has no second
-// chance, and a same-date replacement is the same coded day.
-// Misleading one-day, next-day, and daily-pick wording is banned
-// on these surfaces.
+// Lane1183 Free Trial truthful terms surfaces, rewritten lane3656
+// to Peter four steps, 26 Dec 2026: sign up for the trial, the
+// next day 3 odds code is sent one time only to a trial user who
+// has never received it, it appears on the signed-in dashboard,
+// and it disappears after 24 hours. Every user-facing Free Trial
+// wording surface must state that simple rule. The old coded
+// opportunity, first coded day, Lagos board date expiry, and
+// identity-unbound wording is banned on these surfaces.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -40,30 +39,30 @@ const SURFACES = [
   'payments/README.md',
 ];
 
+// Old-rule wording. Next day and 24 hours are the rule now, so
+// they are required above and never banned here.
 const BANNED = [
-  /one day only/i,
-  /valid (for )?only one day/i,
-  /next-day 3/i,
-  /next day(?:'|&#x27;)s strongest/i,
-  /1 day Free Trial/i,
-  /one-day Free Trial/i,
+  /one coded (?:3 odds )?opportunity/i,
+  /first coded day/i,
+  /only chance to reveal/i,
+  /expires at the end of that Lagos board date/i,
+  /identity-unbound days/i,
+  /same coded day/i,
   /queued daily pick/i,
-  /revealed in the app on the next board day/i,
   /carry ?over to (?:another|the next)/i,
-  /Free Trial \(1 day/i,
-  /\| Free Trial \| 1 day/i,
-  /Free \/ 1 day/,
 ];
 
 // Tree-wide scan exclusions, named only. This test file carries
-// the banned patterns themselves. The allowed phrases below are
-// not trial duration claims: the internal carryoverPending and
-// carryoverUsed mechanism names in product.mjs, the next-day
-// score card label on the homepage, and the payments
-// missed-board credit comment. They are stripped before the
-// scan so the rest of each file is still judged.
+// the banned patterns themselves, and the rewritten B8 and kill
+// suites name the old rule in their mapping comments. The
+// allowed phrases are not trial claims: internal carryover
+// mechanism names, the next-day score card label, and the
+// payments missed-board credit wording.
 const SCAN_EXCLUDED_FILES = new Set([
   'public-app/test/free-trial-terms-lane1183.test.mjs',
+  'public-app/test/free-trial-b8.test.mjs',
+  'public-app/test/free-trial-kill-cases-lane1166.test.mjs',
+  'public-app/test/free-trial-simple-lane3620.test.mjs',
 ]);
 const SCAN_ALLOWED_PHRASES = [
   /carryoverPending/g,
@@ -84,16 +83,17 @@ function* textFiles(dir) {
   }
 }
 
-test('every Free Trial surface states one coded opportunity total', () => {
+test('Trial every surface states next day code once for 24 hours', () => {
   for (const rel of SURFACES) {
     const text = read(rel);
-    assert.match(text, /one coded (?:3 odds )?Free Trial opportunity in total|one coded 3 odds opportunity in total/i, rel);
-    assert.match(text, /first coded day is your only chance to reveal it/i, rel);
-    assert.match(text, /expires at the end of that Lagos board date/i, rel);
+    assert.match(text, /next day 3 odds code/i, rel);
+    assert.match(text, /one time only/i, rel);
+    assert.match(text, /never received it/i, rel);
+    assert.match(text, /24 hours/i, rel);
   }
 });
 
-test('no Free Trial surface carries misleading duration wording', () => {
+test('Trial no surface carries old coded day wording', () => {
   for (const rel of SURFACES) {
     const text = read(rel);
     for (const pattern of BANNED) {
@@ -102,7 +102,7 @@ test('no Free Trial surface carries misleading duration wording', () => {
   }
 });
 
-test('no app text file carries misleading trial duration wording', () => {
+test('Trial no app text file carries old coded day wording', () => {
   const offenders = [];
   for (const full of textFiles(APP)) {
     const rel = relative(APP, full);
@@ -118,12 +118,11 @@ test('no app text file carries misleading trial duration wording', () => {
   assert.deepEqual(offenders, []);
 });
 
-test('terms surfaces state the full B8 rule', () => {
+test('Trial terms surfaces state Peter four steps in full', () => {
   for (const rel of ['web-home/terms.html', 'legal/TERMS-DRAFT.md',
     'web-home/index.html']) {
     const text = read(rel);
-    assert.match(text, /withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up/i, rel);
-    assert.match(text, /if you miss that day, there is no second chance/i, rel);
-    assert.match(text, /replacement board on the same date is the same coded day/i, rel);
+    assert.match(text, /sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it/i, rel);
+    assert.match(text, /stays visible for 24 hours, then disappears/i, rel);
   }
 });

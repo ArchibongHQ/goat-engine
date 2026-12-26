@@ -5,7 +5,7 @@
 // millisecond timestamps, so every decision is reproducible in tests.
 //
 // Policy (15 Dec 2026):
-//   Free Trial  no chat, one coded 3 odds opportunity total
+//   Free Trial  no chat, next day 3 odds code once, visible 24 hours
 //   JJC         chat after a 60 second delay, support within 24 hours
 //   Obong Owo   analyse / convert / book, 10 second chat delay,
 //               support within 4 hours
