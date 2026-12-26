@@ -22,12 +22,24 @@ never a silent pass.
 The pure core opens no file and reads no clock, environment, network,
 or subprocess. Only the wrapper reads the named bundle paths and
 writes the one output path named.
+
+Shared reliance definitions live in files/amendment_reliance.py,
+lane712. Naming decision: this entry registry validator judges the
+186 row entry fixture registry only. The name
+amendment_registry_validator.py is reserved for the separate 104
+row lane 612 registry validator and must not be created as an
+alias or copy of this tool. The expected constants below are the
+shared object from amendment_reliance, bound by
+entry_registry_constants_sha256, so a fixture cannot silently
+follow a constants change in this file alone.
 """
 
 import hashlib
 import json
 import sys
 from pathlib import Path
+
+import amendment_reliance as reliance
 
 SCHEMA_VERSION = "amendment-entry-fixture-registry-1"
 CANONICAL_FORM = "canonical-json-1"
@@ -56,56 +68,7 @@ EXPECTED_SOURCES = [
                "af787f7ac"},
 ]
 
-EXPECTED_CONSTANTS = {
-    "baseline_id": "B0",
-    "alias_map": {},
-    "layer_exit_map": {
-        "REFUSAL": {"exit_code": 2, "derived_kind": None},
-        "STOPPED": {"exit_code": 1, "derived_kind": "stopped"},
-        "VOID": {"exit_code": 1, "derived_kind": "void"},
-        "CONTROL": {"exit_code": "0_or_1",
-                    "derived_kind": "complete_or_stopped"},
-    },
-    "repair_codes": {
-        "RA": "Fix the named field before signing and re-sign the "
-              "whole record.",
-        "RB": "Restore the exact lane 630 value, scope, wording, or "
-              "boundary.",
-        "RC": "Stop for a named amendment or a superseding entry "
-              "record before further code.",
-        "RD": "Stop for security review of the path or output "
-              "boundary and never widen the boundary to pass.",
-        "RE": "File a superseding entry record whole; code must not "
-              "start or continue on the void record.",
-        "RF": "Recompute from the named bytes, commit, listing, or "
-              "readback; a copied summary value never repairs.",
-        "RG": "Requires Peter recorded words naming the downside and "
-              "expiry where lane 630 requires them.",
-        "RH": "Stop and reclassify the slot before freeze or further "
-              "code, with count, digest, sync, and rollback named.",
-        "NONE": "Lawful control with no repair.",
-    },
-    "construction_rules": [
-        "one_delta_per_row",
-        "refusal_no_entry_verdict",
-        "stopped_resign_and_print_derived",
-        "void_sign_then_move_signed_fact",
-        "v16_only_signed_bytes_edited",
-        "printed_line_never_derives_entry",
-        "signed_bytes_never_edited_as_repair",
-    ],
-    "identifier_rule": "Identifiers are never reused or renamed after "
-                       "this registry is fixed. A new fault shape "
-                       "takes the next free identifier in its family "
-                       "under a new registry revision and hash, with "
-                       "a recount and every execution rerun.",
-    "acceptance_rule": "Identifier-for-identifier judgement across "
-                       "exact delta, layer, exit, derived kind, named "
-                       "field, exact stopped or void line where one "
-                       "derives, printed line comparison, and repair "
-                       "code. A right verdict with the wrong field, "
-                       "kind, line, or repair has not caught the row.",
-}
+EXPECTED_CONSTANTS = reliance.ENTRY_REGISTRY_CONSTANTS
 
 FAMILY_TOTALS = [("P", 10), ("A", 22), ("S", 14), ("F", 20), ("B", 28),
                  ("X", 16), ("M", 14), ("O", 14), ("G", 18), ("V", 18),
@@ -142,6 +105,17 @@ ENTRY_FIELDS = {"id", "family", "delta", "layer", "exit_code",
                 "derived_kind", "field", "repair_code"}
 SOURCE_FIELDS = {"lane", "path", "byte_count", "sha256"}
 
+# Locator allowlist, lane712: only these closed schema key names may
+# appear in a field path. Every other key name is withheld as <key>,
+# so a secret used as a key name never echoes in an error.
+LOCATOR_KNOWN_KEYS = (
+    HEADER_FIELDS | COUNT_FIELDS | CONSTANT_FIELDS | ENTRY_FIELDS
+    | SOURCE_FIELDS
+    | {"header", "constants", "entries", "counts", "family_counts"}
+    | set(SEPARATE_COUNT_FAMILIES) | FAMILIES | LAYERS | REPAIR_CODES
+    | set(EXPECTED_CONSTANTS["layer_exit_map"])
+    | set(EXPECTED_CONSTANTS["repair_codes"]))
+
 
 def _error(code, field, message, repair):
     return {"code": code, "field": field, "message": message,
@@ -170,15 +144,44 @@ def strict_load_registry(data):
                              "Leading whitespace breaks canonical form.",
                              "VA")]
 
+    # Lane741: hostile nesting refuses by name before the
+    # duplicate scanner, the parser, or the marker walk can
+    # recurse into a crash. The cap sits above the scanner cap,
+    # so a duplicate at depth 210 keeps its placeholder refusal.
+    try:
+        reliance.check_json_text_depth(text)
+    except reliance.NestingTooDeep:
+        return None, [_error(
+            "nesting_too_deep", "artefact bytes",
+            "Artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed.", "VA")]
+
+    # Lane729: duplicate locators carry the parent path from the
+    # reliance scanner, formatted through the closed allowlist, so
+    # a known schema key locates exactly and every other key name
+    # stays withheld. The pairs hook only counts, covering a
+    # duplicate the scanner could not reach with the placeholder.
+    scanned_duplicates = reliance.duplicate_key_paths(text)
+    for parent, key in scanned_duplicates:
+        segments = [segment if isinstance(segment, int)
+                    or segment in LOCATOR_KNOWN_KEYS else "<key>"
+                    for segment in parent]
+        segments.append(key if key in LOCATOR_KNOWN_KEYS
+                        else "<duplicate-key>")
+        errors.append(_error(
+            "duplicate_key",
+            "/" + "/".join(str(segment) for segment in segments),
+            "Duplicate key refuses before judgement; only closed "
+            "schema key names appear in the locator.",
+            "VA"))
+    hook_duplicates = [0]
+
     def pairs_hook(pairs):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                errors.append(_error(
-                    "duplicate_key", "/" + key,
-                    "Duplicate key at this field path refuses "
-                    "before judgement.",
-                    "VA"))
+                hook_duplicates[0] += 1
             obj[key] = value
         return obj
 
@@ -197,6 +200,23 @@ def strict_load_registry(data):
             "parse_invalid_utf8", "artefact bytes",
             "Artefact carries a number token beyond the parser "
             "conversion limit and refuses before judgement.", "VA")]
+    except RecursionError:
+        # Lane741 defence in depth: the text depth pre-scan makes
+        # this unreachable at the shared cap, but a caller running
+        # under a lowered recursion limit still meets a named
+        # refusal, never a crash.
+        return None, [_error(
+            "nesting_too_deep", "artefact bytes",
+            "Artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed.", "VA")]
+    for _ in range(hook_duplicates[0] - len(scanned_duplicates)):
+        errors.append(_error(
+            "duplicate_key", "/<duplicate-key>",
+            "Duplicate key refuses before judgement; the scanner "
+            "could not reach its parent path, so the placeholder "
+            "locates it and the key name stays withheld.",
+            "VA"))
     remainder = text[end:]
     if remainder == "":
         errors.append(_error("canonical_bytes_mismatch", "artefact bytes",
@@ -221,19 +241,67 @@ def strict_load_registry(data):
 
 
 def _find_markers(value, path, errors):
-    if isinstance(value, _Marker):
-        errors.append(_error(value.kind, path or "/",
-                             "Only plain integers are lawful numbers "
-                             "in this artefact.", "VA"))
-    elif isinstance(value, dict):
-        for key in sorted(value):
-            _find_markers(value[key], path + "/" + key, errors)
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            _find_markers(item, "%s/%d" % (path, index), errors)
+    # Lane741: iterative walk, same document order as the old
+    # recursion (sorted object keys, list order), with the shared
+    # depth cap as a guard for direct callers. The strict loader
+    # pre-scans text depth, so the guard is defence in depth; a
+    # branch beyond the cap names nesting_too_deep once and is
+    # not descended. Lane773: a shared graph is summarised once
+    # per distinct container; an occurrence subtree is pruned
+    # only when no marker is reachable and parent depth plus
+    # its intrinsic height stays within the cap, so shared
+    # markers still report once per reference path in order and
+    # a deep occurrence of a shallow-passed branch still names
+    # nesting_too_deep, at distinct-container cost.
+    summary, _pinned = reliance.substructure_summary(
+        value, lambda item: isinstance(item, _Marker))
+    stack = [(value, path, 0)]
+    while stack:
+        item, item_path, parent_depth = stack.pop()
+        if isinstance(item, _Marker):
+            errors.append(_error(
+                item.kind, item_path or "/",
+                "Only plain integers are lawful numbers "
+                "in this artefact.", "VA"))
+        elif isinstance(item, (dict, list)):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                errors.append(_error(
+                    "nesting_too_deep", item_path or "/",
+                    "Artefact nesting exceeds the shared depth "
+                    "cap and refuses before judgement; no part "
+                    "of the nested value is echoed.", "VA"))
+                continue
+            # An exotic container subclass handing back fresh
+            # children per read misses the summary and descends
+            # unpruned, exactly as the old walk did.
+            height, flagged = summary.get(
+                id(item), (float("inf"), True))
+            if not flagged and (
+                    parent_depth + height
+                    <= reliance.MAX_NESTING_DEPTH):
+                continue
+            if isinstance(item, dict):
+                for key in reversed(sorted(item)):
+                    segment = (key if key in LOCATOR_KNOWN_KEYS
+                               else "<key>")
+                    stack.append((item[key],
+                                  item_path + "/" + segment, depth))
+            else:
+                for index in range(len(item) - 1, -1, -1):
+                    stack.append((item[index],
+                                  "%s/%d" % (item_path, index), depth))
 
 
 def canonical_registry_bytes(obj):
+    # Lane741: the encoder recurses, so the shared cap is checked
+    # first. The judged path reaches here only after closed-shape
+    # checks bound the depth near five; a deep direct value
+    # refuses by name instead of crashing. Lane773: the check
+    # costs distinct containers; the bytes are the expanded
+    # value, so a shared graph encodes at its expanded size by
+    # construction and no memo shrinks them.
+    reliance.check_value_depth(obj)
     text = json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False)
     return (text + "\n").encode("utf-8")
@@ -250,9 +318,9 @@ def _check_exact_fields(obj, expected, path, errors):
                              "missing.", "VA"))
     for name in sorted(set(obj) - expected):
         errors.append(_error(
-            "unknown_field", path + "/" + name,
+            "unknown_field", path + "/<unknown-key>",
             "Field at this field path widens the closed shape "
-            "and refuses.", "VA"))
+            "and refuses; the key name is withheld.", "VA"))
     return True
 
 
@@ -818,8 +886,12 @@ def main(argv=None, expected_sources=None):
         if raw is None:
             return None
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+            text = raw.decode("utf-8")
+            # Lane741: bundle records are untrusted bytes too, so
+            # the shared depth cap refuses before the parser.
+            reliance.check_json_text_depth(text)
+            return json.loads(text)
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise _BundleRecordRefusal(name)
 
     try:
