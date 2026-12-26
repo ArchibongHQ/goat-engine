@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import amendment_evaluator as evaluator
+import amendment_reliance as reliance
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 TREE = "b" * 40
@@ -291,7 +292,11 @@ def build_bundle():
         "evaluator_file_path": "files/amendment_evaluator.py",
         "evaluator_file_sha256": sha(evaluator_bytes()),
         "evaluator_schema_version": "amendment-record-1",
-        "ss_case_registry_sha256": evaluator.ss_case_registry_sha256(),
+        # Independent pin, lane712: transcribed, never read back
+        # from the tool, so a registry change fails here first.
+        "ss_case_registry_sha256":
+            "e23724c659327de0d1e1c33e0516fc4ac1b32b1dcdb77e1d0a8c16b9e"
+            "698413a",
     }
     permission = {
         "state": "empty", "exact_words": None, "recorded_at": None,
@@ -678,6 +683,28 @@ class StopShapeTests(unittest.TestCase):
         result = judged(bundle)
         self.assertIn("banned_control_passing", codes(result))
 
+    def test_control_id_unclassified_never_guessed(self):
+        # Lane712 exact prefixes: a loose prefix is not lawful, and
+        # an unknown shape is named, never silently ignored.
+        secret = "".join(map(chr, [115, 107, 45, 120, 121, 122, 57,
+                                   45, 120, 121, 122, 57, 57, 57]))
+        for control_id in ("C-LAWFUL-1", "C-XYZ-1", secret):
+            bundle = build_bundle()
+            bundle["evidence"]["control_results"][control_id] = {
+                "register": "banned", "native": "banned"}
+            result = judged(bundle)
+            self.assertIn("control_id_unclassified", codes(result),
+                          control_id)
+            self.assertNotIn("lawful_control_banned", codes(result),
+                             control_id)
+            # Lane729: the unclassified finding withholds the raw
+            # identifier; a secret used as one never echoes.
+            self.assertNotIn(control_id, json.dumps(result))
+            finding = [item for item in result["findings"]
+                       if item["code"] == "control_id_unclassified"]
+            self.assertIn("C-LAW-<digits>", finding[0]["detail"])
+            self.assertIn("C-BAN-<digits>", finding[0]["detail"])
+
     def test_ss12_signed_record_edited_in_place(self):
         bundle = build_bundle()
         bundle["record"]["amendment_rows"][0]["downside"] = \
@@ -692,6 +719,80 @@ class StopShapeTests(unittest.TestCase):
             bundle, allow_synthetic=True)
         self.assertEqual(result["derived_family"], "void")
         self.assertIn("SS12", shapes(result))
+
+
+class KeyNameLocatorTests(unittest.TestCase):
+    def test_key_name_locator_withheld(self):
+        # Lane712: unknown and duplicate key names are withheld,
+        # the parent path and a placeholder locate the fault.
+        secret = "".join(map(chr, [115, 107, 45, 108, 105, 118, 101,
+                                   45, 120, 121, 122, 57, 57, 57]))
+        bundle = build_bundle()
+        bundle["record"][secret] = 1
+        result = evaluator.evaluate_amendment(
+            bundle, allow_synthetic=True)
+        self.assertTrue(result["refusal"], result)
+        self.assertIn("unknown_field",
+                      [e["code"] for e in result["errors"]])
+        self.assertIn("record.<unknown-key>",
+                      [e["field_path"] for e in result["errors"]])
+        self.assertNotIn(secret, json.dumps(result))
+        dup = ('{"%s":1,"%s":2}' % (secret, secret)).encode()
+        with self.assertRaises(evaluator.RefusalError) as caught:
+            evaluator.strict_load_json_bytes(dup, "record")
+        self.assertNotIn(secret, json.dumps(caught.exception.errors))
+        with self.assertRaises(ValueError) as caught:
+            evaluator.canonical_json_bytes({secret: 1.5})
+        self.assertNotIn(secret, str(caught.exception))
+
+    def test_duplicate_key_parent_path(self):
+        # Lane729: the duplicate refusal locates the parent path;
+        # known schema keys name exactly, other names withheld.
+        cases = [
+            (b'{"header":{"record_id":1,"record_id":2}}',
+             "$.header.record_id"),
+            (b'{"header":{"zz":1,"zz":2}}',
+             "$.header.<duplicate-key>"),
+            (b'{"amendment_rows":[{"row_id":1,"row_id":2}]}',
+             "$.amendment_rows[0].row_id"),
+            (b'{"zz":1,"zz":2}', "$.<duplicate-key>"),
+        ]
+        for data, locator in cases:
+            with self.assertRaises(evaluator.RefusalError) as caught:
+                evaluator.strict_load_json_bytes(data, "record")
+            self.assertIn(
+                locator, json.dumps(caught.exception.errors), locator)
+
+
+class EvidenceUtf8Tests(unittest.TestCase):
+    # Lane729: non-UTF-8 evidence bytes derive a named finding
+    # with grants fixed false, never a traceback or raw bytes.
+    def test_probe_output_not_utf8(self):
+        bundle = build_bundle()
+        row = bundle["record"]["amendment_rows"][0]
+        probe_id = row["probe_reference"]["probe_row_id"]
+        bad = b"shape=B02d \xff\xfe\n"
+        bundle["evidence"]["probe_bytes"][probe_id]["output"] = bad
+        row["probe_reference"]["output_sha256"] = sha(bad)
+        result = judged(bundle)
+        self.assertIn("probe_output_not_utf8", codes(result))
+        self.assertEqual(result["derived_family"], "stopped")
+        self.assertFalse(result["closes_issue_1"])
+        self.assertFalse(result["permission_granted"])
+        self.assertFalse(result["halt_lift_granted"])
+        self.assertNotIn("\ufffd", json.dumps(result))
+
+    def test_shape_and_control_list_not_utf8(self):
+        for key, code in (("shape_list_bytes",
+                           "shape_list_not_utf8"),
+                          ("control_list_bytes",
+                           "control_list_not_utf8")):
+            bundle = build_bundle()
+            bundle["evidence"][key] = b"entry \xff\n"
+            result = judged(bundle)
+            self.assertIn(code, codes(result), key)
+            self.assertFalse(result["permission_granted"], key)
+            self.assertNotIn("\ufffd", json.dumps(result), key)
 
 
 class RobustnessTests(unittest.TestCase):
@@ -730,6 +831,50 @@ class RobustnessTests(unittest.TestCase):
         for change, code in cases:
             with self.subTest(code=code):
                 self.assertIn(code, self.refusal_codes(change))
+
+    def test_trailing_newline_exact_shapes_refuse_lane1838(self):
+        # Lane1812 block: hash, commit, and timestamp patterns used
+        # the dollar anchor, which matches before a final newline,
+        # so each exact shape accepted a trailing newline at schema
+        # level. Exact means whole string, nothing after.
+        cases = [
+            (lambda b: b["record"]["header"].update(
+                {"slot_head_commit": HEAD + "\n"}),
+             "malformed_commit"),
+            (lambda b: b["record"]["header"]["shape_list"].update(
+                {"sha256": "0" * 64 + "\n"}),
+             "malformed_hash"),
+            (lambda b: b["record"]["timing"].update(
+                {"header_frozen_at":
+                 "2026-12-25T19:30:00+01:00\n"}),
+             "malformed_timestamp"),
+        ]
+        for change, code in cases:
+            with self.subTest(code=code):
+                self.assertIn(code, self.refusal_codes(change))
+
+    def test_parse_wat_trailing_newline_named_shape_lane1838(self):
+        with self.assertRaises(ValueError) as caught:
+            evaluator.parse_wat_timestamp(
+                "2026-12-25T19:30:00+01:00\n")
+        self.assertIn("is not a Nigerian timestamp",
+                      str(caught.exception))
+        self.assertNotIn("unconverted", str(caught.exception))
+        plain = evaluator.parse_wat_timestamp(
+            "2026-12-25T19:30:00+01:00")
+        self.assertEqual(plain.hour, 19)
+
+    def test_newline_control_key_no_raw_newline_lane1838(self):
+        bundle = build_bundle()
+        bundle["evidence"]["control_results"]["C-LAW-1\n"] = {
+            "register": "banned", "native": "banned"}
+        result = judged(bundle)
+        self.assertIn("control_id_unclassified", codes(result))
+        self.assertNotIn("lawful_control_banned", codes(result))
+        for finding in result["findings"]:
+            self.assertNotIn("\n", finding["field_path"])
+            self.assertNotIn("\n", finding["detail"])
+        self.assertNotIn("C-LAW-1\n", json.dumps(result))
 
     def test_empty_record_and_sections_refuse_by_name(self):
         def empty_record(bundle):
@@ -883,6 +1028,76 @@ class RobustnessTests(unittest.TestCase):
         self.assertIsNotNone(refusal)
         self.assertIn("a.txt", refusal["detail"])
         self.assertIsNone(evaluator.compare_hash_maps(before, before))
+
+
+class DepthGuardTests(unittest.TestCase):
+    # Lane741: hostile nesting refuses by name in the strict
+    # loader, the schema walk, the pure entry, and canonical
+    # encoding. Depth counts nested containers.
+    def nested_bytes(self, depth):
+        return ("[" * depth + "1" + "]" * depth).encode()
+
+    def nested_object(self, depth):
+        root = current = {}
+        for _ in range(depth - 1):
+            child = {}
+            current["a"] = child
+            current = child
+        return root
+
+    def test_strict_load_depth_boundary(self):
+        cap = reliance.MAX_NESTING_DEPTH
+        value = evaluator.strict_load_json_bytes(
+            self.nested_bytes(cap), "record")
+        self.assertIsInstance(value, list)
+        for depth in (cap + 1, 1200):
+            with self.assertRaises(evaluator.RefusalError) as caught:
+                evaluator.strict_load_json_bytes(
+                    self.nested_bytes(depth), "record")
+            self.assertEqual(
+                [e["code"] for e in caught.exception.errors],
+                ["nesting_too_deep"], depth)
+
+    def test_deep_record_refuses_by_name_grants_false(self):
+        record = self.nested_object(1200)
+        errors = evaluator.validate_record_schema(record)
+        self.assertIn("nesting_too_deep",
+                      [e["code"] for e in errors])
+        result = evaluator.evaluate_amendment(
+            {"record": record, "evidence": {}})
+        self.assertTrue(result["refusal"])
+        self.assertIn("nesting_too_deep",
+                      [e["code"] for e in result["errors"]])
+        for grant in ("closes_issue_1", "census_pass",
+                      "permission_granted", "halt_lift_granted"):
+            self.assertFalse(result[grant], grant)
+
+    def test_canonical_bytes_depth_boundary(self):
+        cap = reliance.MAX_NESTING_DEPTH
+        root = current = []
+        for _ in range(cap - 1):
+            child = []
+            current.append(child)
+            current = child
+        current.append(1)
+        self.assertTrue(evaluator.canonical_json_bytes(root))
+        current.append([1])
+        with self.assertRaises(reliance.NestingTooDeep):
+            evaluator.canonical_json_bytes(root)
+
+    def test_control_finding_length_class_not_exact(self):
+        bundle = build_bundle()
+        control_id = "C-XYZ-1234567"
+        self.assertEqual(len(control_id), 13)
+        bundle["evidence"]["control_results"][control_id] = {
+            "register": "banned", "native": "banned"}
+        result = judged(bundle)
+        finding = [item for item in result["findings"]
+                   if item["code"] == "control_id_unclassified"]
+        self.assertEqual(len(finding), 1)
+        self.assertIn("length class 9 to 16", finding[0]["detail"])
+        self.assertNotIn("length 13", finding[0]["detail"])
+        self.assertNotIn(control_id, json.dumps(result))
 
 
 if __name__ == "__main__":
