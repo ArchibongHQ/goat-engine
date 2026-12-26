@@ -710,6 +710,47 @@ def _parse_instant(value):
     return parsed
 
 
+def ensure_livescore_diff(work_dir, run_date, producer=None):
+    """Write the run date crosscheck diff before anyone reads it.
+
+    Producer timing fix: acquisition reads
+    livescore_diff_<run date>.json in its restored stage, but no
+    earlier step in the run wrote that file, so a fresh run date
+    read this family missing on every fixture. This runs the
+    existing crosscheck producer first when the file is absent.
+    A present file is left byte for byte untouched. A producer
+    failure is named and returned, never raised, so acquisition
+    continues and the family reads honest missing. No row is
+    invented here: the producer owns fetching and writing.
+    """
+    import os
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(run_date)):
+        return {"status": "refused",
+                "reason": "run date is not a calendar date"}
+    try:
+        datetime.strptime(run_date, "%Y-%m-%d")
+    except ValueError:
+        return {"status": "refused",
+                "reason": "run date is not a calendar date"}
+    path = os.path.join(
+        work_dir, "livescore_diff_%s.json" % run_date)
+    if os.path.exists(path):
+        return {"status": "present", "path": path}
+    if producer is None:
+        from livescore_daylist import run_crosscheck
+        producer = run_crosscheck
+    fixtures_path = os.path.join(work_dir, "fixtures.json")
+    try:
+        producer(run_date, work_dir, fixtures_path)
+    except Exception as exc:
+        return {"status": "producer_failed", "path": path,
+                "reason": "%s: %s" % (type(exc).__name__, exc)}
+    if os.path.exists(path):
+        return {"status": "produced", "path": path}
+    return {"status": "producer_failed", "path": path,
+            "reason": "producer returned without writing the diff"}
+
+
 def records_from_livescore_diff(work_dir, events, retrieved_at,
                                 run_date=None):
     """Fixture discovery records from the livescore crosscheck.
