@@ -1,0 +1,127 @@
+"""Halt gate checker: refuse every shipping job unless a valid lift scope allows it.
+
+Purpose: the job bodies run this first. It fails closed. No record, a stale
+record, another job, another date, an expired scope, a hash mismatch, an
+override environment name present, or GOAT_SHA_GATE not exactly "refuse" all
+refuse with exit 2 and codes zero. Only a lift scope record beside this file
+(halt_lift_scope.json in the live files directory) naming this literal job,
+today's Lagos board date, every action the job needs, a full frozen head, and
+an unexpired scope whose hash recomputes allows the job to proceed.
+"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+LAGOS = timezone(timedelta(hours=1))
+RECORD_NAME = "halt_lift_scope.json"
+FORBIDDEN_ENV = ("GOAT_SHA_GATE_OVERRIDE", "GOAT_SHA_GATE_OVERRIDE_LOG",
+                 "GOAT_RELEASE_SHA", "GOAT_RELEASE_DIGEST")
+# Actions each known job needs; a scope must grant every one, wider grants
+# are refused by the hash and review, narrower grants refuse here.
+JOB_ACTIONS = {
+    "daily-oracle-prep": ("acquire", "prepare"),
+    "daily-oracle-early-pass": ("analyse", "report_coordinator"),
+    "daily-oracle-pipeline": ("generate_board", "book", "deliver"),
+    "daily-oracle-midday-refresh": ("refresh_board", "report_coordinator"),
+    "goat-withheld-watcher-morning": ("watch", "report_coordinator"),
+    "goat-withheld-watcher-evening": ("watch", "report_coordinator"),
+    "goat-feeling-lucky": ("build_slip", "book", "send_whatsapp"),
+    "goat-closing-snapshot-t30": ("capture_closing",),
+    "goat-closing-sweep-t20": ("capture_closing",),
+    "goat-closing-retry-t10": ("capture_closing",),
+}
+SCOPE_FIELDS = ("job", "board_date", "generation_id", "frozen_head",
+                "actions", "expires_at")
+
+
+class HaltRefusal(Exception):
+    """Raised with a named reason whenever the gate refuses a job."""
+
+
+def scope_hash(record):
+    """Return the sha256 of the canonical scope fields, excluding the hash itself.
+
+    Inputs: a record mapping. Output: 64 character hex digest. Missing or
+    placeholder fields raise HaltRefusal so a hash never blesses a blank scope.
+    """
+    scope = {}
+    for field in SCOPE_FIELDS:
+        value = record.get(field)
+        if value in (None, "", []):
+            raise HaltRefusal(f"lift scope field {field} is missing")
+        if isinstance(value, str) and ("<" in value or ">" in value):
+            raise HaltRefusal(f"lift scope field {field} is an unbound placeholder")
+        scope[field] = value
+    canonical = json.dumps(scope, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def require_job_allowed(job, record_path=None, now=None, env=None):
+    """Return the lift scope record if this job may run, else raise HaltRefusal.
+
+    Inputs: literal job id; optional record path (default beside this file),
+    aware now (default Lagos wall clock), environment mapping (default os
+    environ). Failure behaviour: every doubt raises HaltRefusal with a named
+    reason; nothing here books, sends, writes, or enables anything.
+    """
+    env = os.environ if env is None else env
+    if env.get("GOAT_SHA_GATE") != "refuse":
+        raise HaltRefusal("GOAT_SHA_GATE is not exactly refuse")
+    for name in FORBIDDEN_ENV:
+        if name in env:
+            raise HaltRefusal(f"{name} is present; overrides never pass this gate")
+    if job not in JOB_ACTIONS:
+        raise HaltRefusal(f"unknown job {job!r}")
+    if record_path is None:
+        record_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   RECORD_NAME)
+    try:
+        with open(record_path, "r", encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise HaltRefusal(f"lift scope record unreadable: {exc}") from exc
+    if not isinstance(record, dict):
+        raise HaltRefusal("lift scope record is not an object")
+    if record.get("job") != job:
+        raise HaltRefusal("lift scope names another job")
+    now = now or datetime.now(LAGOS)
+    if record.get("board_date") != now.astimezone(LAGOS).date().isoformat():
+        raise HaltRefusal("lift scope board date is not today in Lagos")
+    try:
+        expires = datetime.fromisoformat(str(record.get("expires_at")))
+    except ValueError as exc:
+        raise HaltRefusal("lift scope expiry is unparseable") from exc
+    if expires.tzinfo is None or expires <= now:
+        raise HaltRefusal("lift scope is expired or timezone naive")
+    head = record.get("frozen_head") or ""
+    if len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
+        raise HaltRefusal("lift scope frozen head is not a full hash")
+    actions = record.get("actions") or []
+    missing = [a for a in JOB_ACTIONS[job] if a not in actions]
+    if missing:
+        raise HaltRefusal(f"lift scope does not grant {missing}")
+    if record.get("lift_scope_hash") != scope_hash(record):
+        raise HaltRefusal("lift scope hash mismatch")
+    return record
+
+
+def main(argv=None):
+    """CLI entry: print one HALT_GATE line, exit 0 allow or 2 refuse."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--job", required=True, help="literal job id")
+    args = parser.parse_args(argv)
+    try:
+        record = require_job_allowed(args.job)
+    except HaltRefusal as exc:
+        print(f"HALT_GATE: REFUSE job={args.job} reason={exc} codes=0")
+        return 2
+    print(f"HALT_GATE: ALLOW job={args.job} "
+          f"board_date={record['board_date']} scope={record['lift_scope_hash']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
