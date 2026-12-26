@@ -9464,6 +9464,22 @@ def _exact_final_leg(verdict):
         if isinstance(verdict.get("arbiter"), dict) else {}
     final = arbiter.get("final_pick") \
         if isinstance(arbiter.get("final_pick"), dict) else {}
+
+    def plain(value):
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
+
+    final_event = final.get("event_id", final.get("eventId"))
+    row_event = verdict.get("eventId", verdict.get("event_id"))
+    if final_event is not None \
+            and str(final_event) != str(row_event or ""):
+        return leg
     if str(final.get("market") or "") != str(verdict.get("market")
                                              or "") \
             or str(final.get("specifier") or "") != str(
@@ -9471,13 +9487,14 @@ def _exact_final_leg(verdict):
             or str(final.get("outcome") or "") != str(
                 verdict.get("outcome") or ""):
         return leg
-    probability = _num(final.get("probability"))
+    probability = plain(final.get("probability"))
     if probability is None or not 0 < probability < 1:
         return leg
     probability_pct = probability * 100.0
     stale = any(
-        _num(verdict.get(key)) is not None
-        and abs(_num(verdict.get(key)) - probability_pct) > 1.0
+        key in verdict and verdict.get(key) is not None and (
+            plain(verdict.get(key)) is None
+            or abs(plain(verdict.get(key)) - probability_pct) > 1.0)
         for key in ("confidence", "c_hat", "raw_prob",
                     "raw_prob_unshrunk"))
     if not stale:
@@ -9485,8 +9502,20 @@ def _exact_final_leg(verdict):
     for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
                 "both_halves_shrunk_prob", "lb_chance", "lb_ev",
                 "lb_sd", "lb_shrink_weight", "lb_basis",
-                "lb_rank_score"):
+                "lb_rank_score", "claimed_raw_edge_pts",
+                "raw_edge", "value_edge", "ev_value",
+                "ev_printed_pts"):
         leg.pop(key, None)
+    final_odds = plain(final.get("odds"))
+    if final_odds is None or final_odds <= 1.0:
+        final_odds = plain(verdict.get("odds"))
+    if final_odds is not None and final_odds > 1.0:
+        raw_implied = 100.0 / final_odds
+        implied = plain(verdict.get("implied_prob"))
+        implied_pct = None if implied is None else (
+            implied * 100.0 if implied <= 1.0 else implied)
+        if implied_pct is None or implied_pct > raw_implied + 1.0:
+            leg["implied_prob"] = raw_implied
     leg["confidence"] = probability_pct
     leg["c_hat"] = probability_pct
     leg["confidence_calibrated"] = probability_pct
