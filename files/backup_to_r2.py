@@ -74,6 +74,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -92,6 +93,16 @@ WORKER = "https://goat-backup-upload.archibonghq.workers.dev"
 PART = 50_000_000
 FREE_TIER_BYTES = 10_000_000_000
 WARN_BYTES = 8_000_000_000
+# Restore bounds, judged before anything extracts. A real run
+# day on 26 Dec 2026 was 468 MB across 5,087 files, so these
+# caps sit far above a lawful backup and still stop a huge
+# archive filling the caller-named scratch folder or its
+# inode table. The free space check also keeps a reserve:
+# the smaller of this many bytes and a tenth of free space,
+# so a tiny scratch folder can still restore a tiny archive.
+MAX_RESTORE_MEMBERS = 100_000
+MAX_RESTORE_EXTRACTED_BYTES = 16_000_000_000
+RESTORE_FREE_RESERVE_BYTES = 1_000_000_000
 SETTLE_HOURS = 6
 WAT = ZoneInfo("Africa/Lagos")
 # Connector execute timing is variable: live on 20 Dec 2026 list
@@ -571,7 +582,47 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
     # silently sanitises absolute member names into success.
     try:
         with tarfile.open(archive, "r:xz") as tf:
-            members = tf.getmembers()
+            # Read members one at a time and judge the bounds
+            # as they arrive, so an archive over a cap refuses
+            # before extraction and never loads without limit.
+            members = []
+            extracted = 0
+            over = None
+            while True:
+                member = tf.next()
+                if member is None:
+                    break
+                members.append(member)
+                if len(members) > MAX_RESTORE_MEMBERS:
+                    over = (f"has over {MAX_RESTORE_MEMBERS} "
+                            "members")
+                    break
+                if member.size < 0:
+                    over = "declares a negative member size"
+                    break
+                if member.isfile():
+                    extracted += member.size
+                    if extracted > MAX_RESTORE_EXTRACTED_BYTES:
+                        over = ("declares over "
+                                f"{MAX_RESTORE_EXTRACTED_BYTES} "
+                                "extracted bytes")
+                        break
+            if over is None:
+                try:
+                    free = shutil.disk_usage(out_dir).free
+                except OSError:
+                    over = "free space cannot be judged"
+                else:
+                    reserve = min(RESTORE_FREE_RESERVE_BYTES,
+                                  free // 10)
+                    if extracted > free - reserve:
+                        over = (f"declares {extracted} extracted "
+                                f"bytes with {free} free and a "
+                                f"{reserve} byte reserve kept")
+            if over is not None:
+                log(f"{prefix} FAIL {label}: archive {over}, "
+                    "restore refused, nothing extracted")
+                return None
             hostile = None
             for member in members:
                 if member.name.startswith("/") or \

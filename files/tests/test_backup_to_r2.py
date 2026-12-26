@@ -1442,6 +1442,62 @@ class RestoreDrillLocal(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual(target.read_bytes(), b"keep me\n")
 
+    def test_member_count_over_cap_refuses_nothing_extracted(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._archive(td, [
+                ("a.txt", tarfile.REGTYPE, "", b"a"),
+                ("b.txt", tarfile.REGTYPE, "", b"b"),
+                ("c.txt", tarfile.REGTYPE, "", b"c"),
+            ])
+            with mock.patch.object(r2, "MAX_RESTORE_MEMBERS", 2):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/a.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_extracted_size_over_cap_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(
+                    r2, "MAX_RESTORE_EXTRACTED_BYTES", 4):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_extracted_size_over_free_space_refuses(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(
+                    r2.shutil, "disk_usage",
+                    return_value=mock.Mock(free=1)):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_archive_exactly_at_caps_still_restores(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(r2, "MAX_RESTORE_MEMBERS", 2), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_EXTRACTED_BYTES",
+                     len(b"hello drill\n")), \
+                 mock.patch.object(
+                     r2.shutil, "disk_usage",
+                     return_value=mock.Mock(
+                         free=r2.RESTORE_FREE_RESERVE_BYTES
+                         + len(b"hello drill\n"))):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/sub/inner.txt").read_bytes(),
+                             b"hello drill\n")
+
     def test_missing_and_wrong_name_refuse(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
