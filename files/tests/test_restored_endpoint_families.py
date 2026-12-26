@@ -222,6 +222,66 @@ class TestAttach(unittest.TestCase):
         coverage = summary["coverage"]["live_odds_consensus"]
         self.assertEqual(coverage["duplicate_records"], 150)
 
+    def test_first_source_huge_text_is_bounded_with_length(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("espn_fixture_discovery", source="x" * 100000),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["source"], "x" * 200)
+        self.assertEqual(row["source_length"], 100000)
+        self.assertTrue(row["source_truncated"])
+
+    def test_first_source_huge_list_named_by_type_and_length(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("live_odds_consensus", source=["y"] * 100000,
+                   value={"lean": "home"}),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "live_odds_consensus"]
+        self.assertEqual(row["status"], "present")
+        self.assertIsInstance(row["source"], str)
+        self.assertIn("list", row["source"])
+        self.assertIn("100000", row["source"])
+        self.assertLessEqual(len(row["source"]), 200)
+        self.assertEqual(row["source_length"], 100000)
+        contribution = events[0]["restored_decision_signal"][
+            "contributions"][0]
+        self.assertEqual(contribution["source"], row["source"])
+
+    def test_first_source_non_text_named_on_problem_row(self):
+        events = [event()]
+        ref.attach_restored_context(
+            events,
+            record("gemini_odds_gap_fill", source={"a": "b" * 5000},
+                   value={"odds": 1.9}),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "gemini_odds_gap_fill"]
+        self.assertEqual(row["status"], "missing")
+        self.assertIsInstance(row["source"], str)
+        self.assertIn("dict", row["source"])
+        self.assertLessEqual(len(row["source"]), 200)
+        self.assertEqual(row["source_length"], 1)
+
+    def test_first_source_lawful_and_exact_bound_unchanged(self):
+        for source in ("synthetic lawful route", "z" * 200):
+            events = [event()]
+            ref.attach_restored_context(
+                events,
+                record("espn_fixture_discovery", source=source),
+                retrieved_at=NOW)
+            row = events[0]["restored_endpoint_context"][
+                "espn_fixture_discovery"]
+            self.assertEqual(row["source"], source)
+            self.assertNotIn("source_length", row)
+            self.assertNotIn("source_truncated", row)
+
 
 class TestEspnRssProducer(unittest.TestCase):
     """Lane 1137: the ESPN fixture discovery family had a consumer
