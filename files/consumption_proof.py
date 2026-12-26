@@ -28,9 +28,12 @@ head. A row counts as done only when every part holds:
   affected, missing. Missing equals gap minus consumed. Queried
   cannot exceed gap plus the named requery count.
 - zero consumed fails unless a ruling on that exact row names
-  Peter Archibong exactly as decider, a ruling date that parses
-  and is not in the future, a scope naming the generation, and an
-  expiry or review date today or later in Nigerian time. A ruled
+  Peter Archibong exactly as decider, a ruling date that parses,
+  is not in the future and does not predate the generation date
+  in the generation identifier, an affirmative scope naming the
+  generation with no negation word outside the named "not done"
+  disclosure exception, and an expiry or review date today or
+  later in Nigerian time. A ruled
   row needs mechanism, counts, unit, ruling and a disclosed reader
   sentence. The verdict prints which proof fields are absent under
   the ruling, so the gap stays visible.
@@ -45,34 +48,60 @@ verdict alone is never booking permission. verify_consumption_gate
 is the boundary a caller must use: it reads only the pinned
 consumption_ledger.json beside board_generation.json in the run
 folder, requires the expected generation, head and producer
-identity, recomputes source, caller evidence, artefact, board
+identity, reads the board generation head back and compares it
+when the record carries one while naming its absence when it does
+not, recomputes source, caller evidence, artefact, board
 reflection, mutation replay, before and after hashes from files on
 disk, extracts artefact readback, board reflection and requeries
-values from the named JSON fields itself, and refuses forged,
-shadow, expired-ruling and zero-consumed ledgers by name. Paths
-must stay inside the run folder. Requeries are accepted at the
-gate only from the named census artefact field, never from the
-count alone.
+values from the named JSON fields itself, checks caller trace
+evidence names the entrypoint and production path, checks mutation
+replay content against the replay schema naming mechanism, kind,
+target, passed, and before and after values equal to the target
+field in the before and after artefacts, and refuses forged,
+shadow, expired-ruling and zero-consumed ledgers by name. A ruled
+row is disclosed, never done, and any proof-shaped field it
+carries is verified from disk the same way or listed absent under
+the ruling, so unverified proof never reads present. Paths must
+stay inside the run folder. Requeries are accepted at the gate
+only from the named census artefact field, never from the count
+alone. The judging date is the Nigerian date taken internally.
+There is no caller today argument, so a caller cannot revive an
+expired ruling by choosing the clock, and the test-only clock
+seam must never be passed by wiring. verified_hashes is keyed by
+relative path, one entry per path, not one entry per claim.
 
 Wiring contract, merge train, serialised behind the suite owner.
-The board producer will write consumption_ledger.json beside
-board_generation.json from frozen artefacts, with hashes, readback
-field values, census counts and the mutation replay hash, then
-stamp it with stamp_ledger. Release gate will import this checker
-beside the AI Mode census, call verify_consumption_gate bound to
-the expected generation, head and producer, and withhold naming
-mechanism and failure code. The checklist will read the same
-verdict file and hash and never recompute a second verdict. The
-booker will refuse through release gate composition before journal
-entry or code minting when the verdict failed or is absent.
-Receipts will carry the ledger hash beside the generation
-identity. Boundary tests in the wiring change must prove forged
+Provenance is the wiring half this checker cannot supply alone.
+Only the board producer may write consumption_ledger.json and the
+evidence artefacts it names in the run folder. That producer-only
+write boundary, with the run folder frozen before the gate reads
+it, is what stops a packet author minting a done packet for a
+mechanism that never ran. The board producer will write the
+ledger beside board_generation.json from frozen artefacts, stamp
+the head into board_generation.json, write caller trace evidence
+naming entrypoint and production path, write mutation replay
+records to the replay schema, and stamp the ledger with
+stamp_ledger. Release gate will import this checker beside the
+AI Mode census and call verify_consumption_gate bound to the
+expected generation, head and producer, with
+expected_proof_identity pinning, per mechanism, the artefact path
+and field and the reflection artefact and field that mechanism
+must reflect in, and withhold naming mechanism and failure code.
+The caller never passes a today value or the test clock seam. The
+checklist will read the same verdict file and hash and never
+recompute a second verdict. The booker will refuse through
+release gate composition before journal entry or code minting
+when the verdict failed or is absent. Receipts will carry the
+ledger hash beside the generation identity. Boundary tests in
+the wiring change must prove a self-authored junk packet, forged
 stamp, shadow and expired-ruling ledgers refusing through the
 wired gate, the four today-shape ledgers refusing by name, a
-synthetic consumed packet passing, and a fresh held board carrying
-the ledger. Until that caller lands, this is a proven checker with
-a gate boundary function, not a proven production gate, and
-permanent is not claimed.
+synthetic consumed packet passing, ruled rows disclosed with
+expiry and absent fields and never in the done count, and a fresh
+held board carrying the ledger through the wired caller. Until
+that caller lands with the producer-only write boundary, this is
+a proven checker with a gate boundary function, not a proven
+production gate, and permanent is not claimed.
 """
 import copy
 import hashlib
@@ -223,6 +252,18 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
               "The ruling date is in the future, so the ruling "
               "cannot cover this board.")
         ok = False
+    generation_date = _parse_date(
+        str(ledger.get("generation_id") or "")[:10])
+    if ruling_date is not None and generation_date is not None \
+            and ruling_date < generation_date:
+        _fail(failures, mechanism_id,
+              "ruling_date_before_generation",
+              "The ruling is dated %s and the generation it "
+              "names is dated %s. A ruling cannot name a "
+              "generation before that generation exists."
+              % (ruling_date.isoformat(),
+                 generation_date.isoformat()))
+        ok = False
     scope = str(ruling.get("scope") or "")
     generation = str(ledger.get("generation_id") or "")
     words = re.findall(r"[a-z0-9_-]+", scope.lower())
@@ -237,11 +278,18 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
     bound = meaningful and (
         structured == generation
         or (structured is None and bounded))
+    # Negation is judged clause-wide. The one named exception is
+    # the honest disclosure phrase "not done" or "never done",
+    # with or without "counted as" between. Any other negation
+    # word anywhere in the scope refuses, however long the clause
+    # between the negation and the covering verb.
+    scope_checked = re.sub(
+        r"\b(not|never)\s+(counted\s+as\s+)?done\b", "done",
+        scope.lower())
     negated = bool(re.search(
-        r"\b(not|no|never|without|excluded|doesn't|does not|"
-        r"isn't|is not)\b[^.;]{0,40}\b(cover|covers|covered|"
-        r"include|includes|apply|applies|ship|ships|disclose|"
-        r"disclosed)\b", scope.lower()))
+        r"\b(not|no|never|without|excluded|excludes|excluding|"
+        r"doesn't|does not|isn't|is not|cannot|can't|won't)\b",
+        scope_checked))
     if negated or not bound:
         _fail(failures, mechanism_id, "ruling_scope_unbound",
               "The ruling scope does not affirmatively name this "
@@ -547,19 +595,23 @@ def _check_row(row, ledger, today, failures):
 
 
 def check_consumption_ledger(ledger, expected_generation_id=None,
-                             expected_head=None, today=None):
+                             expected_head=None,
+                             _today_for_tests=None):
     """Judge one consumption ledger. Returns a plain verdict dict.
 
     expected_generation_id and expected_head come from the board
     generation record, supplied by the gate caller. Both are
-    mandatory: without the pair there is no gate verdict. today
-    defaults to the Nigerian date and is injectable for replay
-    tests. This judges the ledger record only. Booking permission
+    mandatory: without the pair there is no gate verdict. The
+    judging date is the Nigerian date taken internally. There is
+    no caller today argument, so a caller cannot revive an
+    expired ruling by choosing the clock. _today_for_tests is a
+    test-only seam for replay tests and wiring must never pass
+    it. This judges the ledger record only. Booking permission
     needs verify_consumption_gate reading the files on disk.
     """
     failures = []
-    if today is None:
-        today = _today_lagos()
+    today = _today_for_tests if _today_for_tests is not None \
+        else _today_lagos()
     if not isinstance(ledger, dict) or ledger.get("schema") != SCHEMA:
         _fail(failures, "", "schema_mismatch",
               "The ledger schema is not %s." % SCHEMA)
@@ -709,18 +761,248 @@ def _verify_gate_json_value(run_dir, relative, claimed_hash, field,
                  claimed_value))
 
 
+def _json_document(raw):
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, AttributeError):
+        return _MISSING
+
+
+def _check_expected_identity(row, mechanism_id, expected, failures):
+    """Caller-pinned artefact and reflection identity for one row.
+
+    expected maps mechanism_id to artefact_path, artefact_field,
+    reflection_artefact and reflection_field. A row pointing at
+    any other path or field refuses, so a self-authored packet
+    cannot rename its way to done. Returns True when an entry
+    exists for this mechanism.
+    """
+    if expected is None:
+        return False
+    if not isinstance(expected, dict):
+        _fail(failures, mechanism_id, "gate_expected_identity_invalid",
+              "The caller expected proof identity is not a record "
+              "keyed by mechanism, so no identity pin can be "
+              "checked.")
+        return False
+    entry = expected.get(mechanism_id)
+    if entry is None:
+        return False
+    if not isinstance(entry, dict):
+        _fail(failures, mechanism_id, "gate_expected_identity_invalid",
+              "The caller expected proof identity for %s is not "
+              "a record naming artefact and reflection path and "
+              "field." % mechanism_id)
+        return True
+    artefact = row.get("artefact") or {}
+    reflection = row.get("board_reflection") or {}
+    for label, claimed, pinned in (
+            ("artefact path", artefact.get("path"),
+             entry.get("artefact_path")),
+            ("artefact field", artefact.get("field"),
+             entry.get("artefact_field")),
+            ("board reflection artefact", reflection.get("artefact"),
+             entry.get("reflection_artefact")),
+            ("board reflection field", reflection.get("field"),
+             entry.get("reflection_field"))):
+        if pinned is not None and claimed != pinned:
+            _fail(failures, mechanism_id,
+                  "gate_expected_identity_mismatch",
+                  "The %s is %r and the caller pins %r for %s. "
+                  "The mechanism must reflect in the artefact "
+                  "and field the caller names, never in a field "
+                  "the packet author chose."
+                  % (label, claimed, pinned, mechanism_id))
+    return True
+
+
+def _verify_trace_evidence(run_dir, row, mechanism_id, failures,
+                           verified, required):
+    """Returns True when carried trace proof could not be verified."""
+    trace = row.get("caller_trace") or {}
+    if not required and not _trace_proof_shaped(row):
+        return False
+    if not str(trace.get("evidence_artefact") or "").strip():
+        if required:
+            _fail(failures, mechanism_id,
+                  "gate_evidence_artefact_missing",
+                  "The caller trace names no evidence artefact, "
+                  "so the gate cannot recompute its hash from "
+                  "disk.")
+            return False
+        return True
+    raw = _verify_gate_hash(
+        run_dir, trace.get("evidence_artefact"),
+        trace.get("evidence_sha256"), mechanism_id, failures,
+        verified, "caller trace evidence")
+    if raw is None:
+        return False
+    document = _json_document(raw)
+    if not isinstance(document, dict) \
+            or document.get("entrypoint") != trace.get("entrypoint") \
+            or document.get("production_path") \
+            != trace.get("production_path"):
+        _fail(failures, mechanism_id,
+              "gate_trace_evidence_schema_invalid",
+              "The caller trace evidence artefact %s does not "
+              "name this entrypoint and production path. An "
+              "unrelated file with a correct hash is not a "
+              "trace of this mechanism."
+              % trace.get("evidence_artefact"))
+    return False
+
+
+def _verify_mutation_evidence(run_dir, row, mechanism_id, failures,
+                              verified, required):
+    """Returns True when carried mutation proof is unverifiable.
+
+    Replay content schema: a JSON record naming mechanism_id,
+    kind and target matching the control, passed true, and
+    before_value and after_value that differ and equal the target
+    field extracted from the before and after artefacts. An
+    arbitrary file with a correct hash is not a replay.
+    """
+    control = row.get("mutation_control") or {}
+    if not required and not _mutation_proof_shaped(row):
+        return False
+    raws = {}
+    unverifiable = False
+    for path_field, hash_field, label in (
+            ("replay_artefact", "replay_sha256", "mutation replay"),
+            ("before_artefact", "before_sha256", "mutation before"),
+            ("after_artefact", "after_sha256", "mutation after")):
+        if not str(control.get(path_field) or "").strip():
+            if required:
+                _fail(failures, mechanism_id,
+                      "gate_mutation_artefact_missing",
+                      "The mutation control names no %s artefact, "
+                      "so the gate cannot recompute its hash "
+                      "from disk." % label)
+            else:
+                unverifiable = True
+            continue
+        raws[path_field] = _verify_gate_hash(
+            run_dir, control.get(path_field),
+            control.get(hash_field), mechanism_id, failures,
+            verified, label)
+    if raws.get("replay_artefact") is None:
+        return unverifiable
+    replay = _json_document(raws["replay_artefact"])
+    reasons = []
+    if not isinstance(replay, dict):
+        reasons.append("the replay artefact is not a JSON record")
+        replay = {}
+    if replay.get("mechanism_id") != mechanism_id:
+        reasons.append("it does not name this mechanism")
+    if replay.get("kind") != control.get("kind"):
+        reasons.append("its kind does not match the control")
+    if replay.get("target") != control.get("target"):
+        reasons.append("its target does not match the control")
+    if replay.get("passed") is not True:
+        reasons.append("it does not record passed true")
+    for value_field, artefact_field in (
+            ("before_value", "before_artefact"),
+            ("after_value", "after_artefact")):
+        if value_field not in replay:
+            reasons.append("it carries no %s" % value_field)
+            continue
+        value = replay[value_field]
+        if value is not None and not _is_scalar(value):
+            reasons.append("its %s is not a single value"
+                           % value_field)
+            continue
+        raw = raws.get(artefact_field)
+        if raw is not None:
+            document = _json_document(raw)
+            actual = _extract_field(document, control.get("target")) \
+                if document is not _MISSING else _MISSING
+            if actual is _MISSING or actual != value:
+                reasons.append(
+                    "its %s %r does not equal the target field "
+                    "in the %s artefact" % (value_field, value,
+                                            artefact_field))
+    if "before_value" in replay and "after_value" in replay \
+            and replay["before_value"] == replay["after_value"]:
+        reasons.append("before and after values are identical, "
+                       "so removing the value moved nothing")
+    if reasons:
+        _fail(failures, mechanism_id,
+              "gate_mutation_replay_schema_invalid",
+              "The mutation replay artefact %s fails the replay "
+              "content schema: %s."
+              % (control.get("replay_artefact"),
+                 "; ".join(reasons)))
+    return unverifiable
+
+
+def _verify_row_proof_at_gate(run_dir, row, mechanism_id, failures,
+                              verified, expected_identity, required):
+    """Verify carried proof fields from disk for one row.
+
+    Required rows are done claims: every field must verify.
+    Ruled rows are disclosed gaps: any proof-shaped field they
+    carry is verified the same way, and a carried field the gate
+    cannot verify is returned so the verdict lists it absent
+    under the ruling instead of present.
+    """
+    _check_expected_identity(row, mechanism_id, expected_identity,
+                             failures)
+    unverified = []
+    if _verify_trace_evidence(run_dir, row, mechanism_id, failures,
+                              verified, required):
+        unverified.append("caller_trace")
+    artefact = row.get("artefact") or {}
+    if required or _artefact_proof_shaped(row):
+        _verify_gate_json_value(
+            run_dir, artefact.get("path"), artefact.get("sha256"),
+            artefact.get("field"), artefact.get("readback_value"),
+            mechanism_id, failures, verified, "artefact readback",
+            "gate_readback_mismatch")
+    reflection = row.get("board_reflection") or {}
+    if required or _reflection_proof_shaped(row):
+        _verify_gate_json_value(
+            run_dir, reflection.get("artefact"),
+            reflection.get("sha256"), reflection.get("field"),
+            reflection.get("value"), mechanism_id, failures,
+            verified, "board reflection",
+            "gate_reflection_mismatch")
+    if _verify_mutation_evidence(run_dir, row, mechanism_id,
+                                 failures, verified, required):
+        unverified.append("mutation_control")
+    return unverified
+
+
 def verify_consumption_gate(run_dir, expected_generation_id=None,
                             expected_head=None,
-                            expected_producer=None, today=None):
+                            expected_producer=None,
+                            expected_proof_identity=None,
+                            _today_for_tests=None):
     """Gate verdict: ledger record plus files read back from disk.
 
     The ledger path is pinned to consumption_ledger.json beside
     board_generation.json in run_dir. The expected generation,
-    head and producer identity are mandatory caller pins. Every
-    claimed hash is recomputed from the frozen file, and artefact
-    readback, board reflection and requeries values are extracted
-    from the named JSON fields. A forged stamp with invented
-    hashes refuses here even when the record shape is perfect.
+    head and producer identity are mandatory caller pins. The
+    board generation record head is read back and compared when
+    the record carries one, and its absence is named in the
+    verdict notes when it does not. Every claimed hash is
+    recomputed from the frozen file, artefact readback, board
+    reflection and requeries values are extracted from the named
+    JSON fields, caller trace evidence must name the entrypoint
+    and production path, and mutation replay content must match
+    the replay schema. Ruled rows are disclosed, never done, and
+    any proof-shaped field a ruled row carries is verified the
+    same way or listed absent under the ruling. The caller may
+    pin expected_proof_identity, mapping each mechanism to the
+    artefact path and field and reflection artefact and field it
+    must reflect in; a done mechanism with no entry then refuses.
+    The judging date is the Nigerian date taken internally.
+    There is no caller today argument. _today_for_tests is a
+    test-only seam and wiring must never pass it. A forged stamp
+    with invented hashes refuses here even when the record shape
+    is perfect. verified_hashes is keyed by relative path, one
+    entry per path, not one entry per claim; two rows claiming
+    different hashes for one path both check against disk and
+    the wrong claim refuses.
     """
     failures = []
     verified = {}
@@ -729,7 +1011,15 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
     result = {"passed": False, "done": [], "ruled": [],
               "ruled_absent_proof_fields": {}, "failures": failures,
               "ledger_path": ledger_path, "ledger_sha256": None,
-              "verified_hashes": verified}
+              "board_head": None, "notes": [],
+              "verified_hashes": verified,
+              "verified_hashes_note":
+                  "verified_hashes is keyed by relative path, "
+                  "one entry per path, not one entry per claim. "
+                  "Two rows claiming different hashes for one "
+                  "path both check against disk and the wrong "
+                  "claim refuses, so never read the map as one "
+                  "entry per claim."}
     if not str(run_dir or "").strip():
         _fail(failures, "", "gate_run_folder_missing",
               "No run folder was supplied, so no frozen file can "
@@ -749,6 +1039,8 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
             board = json.loads(board_raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             board = {}
+        if not isinstance(board, dict):
+            board = {}
         if str(expected_generation_id or "").strip() \
                 and board.get("generation_id") \
                 != expected_generation_id:
@@ -757,6 +1049,24 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
                   "the caller expects %r."
                   % (board.get("generation_id"),
                      expected_generation_id))
+        board_head = board.get("head")
+        if board_head is None or not str(board_head).strip():
+            result["notes"].append(
+                "board_generation.json carries no head, so the "
+                "expected head is checked against the ledger "
+                "alone. The wiring producer should stamp the "
+                "head into the board generation record.")
+        else:
+            result["board_head"] = board_head
+            if str(expected_head or "").strip() \
+                    and board_head != expected_head:
+                _fail(failures, "", "expected_head_mismatch",
+                      "board_generation.json binds head %r and "
+                      "the caller expects %r. The expected pair "
+                      "must come from the board generation "
+                      "record, so a board record naming another "
+                      "head refuses."
+                      % (board_head, expected_head))
     path, raw = _gate_file(run_dir, "consumption_ledger.json", "",
                            failures, "consumption ledger")
     if raw is None:
@@ -787,7 +1097,8 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
 
     record = check_consumption_ledger(
         ledger, expected_generation_id=expected_generation_id,
-        expected_head=expected_head, today=today)
+        expected_head=expected_head,
+        _today_for_tests=_today_for_tests)
     failures.extend(record["failures"])
 
     stamp = ledger.get("producer_stamp") or {}
@@ -819,51 +1130,36 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
                 source.get("field"), counts.get("requeries"),
                 mechanism_id, failures, verified, "census requeries",
                 "gate_requeries_mismatch")
-        if row.get("status") != "consumed_proven":
-            continue
-        trace = row.get("caller_trace") or {}
-        if not str(trace.get("evidence_artefact") or "").strip():
-            _fail(failures, mechanism_id,
-                  "gate_evidence_artefact_missing",
-                  "The caller trace names no evidence artefact, so "
-                  "the gate cannot recompute its hash from disk.")
-        else:
-            _verify_gate_hash(
-                run_dir, trace.get("evidence_artefact"),
-                trace.get("evidence_sha256"), mechanism_id, failures,
-                verified, "caller trace evidence")
-        artefact = row.get("artefact") or {}
-        _verify_gate_json_value(
-            run_dir, artefact.get("path"), artefact.get("sha256"),
-            artefact.get("field"), artefact.get("readback_value"),
-            mechanism_id, failures, verified, "artefact readback",
-            "gate_readback_mismatch")
-        reflection = row.get("board_reflection") or {}
-        _verify_gate_json_value(
-            run_dir, reflection.get("artefact"),
-            reflection.get("sha256"), reflection.get("field"),
-            reflection.get("value"), mechanism_id, failures,
-            verified, "board reflection",
-            "gate_reflection_mismatch")
-        control = row.get("mutation_control") or {}
-        for path_field, hash_field, label in (
-                ("replay_artefact", "replay_sha256",
-                 "mutation replay"),
-                ("before_artefact", "before_sha256",
-                 "mutation before"),
-                ("after_artefact", "after_sha256",
-                 "mutation after")):
-            if not str(control.get(path_field) or "").strip():
+        if row.get("status") == "consumed_proven":
+            if expected_proof_identity is not None \
+                    and isinstance(expected_proof_identity, dict) \
+                    and mechanism_id not in expected_proof_identity:
                 _fail(failures, mechanism_id,
-                      "gate_mutation_artefact_missing",
-                      "The mutation control names no %s artefact, "
-                      "so the gate cannot recompute its hash from "
-                      "disk." % label)
-            else:
-                _verify_gate_hash(
-                    run_dir, control.get(path_field),
-                    control.get(hash_field), mechanism_id, failures,
-                    verified, label)
+                      "gate_expected_identity_missing",
+                      "The caller pins expected proof identity "
+                      "per mechanism and names no entry for %s, "
+                      "so this done claim has no pinned artefact "
+                      "and reflection identity to check against."
+                      % mechanism_id)
+            _verify_row_proof_at_gate(
+                run_dir, row, mechanism_id, failures, verified,
+                expected_proof_identity, required=True)
+        elif mechanism_id in record["ruled"]:
+            # A ruled row is disclosed, never done. Any
+            # proof-shaped field it carries is verified from
+            # disk the same way, and a carried field the gate
+            # cannot verify joins the absent list under the
+            # ruling, so unverified proof never reads present.
+            unverified = _verify_row_proof_at_gate(
+                run_dir, row, mechanism_id, failures, verified,
+                expected_proof_identity, required=False)
+            if unverified:
+                absent = record["ruled_absent_proof_fields"].setdefault(
+                    mechanism_id, [])
+                for field in PROOF_FIELDS:
+                    if field in unverified and field not in absent:
+                        absent.append(field)
+                absent.sort(key=PROOF_FIELDS.index)
 
     if failures:
         result["done"] = []
@@ -900,6 +1196,8 @@ def main(argv):
         print("Zero consumed, disclosed under a Peter ruling, "
               "not done: %s. Absent proof fields under the "
               "ruling: %s." % (name, absent))
+    for note in result["notes"]:
+        print("Note: %s" % note)
     for failure in result["failures"]:
         print("Fail %s: %s" % (failure["mechanism_id"] or "ledger",
                                failure["message"]))
