@@ -25,12 +25,15 @@ class ShardModulesTest(unittest.TestCase):
             self.assertEqual(run_tests._jobs(), 1)
             os.environ["GOAT_SUITE_JOBS"] = "bogus"
             self.assertGreaterEqual(run_tests._jobs(), 1)
-            # Owner cap (17 Dec 2026): never more than 2 suite workers,
-            # whatever the env or the cpu count says.
+            # Owner approved parallel sharding (26 Dec 2026): env
+            # may request up to 8 workers, clamped there, while the
+            # default stays at most 4 on this shared box.
             os.environ["GOAT_SUITE_JOBS"] = "8"
-            self.assertEqual(run_tests._jobs(), 2)
+            self.assertEqual(run_tests._jobs(), 8)
+            os.environ["GOAT_SUITE_JOBS"] = "99"
+            self.assertEqual(run_tests._jobs(), 8)
             os.environ.pop("GOAT_SUITE_JOBS", None)
-            self.assertLessEqual(run_tests._jobs(), 2)
+            self.assertLessEqual(run_tests._jobs(), 4)
         finally:
             if old is None:
                 os.environ.pop("GOAT_SUITE_JOBS", None)
