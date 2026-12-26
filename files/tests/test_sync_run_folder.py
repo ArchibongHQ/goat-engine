@@ -109,7 +109,14 @@ class SyncCase(unittest.TestCase):
                          # never carried it and the news route fell
                          # back to two feeds, so ESPN and Sky Sports
                          # never ran (25 Dec 2026 run folder).
-                         "rss_news.py", "rss_sources_config.json"):
+                         "rss_news.py", "rss_sources_config.json",
+                         # Same class, lane 1880 audit: each config is
+                         # read beside its synced module, so missing
+                         # here the sync never carries it and a run
+                         # folder copy goes stale or missing. That
+                         # includes the story kill switch flag.
+                         "apwin_aliases.json", "apwin_xg_config.json",
+                         "story_params.json", "xg_team_urls.json"):
             self.assertIn(required, names)
         for name in names:
             self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
@@ -128,6 +135,20 @@ class SyncCase(unittest.TestCase):
                       os.path.join(self.run, "rss_sources_config.json"),
                       "rb") as b:
             self.assertEqual(a.read(), b.read())
+
+    def test_real_manifest_sync_carries_reader_configs_byte_for_byte(self):
+        # Sync the real manifest set from files/ into a fresh folder
+        # and prove every config read beside a synced module arrives
+        # identical, so no run folder reader sees a stale copy.
+        manifest = os.path.join(FILES, "gate_modules_manifest.json")
+        ok, failures, copied = sync_mod.sync(FILES, self.run, manifest)
+        self.assertTrue(ok, failures)
+        for name in ("apwin_aliases.json", "apwin_xg_config.json",
+                     "story_params.json", "xg_team_urls.json"):
+            self.assertIn(name, copied)
+            with open(os.path.join(FILES, name), "rb") as a, open(
+                    os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
 
 
 if __name__ == "__main__":
