@@ -476,5 +476,76 @@ class PhraseAndReasonDressTest(unittest.TestCase):
             self.assertTrue(result["ok"], name)
 
 
+class CombinedDressTest(unittest.TestCase):
+    """Lane 1206 finding: spaced letters wearing a trailing
+    digit on the final letter, and partial spacing inside a
+    phrase, are the same nobody-assigned meaning worn together."""
+
+    IDENTITY = ("t b d2", "u n k n o w n2", "owner t b d2",
+                "team u n k n o w n2 lead", "p e n d i n g2",
+                "owner t o be named", "owner to b e named",
+                "owner n / a")
+
+    def test_header_combined_dress_refuses(self):
+        for variant in self.IDENTITY:
+            record = clean_record()
+            record["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+            self.assertFalse(any(result["grants"].values()), variant)
+            record = clean_record()
+            record["evaluator"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+
+    def test_row_combined_dress_refuses(self):
+        for variant in self.IDENTITY:
+            record = clean_record()
+            record["rows"][0]["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("unknown_owner_or_expiry", found, variant)
+            record = clean_record()
+            record["rows"][0]["check_id"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_check_id_unset", found, variant)
+
+    def test_reason_combined_dress_opening_refuses(self):
+        for reason in ("t b d2 fixture",
+                       "u n k n o w n2 fixture",
+                       "p e n d i n g2 fixture",
+                       "t o be named fixture",
+                       "to b e named fixture",
+                       "n / a fixture"):
+            record = clean_record()
+            record["rows"][0]["reason"] = reason
+            result, found = codes(record)
+            self.assertFalse(result["ok"], reason)
+            self.assertIn("row_reason_unset", found, reason)
+            self.assertFalse(any(result["grants"].values()), reason)
+
+    def test_lawful_initials_and_names_still_pass(self):
+        for reason in ("j r r fixture absent on this machine",
+                       "fixture absent, t o be named later",
+                       "a b2 fixture absent on this machine"):
+            record = clean_record()
+            record["rows"][0]["reason"] = reason
+            result, found = codes(record)
+            self.assertEqual(found, [], reason)
+            self.assertTrue(result["ok"], reason)
+        for name in ("Unknownson", "Pendleton", "Nullman",
+                     "Nonette", "Tbdawson", "Adaeze Okafor",
+                     "J R R Tolkien", "Unsettle", "Nonez",
+                     "Pendington"):
+            record = clean_record()
+            record["owner"] = name
+            result, found = codes(record)
+            self.assertEqual(found, [], name)
+            self.assertTrue(result["ok"], name)
+
+
 if __name__ == "__main__":
     unittest.main()

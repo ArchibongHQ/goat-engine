@@ -114,6 +114,30 @@ def _is_placeholder(value, reason=False):
         return re.sub(r"\d+$", "", _compact(text)) \
             in _PLACEHOLDER_COMPACT
 
+    def joined(tokens):
+        # One token stream for every dress judgement: trailing
+        # digits strip from each token first, then a run of
+        # single letters joins into one token, so t b d2 and
+        # t o be named judge as tbd and to be named. Each dress
+        # alone already refused; worn together they evaded
+        # because the run broke at the letter-plus-digit token
+        # and phrase matching never joined single letters.
+        out = []
+        run = ""
+        for token in tokens + [""]:
+            stripped = re.sub(r"\d+$", "", token)
+            if len(stripped) == 1 and stripped.isalpha():
+                run += stripped
+                continue
+            if run:
+                out.append(run)
+                run = ""
+            if stripped:
+                out.append(stripped)
+        return out
+
+    tokens = [token for token in re.split(r"[^a-z0-9]+", canon)
+              if token]
     if reason:
         # Reason text keeps first-token judgement, so a lawful
         # reason mentioning a pending fix later still passes.
@@ -123,19 +147,12 @@ def _is_placeholder(value, reason=False):
         # u n k n o w n opening a reason refuse like plain tbd.
         first = re.split(r"[\s\-_/]+", canon, maxsplit=1)[0]
         words = canon.split(" ")
-        run = ""
-        for word in words:
-            compact = _compact(word)
-            if len(compact) == 1 and compact.isalpha():
-                run += compact
-                continue
-            break
-        opening = " ".join(
-            re.sub(r"\d+$", "", token)
-            for token in re.split(r"[^a-z0-9/]+", canon) if token)
+        opening_tokens = joined(tokens)
+        opening = " ".join(opening_tokens)
         return first in _PLACEHOLDER_WORDS \
             or dressed(words[0]) \
-            or (len(run) > 1 and dressed(run)) \
+            or (bool(opening_tokens)
+                and dressed(opening_tokens[0])) \
             or any(opening == phrase
                    or opening.startswith(phrase + " ")
                    for phrase in _PLACEHOLDER_PHRASES)
@@ -151,28 +168,19 @@ def _is_placeholder(value, reason=False):
     words = canon.split(" ")
     if any(dressed(word) for word in words):
         return True
-    run = ""
-    for word in words + [""]:
-        compact = _compact(word)
-        if len(compact) == 1 and compact.isalpha():
-            run += compact
-            continue
-        if len(run) > 1 and dressed(run):
-            return True
-        run = ""
-    tokens = [token for token in re.split(r"[^a-z0-9]+", canon)
-              if token]
     if any(token in _PLACEHOLDER_WORDS or dressed(token)
            for token in tokens):
         return True
     if _PLACEHOLDER_LANE.search(canon):
         return True
-    # Phrase placeholders judge on digit-stripped tokens, so
-    # to be named2 refuses like to be named; the digit suffix
-    # on the last phrase word is the same dress again.
-    padded = " " + " ".join(
-        re.sub(r"\d+$", "", token)
-        for token in re.split(r"[^a-z0-9/]+", canon) if token) + " "
+    # Joined form judges runs and phrases together, so a
+    # placeholder wearing spaced letters and a trailing digit
+    # on the last letter, or partial spacing inside a phrase
+    # with a word in front, refuses like the plain form.
+    joined_tokens = joined(tokens)
+    if any(dressed(token) for token in joined_tokens):
+        return True
+    padded = " " + " ".join(joined_tokens) + " "
     return any(" " + phrase + " " in padded
                for phrase in _PLACEHOLDER_PHRASES)
 
