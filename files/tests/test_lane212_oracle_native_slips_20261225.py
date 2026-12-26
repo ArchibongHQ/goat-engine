@@ -80,5 +80,41 @@ class OracleNativeSlipsTest(unittest.TestCase):
             seen[identity] = e["category"]
 
 
+    def test_corrupt_finals_excluded_by_name_not_crash(self):
+        # Lane 1901 blocks: a huge integer odds or confidence
+        # raised OverflowError out of the number reader, and a
+        # non-record bookAs raised AttributeError. One corrupt
+        # record must never kill board building.
+        huge = 10 ** 400
+        for label, mutate in (
+                ("huge odds", {"odds": huge}),
+                ("huge confidence", {"confidence_calibrated": huge}),
+                ("negative huge odds", {"odds": -huge})):
+            with self.subTest(label):
+                verdict = _verdict(1)
+                verdict.update(mutate)
+                chosen, excluded = native.chosen_from_arbiter_finals(
+                    [verdict])
+                self.assertEqual(chosen, [])
+                self.assertEqual(len(excluded), 1)
+                self.assertIn("unpriced or no confidence",
+                              excluded[0]["reason"])
+
+    def test_non_record_book_as_treated_as_absent(self):
+        for label, book in (("list", ["Draw No Bet"]),
+                            ("string", "Draw No Bet"),
+                            ("number", 7)):
+            with self.subTest(label):
+                verdict = _verdict(1)
+                verdict["bookAs"] = book
+                verdict["market"] = "Draw No Bet"
+                verdict["outcome"] = "Home"
+                chosen, excluded = native.chosen_from_arbiter_finals(
+                    [verdict])
+                self.assertEqual(excluded, [])
+                self.assertEqual(len(chosen), 1)
+                self.assertEqual(chosen[0]["key"],
+                                 "Draw No Bet||Home")
+
 if __name__ == "__main__":
     unittest.main()
