@@ -654,6 +654,8 @@ def run_live(bundle, checker=None, routes=None):
                 if arbiter_core.sanitise_judge_labels(
                     f["record"])["judge_route"]})},
         "judge_census": board.get("judge_census"),
+        "judge_present_class_census": board.get(
+            "judge_present_class_census"),
         "judge_trigger_counts": (
             board.get("judge_census") or {}).get("trigger_counts", {}),
         "judge_error_counts": (
