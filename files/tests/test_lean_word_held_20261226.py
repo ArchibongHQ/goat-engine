@@ -40,6 +40,42 @@ class TestLeanWordHeld(unittest.TestCase):
             value is False for value in report["grants"].values()))
         self.assertIn("Peter", report["rule_decision"])
 
+    def test_live_parser_and_probs_sources_mirrored(self):
+        huge = 10 ** 400
+        report = held.evaluate([
+            {"family": "f", "value": {"lean": "home",
+                                      "lean_probability": 71}},
+            {"family": "f", "value": {"lean": "home",
+                                      "lean_probability": "71"}},
+            {"family": "f", "value": {"lean": "home",
+                                      "lean_probability": huge}},
+            {"family": "f", "value": {"lean": "home",
+                                      "probability": 0.71,
+                                      "outcome": "Home"}},
+            {"family": "f", "value": {"lean": "home",
+                                      "odds_estimate_probability": 71,
+                                      "outcome": "Home"}},
+            {"family": "f", "value": {"lean": "home",
+                                      "odds_by_outcome": {
+                                          "Home": 1.4, "Away": 2.8}}},
+            {"family": "f", "value": {"lean": "home"}},
+        ])
+        rows = report["rows"]
+        self.assertEqual(rows[0]["decision_probability"], 0.71)
+        self.assertEqual(rows[1]["decision_probability"], 0.71)
+        self.assertEqual(rows[0]["decision_reading"], "recorded")
+        self.assertIsNone(rows[2]["decision_probability"])
+        self.assertEqual(rows[2]["decision_reading"], "overflow")
+        self.assertEqual(report["decision_overflow"], 1)
+        for row in rows[3:6]:
+            self.assertIsNone(row["decision_probability"])
+            self.assertEqual(row["decision_reading"],
+                             "suppressed_by_probs")
+        self.assertEqual(rows[6]["decision_probability"], 0.62)
+        self.assertEqual(report["decision_invented_default"], 1)
+        self.assertTrue(all(
+            value is False for value in report["grants"].values()))
+
     def test_non_list_refused_grants_false(self):
         report = held.evaluate("home")
         self.assertEqual(report["total"], 0)
