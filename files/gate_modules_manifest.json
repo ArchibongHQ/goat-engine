@@ -135,6 +135,8 @@
     "book_early_slips.py",
     "producer_health.py",
     "apwin_xg.py",
+    "apwin_aliases.json",
+    "apwin_xg_config.json",
     "arbiter_board_verifier.py",
     "arbiter_booking.py",
     "arbiter_card.py",
@@ -327,6 +329,8 @@
     "verify_board.py",
     "xg_fetcher_cli.py",
     "xg_prep.py",
+    "story_params.json",
+    "xg_team_urls.json",
     "oracle_audit.py",
     "oracle_views.py",
     "settlement_slot.py",
@@ -412,7 +416,8 @@
     "Oracle deviation P0, 24 Dec 2026: oracle_native_plumbing.py and the named atomic_io shim outside the frozen tree are in the set, so live sync and run folder sync carry the verbatim Oracle invocation plumbing and its deviation table with the code that uses them.",
     "Booking journal integrity, 24 Dec 2026: booking_journal.py is the one journal schema, leg identity hash and atomic writer imported by all three bookers and delivery_receipts.py. It must sync with the gate set or every booker fails closed on import in the run folder.",
     "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder.",
-    "Rss source config, 26 Dec 2026: rss_sources_config.json is in the set beside rss_news.py, which reads its source list from the config next to it. Without it the sync never carried the config, the 25 Dec 2026 run folder had none, and the news route fell back to BBC Sport and The Athletic only, so ESPN and Sky Sports never ran. Live sync and run folder sync now carry it with the module that reads it, and the sync regression test requires it by name and proves a sync carries it byte for byte."
+    "Rss source config, 26 Dec 2026: rss_sources_config.json is in the set beside rss_news.py, which reads its source list from the config next to it. Without it the sync never carried the config, the 25 Dec 2026 run folder had none, and the news route fell back to BBC Sport and The Athletic only, so ESPN and Sky Sports never ran. Live sync and run folder sync now carry it with the module that reads it, and the sync regression test requires it by name and proves a sync carries it byte for byte.",
+    "Reader configs, 26 Dec 2026: apwin_aliases.json and apwin_xg_config.json beside apwin_xg.py, story_params.json beside story_selector.py including its kill switch flag, and xg_team_urls.json beside xg_prep.py are in the set. Each is an input read next to its synced module, so without it the sync never carried it and a run folder copy could go stale or missing. Live sync and run folder sync now carry all four with the modules that read them, and the sync regression test requires each by name and proves a sync carries each byte for byte. Output files calibration_website.json and consumption_ledger.json stay out, because they are written by their modules, never synced."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"
