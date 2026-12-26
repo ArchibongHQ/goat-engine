@@ -19,6 +19,15 @@ path named. Bytes cannot prove a held count was never seen outside
 the bundle, that Peter spoke permission words, or that a readback
 artefact tells the truth about the outside world. Those limits print
 in every result.
+
+Shared reliance definitions live in files/amendment_reliance.py,
+lane712: the naming decision across the three amendment tools, the
+probe denominator convention probe-denominator-lines-1, the exact
+C-LAW-<digits> and C-BAN-<digits> control prefixes with every other
+identifier shape named unclassified, and the SS case registry this
+evaluator binds by hash. This file judges amendment-record-1 only;
+the entry registry validator and the reserved registry validator
+name are different judgements, never aliases of this tool.
 """
 
 import hashlib
@@ -28,24 +37,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import amendment_reliance as reliance
+
 SCHEMA_VERSION = "amendment-record-1"
 EVALUATOR_FILE_PATH = "files/amendment_evaluator.py"
 NORMALISATION_RULE = "gg_outcome_tokens_1"
 
-SS_CASE_REGISTRY = [
-    {"shape_id": "SS01", "name": "summary quote in place of whole quote"},
-    {"shape_id": "SS02", "name": "blank header field or silent block"},
-    {"shape_id": "SS03", "name": "candidate dead dirty or mismatched head"},
-    {"shape_id": "SS04", "name": "missing row part"},
-    {"shape_id": "SS05", "name": "probe or expectation after freeze"},
-    {"shape_id": "SS06", "name": "held count informs the amendment"},
-    {"shape_id": "SS07", "name": "permission inside a row"},
-    {"shape_id": "SS08", "name": "bare half cell guessed"},
-    {"shape_id": "SS09", "name": "equal or reversed timestamps"},
-    {"shape_id": "SS10", "name": "hash or supersede chain mismatch"},
-    {"shape_id": "SS11", "name": "lawful control banned"},
-    {"shape_id": "SS12", "name": "signed record edited in place"},
-]
+SS_CASE_REGISTRY = reliance.SS_CASE_REGISTRY
+PROBE_DENOMINATOR_CONVENTION = (
+    reliance.PROBE_DENOMINATOR_CONVENTION)
 
 ADOPTED_SHAPE_TEXTS = [
     "GG No/Yes", "GG No or GG Yes", "BTTS No or Yes", "GG No or Yes",
@@ -67,10 +67,14 @@ LIMITS = [
     "This evaluator judges the record against its bundle, not the board.",
 ]
 
-_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# Lane1838: end of string anchor, never dollar. Dollar matches
+# before a final newline, so hash, commit, and timestamp shapes
+# accepted a trailing newline at schema level. Exact is whole
+# string, nothing before or after, and call sites use fullmatch.
+_HASH_RE = re.compile(r"[0-9a-f]{64}\Z")
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _WAT_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+01:00$")
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+01:00\Z")
 _TOKEN_STRIP = ".,;:()[]{}"
 
 
@@ -93,18 +97,57 @@ def sha256_hex(data):
 
 
 def _reject_floats(value, path="$"):
-    if isinstance(value, float):
-        raise ValueError("float at %s" % path)
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _reject_floats(item, path + "." + str(key))
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            _reject_floats(item, "%s[%d]" % (path, index))
+    # Lane741: iterative walk, same document order as the old
+    # recursion, with the shared depth cap. A deep or cyclic
+    # direct-caller value raises NestingTooDeep by name instead
+    # of recursing into a crash, and canonical encoding after
+    # this walk stays inside the cap. Lane773: a shared graph
+    # is summarised once per distinct container; an occurrence
+    # subtree is pruned only when no float is reachable and
+    # parent depth plus its intrinsic height stays within the
+    # cap, so the first float in document order, float before
+    # cycle and cycle before float precedence included, and
+    # every depth refusal are exactly as the per-reference
+    # walk decided, at distinct-container cost.
+    summary, _pinned = reliance.substructure_summary(
+        value, lambda item: isinstance(item, float))
+    stack = [(value, path, 0)]
+    while stack:
+        item, item_path, parent_depth = stack.pop()
+        if isinstance(item, float):
+            raise ValueError("float at %s" % item_path)
+        if isinstance(item, (dict, list, tuple)):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                raise reliance.NestingTooDeep()
+            # An exotic container subclass handing back fresh
+            # children per read misses the summary and descends
+            # unpruned, exactly as the old walk did.
+            height, flagged = summary.get(
+                id(item), (float("inf"), True))
+            if not flagged and (
+                    parent_depth + height
+                    <= reliance.MAX_NESTING_DEPTH):
+                continue
+            if isinstance(item, dict):
+                # Key names are withheld from locators, lane712:
+                # a secret used as a key name must never echo.
+                for child in reversed(list(item.values())):
+                    stack.append((child, item_path + ".<key>", depth))
+            else:
+                for index in range(len(item) - 1, -1, -1):
+                    stack.append((item[index],
+                                  "%s[%d]" % (item_path, index), depth))
 
 
 def canonical_json_bytes(value):
-    """Sorted key JSON, explicit nulls, finite numbers, one newline."""
+    """Sorted key JSON, explicit nulls, finite numbers, one newline.
+
+    Lane773: the float and depth pre-check costs distinct
+    containers; the bytes are the expanded value, so a shared
+    graph encodes at its expanded size by construction and no
+    memo shrinks them. Record hash inherits both facts.
+    """
     _reject_floats(value)
     text = json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False)
@@ -119,7 +162,61 @@ def record_sha256(record):
 
 
 def ss_case_registry_sha256():
-    return sha256_hex(canonical_json_bytes(SS_CASE_REGISTRY))
+    return reliance.ss_case_registry_sha256()
+
+
+# Locator allowlist, lane729: only these closed schema key names
+# may appear in a duplicate locator. Every other key name is
+# withheld, so a secret used as a key name never echoes. The set is
+# locator precision only, never judgement: a schema field missing
+# here locates as <key> until added, failing closed.
+LOCATOR_KNOWN_KEYS = frozenset({
+    "schema_version", "header", "amendment_rows", "permission_block",
+    "timing", "verdict", "record_sha256", "family", "printed_line",
+    "record_id", "record_version", "supersedes",
+    "census_generation_state", "census_generation",
+    "slot_head_commit", "slot_tree", "origin_readback",
+    "live_sync_state", "live_sync_proof", "module_hashes",
+    "copy_census", "shape_list", "control_list",
+    "disposition_block", "disposition_sha256", "header_quote",
+    "header_quote_sha256", "quote_equality_claim", "author_role",
+    "probe_author_role", "repair_author_role", "evaluator_role",
+    "evaluator_file_path", "evaluator_file_sha256",
+    "evaluator_schema_version", "ss_case_registry_sha256",
+    "amendment_recorded_at", "header_frozen_at",
+    "held_execution_state", "held_execution_started_at",
+    "held_execution_finished_at", "held_count_declaration",
+    "state", "exact_words", "recorded_at", "shapes_named",
+    "board_scope", "surfaces", "expiry_at", "expiry_event",
+    "downside_read_back", "evidence_shown", "sentence_sha256",
+    "append_only_record", "readback_confirmed",
+    "readback_confirmed_at", "row_id", "amendment_kind",
+    "first_carried_record_version", "part1_exact_text",
+    "part2_tokens", "part3_binding_cells",
+    "part4_expected_judge_results", "part5_controls",
+    "part6_upstream_duty", "disposition", "held_effect",
+    "probe_reference", "downside", "separation_proof",
+    "entry_count", "sha256", "path", "probe_row_id", "run_at",
+    "input_sha256", "output_sha256", "head_commit",
+    "shape_list_sha256", "denominator", "verdict_word",
+    "not_run_reason",
+})
+
+
+def _duplicate_locator(parent, key):
+    locator = "$"
+    for segment in parent:
+        if isinstance(segment, int):
+            locator += "[%d]" % segment
+        elif segment in LOCATOR_KNOWN_KEYS:
+            locator += "." + segment
+        else:
+            locator += ".<key>"
+    if key in LOCATOR_KNOWN_KEYS:
+        locator += "." + key
+    else:
+        locator += ".<duplicate-key>"
+    return locator
 
 
 def strict_load_json_bytes(data, label):
@@ -131,11 +228,35 @@ def strict_load_json_bytes(data, label):
         raise RefusalError([_error(
             "unparseable_json", label, "artefact is not UTF-8 JSON")])
 
+    # Lane741: hostile nesting refuses by name before the
+    # duplicate scanner or the parser can recurse into a crash.
+    # The cap sits above the scanner cap, so a duplicate at
+    # depth 210 keeps its placeholder refusal.
+    try:
+        reliance.check_json_text_depth(text)
+    except reliance.NestingTooDeep:
+        raise RefusalError([_error(
+            "nesting_too_deep", label,
+            "artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
+
+    duplicates = reliance.duplicate_key_paths(text)
+    if duplicates:
+        parent, key = duplicates[0]
+        raise RefusalError([_error(
+            "unparseable_json", label,
+            "duplicate key at %s refuses before judgement; only "
+            "closed schema key names appear in the locator"
+            % _duplicate_locator(parent, key))])
+
     def no_duplicates(pairs):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                raise ValueError("duplicate key %s" % key)
+                raise ValueError(
+                    "duplicate key at $; the scanner could not reach "
+                    "its parent path, so the key name stays withheld")
             obj[key] = value
         return obj
 
@@ -150,6 +271,16 @@ def strict_load_json_bytes(data, label):
         parse_constant=no_constant, parse_float=no_float)
     try:
         value, end = decoder.raw_decode(text)
+    except RecursionError:
+        # Lane741 defence in depth: the text depth pre-scan makes
+        # this unreachable at the shared cap, but a caller running
+        # under a lowered recursion limit still meets a named
+        # refusal, never a crash.
+        raise RefusalError([_error(
+            "nesting_too_deep", label,
+            "artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
     except ValueError as exc:
         raise RefusalError([_error(
             "unparseable_json", label, "strict JSON refused: %s" % exc)])
@@ -163,7 +294,7 @@ def strict_load_json_bytes(data, label):
 def parse_wat_timestamp(value, field="timestamp"):
     """Parse one Nigerian timestamp. Naive values and other offsets
     refuse. Equal timestamps never prove order."""
-    if not isinstance(value, str) or not _WAT_RE.match(value):
+    if not isinstance(value, str) or not _WAT_RE.fullmatch(value):
         raise ValueError("%s is not a Nigerian timestamp with the "
                          "+01:00 offset to the second" % field)
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S+01:00")
@@ -224,9 +355,10 @@ class _Schema:
         for field in obj:
             if field not in fields:
                 complete = False
-                self.err("unknown_field", path + "." + field,
-                         "unknown field refuses; the record cannot "
-                         "grade itself or state its own hash rule")
+                self.err("unknown_field", path + ".<unknown-key>",
+                         "unknown field refuses and its key name is "
+                         "withheld; the record cannot grade itself "
+                         "or state its own hash rule")
         return complete
 
     def string(self, value, path, allow_null=False):
@@ -263,7 +395,7 @@ class _Schema:
             return
         if not isinstance(value, str):
             self.err("wrong_type", path, "expected a string")
-        elif value != "" and not pattern.match(value):
+        elif value != "" and not pattern.fullmatch(value):
             self.err(code, path,
                      "non-blank %s is malformed and refuses" % label)
 
@@ -885,6 +1017,13 @@ def validate_record_schema(record):
                        "the amendment record is one JSON object")]
     try:
         _reject_floats(record)
+    except reliance.NestingTooDeep:
+        # Lane741: deep nesting is its own named refusal, never
+        # folded into the float wording and never a crash.
+        schema.err("nesting_too_deep", "record",
+                   "record nesting exceeds the shared depth cap "
+                   "and refuses before judgement; no part of the "
+                   "nested value is echoed")
     except ValueError as exc:
         schema.err("wrong_type", "record",
                    "a float anywhere refuses: %s" % exc)
@@ -1049,6 +1188,16 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "synthetic_bundle_refused", "bundle.synthetic",
             "a synthetic bundle refuses without the test allowance, "
             "which the wrapper never passes")])
+    # Lane741: a deep or cyclic direct-caller record refuses by
+    # name before any serialisation walk, grants fixed false.
+    try:
+        reliance.check_value_depth(record)
+    except reliance.NestingTooDeep:
+        return dict(fixed, refusal=True, errors=[_error(
+            "nesting_too_deep", "record",
+            "record nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
     if not bundle.get("synthetic") and "syn571-" in json.dumps(record):
         return dict(fixed, refusal=True, errors=[_error(
             "synthetic_value_in_real_bundle", "record",
@@ -1253,15 +1402,25 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "bound shape list bytes are absent from the bundle",
             "blocked")
     else:
-        shape_entries = [line for line in
-                         shape_bytes.decode("utf-8").splitlines()
-                         if line.strip()]
+        try:
+            shape_entries = [line for line in
+                             shape_bytes.decode("utf-8").splitlines()
+                             if line.strip()]
+        except (UnicodeDecodeError, AttributeError):
+            # Lane729: named finding, never a decode traceback.
+            shape_entries = None
+            add("shape_list_not_utf8", "SS10", "shape_list",
+                "header.shape_list",
+                "bound shape list bytes are not valid UTF-8; the "
+                "list cannot be read and no raw bytes are echoed",
+                "blocked")
         if sha256_hex(shape_bytes) != header["shape_list"]["sha256"]:
             add("shape_list_hash_mismatch", "SS10", "shape_list",
                 "header.shape_list.sha256",
                 "shape list hash does not recompute over the exact "
                 "list bytes", "blocked")
-        if len(shape_entries) != header["shape_list"]["entry_count"]:
+        if shape_entries is not None and len(shape_entries) != \
+                header["shape_list"]["entry_count"]:
             add("shape_list_count_mismatch", "SS10", "shape_list",
                 "header.shape_list.entry_count",
                 "shape list entry count claimed %d and counted %d "
@@ -1269,7 +1428,8 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                 % (header["shape_list"]["entry_count"],
                    len(shape_entries)), "blocked")
         for text in ADOPTED_SHAPE_TEXTS:
-            if text not in shape_entries:
+            if shape_entries is not None and \
+                    text not in shape_entries:
                 add("adopted_shape_missing", "SS10", "shape_list",
                     "header.shape_list",
                     "adopted shape %r is absent from the bound shape "
@@ -1282,7 +1442,17 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "bound control list bytes are absent from the bundle",
             "blocked")
     else:
-        for line in control_bytes.decode("utf-8").splitlines():
+        try:
+            control_lines = control_bytes.decode(
+                "utf-8").splitlines()
+        except (UnicodeDecodeError, AttributeError):
+            control_lines = None
+            add("control_list_not_utf8", "SS10", "controls",
+                "header.control_list",
+                "bound control list bytes are not valid UTF-8; "
+                "the list cannot be read and no raw bytes are "
+                "echoed", "blocked")
+        for line in control_lines or []:
             parts = line.split()
             if len(parts) >= 2:
                 control_kinds[parts[0]] = parts[1]
@@ -1292,7 +1462,8 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                 "header.control_list.sha256",
                 "control list hash does not recompute over the exact "
                 "list bytes", "blocked")
-        if len(control_kinds) != header["control_list"]["entry_count"]:
+        if control_lines is not None and len(control_kinds) != \
+                header["control_list"]["entry_count"]:
             add("control_list_count_mismatch", "SS10", "controls",
                 "header.control_list.entry_count",
                 "control list entry count claimed %d and counted %d "
@@ -1569,7 +1740,7 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                          executed)
     part1_missing = any(row["part1_exact_text"] is None
                         for row in rows)
-    for entry in shape_entries:
+    for entry in shape_entries or []:
         if entry not in row_texts and not part1_missing:
             add("shape_list_entry_unnamed", "SS10", "shape_list",
                 "header.shape_list",
@@ -1625,27 +1796,31 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
                 base + ".probe_reference.output_sha256",
                 "row %s probe output hash does not recompute"
                 % row_id, "blocked", row_id=row_id)
-        lines = [line for line in
-                 bundle_probe["output"].decode("utf-8").splitlines()
-                 if line.strip()]
-        recount = {
-            "shape_executions": sum("shape=" in l for l in lines),
-            "cell_executions": sum("cell=" in l for l in lines),
-            "judge_executions": sum("judge=" in l for l in lines),
-            "total_executions": len(lines),
-            "unjudged_count": sum("result=unjudged" in l
-                                  for l in lines),
-            "not_run_count": sum("result=not_run" in l for l in lines),
-        }
+        try:
+            recount = reliance.recount_probe_denominator(
+                bundle_probe["output"])
+        except reliance.ProbeOutputNotUtf8:
+            # Lane729: named stopped finding, grants stay false,
+            # no traceback and no raw bytes echoed.
+            add("probe_output_not_utf8", "SS10", "probe",
+                base + ".probe_reference.denominator",
+                "row %s probe output bytes are not valid UTF-8; "
+                "the denominator cannot recount under %s and no "
+                "raw bytes are echoed"
+                % (row_id, PROBE_DENOMINATOR_CONVENTION),
+                "stopped", row_id=row_id)
+            recount = None
         claimed = probe["denominator"]
         wrong = [field for field in recount
-                 if claimed[field] != recount[field]]
+                 if claimed[field] != recount[field]] \
+            if recount is not None else []
         if wrong:
             add("probe_denominator_unsupported", None, "probe",
                 base + ".probe_reference.denominator",
                 "row %s denominator fields %s are not supported by "
-                "the output bytes; claimed beside recomputed %s "
-                "against %s" % (row_id, ", ".join(wrong), claimed,
+                "the output bytes under %s; claimed beside recomputed %s "
+                "against %s" % (row_id, ", ".join(wrong),
+                                PROBE_DENOMINATOR_CONVENTION, claimed,
                                 recount), "stopped", row_id=row_id)
     if probe["head_commit"] != header["slot_head_commit"]:
         add("probe_head_mismatch", "SS03", "probe",
@@ -1678,7 +1853,24 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
 def _check_controls_actual(add, evidence, executed):
     results = evidence.get("control_results") or {}
     for control_id, result in sorted(results.items()):
-        if control_id.startswith("C-LAW"):
+        kind = reliance.classify_control_id(control_id)
+        if kind is None:
+            # Lane729 and lane741: the raw identifier is withheld
+            # and only a coarse length class prints, never the
+            # exact length, so a secret used as a control
+            # identifier never echoes and no length oracle remains
+            # beyond the class.
+            add("control_id_unclassified", "SS11", "controls",
+                "control_results",
+                "control identifier <unclassified-control-id> of "
+                "length class %s matches neither exact "
+                "C-LAW-<digits> nor C-BAN-<digits>; it is named "
+                "unclassified and never guessed lawful or banned "
+                "from a loose prefix"
+                % reliance.control_id_length_bucket(control_id),
+                "void" if executed else "stopped")
+            continue
+        if kind == "lawful":
             for judge in ("register", "native"):
                 if result.get(judge) == "banned":
                     add("lawful_control_banned", "SS11", "controls",
@@ -1689,7 +1881,7 @@ def _check_controls_actual(add, evidence, executed):
                         "balanced against true exclusions"
                         % (control_id, judge),
                         "void" if executed else "stopped")
-        if control_id.startswith("C-BAN"):
+        if kind == "banned":
             for judge in ("register", "native"):
                 if result.get(judge) == "lawful":
                     add("banned_control_passing", "SS11", "controls",
