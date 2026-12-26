@@ -94,6 +94,48 @@ class WithheldStatusWriterTest(unittest.TestCase):
         path = cli._write_withheld_event(["CHECK_Z"])
         self.assert_withheld_readable(path)
 
+    def test_bad_run_date_refused_by_every_writer(self):
+        for bad in ("../escape", "2026-02-30", "2026-12-25/x", "25-12-2026"):
+            with self.assertRaises(ValueError, msg=bad):
+                write_withheld_event(self.dir, bad, "r", ["X"], "")
+            agent = verifier_agent.VerifierAgent.__new__(
+                verifier_agent.VerifierAgent)
+            agent.args = {"verifier_dir": self.dir}
+            agent.out_dir = self.dir
+            agent.date = bad
+            agent.run_id = "r"
+            agent.verdict_path = ""
+            with self.assertRaises(ValueError, msg=bad):
+                agent._write_withheld_event(["X"])
+            loader = importlib.machinery.SourceFileLoader(
+                "goat_verify_lane2486", os.path.join(FILES, "goat_verify"))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            cli = mod.GoatVerify.__new__(mod.GoatVerify)
+            cli.args = {"verifier_dir": self.dir}
+            cli.effective_dir = self.dir
+            cli.date = bad
+            cli.run_id = "r"
+            with self.assertRaises(ValueError, msg=bad):
+                cli._write_withheld_event(["X"])
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertFalse(os.path.exists(
+            os.path.join(os.path.dirname(self.dir), "escape.json")))
+
+    def test_shell_crash_writer_refuses_bad_run_date(self):
+        fake = os.path.join(self.dir, "agent")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "goat_verify"), "w") as fh:
+            fh.write("import sys\nsys.exit(3)\n")
+        proc = subprocess.run(
+            ["bash", os.path.join(FILES, "run_verifier_agent.sh"),
+             "--date", "../escape", "--run-dir", self.dir,
+             "--verifier-dir", self.dir, "--agent-dir", fake],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["agent"])
+
     def test_shell_crash_writer_names_status_and_run_date(self):
         fake = os.path.join(self.dir, "agent")
         os.makedirs(fake)
