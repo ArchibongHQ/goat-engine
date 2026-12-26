@@ -217,6 +217,35 @@ def _confidence_fraction(v):
                   "must name confidence_unit fraction" % raw)
 
 
+def _push_fraction(v):
+    """(fraction, problem). Producer p_push is a fraction.
+
+    Absent means no push leg recorded and reads zero. A named
+    percent unit follows the confidence unit rule: above one
+    and at or below 100, divided by 100. Without a unit, a
+    value above one is ambiguous and never guessed as percent.
+    """
+    if "p_push" not in v or v.get("p_push") is None:
+        return 0.0, None
+    raw = _num(v.get("p_push"))
+    if raw is None:
+        return None, "p_push is not a finite number"
+    unit_raw = str(v.get("p_push_unit")
+                   or v.get("p_push_units") or "").strip().lower()
+    unit = "%" if unit_raw == "%" else _norm(unit_raw)
+    if unit in ("percent", "percentage", "%"):
+        if 1.0 < raw <= 100.0:
+            return raw / 100.0, None
+        return None, "p_push units percent but value %r" % raw
+    if unit and unit not in ("fraction", "probability", "proportion"):
+        return None, "p_push units %r are not recognised" % unit
+    if 0.0 <= raw <= 1.0:
+        return raw, None
+    return None, ("p_push %r outside fraction range 0 to 1; "
+                  "percent records must name p_push_unit percent"
+                  % raw)
+
+
 def chosen_from_arbiter_finals(verdicts):
     """Map Arbiter finals to the imported chosen-leg shape.
 
@@ -290,9 +319,11 @@ def chosen_from_arbiter_finals(verdicts):
                                        % fam})
             continue
         chance = min(0.99, max(0.01, chance))
-        push = _num(v.get("p_push")) or 0.0
-        if push > 1.0:
-            push = push / 100.0
+        push, push_problem = _push_fraction(v)
+        if push is None:
+            excluded.append({"fixture": name,
+                             "reason": push_problem})
+            continue
         tier_raw = v.get("data_tier")
         if isinstance(tier_raw, bool) or tier_raw not in (0, 1, 2):
             tier, tier_why = 2, (

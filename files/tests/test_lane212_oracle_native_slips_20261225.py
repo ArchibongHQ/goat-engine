@@ -116,5 +116,28 @@ class OracleNativeSlipsTest(unittest.TestCase):
                 self.assertEqual(chosen[0]["key"],
                                  "Draw No Bet||Home")
 
+    def test_push_probability_range_excluded_by_name(self):
+        for label, extra in (
+                ("negative", {"p_push": -5}),
+                ("above 100", {"p_push": 500}),
+                ("ambiguous percent", {"p_push": 50}),
+                ("boolean", {"p_push": True}),
+                ("not a number", {"p_push": float("nan")})):
+            with self.subTest(label):
+                verdict = _verdict(1); verdict.update(extra)
+                chosen, excluded = native.chosen_from_arbiter_finals([verdict])
+                self.assertEqual(chosen, [])
+                self.assertEqual(len(excluded), 1)
+                self.assertIn("p_push", excluded[0]["reason"])
+        verdict = _verdict(1); verdict["p_push"] = 0.2
+        chosen, excluded = native.chosen_from_arbiter_finals([verdict])
+        self.assertEqual(excluded, [])
+        self.assertEqual(chosen[0]["p_stats_push"], 0.2)
+        verdict = _verdict(1)
+        verdict.update({"p_push": 20, "p_push_unit": "percent"})
+        chosen, excluded = native.chosen_from_arbiter_finals([verdict])
+        self.assertEqual(excluded, [])
+        self.assertEqual(chosen[0]["p_stats_push"], 0.2)
+
 if __name__ == "__main__":
     unittest.main()
