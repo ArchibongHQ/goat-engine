@@ -24,7 +24,10 @@ const checks = [
   ['no preview label', !/preview only|Preview, no live|in this preview/i.test(html)],
   ['bookmaker proven wording', html.includes('Conversion routes, stated plainly') && html.includes('SportyBet is the source') && html.includes('0 live routes are proven') && !html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
-  ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
+  // Test-change-reason: 26 Dec 2026 homepage wiring. Prices and payment
+  // FAQ copy are off the homepage; the scored section renders only from
+  // the signed bundle between its markers, unavailable never zero.
+  ['scored proof markers, no prices', html.includes('<!-- scored-proof:start -->') && html.includes('id="scored-proof"') && !html.includes('id="planGrid"') && !/₦[\d,]/.test(html) && !html.includes('How do I pay?')],
   // Test-change-reason: strengthened, not weakened. The full honest phrase
   // must appear in all three surfaces (schema, noscript, rendered list),
   // matching the three question and floor counts already guarded here.
