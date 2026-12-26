@@ -158,6 +158,71 @@ class GoogleAiModeSummaryBridgeTest(unittest.TestCase):
         self.assertEqual(records, {})
         self.assertTrue(any("odds" in r for r in refusals))
 
+    def test_legacy_vote_bearing_keys_refuse_by_name(self):
+        # Every key votes_from_context reads must refuse here, or
+        # the same evidence votes twice through this bridge.
+        vote_keys = [
+            "xg_home", "xg_away", "expected_goals_home",
+            "expected_goals_away", "probabilities", "probs",
+            "outcome_probs", "odds_by_outcome", "book_odds",
+            "exchange_odds", "prob", "estimated_probability",
+            "odds_estimate_probability", "lean", "direction",
+            "lean_probability", "xg_for", "xg_against"]
+        for key in vote_keys:
+            records, refusals = self._read(
+                {"sr:match:1": {key: 1.6, "field": "injuries"}})
+            self.assertEqual(records, {}, key)
+            self.assertTrue(
+                any(key in r for r in refusals), (key, refusals))
+
+    def test_field_judgement_is_canonical(self):
+        variants = ["Expected_Goals", "XG", " expected_goals ",
+                    "expected-goals", "expectedGoals",
+                    "odds_estimate", "Odds"]
+        for field in variants:
+            records, refusals = self._read(self._summary([
+                {"eventId": "sr:match:1", "field": field,
+                 "unit_id": "Home", "accepted": 1}]))
+            self.assertEqual(records, {}, field)
+            self.assertTrue(refusals, field)
+        for key in ["Expected_Goals", "xgFor", "XG_HOME",
+                    "Lean-Probability"]:
+            records, refusals = self._read(
+                {"sr:match:1": {key: 1.6, "field": "injuries"}})
+            self.assertEqual(records, {}, key)
+            self.assertTrue(refusals, key)
+
+    def test_malformed_shapes_refuse_without_crash_or_echo(self):
+        long_id = "sr:match:" + "9" * 5000
+        records, refusals = self._read(self._summary([
+            {"eventId": ["sr:match:1"], "field": "injuries",
+             "accepted": 1},
+            {"eventId": {"id": "sr:match:1"}, "field": "injuries",
+             "accepted": 1},
+            {"eventId": "sr:match:1", "field": ["injuries"],
+             "accepted": 1},
+            {"eventId": "sr:match:1", "field": "injuries",
+             "accepted": 1, "answered": {"count": 1}},
+            {"eventId": "sr:match:1", "field": "injuries",
+             "accepted": -1},
+            {"eventId": long_id, "field": "injuries",
+             "accepted": 1},
+            {"eventId": "sr:match:1", "field": "recent_results",
+             "unit_id": "Home", "accepted": 1, "answered": 1,
+             "parsed": 1}]))
+        # The one lawful row still lands. One bad row never loses
+        # the whole block, and no refusal echoes a long identifier
+        # whole.
+        rows = records["google_ai_mode"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            [f["field"] for f in rows[0]["value"]["fields"]],
+            ["recent_results"])
+        self.assertGreaterEqual(len(refusals), 6)
+        for refusal in refusals:
+            self.assertLess(len(refusal), 300, refusal[:80])
+            self.assertNotIn(long_id, refusal)
+
     def test_malformed_summary_refuses_by_name(self):
         records, refusals = self._read(
             {"date": "2026-12-26", "consumption_records": "nope"})

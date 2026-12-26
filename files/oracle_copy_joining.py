@@ -128,9 +128,36 @@ def verify_copied_files(base=None):
 # Fields that must never cross the Google AI Mode bridge. Expected
 # goals reach analysis through their own validated path and odds
 # through bookmaker prices, so carrying either here would count the
-# same evidence twice.
-_BRIDGE_REFUSED_FIELDS = ("expected_goals", "xg", "odds", "price",
-                          "prices", "fair_probs", "probability")
+# same evidence twice. The set names every key the decision vote
+# reads, in canonical form, so no vote-bearing value enters under a
+# pair name, a probability name, or a lean name either.
+_BRIDGE_REFUSED_FIELDS = (
+    "expected_goals", "xg", "odds", "price", "prices",
+    "fair_probs", "probability", "xg_home", "xg_away",
+    "expected_goals_home", "expected_goals_away", "xg_for",
+    "xg_against", "probabilities", "probs", "outcome_probs",
+    "odds_by_outcome", "book_odds", "exchange_odds", "prob",
+    "estimated_probability", "odds_estimate_probability",
+    "odds_estimate", "lean", "direction", "lean_probability")
+
+
+def _canonical_field(name):
+    """Field name folded for judgement: case, padding, and
+    separators never change what a field is."""
+    return "".join(ch for ch in str(name).lower()
+                   if ch.isalnum())
+
+
+_BRIDGE_REFUSED_CANONICAL = frozenset(
+    _canonical_field(name) for name in _BRIDGE_REFUSED_FIELDS)
+
+
+def _bounded(value, limit=64):
+    """Echoed identifiers stay bounded, with length named."""
+    text = str(value)
+    if len(text) <= limit:
+        return text
+    return "%s... (%d characters)" % (text[:limit], len(text))
 
 
 def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
@@ -170,39 +197,65 @@ def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
                 "is not an object")
             continue
         event_id = row.get("eventId")
-        field = str(row.get("field") or "")
+        field = row.get("field")
         accepted = row.get("accepted")
-        if not event_id or not field:
+        if not isinstance(event_id, str) or not event_id \
+                or not isinstance(field, str) or not field:
             refusals.append(
                 "google_ai_mode summary malformed: consumption row "
-                "missing event identifier or field")
+                "event identifier is %s and field is %s, both "
+                "must be named strings"
+                % (type(event_id).__name__,
+                   type(field).__name__))
             continue
         if isinstance(accepted, bool) or not isinstance(
-                accepted, int):
+                accepted, int) or accepted < 0:
             refusals.append(
                 "google_ai_mode summary malformed: accepted count "
-                "for %s is not a whole number" % field)
+                "for %s is not a whole number at or above zero"
+                % _bounded(field))
             continue
-        if accepted <= 0:
+        counts = {}
+        malformed_count = None
+        for name in ("answered", "parsed"):
+            count = row.get(name)
+            if count is not None and (
+                    isinstance(count, bool)
+                    or not isinstance(count, int) or count < 0):
+                malformed_count = name
+                break
+            counts[name] = count
+        if malformed_count is not None:
+            refusals.append(
+                "google_ai_mode summary malformed: %s count for "
+                "%s is not a whole number at or above zero"
+                % (malformed_count, _bounded(field)))
             continue
-        if field in _BRIDGE_REFUSED_FIELDS:
+        if accepted == 0:
+            continue
+        if _canonical_field(field) in _BRIDGE_REFUSED_CANONICAL:
             refusals.append(
                 "google_ai_mode bridge refused field %s: it reaches "
                 "analysis through its own path, never counted twice"
-                % field)
+                % _bounded(field))
             continue
         event = by_id.get(event_id)
         if event is None:
             refusals.append(
                 "google_ai_mode bridge refused event %s: outside "
-                "the SportyBet Nigeria fixture universe" % event_id)
+                "the SportyBet Nigeria fixture universe"
+                % _bounded(event_id))
             continue
+        unit_id = row.get("unit_id")
+        if not isinstance(unit_id, (str, int)) \
+                or isinstance(unit_id, bool):
+            unit_id = None
         grouped.setdefault(event_id, []).append({
             "field": field,
-            "unit_id": row.get("unit_id"),
+            "unit_id": unit_id,
             "accepted": accepted,
-            "answered": row.get("answered"),
-            "parsed": row.get("parsed")})
+            "answered": counts["answered"],
+            "parsed": counts["parsed"]})
     rows = []
     for event_id, fields in grouped.items():
         event = by_id[event_id]
@@ -214,8 +267,9 @@ def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
             "source": ("copied Oracle code output, "
                        "google_ai_mode.json summary dated %s, "
                        "generated %s"
-                       % (summary_date,
-                          payload.get("generatedAt") or "unknown")),
+                       % (_bounded(summary_date),
+                          _bounded(payload.get("generatedAt")
+                                   or "unknown"))),
             "terms_risk": TERMS_RISKS["google_ai_mode"],
             "value": {"fields": fields}})
     return rows
@@ -265,13 +319,15 @@ def records_from_copied_outputs(work_dir, events, retrieved_at,
             if event is None or not isinstance(value, dict):
                 continue
             if family == "google_ai_mode":
-                refused = [k for k in _BRIDGE_REFUSED_FIELDS
-                           if k in value]
+                refused = [k for k in value
+                           if _canonical_field(k)
+                           in _BRIDGE_REFUSED_CANONICAL]
                 if refused:
                     refusals.append(
                         "google_ai_mode bridge refused field %s: "
                         "it reaches analysis through its own path, "
-                        "never counted twice" % refused[0])
+                        "never counted twice"
+                        % _bounded(refused[0]))
                     continue
             rows.append({
                 "eventId": event_id,
