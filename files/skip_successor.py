@@ -110,15 +110,35 @@ def _is_placeholder(value, reason=False):
         return True
     if _compact(canon) in _PLACEHOLDER_COMPACT:
         return True
+    def dressed(text):
+        return re.sub(r"\d+$", "", _compact(text)) \
+            in _PLACEHOLDER_COMPACT
+
     if reason:
         # Reason text keeps first-token judgement, so a lawful
         # reason mentioning a pending fix later still passes.
+        # The opening token judges in the same dress as an
+        # identity token: trailing digits stripped, and a
+        # single-letter run at the start joined, so tbd2 and
+        # u n k n o w n opening a reason refuse like plain tbd.
         first = re.split(r"[\s\-_/]+", canon, maxsplit=1)[0]
-        first_word = canon.split(" ", maxsplit=1)[0]
+        words = canon.split(" ")
+        run = ""
+        for word in words:
+            compact = _compact(word)
+            if len(compact) == 1 and compact.isalpha():
+                run += compact
+                continue
+            break
+        opening = " ".join(
+            re.sub(r"\d+$", "", token)
+            for token in re.split(r"[^a-z0-9/]+", canon) if token)
         return first in _PLACEHOLDER_WORDS \
-            or _compact(first_word) in _PLACEHOLDER_COMPACT \
-            or canon.startswith(tuple(
-                phrase + " " for phrase in _PLACEHOLDER_PHRASES))
+            or dressed(words[0]) \
+            or (len(run) > 1 and dressed(run)) \
+            or any(opening == phrase
+                   or opening.startswith(phrase + " ")
+                   for phrase in _PLACEHOLDER_PHRASES)
     # Identity fields refuse when any token is a placeholder
     # word, wherever it sits. A placeholder moved to second
     # position still means nobody is assigned, and so does one
@@ -128,10 +148,6 @@ def _is_placeholder(value, reason=False):
     # single-letter tokens judges joined. Comparison stays
     # whole-token after those normalisations, never substring,
     # so lawful names such as Unknownson keep passing.
-    def dressed(text):
-        return re.sub(r"\d+$", "", _compact(text)) \
-            in _PLACEHOLDER_COMPACT
-
     words = canon.split(" ")
     if any(dressed(word) for word in words):
         return True
@@ -151,7 +167,12 @@ def _is_placeholder(value, reason=False):
         return True
     if _PLACEHOLDER_LANE.search(canon):
         return True
-    padded = " " + re.sub(r"[^a-z0-9/]+", " ", canon) + " "
+    # Phrase placeholders judge on digit-stripped tokens, so
+    # to be named2 refuses like to be named; the digit suffix
+    # on the last phrase word is the same dress again.
+    padded = " " + " ".join(
+        re.sub(r"\d+$", "", token)
+        for token in re.split(r"[^a-z0-9/]+", canon) if token) + " "
     return any(" " + phrase + " " in padded
                for phrase in _PLACEHOLDER_PHRASES)
 

@@ -410,5 +410,71 @@ class PlaceholderDressTest(unittest.TestCase):
             self.assertTrue(result["ok"], name)
 
 
+class PhraseAndReasonDressTest(unittest.TestCase):
+    """Lane 1191 finding: phrase placeholders wearing a digit
+    suffix, and dressed placeholders opening reason text, are the
+    same nobody-assigned meaning in different dress."""
+
+    PHRASES = ("to be named2", "owner to be named2",
+               "to be decided3", "team to be decided12 lead")
+
+    def test_header_phrase_digit_suffix_refuses(self):
+        for variant in self.PHRASES:
+            record = clean_record()
+            record["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+            self.assertFalse(any(result["grants"].values()), variant)
+            record = clean_record()
+            record["evaluator"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+
+    def test_row_phrase_digit_suffix_refuses(self):
+        for variant in self.PHRASES:
+            record = clean_record()
+            record["rows"][0]["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("unknown_owner_or_expiry", found, variant)
+            record = clean_record()
+            record["rows"][0]["check_id"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_check_id_unset", found, variant)
+
+    def test_reason_opening_dress_refuses(self):
+        for reason in ("tbd2 awaiting fixture",
+                       "unknown2 fixture absent",
+                       "pending2 fixture",
+                       "u n k n o w n fixture",
+                       "to be named2 fixture"):
+            record = clean_record()
+            record["rows"][0]["reason"] = reason
+            result, found = codes(record)
+            self.assertFalse(result["ok"], reason)
+            self.assertIn("row_reason_unset", found, reason)
+            self.assertFalse(any(result["grants"].values()), reason)
+
+    def test_lawful_reason_and_names_still_pass(self):
+        for reason in ("fixture absent, pending fix lands",
+                       "fixture absent, owner to be named later",
+                       "a b c fixture absent on this machine"):
+            record = clean_record()
+            record["rows"][0]["reason"] = reason
+            result, found = codes(record)
+            self.assertEqual(found, [], reason)
+            self.assertTrue(result["ok"], reason)
+        for name in ("Unknownson", "Pendleton", "J R R Tolkien",
+                     "Adaeze Okafor"):
+            record = clean_record()
+            record["owner"] = name
+            result, found = codes(record)
+            self.assertEqual(found, [], name)
+            self.assertTrue(result["ok"], name)
+
+
 if __name__ == "__main__":
     unittest.main()
