@@ -3209,6 +3209,9 @@ class TenthReviewRegressionTests(unittest.TestCase):
             intended_judge_model="Kimi K3.1 Pro",
             judge_triggers=["agreement_audit_sample"],
             agreement_audit_due=True, agreement=True,
+            agreement_audit_seed=arb.agreement_audit_seed_provenance(
+                seed="audit-seed", event_id="sr:1",
+                strong_agreement=True),
             strong_agreement=True, margin=0.0, path="factcheck",
             reason="Audit sample.", slip_eligible=True,
             gate_failures=[])
@@ -3218,7 +3221,8 @@ class TenthReviewRegressionTests(unittest.TestCase):
                 "final_pick": {
                     "chosen_engine": "goat", "market": "1X2",
                     "specifier": "", "outcome": "Home",
-                    "odds": 1.9, "agreement": True},
+                    "odds": 1.9, "probability": 0.6,
+                    "agreement": True},
                 "record": record,
                 "goat_card": {"leg": LEG_A, "decision": "pick",
                               "core": {}},
