@@ -320,5 +320,80 @@ class TestLivescoreProducer(unittest.TestCase):
                               events=events), {})
 
 
+class TestLivescoreProducerTiming(unittest.TestCase):
+    """The crosscheck producer runs before acquisition reads it."""
+
+    def test_present_diff_untouched_producer_not_called(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(
+                work, "livescore_diff_2026-12-25.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("{}")
+            calls = []
+            out = ref.ensure_livescore_diff(
+                work, "2026-12-25",
+                producer=lambda *a: calls.append(a))
+            self.assertEqual(out["status"], "present")
+            self.assertEqual(calls, [])
+
+    def test_missing_diff_produced_first_then_readable(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            def producer(date, run_dir, fixtures_path):
+                payload = {
+                    "schema_version": 1, "step": "crosscheck",
+                    "date": date,
+                    "generated_at_wat":
+                        "2026-12-25T01:03:53+01:00",
+                    "in_both": [{
+                        "event_id": "sr:match:12345678",
+                        "kickoff_wat":
+                            "2026-12-25T18:00:00+01:00",
+                        "fixture_kickoff":
+                            "2026-12-25T18:00:00+01:00",
+                        "kickoff_match": True,
+                        "status": "Not started"}]}
+                path = os.path.join(
+                    run_dir, "livescore_diff_%s.json" % date)
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh)
+                return payload, "ok", path
+            out = ref.ensure_livescore_diff(
+                work, "2026-12-25", producer=producer)
+            self.assertEqual(out["status"], "produced")
+            records = ref.records_from_livescore_diff(
+                work, [event()], "2026-12-25T02:00:00+01:00",
+                run_date="2026-12-25")
+            self.assertEqual(
+                len(records["livescore_fixture_discovery"]), 1)
+
+    def test_producer_failure_named_never_raises(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            def producer(date, run_dir, fixtures_path):
+                raise RuntimeError("day list down")
+            out = ref.ensure_livescore_diff(
+                work, "2026-12-25", producer=producer)
+            self.assertEqual(out["status"], "producer_failed")
+            self.assertIn("day list down", out["reason"])
+            self.assertEqual(
+                ref.records_from_livescore_diff(
+                    work, [event()],
+                    "2026-12-25T02:00:00+01:00",
+                    run_date="2026-12-25"), {})
+
+    def test_bad_run_date_refused_without_producer(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            calls = []
+            out = ref.ensure_livescore_diff(
+                work, "../2026-12-25",
+                producer=lambda *a: calls.append(a))
+            self.assertEqual(out["status"], "refused")
+            self.assertEqual(calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
