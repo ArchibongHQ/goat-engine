@@ -875,7 +875,23 @@ class Lane313IncidentTest(Lane289IncidentTest):
                       "catalogue unknown", "team TBD",
                       "owner to confirm", "catalogue someone",
                       "owner to be decided", "team unassigned",
-                      "catalogue placeholder", "owner anyone"):
+                      "catalogue placeholder", "owner anyone",
+                      "owner_pending", "pending_owner",
+                      "owner to-confirm", "owner to  confirm",
+                      "owner to_confirm", "owner to-be-decided",
+                      "owner n.a.", "owner TBD123",
+                      "owner pending2", "owner x1",
+                      "owner unassigned2",
+                      "owner awaiting assignment",
+                      "owner awaiting confirmation",
+                      "owner not assigned", "owner not yet assigned",
+                      "owner to be named", "owner vacant",
+                      "catalogue owner awaiting assignment",
+                      "catalogue owner awaiting confirmation",
+                      "catalogue owner not assigned",
+                      "catalogue owner not yet assigned",
+                      "catalogue owner to be named",
+                      "catalogue owner vacant"):
             pack = build_pack(
                 matrix_path=self.matrix_path, artefact_paths=[],
                 recorded_owners=[owner],
@@ -892,7 +908,9 @@ class Lane313IncidentTest(Lane289IncidentTest):
                           owner)
         for owner in ("catalogue owner", "Peter Archibong",
                       "team lead", "owner of catalogue",
-                      "catalogue lane 999"):
+                      "catalogue lane 999", "nonetheless owner",
+                      "pendingford owner", "unknownson owner",
+                      "Xavier owner"):
             pack = build_pack(
                 matrix_path=self.matrix_path, artefact_paths=[],
                 recorded_owners=[owner],
@@ -928,6 +946,9 @@ class Lane313IncidentTest(Lane289IncidentTest):
                       self.codes(result))
         for identity, refused in (("coordinator pending", True),
                                   ("coordinator TBD", True),
+                                  ("coordinator_pending", True),
+                                  ("coordinator to-confirm", True),
+                                  ("coordinator awaiting assignment", True),
                                   ("coordinator", False)):
             pack = build_pack(
                 matrix_path=self.matrix_path,
