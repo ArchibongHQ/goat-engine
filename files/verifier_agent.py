@@ -362,7 +362,8 @@ class VerifierAgent:
                 self.verdict_path or "")
         except Exception:
             event = {
-                "date": self.date, "run_id": self.run_id,
+                "date": self.date, "run_date": self.date,
+                "status": "withheld", "run_id": self.run_id,
                 "event_type": "WITHHELD", "failing_checks": list(codes),
                 "verdict_file": self.verdict_path or "",
                 "timestamp_utc": now_iso(), "fixed": False, "fix_attempts": [],

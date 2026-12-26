@@ -124,6 +124,8 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
     from datetime import datetime, timezone
     event = {
         "date": date,
+        "run_date": date,
+        "status": "withheld",
         "run_id": run_id,
         "event_type": event_type,
         "failing_checks": list(failing_codes),
