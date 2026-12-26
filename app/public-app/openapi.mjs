@@ -172,7 +172,14 @@ export const PUBLIC_ROUTES = Object.freeze([
 // board_identity_code_forbidden, because the booking code is
 // stripped before the request is made. Responses are the exact
 // answers server.mjs and publishBoardIdentity return.
-const BOARD_IDENTITY_OPERATION = Object.freeze({
+// Lane1818: built fresh on every call. A shared object let one
+// caller mutate the contract for every later build in the process.
+function boardIdentityOperation() {
+  const hashOrNull = { anyOf: [
+    { type: 'string', pattern: '^[0-9a-f]{64}$' },
+    { type: 'null' },
+  ] };
+  return {
   parameters: [{
     name: 'x-board-identity-secret', in: 'header', required: true,
     description: 'Shared secret header, name only. The value comes '
@@ -193,12 +200,19 @@ const BOARD_IDENTITY_OPERATION = Object.freeze({
         status: { type: 'string',
           enum: ['coded', 'withheld', 'empty', 'unknown',
             'identity_unbound'] },
-        generationId: { type: ['string', 'null'], maxLength: 200 },
+        generationId: { anyOf: [
+          { type: 'string', minLength: 1, maxLength: 200 },
+          { type: 'null' },
+        ] },
         category: { type: 'string', enum: ['three_odds'] },
-        codeHash: { type: ['string', 'null'],
+        codeHash: { ...hashOrNull,
           description: 'Hash of the code, never the code itself. '
-            + 'Coded days carry the 64 hex hash, other days null.' },
-        legIdentityHash: { type: ['string', 'null'] },
+            + 'Coded days carry the 64 lower case hex hash, '
+            + 'other days null.' },
+        legIdentityHash: { anyOf: [
+          { type: 'string', pattern: '^[0-9a-f]{64}$' },
+          { type: 'null' },
+        ] },
         legIdentityHashLimit: { type: ['string', 'null'],
           enum: ['leg_hash_unproven_stripped_slip',
             'registry_leg_hash_absent', null] },
@@ -206,27 +220,80 @@ const BOARD_IDENTITY_OPERATION = Object.freeze({
           minimum: 1, maximum: 50 },
         combinedOdds: { type: ['number', 'null'],
           exclusiveMinimum: 0 },
-        legTuples: { type: ['array', 'null'], maxItems: 50,
-          items: { type: 'array', minItems: 4, maxItems: 4,
-            items: { type: 'string', maxLength: 500 } },
+        legTuples: { anyOf: [
+          { type: 'array', minItems: 1, maxItems: 50,
+            items: { type: 'array', minItems: 4, maxItems: 4,
+              prefixItems: [
+                { type: 'string', minLength: 1, maxLength: 500 },
+                { type: 'string', minLength: 1, maxLength: 500 },
+                { type: 'string', maxLength: 500 },
+                { type: 'string', minLength: 1, maxLength: 500 },
+              ],
+              items: false } },
+          { type: 'null' },
+        ],
           description: 'Event, market, specifier, outcome tuples. '
-            + 'Recomputed server side, never trusted alone.' },
+            + 'Event, market, and outcome are non empty, specifier '
+            + 'may be empty. Tuple count must equal legCount, a '
+            + 'rule plain JSON Schema cannot express, so the server '
+            + 'refuses a mismatch. Recomputed server side, never '
+            + 'trusted alone.' },
       },
+      allOf: [
+        { if: { properties: { status: { const: 'coded' } },
+            required: ['status'] },
+          then: { properties: {
+            generationId: { type: 'string', minLength: 1,
+              maxLength: 200 },
+            codeHash: { type: 'string',
+              pattern: '^[0-9a-f]{64}$' },
+            legCount: { type: 'integer', minimum: 1, maximum: 50 },
+          },
+          anyOf: [
+            { properties: {
+              legIdentityHash: { type: 'string',
+                pattern: '^[0-9a-f]{64}$' },
+              legIdentityHashLimit: { type: 'null' } } },
+            { properties: {
+              legIdentityHash: { type: 'null' },
+              legIdentityHashLimit: { type: 'string',
+                enum: ['leg_hash_unproven_stripped_slip',
+                  'registry_leg_hash_absent'] } } },
+          ] } },
+        { if: { properties: { status: { enum: ['withheld',
+              'empty', 'unknown', 'identity_unbound'] } },
+            required: ['status'] },
+          then: { properties: {
+            codeHash: { type: 'null' },
+            legIdentityHash: { type: 'null' },
+            legIdentityHashLimit: { type: 'null' },
+            legCount: { type: 'null' },
+            combinedOdds: { type: 'null' },
+            legTuples: { type: 'null' },
+          } } },
+      ],
     } } },
   },
   responses: {
     200: { description: 'Identity recorded, or exact republication '
       + 'with recorded false. Body carries ok, recorded, status, '
       + 'reason, boardDate, and mismatch false. No code is returned.' },
-    400: { description: 'invalid_json: body is not valid JSON' },
+    400: { description: 'invalid_json: body is not valid JSON, or '
+      + 'body is over 65536 characters' },
     401: { description: 'board_identity_auth_required: secret '
       + 'header missing or wrong, or secret unset in deployed mode' },
     422: { description: 'Refused and nothing recorded, plain '
-      + 'reason named: board_identity_code_forbidden, '
+      + 'reason named. An empty body parses as an empty object '
+      + 'and reaches this refusal as board_identity_malformed. '
+      + 'Full reason set: board_identity_code_forbidden, '
       + 'board_identity_malformed, board_identity_mismatch, '
-      + 'board_malformed, or a publish refusal reason' },
+      + 'board_malformed, board_unavailable, '
+      + 'board_publication_future_date, '
+      + 'board_publication_out_of_order, b8_store_corrupt, '
+      + 'board_record_failed' },
   },
-});
+  };
+}
 
 export function buildOpenApi() {
   const paths = {};
@@ -236,7 +303,7 @@ export function buildOpenApi() {
       summary: r.summary,
       'x-auth': r.auth,
       ...(r.path === '/api/internal/board-identity'
-        ? BOARD_IDENTITY_OPERATION
+        ? boardIdentityOperation()
         : { responses: {
           200: { description: 'OK' },
           ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
