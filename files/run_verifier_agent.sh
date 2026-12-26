@@ -65,6 +65,26 @@ if _parsed.isoformat() != str(date):
     print("run_verifier_agent.sh: refusing withheld event, "
           "run_date is not a real YYYY-MM-DD date")
     sys.exit(0)
+if not run_dir or "\x00" in run_dir:
+    print("run_verifier_agent.sh: refusing withheld event, "
+          "run folder is not an existing directory")
+    sys.exit(0)
+run_dir = os.path.realpath(run_dir)
+if not os.path.isdir(run_dir):
+    print("run_verifier_agent.sh: refusing withheld event, "
+          "run folder is not an existing directory")
+    sys.exit(0)
+_name = "withheld_%s.json" % date
+for _candidate in (os.path.join(run_dir, _name),
+                   os.path.join(run_dir, _name + ".tmp")):
+    if os.path.islink(_candidate):
+        print("run_verifier_agent.sh: refusing withheld event, "
+              "run folder event path is a link")
+        sys.exit(0)
+    if os.path.commonpath([run_dir, _candidate]) != run_dir:
+        print("run_verifier_agent.sh: refusing withheld event, "
+              "run folder event path escapes the folder")
+        sys.exit(0)
 event = {"date": date, "run_date": date, "status": "withheld",
          "run_id": date + "T04:15", "event_type": "WITHHELD",
          "failing_checks": ["AGENT_CRASH"],
@@ -74,7 +94,10 @@ from datetime import datetime, timezone
 event["timestamp_utc"] = datetime.now(timezone.utc).isoformat()
 path = os.path.join(run_dir, "withheld_%s.json" % date)
 tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as h:
+_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+if hasattr(os, "O_NOFOLLOW"):
+    _flags |= os.O_NOFOLLOW
+with os.fdopen(os.open(tmp, _flags, 0o666), "w", encoding="utf-8") as h:
     json.dump(event, h, indent=1, sort_keys=True)
 os.replace(tmp, path)
 print("run_verifier_agent.sh: CLI died with no verdict file — "
