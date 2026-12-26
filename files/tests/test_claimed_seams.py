@@ -610,6 +610,64 @@ class TestMorningSeam(unittest.TestCase):
         self.assertIn("market odds incomplete",
                       block["present_subset_label"])
 
+    def test_morning_diagnostic_prefix_suffix_never_survives(self):
+        # Lane1951: lane1896 blocked because a diagnostic
+        # prefix carried any suffix verbatim beside partial
+        # status and a null headline. A non-complete status
+        # carries exact canonical diagnostic labels only, so
+        # every prefix with a complete denominator or full
+        # headline suffix takes the diagnostic label. Lawful
+        # exact labels keep their label and stated count.
+        claimed = {"brier_status": "complete",
+                   "log_loss_status": "complete",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        base = {"brier_oracle": 0.5, "brier_market": 0.4,
+                "brier_skill": 0.1, "logloss_oracle": 0.5,
+                "logloss_market": 0.6, "n": 4,
+                "market_status": "partial",
+                "market_denominator": 4, "market_valid": 3,
+                "market_missing": 1, "market_invalid": 0,
+                "claimed": claimed}
+        for prefix in ("market odds incomplete",
+                       "present subset diagnostic",
+                       "partial subset diagnostic",
+                       "stopped claimed state",
+                       "stopped duplicate identity",
+                       "empty denominator"):
+            label = (prefix + " complete denominator "
+                     "full headline")
+            with self.subTest(label=label):
+                block = morning_mod.brier_block(dict(
+                    base, present_subset_n=0,
+                    present_subset_label=label))
+                self.assertEqual(block["brier_status"],
+                                 "partial")
+                self.assertIsNone(block["model"])
+                self.assertEqual(block["present_subset_n"], 3)
+                self.assertEqual(
+                    block["present_subset_label"],
+                    "market odds incomplete, subset diagnostic "
+                    "only, not headline")
+        for label in (
+                "market odds incomplete, subset diagnostic "
+                "only, not headline",
+                "present subset diagnostic only, not headline",
+                "partial subset diagnostic only, not headline",
+                "stopped claimed state, subset diagnostic "
+                "only, not headline",
+                "stopped duplicate identity, no subset mean",
+                "empty denominator, no subset mean"):
+            with self.subTest(label=label):
+                block = morning_mod.brier_block(dict(
+                    base, present_subset_n=2,
+                    present_subset_label=label))
+                self.assertEqual(block["present_subset_n"], 2)
+                self.assertEqual(block["present_subset_label"],
+                                 label)
+
     def test_morning_log_loss_line_gated_on_log_status(self):
         # Lane885: the log-loss note line checked brier status
         # only, so it printed beside log stopped or partial
