@@ -119,6 +119,8 @@ REPAIRS = {
     "parse_invalid_utf8": "Emit UTF-8 JSON bytes only.",
     "parse_invalid_json": "Emit one strict JSON object only.",
     "parse_non_finite": "Emit finite JSON values only.",
+    "parse_too_deep": "Emit the flat bundle shape the schema names.",
+    "parse_integer_too_large": "Emit counts within the schema range.",
     "float_forbidden": "Emit a decimal string, never a JSON float.",
     "unknown_field": "Remove the field or version the schema.",
     "missing_field": "Emit the full object under schema version 1.",
@@ -191,6 +193,10 @@ class _ParseRefusal(Exception):
         self.field = field
 
 
+MAX_PARSE_DEPTH = 100
+MAX_INTEGER_DIGITS = 30
+
+
 class _Parser:
     """Strict JSON parser tracking field paths for refusal codes."""
 
@@ -208,18 +214,20 @@ class _Parser:
         return self.text[self.pos] if self.pos < len(self.text) else ""
 
     def parse(self):
-        value = self._value("$")
+        value = self._value("$", 0)
         self._ws()
         if self.pos != len(self.text):
             raise _ParseRefusal("parse_trailing_bytes", "$")
         return value
 
-    def _value(self, path):
+    def _value(self, path, depth):
+        if depth > MAX_PARSE_DEPTH:
+            raise _ParseRefusal("parse_too_deep", path)
         ch = self._peek()
         if ch == "{":
-            return self._object(path)
+            return self._object(path, depth)
         if ch == "[":
-            return self._array(path)
+            return self._array(path, depth)
         if ch == '"':
             return self._string(path)
         if self.text.startswith("true", self.pos):
@@ -256,9 +264,11 @@ class _Parser:
         self.pos += len(token)
         if "." in token or "e" in token or "E" in token:
             raise _ParseRefusal("float_forbidden", path)
+        if len(token.lstrip("-")) > MAX_INTEGER_DIGITS:
+            raise _ParseRefusal("parse_integer_too_large", path)
         return int(token)
 
-    def _object(self, path):
+    def _object(self, path, depth):
         self.pos += 1
         out = {}
         if self._peek() == "}":
@@ -275,7 +285,7 @@ class _Parser:
             if self._peek() != ":":
                 raise _ParseRefusal("parse_invalid_json", child)
             self.pos += 1
-            out[key] = self._value(child)
+            out[key] = self._value(child, depth + 1)
             ch = self._peek()
             if ch == ",":
                 self.pos += 1
@@ -285,7 +295,7 @@ class _Parser:
                 return out
             raise _ParseRefusal("parse_invalid_json", path)
 
-    def _array(self, path):
+    def _array(self, path, depth):
         self.pos += 1
         out = []
         if self._peek() == "]":
@@ -293,7 +303,7 @@ class _Parser:
             return out
         index = 0
         while True:
-            out.append(self._value("%s[%d]" % (path, index)))
+            out.append(self._value("%s[%d]" % (path, index), depth + 1))
             index += 1
             ch = self._peek()
             if ch == ",":
