@@ -860,6 +860,12 @@ class TestBbcRssProducer(unittest.TestCase):
             ({"wolverhampton_wanderers": [self._row(
                 "Wolves face Arsenal in the cup")]},
              event(home="Wolverhampton Wanderers", away="Arsenal")),
+            ({"ajax": [self._row(
+                "Ajax face Arsenal in the cup")]},
+             event(home="Ajax", away="Arsenal")),
+            ({"sporting_cp": [self._row(
+                "Sporting face Arsenal in the cup")]},
+             event(home="Sporting CP", away="Arsenal")),
         ]
         for teams, fixture in cases:
             with tempfile.TemporaryDirectory() as tmp:
@@ -882,6 +888,12 @@ class TestBbcRssProducer(unittest.TestCase):
             ({"tottenham_hotspur": [self._row(
                 "spurs face Arsenal in the cup")]},
              event(home="Tottenham Hotspur", away="Arsenal")),
+            ({"ajax": [self._row(
+                "Ajax Cape Town face Arsenal in the cup")]},
+             event(home="Ajax", away="Arsenal")),
+            ({"sporting_cp": [self._row(
+                "Sporting Kansas City face Arsenal in the cup")]},
+             event(home="Sporting CP", away="Arsenal")),
         ]
         for teams, fixture in cases:
             with tempfile.TemporaryDirectory() as tmp:
