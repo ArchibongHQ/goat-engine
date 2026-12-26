@@ -58,6 +58,35 @@ class WriterDefenceTest(unittest.TestCase):
         self.assertNotIn("xg", ev)
         self.assertEqual(trace[0]["status"], "quarantined")
 
+    def test_boolean_values_never_write(self):
+        # Lane 3482: True converts to 1.0 through float(), which
+        # sits inside the lawful bounds, so without an explicit
+        # boolean refusal a flag would write as a measurement.
+        for kwargs in ({"xgf": True}, {"xga": True}, {"n": True}):
+            with self.subTest(**kwargs):
+                ev = _event()
+                trace = agf.apply_gapfill(ev, [
+                    _xg_entry("home", "Alpha FC", **kwargs)])
+                self.assertNotIn("xg", ev)
+                self.assertEqual(trace[0]["status"], "quarantined")
+                self.assertEqual(trace[0]["quarantine_reasons"],
+                                 ["xg_value_not_measurement"])
+                self.assertFalse(trace[0]["consumed"])
+
+    def test_huge_integer_values_quarantine_not_crash(self):
+        # Lane 3482: float() on a huge integer raises
+        # OverflowError. The writer must refuse by name, never
+        # crash the gap landing.
+        for kwargs in ({"xgf": 10 ** 400}, {"xga": 10 ** 400},
+                       {"n": 10 ** 400}):
+            with self.subTest(field=list(kwargs)[0]):
+                ev = _event()
+                trace = agf.apply_gapfill(ev, [
+                    _xg_entry("home", "Alpha FC", **kwargs)])
+                self.assertNotIn("xg", ev)
+                self.assertEqual(trace[0]["status"], "quarantined")
+                self.assertFalse(trace[0]["consumed"])
+
     def test_valid_parser_shape_still_writes(self):
         ev = _event()
         agf.apply_gapfill(ev, [
