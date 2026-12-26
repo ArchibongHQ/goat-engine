@@ -93,6 +93,24 @@ SOURCE_FIELDS = ("tracker_sha256", "scores_sha256", "generation_ids",
 SIGNING_FIELDS = ("owner_role", "evaluator_role", "signed_at_wat",
                   "attestation_sha256")
 
+# Exact wording templates. Reason and claim must equal these strings
+# for the recomputed state, with no normalisation.
+REASON_TEMPLATES = {
+    "scored_days": "Scored days bar is not met.",
+    "per_bin": "Per-bin resolved bar is not met.",
+    "interval": "Confidence interval bar is not met.",
+    "clv_coverage": "Closing-line coverage bar is not met.",
+    "close_source": "Close source bar is not met.",
+    None: "Every claims bar passes.",
+}
+CLAIM_TEMPLATES = {
+    "claim_interim": "Confidence is interim judgement. No proven "
+                     "edge is claimed from this snapshot.",
+    "claim_bars_pass": "Every claims bar passes. No proven edge is "
+                       "claimed from this snapshot.",
+}
+PLAIN_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+
 _MISSING = object()
 
 REPAIRS = {
@@ -129,6 +147,9 @@ REPAIRS = {
         "Restore a signed bundle or remove scored numbers from surfaces.",
     "missing_input": "Name the required judgement input; never default it.",
     "input_invalid": "Emit one strict JSON input object.",
+    "input_type_invalid": "Emit the exact type the input schema names.",
+    "input_date_invalid": "Emit a real YYYY-MM-DD date.",
+    "input_unknown_field": "Remove the field or version the input schema.",
 }
 
 
@@ -249,7 +270,8 @@ class _Parser:
             key = self._string(path)
             child = key if path == "$" else path + "." + key
             if key in out:
-                raise _ParseRefusal("parse_duplicate_key", child)
+                # Parent path only, so a caller key never echoes.
+                raise _ParseRefusal("parse_duplicate_key", path)
             if self._peek() != ":":
                 raise _ParseRefusal("parse_invalid_json", child)
             self.pos += 1
@@ -349,7 +371,10 @@ def _exact_fields(obj, fields, path, errors, special=None):
         return False
     for key in obj:
         if key not in fields:
-            child = key if not path else path + "." + key
+            if PLAIN_KEY_RE.match(key):
+                child = key if not path else path + "." + key
+            else:
+                child = path or "$"
             code = (special or {}).get("unknown", "unknown_field")
             errors.append(_refusal(code, child))
     for key in fields:
@@ -767,7 +792,15 @@ def validate_equations(bundle):
             "claimed_pct_missing_with_population",
             "calibration.claimed_confidence_pct",
             "Emit the source percent with its count and denominator."))
-    if c["hit_rate_pct"] is not None:
+    if c["per_bin_min_resolved"] > c["decisive_picks"]:
+        errors.append(_refusal(
+            "per_bin_above_decisive", "calibration.per_bin_min_resolved",
+            "Recompute the per-bin resolved count from decisive picks."))
+    if c["hit_rate_pct"] is not None and c["decisive_picks"] == 0:
+        errors.append(_refusal(
+            "hit_rate_without_decisive", "calibration.hit_rate_pct",
+            "Set rate and interval to null and print 0 of 0."))
+    elif c["hit_rate_pct"] is not None:
         if c["scored_days"] < 30:
             errors.append(_refusal(
                 "hit_rate_below_bar", "calibration.hit_rate_pct",
@@ -794,12 +827,23 @@ def validate_equations(bundle):
                     "Recompute from wins and decisive picks with the "
                     "stated rounding."))
     if c["hit_rate_ci"] is not None:
+        if c["decisive_picks"] == 0:
+            errors.append(_refusal(
+                "hit_rate_interval_without_decisive",
+                "calibration.hit_rate_ci",
+                "Set rate and interval to null and print 0 of 0."))
         lower = Decimal(c["hit_rate_ci"]["lower_pct"])
         upper = Decimal(c["hit_rate_ci"]["upper_pct"])
         if lower > upper:
             errors.append(_refusal(
                 "hit_rate_interval_inverted", "calibration.hit_rate_ci",
                 "Recompute the interval from the scored record."))
+        elif (c["hit_rate_pct"] is not None
+                and not lower <= Decimal(c["hit_rate_pct"]) <= upper):
+            errors.append(_refusal(
+                "hit_rate_interval_excludes_rate",
+                "calibration.hit_rate_ci",
+                "Recompute the interval so it contains the hit rate."))
     if c["clv_n"] > c["clv_denominator"]:
         errors.append(_refusal(
             "clv_n_above_denominator", "calibration.clv_n",
@@ -849,6 +893,8 @@ def recompute_claims(bundle):
         return False, "scored_days", "reason_scored_days", "claim_interim"
     if c["per_bin_min_resolved"] < 300:
         return False, "per_bin", "reason_per_bin", "claim_interim"
+    if c["decisive_picks"] == 0:
+        return False, "interval", "reason_interval", "claim_interim"
     if c["hit_rate_ci"] is None or c["hit_rate_pct"] is None:
         return False, "interval", "reason_interval", "claim_interim"
     coverage_above = (c["clv_denominator"] > 0
@@ -861,44 +907,35 @@ def recompute_claims(bundle):
     return True, None, "reason_bars_pass", "claim_bars_pass"
 
 
-_REASON_PATTERNS = {
-    "scored_days": r"scored days",
-    "per_bin": r"per[-\s]bin",
-    "interval": r"interval",
-    "clv_coverage": r"(closing[-\s]line coverage|clv coverage|coverage)",
-    "close_source": r"close source",
-    None: r"every.*bar.*pass",
-}
-
-
 def _validate_claims(bundle):
     errors = []
-    publishable, first_unmet, _reason_id, _claim_id = recompute_claims(
+    publishable, first_unmet, _reason_id, claim_id = recompute_claims(
         bundle)
     claims = bundle["claims_policy"]
     if claims["publishable"] is not publishable:
         errors.append(_refusal(
             "publishable_mismatch", "claims_policy.publishable",
             "Recompute publishable from the bars in the fixed order."))
-    pattern = _REASON_PATTERNS[first_unmet]
-    if not re.search(pattern, claims["reason"], re.IGNORECASE):
+    if claims["reason"] != REASON_TEMPLATES[first_unmet]:
         errors.append(_refusal(
             "publishable_reason_mismatch", "claims_policy.reason",
-            "Name the first unmet bar in the fixed order: scored days, "
-            "per-bin resolved, interval, closing-line coverage, close "
-            "source."))
+            "Emit the exact reason template for the first unmet bar "
+            "in the fixed order: scored days, per-bin resolved, "
+            "interval, closing-line coverage, close source."))
     claim = bundle["calibration"]["claim"]
-    if not publishable:
-        for match in re.finditer(r"proven edge|edge is established",
-                                 claim, re.IGNORECASE):
-            before = claim[max(0, match.start() - 24):match.start()]
-            if not re.search(r"\b(no|not|never)\b[^.]*$", before,
-                             re.IGNORECASE):
-                errors.append(_refusal(
-                    "claim_above_bars", "calibration.claim",
-                    "Use the interim judgement claim while publishable "
-                    "is false."))
-                break
+    if claim != CLAIM_TEMPLATES[claim_id]:
+        code = "claim_template_mismatch"
+        if not publishable:
+            for match in re.finditer(r"proven edge|edge is established",
+                                     claim, re.IGNORECASE):
+                before = claim[max(0, match.start() - 24):match.start()]
+                if not re.search(r"\b(no|not|never)\b[^.]*$", before,
+                                 re.IGNORECASE):
+                    code = "claim_above_bars"
+                    break
+        errors.append(_refusal(
+            code, "calibration.claim",
+            "Emit the exact claim template for the recomputed state."))
     return errors
 
 
@@ -966,7 +1003,154 @@ def _input_refusal(mode, publish_input, required):
     return None
 
 
+# Input shape specs. A trailing question mark allows null. Refusals
+# name the field path only and never echo a caller value or key.
+_FETCH_SPEC = {"state": "str?", "live_record_line_present": "bool?",
+               "partial_update": "bool?"}
+_PUBLISH_SPEC = {
+    "publish_date": "date", "publish_at_wat": "timestamp",
+    "latest_signable_scored_date": "date", "surface": "str",
+    "wording": "str", "hero_path": "bool?",
+    "presents_as_current": "bool?", "stale_numbers_present": "bool?",
+    "prints_refused_counts": "bool?",
+    "wins_and_losses_together": "bool?",
+    "ledger_short_hash": "str?", "fetch": ("obj?", _FETCH_SPEC),
+}
+_SURFACE_ENTRY_SPEC = {"name": "str?", "text": "str?",
+                       "counts": "counts?", "full_hash": "str?",
+                       "short_hash": "str?"}
+_BYTE_ROW_SPEC = {"file": "str?", "repository_sha256": "str?",
+                  "space_sha256": "str?", "public_sha256": "str?"}
+_FREEZE_BRAND_SPEC = {"state": "str?", "removal_reason": "str?",
+                      "address": "str?",
+                      "peter_review_at_wat": "timestamp?",
+                      "checked_date": "date?",
+                      "destination_sha256": "str?"}
+_FREEZE_SPEC = {"bundle_sha256": "str?",
+                "tracker_scored_rows": "int?",
+                "scored_days_definition": "str?",
+                "screenshots_only": "bool?",
+                "byte_identity_rows": ("list_obj?", _BYTE_ROW_SPEC),
+                "brand_guide": ("obj?", _FREEZE_BRAND_SPEC)}
+_SURFACE_SPEC = {
+    "candidate_commit": "str", "homepage_sha256": "str",
+    "latest_signable_scored_date": "date?",
+    "surfaces": ("list_obj?", _SURFACE_ENTRY_SPEC),
+    "freeze_record": ("obj?", _FREEZE_SPEC),
+    "domain": ("obj?", {"state": "str?", "publish_blocked": "bool?",
+                        "visible_claims_address": "bool?",
+                        "metadata_address": "bool?"}),
+    "brand_guide": ("obj?", {"anchors": "list_str?",
+                             "approved_address": "str?"}),
+    "preview": ("obj?", {"canonical": "str?", "og_url": "str?",
+                         "robots": "str?",
+                         "byte_identity_claim": "bool?",
+                         "separate_hash": "bool?"}),
+    "rendered": ("obj?", {"candidate_commit": "str?",
+                          "homepage_sha256": "str?",
+                          "phone_visible": "list_str?",
+                          "desktop_accessible": "list_str?",
+                          "structured_data": "list_str?",
+                          "script_strings": "list_str?"}),
+    "source_scan": ("obj?", {"beta_labels": "list_str?",
+                             "beta_word_count": "int?"}),
+    "conversion": ("obj?", {"text": "str?",
+                            "live_routes_proven_claimed": "int?",
+                            "public_proven_routes": "int?"}),
+    "claims_source": "str?", "claims_text": "str?",
+    "ticker": ("obj?", {"text": "str?", "aria_label": "str?",
+                        "wins_and_losses_together": "bool?",
+                        "rendered": "bool?"}),
+}
+
+
+def _shape_errors(value, spec, path):
+    errors = []
+    if isinstance(spec, tuple):
+        kind, sub = spec
+        if value is None and kind.endswith("?"):
+            return errors
+        if kind.startswith("obj"):
+            if not isinstance(value, dict):
+                return [_refusal("input_type_invalid", path)]
+            for key in value:
+                if key not in sub:
+                    errors.append(_refusal("input_unknown_field", path))
+                else:
+                    errors += _shape_errors(
+                        value[key], sub[key], path + "." + key
+                        if path != "input" else key)
+            return errors
+        if kind.startswith("list_obj"):
+            if not isinstance(value, list):
+                return [_refusal("input_type_invalid", path)]
+            for index, item in enumerate(value):
+                errors += _shape_errors(
+                    item, ("obj", sub), "%s[%d]" % (path, index))
+            return errors
+    nullable = spec.endswith("?")
+    kind = spec.rstrip("?")
+    if value is None:
+        if nullable:
+            return errors
+        return [_refusal("input_type_invalid", path)]
+    if kind == "str":
+        ok = isinstance(value, str)
+    elif kind == "bool":
+        ok = isinstance(value, bool)
+    elif kind == "int":
+        ok = _is_int(value)
+    elif kind == "date":
+        if not isinstance(value, str) or not DATE_RE.match(value):
+            return [_refusal("input_date_invalid", path)]
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            return [_refusal("input_date_invalid", path)]
+        return errors
+    elif kind == "timestamp":
+        if not isinstance(value, str) or not TIMESTAMP_RE.match(value):
+            return [_refusal("input_date_invalid", path)]
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return [_refusal("input_date_invalid", path)]
+        return errors
+    elif kind == "list_str":
+        if not isinstance(value, list):
+            return [_refusal("input_type_invalid", path)]
+        for index, item in enumerate(value):
+            if not isinstance(item, str):
+                errors.append(_refusal(
+                    "input_type_invalid", "%s[%d]" % (path, index)))
+        return errors
+    elif kind == "counts":
+        if not isinstance(value, dict):
+            return [_refusal("input_type_invalid", path)]
+        if any(not _is_int(v) for v in value.values()):
+            return [_refusal("input_type_invalid", path)]
+        return errors
+    else:
+        ok = False
+    if not ok:
+        errors.append(_refusal("input_type_invalid", path))
+    return errors
+
+
+def _input_shape_refusal(mode, value, spec):
+    if not isinstance(value, dict):
+        return None
+    errors = _shape_errors(value, ("obj", spec), "input")
+    if errors:
+        return _result(mode, 2, refusals=errors)
+    return None
+
+
 def validate_publish_state(bundle_result, publish_input):
+    refused = _input_shape_refusal("publish-state", publish_input,
+                                   _PUBLISH_SPEC)
+    if refused:
+        return refused
     refused = _input_refusal(
         "publish-state", publish_input,
         ("publish_date", "publish_at_wat",
@@ -977,7 +1161,8 @@ def validate_publish_state(bundle_result, publish_input):
     refusals = list(bundle_result.get("refusals", []))
     bundle = bundle_result.get("_bundle")
     wording = publish_input["wording"]
-    surface = publish_input["surface"]
+    # Fixed label, so a caller surface name never echoes.
+    surface = "surface"
     if bundle is None:
         if publish_input.get("stale_numbers_present"):
             findings.append(_finding(
@@ -1064,6 +1249,10 @@ def validate_publish_state(bundle_result, publish_input):
 # ---------------------------------------------------------------- surface freeze
 
 def validate_surface_freeze(bundle_result, surface_input):
+    refused = _input_shape_refusal("surface-freeze", surface_input,
+                                   _SURFACE_SPEC)
+    if refused:
+        return refused
     refused = _input_refusal("surface-freeze", surface_input,
                              ("candidate_commit", "homepage_sha256"))
     if refused:
@@ -1081,8 +1270,9 @@ def validate_surface_freeze(bundle_result, surface_input):
     surfaces = surface_input.get("surfaces") or []
 
     short_hashes = {}
-    for entry in surfaces:
-        name = entry.get("name", "surface")
+    for index, entry in enumerate(surfaces):
+        # Fixed label, so a caller surface name never echoes.
+        name = "surfaces[%d]" % index
         text = entry.get("text") or ""
         if dated_snapshot and text:
             for word in _banned_words_in(text):
@@ -1097,7 +1287,7 @@ def validate_surface_freeze(bundle_result, surface_input):
                     "surface_count_mismatch", name,
                     "Regenerate the surface from the bundle. Hand "
                     "edited numbers never repair drift.",
-                    count=printed, field=path))
+                    field=name + ".counts"))
         if entry.get("full_hash") and entry["full_hash"] != bundle[
                 "bundle_sha256"]:
             findings.append(_finding(
@@ -1121,8 +1311,7 @@ def validate_surface_freeze(bundle_result, surface_input):
 
     if len(set(short_hashes.values())) > 1:
         findings.append(_finding(
-            "surface_bundle_hash_disagreement",
-            " and ".join(sorted(short_hashes)),
+            "surface_bundle_hash_disagreement", "surfaces",
             "Regenerate both surfaces from the same bundle bytes."))
     elif short_hashes:
         name, value = next(iter(short_hashes.items()))
@@ -1159,8 +1348,7 @@ def validate_surface_freeze(bundle_result, surface_input):
             "calibration.scored_days and source.tracker_sha256",
             "Print both counts with the separating definition in "
             "reason and ledger, or correct the bundle from the "
-            "tracker.", count=tracker_rows,
-            field="calibration.scored_days"))
+            "tracker.", field="calibration.scored_days"))
     rows = freeze.get("byte_identity_rows")
     if freeze.get("screenshots_only") or (rows is not None and any(
             not row.get("repository_sha256")
@@ -1181,8 +1369,7 @@ def validate_surface_freeze(bundle_result, surface_input):
                              != row["repository_sha256"] else "public")
                 findings.append(_finding(
                     "byte_identity_mismatch",
-                    "%s %s row" % (row.get("file", "publish file"),
-                                   differing),
+                    "byte identity %s row" % differing,
                     "Deploy repository bytes to Space and public link, "
                     "then refetch body bytes for every publish file."))
 
@@ -1283,8 +1470,7 @@ def validate_surface_freeze(bundle_result, surface_input):
                     findings.append(_finding(
                         "beta_word_rendered", label,
                         "Remove beta wording from final launch copy "
-                        "and recapture from the new candidate hash.",
-                        line=line))
+                        "and recapture from the new candidate hash."))
     source_scan = surface_input.get("source_scan") or {}
     if source_scan.get("beta_labels") or source_scan.get(
             "beta_word_count"):
@@ -1303,7 +1489,7 @@ def validate_surface_freeze(bundle_result, surface_input):
             findings.append(_finding(
                 "conversion_wording_above_proof", "public conversion line",
                 "Restore six local shape targets, Betway refused, no "
-                "Betway link, zero live routes proven.", line=text))
+                "Betway link, zero live routes proven."))
             break
     if conversion.get("live_routes_proven_claimed") != conversion.get(
             "public_proven_routes"):
@@ -1312,7 +1498,7 @@ def validate_surface_freeze(bundle_result, surface_input):
             "public conversion line and route record",
             "Print zero live routes proven until route proof and "
             "Peter wording approval pass.",
-            count=conversion.get("live_routes_proven_claimed")))
+            field="conversion.live_routes_proven_claimed"))
 
     publishable, _bar, _r, _c = recompute_claims(bundle)
     return _result("surface-freeze", 1 if findings else 0,
