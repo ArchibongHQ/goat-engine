@@ -1021,5 +1021,74 @@ class Lane1788ReviewFixTest(unittest.TestCase):
                          self.codes(result))
 
 
+class Lane1827ProjectionHashTest(unittest.TestCase):
+    """Lane 1802 block, asserted outside the counted registry."""
+
+    def finding_codes(self, result):
+        return [f["code"] for f in result.get("findings", [])]
+
+    def test_projection_same_hash_true_passes_claims_source(self):
+        result = surf(
+            B0, claims_source="app/web-home/calibration.json",
+            calibration_projection_same_hash=True)
+        self.assertNotIn("claims_source_stale",
+                         self.finding_codes(result), result)
+        self.assertEqual([], result.get("refusals", []), result)
+
+    def test_projection_same_hash_false_or_absent_still_stale(self):
+        for over in ({}, {"calibration_projection_same_hash": False},
+                     {"calibration_projection_same_hash": None}):
+            with self.subTest(over=over):
+                result = surf(
+                    B0, claims_source="app/web-home/calibration.json",
+                    **over)
+                self.assertIn("claims_source_stale",
+                              self.finding_codes(result), result)
+
+    def test_projection_same_hash_string_refuses_without_echo(self):
+        result = surf(
+            B0, claims_source="app/web-home/calibration.json",
+            calibration_projection_same_hash=SECRET_MARKER)
+        self.assertEqual(2, result["exit"], result)
+        self.assertEqual(
+            [("input_type_invalid", "calibration_projection_same_hash")],
+            [(r["code"], r["field"]) for r in result["refusals"]])
+        self.assertNotIn(SECRET_MARKER, sr.render_result(result))
+
+    def test_every_top_level_read_field_is_in_its_spec(self):
+        # Audit guard: a validator must never read a top level input
+        # field its shape spec forgot, or lawful input refuses as
+        # unknown. Nested reads were audited by hand in lane 1827.
+        import ast
+        source = Path(sr.__file__).read_text()
+        tree = ast.parse(source)
+        wanted = {"validate_publish_state": ("publish_input",
+                                             sr._PUBLISH_SPEC),
+                  "validate_surface_freeze": ("surface_input",
+                                              sr._SURFACE_SPEC)}
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if node.name not in wanted:
+                continue
+            var, spec = wanted[node.name]
+            reads = set()
+            for sub in ast.walk(node):
+                if (isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Attribute)
+                        and sub.func.attr == "get"
+                        and isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id == var
+                        and sub.args
+                        and isinstance(sub.args[0], ast.Constant)):
+                    reads.add(sub.args[0].value)
+                if (isinstance(sub, ast.Subscript)
+                        and isinstance(sub.value, ast.Name)
+                        and sub.value.id == var
+                        and isinstance(sub.slice, ast.Constant)):
+                    reads.add(sub.slice.value)
+            self.assertLessEqual(reads, set(spec), node.name)
+
+
 if __name__ == "__main__":
     unittest.main()
