@@ -15,15 +15,15 @@ full suite gate is unchanged: every module runs exactly once and
 aggregate guards apply. GOAT_SUITE_JOBS sets workers (1 is
 sequential), GOAT_EXPECTED_HEAD binds the run to one commit,
 GOAT_SUITE_LOAD_CEILING refuses to start above a load average,
-and slow modules are separated only via slow_tests.json rows
-naming an owner and reason.
+and modules registered slow in slow_tests.json, each row
+naming an owner and reason, are scheduled first in their shard.
 Parallelism (14 Dec 2026 suite-gate triage): the suite grew to
 ~4,200 tests / 289 modules; run sequentially it no longer fits the
 pipeline's 1,200s gate budget (14 Dec main run: killed at exit 124
 having reached only modules a-g, 2,197 ok). Modules are therefore
-sharded round-robin across worker subprocesses, capped at 2 workers
-(owner cap, 17 Dec 2026; GOAT_SUITE_JOBS=1 restores the sequential
-run, values above 2 clamp to 2). One full suite at a time: suite_lock
+sharded across worker subprocesses as described above
+(GOAT_SUITE_JOBS=1 restores the sequential run, values above 8
+clamp to 8). One full suite at a time: suite_lock
 queues later runs behind the running one, so parallel agents cannot
 stack suites on the box or race the worker logs.
 Every module still runs exactly once, the MIN_TESTS_RUN /
@@ -47,6 +47,7 @@ flag-ON behaviour stays covered by the tests that pin it.
 """
 import contextlib
 import glob
+import math
 import json
 import os
 import shutil
@@ -212,7 +213,7 @@ def _worker(modules, result_path):
     """
     loader = unittest.TestLoader()
     totals = {"testsRun": 0, "failures": [], "errors": [],
-              "skipped": 0, "durations": {}}
+              "skipped": 0, "unexpectedSuccesses": [], "durations": {}}
     for mod in modules:
         suite = unittest.TestSuite()
         try:
@@ -228,8 +229,12 @@ def _worker(modules, result_path):
         totals["failures"] += [str(t) for t, _ in result.failures]
         totals["errors"] += [str(t) for t, _ in result.errors]
         totals["skipped"] += len(result.skipped)
+        totals["unexpectedSuccesses"] += [
+            str(t) for t in result.unexpectedSuccesses]
     payload = dict(totals)
-    payload["wasSuccessful"] = not totals["failures"] and not totals["errors"]
+    payload["wasSuccessful"] = (not totals["failures"]
+                                and not totals["errors"]
+                                and not totals["unexpectedSuccesses"])
     with open(result_path, "w", encoding="utf-8") as f:
         json.dump(payload, f)
     return 0 if payload["wasSuccessful"] else 1
@@ -329,6 +334,8 @@ def _check_bindings():
     if ceiling:
         try:
             limit = float(ceiling)
+            if not math.isfinite(limit) or limit <= 0:
+                return "load ceiling is not a positive finite number"
             load = os.getloadavg()[0]
         except (ValueError, OSError, AttributeError):
             return "load guard could not read load average"
@@ -356,6 +363,8 @@ def main():
         totals = {"testsRun": result.testsRun,
                   "failures": [str(t) for t, _ in result.failures],
                   "errors": [str(t) for t, _ in result.errors],
+                  "unexpectedSuccesses": [
+                      str(t) for t in result.unexpectedSuccesses],
                   "skipped": len(result.skipped)}
         elapsed = 0.0
     else:
@@ -371,7 +380,8 @@ def main():
                  result_path] + shard,
                 stdout=log, stderr=subprocess.STDOUT)
             procs.append((proc, log, result_path, log_path))
-        totals = {"testsRun": 0, "failures": [], "errors": [], "skipped": 0}
+        totals = {"testsRun": 0, "failures": [], "errors": [],
+                  "unexpectedSuccesses": [], "skipped": 0}
         measured = {}
         for proc, log, result_path, log_path in procs:
             while proc.poll() is None:
@@ -394,6 +404,8 @@ def main():
             totals["failures"] += payload["failures"]
             totals["errors"] += payload["errors"]
             totals["skipped"] += payload["skipped"]
+            totals["unexpectedSuccesses"] += payload.get(
+                "unexpectedSuccesses") or []
             # Cache per-module share of worker time for the next
             # plan. Safe cache only: timings, never results, and
             # a corrupt cache falls back to test-count weight.
@@ -419,7 +431,8 @@ def main():
                 print("WARN: duration cache not written (%s)" % exc)
         print("suite workers: %d shards, logs in %s" % (len(procs), log_dir))
 
-    ok = not totals["failures"] and not totals["errors"]
+    ok = (not totals["failures"] and not totals["errors"]
+          and not totals["unexpectedSuccesses"])
     if totals["testsRun"] < MIN_TESTS_RUN:
         print("FAIL: only %d tests ran (floor %d) -- "
               "discovery or guards may have skipped the suite"
