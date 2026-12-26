@@ -453,6 +453,10 @@ def _read_blobs(root, oids):
         # the reader, reap it, close the pipe and join the writer,
         # so no process or file handle leaks on any path.
         watchdog.cancel()
+        # Cancel only signals the timer thread. Join it so the
+        # thread is gone before this call returns, never left
+        # enumerated beside the caller under load.
+        watchdog.join(timeout=10)
         if not complete:
             # A refusal with many identifiers in flight must not
             # wait on a writer and reader blocked against each
