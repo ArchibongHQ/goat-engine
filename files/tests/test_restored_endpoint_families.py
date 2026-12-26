@@ -182,10 +182,10 @@ class TestAttach(unittest.TestCase):
         row = events[0]["restored_endpoint_context"][
             "espn_fixture_discovery"]
         self.assertEqual(row["status"], "missing")
-        self.assertIn("event identifier is not text", row["reason"])
+        self.assertIn("no lawful record", row["reason"])
         coverage = summary["coverage"]["espn_fixture_discovery"]
         self.assertEqual(coverage["refused_records"], 1)
-        self.assertIn("event identifier is not text",
+        self.assertIn("event identifier is not lawful text",
                       coverage["refused_reason"])
 
     def test_list_event_identifier_on_event_does_not_crash(self):
@@ -376,6 +376,86 @@ class TestAttach(unittest.TestCase):
             signal = events[0]["restored_decision_signal"]
             self.assertEqual(signal["recorded_at"], stamp)
             self.assertNotIn("recorded_at_length", signal)
+
+    def test_empty_identifier_never_matches(self):
+        events = [event(eventId="")]
+        summary = ref.attach_restored_context(
+            events, record("espn_fixture_discovery", eventId=""),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "missing")
+        coverage = summary["coverage"]["espn_fixture_discovery"]
+        self.assertEqual(coverage["refused_records"], 1)
+        self.assertEqual(coverage["present"], 0)
+
+    def test_refused_reason_not_repeated_per_missing_fixture(self):
+        events = [event(), event(eventId="sr:match:2",
+                                 home="Gamma FC", away="Delta FC")]
+        lawful = {"eventId": "sr:match:12345678", "home": "Alpha FC",
+                  "away": "Beta United", "retrieved_at": NOW,
+                  "source": "synthetic lawful route",
+                  "value": {"note": "synthetic context"}}
+        hostile = dict(lawful, eventId=["sr:match:2"])
+        summary = ref.attach_restored_context(
+            events, {"espn_fixture_discovery": [lawful, hostile]},
+            retrieved_at=NOW)
+        row = events[1]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("identity mismatch", row["reason"])
+        coverage = summary["coverage"]["espn_fixture_discovery"]
+        self.assertEqual(coverage["refused_records"], 1)
+        self.assertIn("not lawful text", coverage["refused_reason"])
+
+    def test_duplicate_count_excludes_unknown_fixtures(self):
+        events = [event()]
+        first = {"eventId": "sr:match:12345678", "home": "Alpha FC",
+                 "away": "Beta United", "retrieved_at": NOW,
+                 "source": "first lawful source",
+                 "value": {"note": "synthetic context"}}
+        unknown = dict(first, eventId="sr:match:unknown",
+                       source="unknown source")
+        summary = ref.attach_restored_context(
+            events,
+            {"live_odds_consensus": [first, dict(first),
+                                     unknown, dict(unknown),
+                                     dict(unknown)]},
+            retrieved_at=NOW)
+        coverage = summary["coverage"]["live_odds_consensus"]
+        self.assertEqual(coverage["duplicate_records"], 1)
+        row = events[0]["restored_endpoint_context"][
+            "live_odds_consensus"]
+        self.assertEqual(row["duplicate_records"], 1)
+
+    def test_oversized_value_refused_not_echoed(self):
+        for value in ({"note": "x" * 100000},
+                      {"nested": [{"note": "y" * 5000}] * 20},
+                      "z" * 100000):
+            events = [event()]
+            ref.attach_restored_context(
+                events,
+                record("live_odds_consensus", value=value),
+                retrieved_at=NOW)
+            row = events[0]["restored_endpoint_context"][
+                "live_odds_consensus"]
+            self.assertEqual(row["status"], "missing")
+            self.assertIsNone(row["value"])
+            self.assertIn("value exceeds", row["reason"])
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["contributions"], [])
+
+    def test_lawful_value_unchanged(self):
+        value = {"note": "synthetic context", "lean": "home",
+                 "score": 0.5, "tags": ["a", "b"]}
+        events = [event()]
+        ref.attach_restored_context(
+            events, record("live_odds_consensus", value=value),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "live_odds_consensus"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["value"], value)
 
 
 class TestEspnRssProducer(unittest.TestCase):

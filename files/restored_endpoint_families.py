@@ -48,7 +48,55 @@ DECISION_SIGNAL_CAP = 0.15
 DUPLICATE_SOURCES_MAX = 100
 DUPLICATE_SOURCE_MAX_CHARS = 200
 REFUSED_EVENT_ID_REASON = (
-    "record refused, event identifier is not text")
+    "record refused, event identifier is not lawful text")
+VALUE_MAX_CHARS = 20000
+VALUE_MAX_NODES = 1000
+VALUE_MAX_DEPTH = 20
+
+
+def _lawful_event_id(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _value_exceeds_bound(value):
+    """True when a value payload is too large to echo whole.
+
+    Iterative walk, so a deeply nested payload cannot exhaust the
+    stack. Total text, node count, and depth are each capped. A
+    lawful small payload returns False and echoes unchanged.
+    """
+    chars = 0
+    nodes = 0
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        nodes += 1
+        if nodes > VALUE_MAX_NODES or depth > VALUE_MAX_DEPTH:
+            return True
+        if isinstance(item, str):
+            chars += len(item)
+            if chars > VALUE_MAX_CHARS:
+                return True
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    return True
+                chars += len(key)
+                if chars > VALUE_MAX_CHARS:
+                    return True
+                stack.append((child, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            stack.extend((child, depth + 1) for child in item)
+        elif isinstance(item, bool) or item is None:
+            continue
+        elif isinstance(item, (int, float)):
+            if isinstance(item, float) and item != item:
+                return True
+            if abs(item) > 10 ** 15:
+                return True
+        else:
+            return True
+    return False
 
 
 def _bounded_duplicate_source(source):
@@ -233,6 +281,9 @@ def _validate_record(family_id, record, event):
         return "identity mismatch on away team"
     if record.get("value") is None:
         return "value missing"
+    if _value_exceeds_bound(record.get("value")):
+        return ("value exceeds the attachment bound, refused "
+                "rather than echoed unbounded")
     if not record.get("retrieved_at"):
         return "provenance missing retrieved time"
     if not record.get("source"):
@@ -607,6 +658,8 @@ def attach_restored_context(events, records_by_family=None,
     retrieved_at = retrieved_at or datetime.now(
         timezone.utc).isoformat()
     eligible = [e for e in events if not _is_simulated(e)]
+    eligible_ids = {e.get("eventId") for e in eligible
+                    if _lawful_event_id(e.get("eventId"))}
     by_id = {}
     duplicates = {}
     duplicate_counts = {}
@@ -621,10 +674,11 @@ def attach_restored_context(events, records_by_family=None,
             if not isinstance(record, dict):
                 continue
             event_id = record.get("eventId")
-            if not isinstance(event_id, str):
+            if not _lawful_event_id(event_id):
                 refused[family_id] += 1
                 continue
-            if event_id in by_id[family_id]:
+            if event_id in by_id[family_id] and (
+                    event_id in eligible_ids):
                 # Deterministic duplicate rule: the first record
                 # wins and every later duplicate is named with its
                 # source. Silent last record wins is banned, since
@@ -646,13 +700,14 @@ def attach_restored_context(events, records_by_family=None,
         for event in eligible:
             block = event.setdefault("restored_endpoint_context", {})
             event_id = event.get("eventId")
-            if not isinstance(event_id, str):
+            if not _lawful_event_id(event_id):
                 event_id = None
             record = by_id[family_id].get(event_id)
             if record is None:
-                if refused[family_id]:
-                    reason = REFUSED_EVENT_ID_REASON
-                elif by_id[family_id]:
+                # The refused count and reason live in coverage.
+                # A refused record cannot be tied to this fixture,
+                # so the per fixture reason names the nearer cause.
+                if by_id[family_id]:
                     reason = ("identity mismatch on Sportradar "
                               "event identifier")
                 else:
