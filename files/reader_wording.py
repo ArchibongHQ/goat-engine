@@ -224,11 +224,17 @@ def _token_pattern(token):
 
 _TOKEN_PATTERNS = tuple(
     (token, _token_pattern(token)) for token in SHORTHAND)
+# Every pattern below matches its literal token and nothing
+# else, so a token absent from the text cannot match. The
+# cleaner and scanner test literal presence first and run
+# the regex only then. A full board report carries about
+# 135000 tiny text nodes, and running every pattern on
+# every node was the regen report timeout root.
 _COMPOUND_PATTERNS = tuple(
-    (_token_pattern(short), full)
+    (short, _token_pattern(short), full)
     for short, full in _COMPOUND_REPLACEMENTS)
 _REPLACEMENT_PATTERNS = tuple(
-    (_token_pattern(short), full)
+    (short, _token_pattern(short), full)
     for short, full in _TOKEN_REPLACEMENTS)
 
 
@@ -470,14 +476,16 @@ def _clean_plain(text, exact_values=()):
     out = re.sub(r"\s*\(F-\d+\)", "", out)
     out = re.sub(r"(?<![A-Za-z])F-\d+(?![A-Za-z])",
                  "the recorded finding", out)
-    for pattern, full in _COMPOUND_PATTERNS:
-        out = pattern.sub(full, out)
+    for short, pattern, full in _COMPOUND_PATTERNS:
+        if short in out:
+            out = pattern.sub(full, out)
     # A points field suffix reads as full words, for example
     # edge_pts becomes edge in points.
     out = re.sub(r"(?<=[A-Za-z])_pts(?![A-Za-z])",
                  " in points", out)
-    for pattern, full in _REPLACEMENT_PATTERNS:
-        out = pattern.sub(full, out)
+    for short, pattern, full in _REPLACEMENT_PATTERNS:
+        if short in out:
+            out = pattern.sub(full, out)
     # Remaining compound codes read as separate full words:
     # a category or reason code such as lottery_ticket or
     # no_odds is internal naming, not reader wording. Exact
@@ -710,7 +718,7 @@ def _scan_parts(parts, surface, exact_values=()):
                 surfaces.setdefault("banned dash", set()).add(
                     part_surface)
         for token, pattern in _TOKEN_PATTERNS:
-            found = len(pattern.findall(text))
+            found = len(pattern.findall(text)) if token in text else 0
             if found:
                 counts[token] = counts.get(token, 0) + found
                 surfaces.setdefault(token, set()).add(part_surface)
