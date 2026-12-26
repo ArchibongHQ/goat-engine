@@ -203,6 +203,48 @@ def _matches(vote, leg):
     return True
 
 
+def _prior_rows(holder):
+    """Judged prior contribution rows and ignored reasons by name.
+
+    The prior stamp travels on leg and candidate records read from
+    disk, so its shape is never trusted. Contributions must be a
+    list, each row a plain record, the family a plain string, and
+    the weight a finite non boolean number that is not negative.
+    Anything else is ignored by name, so a malformed stamp can
+    neither crash the apply call nor unbound the combined cap.
+    """
+    prior = holder.get("decision_sources")
+    if not isinstance(prior, dict) or "contributions" not in prior:
+        return [], []
+    ignored = []
+    carried = prior.get("ignored_prior_contributions")
+    if type(carried) is list:
+        ignored.extend(name for name in carried
+                       if type(name) is str)
+    contributions = prior.get("contributions")
+    if type(contributions) is not list:
+        ignored.append("prior_contributions_not_a_list")
+        return [], list(dict.fromkeys(ignored))
+    rows = []
+    for row in contributions:
+        if type(row) is not dict:
+            ignored.append("prior_contribution_not_a_record")
+            continue
+        family = row.get("family")
+        if type(family) is not str or not family:
+            ignored.append(
+                "prior_contribution_family_not_plain_string")
+            continue
+        weight = row.get("weight")
+        if (type(weight) not in (int, float)
+                or not math.isfinite(weight) or weight < 0):
+            ignored.append(
+                "prior_contribution_weight_not_finite_number")
+            continue
+        rows.append(row)
+    return rows, list(dict.fromkeys(ignored))
+
+
 def _once_per_family(matching, holder):
     """Keep the first vote per family, skipping families that have
     already moved this leg or candidate in an earlier call.
@@ -215,15 +257,17 @@ def _once_per_family(matching, holder):
     once ever. The first vote wins because votes_from_context
     emits priced probabilities before derived leans.
     """
-    prior = holder.get("decision_sources")
-    moved = set()
-    if isinstance(prior, dict):
-        for row in prior.get("contributions") or []:
-            if isinstance(row, dict) and row.get("family"):
-                moved.add(row["family"])
+    rows, _ignored = _prior_rows(holder)
+    moved = {row["family"] for row in rows}
     kept = []
     for vote in matching:
         family = vote.get("family")
+        weight = vote.get("weight")
+        if type(family) is not str or not family:
+            continue
+        if (type(weight) not in (int, float)
+                or not math.isfinite(weight) or weight < 0):
+            continue
         if family in moved:
             continue
         moved.add(family)
@@ -235,15 +279,9 @@ def _cap_scale(matching, holder):
     """Scale new votes so combined weight across every call stays
     inside the total cap, counting families that already moved
     this leg or candidate in an earlier call."""
-    prior = holder.get("decision_sources")
-    spent = 0.0
-    if isinstance(prior, dict):
-        for row in prior.get("contributions") or []:
-            if isinstance(row, dict):
-                try:
-                    spent += float(row.get("weight") or 0.0)
-                except (TypeError, ValueError):
-                    continue
+    rows, _ignored = _prior_rows(holder)
+    spent = sum(float(row["weight"]) for row in rows)
+    spent = min(max(spent, 0.0), TOTAL_WEIGHT_CAP)
     remaining = TOTAL_WEIGHT_CAP - spent
     wanted = sum(vote["weight"] for vote in matching)
     if remaining <= 0 or wanted <= 0:
@@ -253,10 +291,10 @@ def _cap_scale(matching, holder):
 
 def _prior_stamp(holder, before_key, before):
     prior = holder.get("decision_sources")
+    rows, ignored = _prior_rows(holder)
     if isinstance(prior, dict) and prior.get(before_key) is not None:
-        return prior[before_key], list(
-            prior.get("contributions") or [])
-    return round(before, 6), []
+        return prior[before_key], rows, ignored
+    return round(before, 6), rows, ignored
 
 
 def apply_votes_to_legs(legs, votes, blend_arms=None):
@@ -316,7 +354,7 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             leg["p_win"] = p_win
             leg["p_win_outright"] = p_win
             leg["ev"] = float(odds) * p_win + float(p_push) - 1.0
-        stamp_before, prior_records = _prior_stamp(
+        stamp_before, prior_records, ignored = _prior_stamp(
             leg, "p_stats_before", before)
         leg["decision_sources"] = {
             "contributions": prior_records + records,
@@ -324,6 +362,9 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             "p_stats_after": round(adjusted, 6),
             "final_p_after": leg.get("final_p"),
             "affects_selections": True}
+        if ignored:
+            leg["decision_sources"][
+                "ignored_prior_contributions"] = ignored
         contributions.extend(records)
     return contributions
 
@@ -379,13 +420,16 @@ def apply_votes_to_candidates(candidates, votes):
             candidate["confidence"] = round(
                 float(candidate["confidence"])
                 + (adjusted - before) * 100.0, 4)
-        stamp_before, prior_records = _prior_stamp(
+        stamp_before, prior_records, ignored = _prior_stamp(
             candidate, "raw_prob_before", before)
         candidate["decision_sources"] = {
             "contributions": prior_records + records,
             "raw_prob_before": stamp_before,
             "raw_prob_after": round(adjusted, 6),
             "affects_selections": True}
+        if ignored:
+            candidate["decision_sources"][
+                "ignored_prior_contributions"] = ignored
         contributions.extend(records)
     return contributions
 

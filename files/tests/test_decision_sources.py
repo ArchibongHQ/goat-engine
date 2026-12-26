@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 import unittest
@@ -148,6 +149,75 @@ class TestDecisionSources(unittest.TestCase):
             families, ["betfair_exchange", "live_odds_consensus"])
         self.assertEqual(
             legs[0]["decision_sources"]["p_stats_before"], 0.50)
+
+    def _all_family_votes(self):
+        return [{"family": family, "weight": weight,
+                 "market": "1X2", "specifier": "",
+                 "outcome": "Home", "probability": 0.90,
+                 "source": "test", "retrieved_at": None}
+                for family, weight in ds.FAMILY_WEIGHTS.items()]
+
+    def _leg_with_prior(self, contributions):
+        row = leg(p_stats=0.50)
+        row["decision_sources"] = {
+            "contributions": contributions,
+            "p_stats_before": 0.50, "p_stats_after": 0.50}
+        return row
+
+    def test_prior_list_family_is_ignored_by_name_not_a_crash(self):
+        legs = [self._leg_with_prior(
+            [{"family": ["betfair_exchange"], "weight": 0.12}])]
+        records = ds.apply_votes_to_legs(
+            legs, self._all_family_votes()[:1])
+        self.assertEqual(len(records), 1)
+        stamp = legs[0]["decision_sources"]
+        self.assertIn("prior_contribution_family_not_plain_string",
+                      stamp["ignored_prior_contributions"])
+        self.assertEqual(
+            [row["family"] for row in stamp["contributions"]],
+            ["betfair_exchange"])
+
+    def test_prior_bad_weight_cannot_bypass_the_cap(self):
+        for bad in (math.nan, math.inf, -1.0, True, "0.12"):
+            with self.subTest(weight=repr(bad)):
+                legs = [self._leg_with_prior(
+                    [{"family": "prior_family", "weight": bad}])]
+                records = ds.apply_votes_to_legs(
+                    legs, self._all_family_votes())
+                self.assertTrue(records)
+                self.assertLessEqual(
+                    sum(row["weight"] for row in records),
+                    ds.TOTAL_WEIGHT_CAP + 1e-9)
+                stamp = legs[0]["decision_sources"]
+                self.assertIn(
+                    "prior_contribution_weight_not_finite_number",
+                    stamp["ignored_prior_contributions"])
+
+    def test_prior_contributions_must_be_a_list(self):
+        legs = [self._leg_with_prior("junk")]
+        records = ds.apply_votes_to_legs(
+            legs, self._all_family_votes()[:1])
+        self.assertEqual(len(records), 1)
+        stamp = legs[0]["decision_sources"]
+        self.assertIn("prior_contributions_not_a_list",
+                      stamp["ignored_prior_contributions"])
+        self.assertEqual(len(stamp["contributions"]), 1)
+
+    def test_prior_list_family_candidate_does_not_crash(self):
+        candidates = [{"market": "1X2", "outcome": "Home",
+                       "specifier": "", "raw_prob": 0.50,
+                       "confidence": 50.0,
+                       "decision_sources": {
+                           "contributions": [
+                               {"family": ["x"], "weight": 0.1}],
+                           "raw_prob_before": 0.50}}]
+        records = ds.apply_votes_to_candidates(
+            candidates, self._all_family_votes()[:1])
+        self.assertEqual(len(records), 1)
+        self.assertIn(
+            "prior_contribution_family_not_plain_string",
+            candidates[0]["decision_sources"]
+            ["ignored_prior_contributions"])
 
     def test_daily_scoring_fits_weight_on_settled_rows(self):
         rows = []
