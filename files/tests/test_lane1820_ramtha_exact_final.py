@@ -120,6 +120,34 @@ class RamthaExactFinal(unittest.TestCase):
                                places=1)
         self.assertLess(abs(leg["value_edge"]), 5.0)
 
+    def test_low_implied_derives_from_final_odds(self):
+        for bad in (-50.0, 0.0, 2.0, 5.0):
+            row = ramtha_row()
+            row["implied_prob"] = bad
+            leg = slip_builder._exact_final_leg(row)
+            self.assertAlmostEqual(
+                leg["implied_prob"], 100.0 / 4.57, places=1,
+                msg="implied %r" % bad)
+            self.assertLess(abs(leg["value_edge"]), 5.0)
+
+    def test_lawful_devigged_implied_kept(self):
+        row = ramtha_row()
+        row["implied_prob"] = 17.0
+        leg = slip_builder._exact_final_leg(row)
+        self.assertEqual(leg["implied_prob"], 17.0)
+        self.assertAlmostEqual(leg["value_edge"], 0.4, places=1)
+
+    def test_huge_odds_do_not_crash_or_invent_edge(self):
+        row = ramtha_row()
+        row["odds"] = 10 ** 400
+        row["arbiter"]["final_pick"]["odds"] = 10 ** 400
+        row.pop("implied_prob")
+        leg = slip_builder._exact_final_leg(row)
+        self.assertAlmostEqual(leg["confidence"], 17.4, places=1)
+        self.assertNotIn("value_edge", leg)
+        self.assertNotIn("ev_value", leg)
+        self.assertNotIn("implied_prob", leg)
+
     def test_different_event_id_returns_row_untouched(self):
         row = ramtha_row()
         row["arbiter"]["final_pick"]["event_id"] = "sr:match:999"

@@ -9514,14 +9514,21 @@ def _exact_final_leg(verdict):
         implied = plain(verdict.get("implied_prob"))
         implied_pct = None if implied is None else (
             implied * 100.0 if implied <= 1.0 else implied)
-        if implied_pct is None or implied_pct > raw_implied + 1.0:
+        if implied_pct is None or implied_pct <= 0 \
+                or implied_pct < 0.75 * raw_implied \
+                or implied_pct > raw_implied + 1.0:
             leg["implied_prob"] = raw_implied
     leg["confidence"] = probability_pct
     leg["c_hat"] = probability_pct
     leg["confidence_calibrated"] = probability_pct
     leg["raw_prob"] = probability_pct
     leg["p_model_pct"] = probability_pct
-    if _coherence_gate is not None:
+    leg_odds = plain(leg.get("odds"))
+    leg_implied = plain(leg.get("implied_prob"))
+    if _coherence_gate is not None \
+            and leg_odds is not None and leg_odds > 1.0 \
+            and (leg.get("implied_prob") is None
+                 or (leg_implied is not None and leg_implied > 0)):
         _coherence_gate.normalise(leg)
     leg["exact_final_probability_restamped"] = {
         "source": "arbiter_final_record",
