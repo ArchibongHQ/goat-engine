@@ -7,15 +7,19 @@ No third party packages. The signing key below is a synthetic test
 value, not a secret, and it signs only the synthetic fixture.
 """
 import copy
+import io
 import json
+import os
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from scored_bundle_consumer import (Refused, load_bundle, parse_bundle_text,
-                                    render_section, sign)
+from scored_bundle_consumer import (Refused, load_bundle, main,
+                                    parse_bundle_text, render_section, sign)
 
 FIXTURE = (Path(__file__).resolve().parent / "fixtures"
            / "scored-bundle-synthetic.json")
@@ -124,6 +128,113 @@ class TestConsumer(unittest.TestCase):
         data["signature"] = sign(data, KEY)
         with self.assertRaises(Refused):
             load(data)
+
+    def test_huge_integer_metric_and_wins_refuse_cleanly(self):
+        data = fixture()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 10 ** 400, "denominator": 20}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["wins"] = 10 ** 400
+        data["losses"] = 0
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 100.0,
+            "denominator": 10 ** 400}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_huge_integer_command_line_exits_two_no_traceback(self):
+        data = fixture()
+        data["generated_at"] = datetime.now(
+            timezone(timedelta(hours=1))).isoformat()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 10 ** 400, "denominator": 20}
+        data["signature"] = sign(data, KEY)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            json.dump(data, handle)
+            path = handle.name
+        os.environ["SCORED_BUNDLE_TEST_KEY"] = KEY.decode("utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(["--bundle", path,
+                             "--key-env", "SCORED_BUNDLE_TEST_KEY",
+                             "--allow-synthetic"])
+        finally:
+            os.unlink(path)
+            del os.environ["SCORED_BUNDLE_TEST_KEY"]
+        self.assertEqual(code, 2)
+        self.assertIn("refused:", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+
+    def test_non_finite_constants_refuse_through_library(self):
+        for text in ('{"value": NaN}', '{"value": Infinity}',
+                     '{"value": -Infinity}'):
+            with self.assertRaises(Refused):
+                parse_bundle_text(text)
+        data = fixture()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": float("nan"),
+            "denominator": 20}
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_schema_version_boolean_refuses(self):
+        data = fixture()
+        data["schema_version"] = True
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_denominator_labels_match_each_metric(self):
+        data = fixture()
+        data["metrics"]["claimed_confidence_pct"] = {
+            "status": "available", "value": 55.0, "denominator": 15}
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 2.5, "denominator": 18}
+        data["signature"] = sign(data, KEY)
+        html = render_section(load(data))
+        self.assertIn("over 20 decisive picks.", html)
+        self.assertIn(
+            "over 15 decisive picks with a signed claimed confidence.",
+            html)
+        self.assertIn("over 18 picks with a closing price.", html)
+
+    def test_absurd_denominator_and_clv_value_refuse(self):
+        data = fixture()
+        data["metrics"]["claimed_confidence_pct"] = {
+            "status": "available", "value": 55.0, "denominator": 999999}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 99999, "denominator": 20}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 2.5, "denominator": 22}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_render_section_refuses_unvalidated_inconsistent_bundle(self):
+        data = fixture()
+        data["wins"] = 13
+        with self.assertRaises(Refused):
+            render_section(data)
+        data = fixture()
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 10 ** 400, "denominator": 20}
+        with self.assertRaises(Refused):
+            render_section(data)
 
     def test_render_escapes_bundle_id(self):
         data = fixture()

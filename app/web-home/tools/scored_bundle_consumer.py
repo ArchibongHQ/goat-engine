@@ -35,6 +35,22 @@ LABELS = {
     "claimed_confidence_pct": "Claimed confidence",
     "mean_clv_pct": "Mean closing line value",
 }
+DENOMINATOR_LABELS = {
+    "hit_rate_pct": "decisive picks",
+    "claimed_confidence_pct":
+        "decisive picks with a signed claimed confidence",
+    "mean_clv_pct": "picks with a closing price",
+}
+# Sanity bounds at the trust boundary. A count above a billion picks or
+# days, or a mean closing line value beyond 1000 percent, is a malformed
+# bundle, not a record. Bounding before any float conversion also keeps
+# huge integers from crashing the refusal path.
+MAX_COUNT = 1_000_000_000
+VALUE_RANGES = {
+    "hit_rate_pct": (0, 100),
+    "claimed_confidence_pct": (0, 100),
+    "mean_clv_pct": (-1000, 1000),
+}
 WAT = timezone(timedelta(hours=1))
 
 
@@ -64,8 +80,11 @@ def parse_bundle_text(text):
                 raise Refused(f"duplicate key in bundle: {key}")
             obj[key] = value
         return obj
+    def no_constants(name):
+        raise Refused(f"non-finite constant in bundle: {name}")
     try:
-        return json.loads(text, object_pairs_hook=no_duplicates)
+        return json.loads(text, object_pairs_hook=no_duplicates,
+                          parse_constant=no_constants)
     except Refused:
         raise
     except ValueError as exc:
@@ -84,14 +103,17 @@ def _check_metric(name, metric):
         if set(metric) != {"status", "value", "denominator"}:
             raise Refused(f"metric {name} has fields outside the schema")
         value = metric["value"]
+        low, high = VALUE_RANGES[name]
+        # Range first, by comparison only: a huge integer, NaN, or an
+        # infinity fails the comparison without any float conversion.
         if (not isinstance(value, (int, float))
-                or isinstance(value, bool) or not math.isfinite(value)):
-            raise Refused(f"metric {name} value is not a finite number")
-        if not _is_int(metric["denominator"]) or metric["denominator"] <= 0:
+                or isinstance(value, bool) or not low <= value <= high
+                or not math.isfinite(value)):
+            raise Refused(
+                f"metric {name} value is outside {low} to {high} percent")
+        if (not _is_int(metric["denominator"])
+                or not 0 < metric["denominator"] <= 2 * MAX_COUNT):
             raise Refused(f"metric {name} denominator is not a count")
-        if name in ("hit_rate_pct", "claimed_confidence_pct") \
-                and not 0 <= value <= 100:
-            raise Refused(f"metric {name} is outside 0 to 100 percent")
     elif status == "unavailable":
         if set(metric) != {"status", "value", "denominator", "reason"}:
             raise Refused(f"metric {name} has fields outside the schema")
@@ -104,9 +126,15 @@ def _check_metric(name, metric):
         raise Refused(f"metric {name} status is not a named status")
 
 
-def load_bundle(data, key, now=None, max_age_hours=48,
-                allow_synthetic=False):
-    """Validate a signed scored bundle dict. Raise Refused on any fault."""
+def _validate_shape(data):
+    """Check schema, counts, metrics, and denominator ties.
+
+    Shared by load_bundle and render_section, so rendering an
+    unvalidated bundle refuses instead of printing its numbers. The
+    signature, synthetic gate, and freshness stay with load_bundle:
+    the homepage wiring must still call load_bundle first and render
+    only its result.
+    """
     if not isinstance(data, dict):
         raise Refused("bundle is not a JSON object")
     if set(data) != TOP_KEYS:
@@ -115,35 +143,18 @@ def load_bundle(data, key, now=None, max_age_hours=48,
         raise Refused(
             f"bundle fields outside the schema: extra={extra} "
             f"missing={missing}")
-    if data["schema_version"] != 1:
+    if not _is_int(data["schema_version"]) or data["schema_version"] != 1:
         raise Refused("schema_version is not 1")
     if not isinstance(data["synthetic"], bool):
         raise Refused("synthetic is not a boolean")
-    if data["synthetic"] and not allow_synthetic:
-        raise Refused("synthetic bundle refused on a public surface")
     if not isinstance(data["bundle_id"], str) or not data["bundle_id"].strip():
         raise Refused("bundle_id is missing")
-    sig = data["signature"]
-    if (not isinstance(sig, dict) or set(sig) != {"alg", "value"}
-            or sig.get("alg") != "HMAC-SHA256"
-            or not isinstance(sig.get("value"), str)):
-        raise Refused("signature block is missing or malformed")
-    if not key:
-        raise Refused("signing key is missing")
-    expected = sign(data, key)["value"]
-    if not hmac.compare_digest(expected, sig["value"]):
-        raise Refused("signature does not match the bundle bytes")
     try:
         generated = datetime.fromisoformat(data["generated_at"])
     except (TypeError, ValueError):
         raise Refused("generated_at is unreadable")
     if generated.tzinfo is None:
         raise Refused("generated_at carries no timezone")
-    now = now or datetime.now(WAT)
-    if generated > now + timedelta(minutes=5):
-        raise Refused("bundle is dated in the future")
-    if now - generated > timedelta(hours=max_age_hours):
-        raise Refused("bundle is stale")
     try:
         scored_date = datetime.strptime(
             data["latest_scored_date"], "%Y-%m-%d").date()
@@ -152,7 +163,7 @@ def load_bundle(data, key, now=None, max_age_hours=48,
     if scored_date > generated.astimezone(WAT).date():
         raise Refused("latest scored date is after the bundle date")
     for field in ("scored_days", "target_days", "wins", "losses", "pushes"):
-        if not _is_int(data[field]) or data[field] < 0:
+        if not _is_int(data[field]) or not 0 <= data[field] <= MAX_COUNT:
             raise Refused(f"{field} is not a count")
     if data["target_days"] <= 0 or data["scored_days"] > data["target_days"]:
         raise Refused("scored days do not fit the target")
@@ -162,6 +173,7 @@ def load_bundle(data, key, now=None, max_age_hours=48,
     for name in METRICS:
         _check_metric(name, metrics[name])
     decisive = data["wins"] + data["losses"]
+    graded = decisive + data["pushes"]
     hit = metrics["hit_rate_pct"]
     if hit["status"] == "available":
         if decisive == 0 or hit["denominator"] != decisive:
@@ -169,18 +181,62 @@ def load_bundle(data, key, now=None, max_age_hours=48,
         recomputed = data["wins"] * 100.0 / decisive
         if abs(recomputed - hit["value"]) > 0.05:
             raise Refused("hit rate does not recompute from wins and losses")
+    claimed = metrics["claimed_confidence_pct"]
+    if claimed["status"] == "available" \
+            and claimed["denominator"] > decisive:
+        raise Refused(
+            "claimed confidence denominator is above wins plus losses")
+    clv = metrics["mean_clv_pct"]
+    if clv["status"] == "available" and clv["denominator"] > graded:
+        raise Refused(
+            "closing line value denominator is above graded picks")
+    return generated
+
+
+def load_bundle(data, key, now=None, max_age_hours=48,
+                allow_synthetic=False):
+    """Validate a signed scored bundle dict. Raise Refused on any fault."""
+    generated = _validate_shape(data)
+    if data["synthetic"] and not allow_synthetic:
+        raise Refused("synthetic bundle refused on a public surface")
+    sig = data["signature"]
+    if (not isinstance(sig, dict) or set(sig) != {"alg", "value"}
+            or sig.get("alg") != "HMAC-SHA256"
+            or not isinstance(sig.get("value"), str)):
+        raise Refused("signature block is missing or malformed")
+    if not key:
+        raise Refused("signing key is missing")
+    try:
+        expected = sign(data, key)["value"]
+    except (ValueError, OverflowError):
+        raise Refused("bundle cannot be canonicalised for signing")
+    if not hmac.compare_digest(expected, sig["value"]):
+        raise Refused("signature does not match the bundle bytes")
+    now = now or datetime.now(WAT)
+    if generated > now + timedelta(minutes=5):
+        raise Refused("bundle is dated in the future")
+    if now - generated > timedelta(hours=max_age_hours):
+        raise Refused("bundle is stale")
     return data
 
 
 def render_section(bundle):
-    """Render the homepage proof section from a validated bundle only."""
+    """Render the homepage proof section from a validated bundle only.
+
+    Shape, counts, and denominator ties are rechecked here, so a
+    hand-changed bundle refuses instead of rendering. Signature,
+    synthetic gate, and freshness are load_bundle checks: wiring must
+    call load_bundle first and render only its result.
+    """
+    _validate_shape(bundle)
     rows = []
     for name in METRICS:
         metric = bundle["metrics"][name]
         if metric["status"] == "available":
             rows.append(
                 f"<li>{LABELS[name]}: {metric['value']:.1f} percent "
-                f"over {metric['denominator']} decisive picks.</li>")
+                f"over {metric['denominator']} "
+                f"{DENOMINATOR_LABELS[name]}.</li>")
         else:
             rows.append(f"<li>{LABELS[name]}: Not publicly available.</li>")
     return (
