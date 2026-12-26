@@ -489,6 +489,20 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "build_report_m5", os.path.join(run_dir, "build_report.py"))
         br = importlib.util.module_from_spec(spec)
+        # Staged exec inserts run_dir on sys.path and caches its
+        # modules (promotion_bars and friends). Restore both after,
+        # or later modules in the same worker import the deleted
+        # staged copies (26 Dec 2026 sharded suite red).
+        _path_before = list(sys.path)
+        _modules_before = set(sys.modules)
+        def _restore_import_state():
+            sys.path[:] = _path_before
+            for _name in set(sys.modules) - _modules_before:
+                _mod = sys.modules.get(_name)
+                _file = getattr(_mod, "__file__", "") or ""
+                if _file.startswith(run_dir):
+                    del sys.modules[_name]
+        self.addCleanup(_restore_import_state)
         spec.loader.exec_module(br)
         picks = [{
             "eventId": "sr:match:9100000%d" % i,
