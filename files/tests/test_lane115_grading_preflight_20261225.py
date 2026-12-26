@@ -448,6 +448,31 @@ class TestGradingPreflight(unittest.TestCase):
         self.assertEqual(report["counts"]["selected_picks"], 1)
         self.assertEqual(report["counts"]["skipped_no_bet"], 0)
 
+    def test_row_count_bound_blocks_instead_of_unbounded(self):
+        rows = [selection(eventId="sr:match:%d" % i) for i in range(5)]
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 3):
+            report = gp.assess_board(verdicts=rows)
+        self.assertFalse(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
+        self.assertEqual(report["counts"]["row_limit"], 3)
+        self.assertLessEqual(report["counts"]["assessed_instances"], 4)
+        self.assertLessEqual(len(report["rows"]), 4)
+        self.assertTrue(any(
+            "row limit" in (row.get("reason") or "")
+            for row in report["rows"]))
+        leg = {key: selection()[key] for key in (
+            "eventId", "home", "away", "market", "market_family",
+            "outcome", "specifier", "odds")}
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 2):
+            report = gp.assess_board(
+                verdicts=[],
+                slips={"slips": [{"name": "x", "legs": [leg] * 5}]})
+        self.assertFalse(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
+        self.assertLessEqual(report["counts"]["assessed_instances"], 3)
+
     def test_manifest_carries_preflight_module(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:

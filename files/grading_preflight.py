@@ -103,6 +103,14 @@ def _full_words(text):
 # signed pick itself is never changed by this bounding.
 _ECHO_LIMIT = 200
 
+# Assessed row count is bounded. A lawful board carries hundreds of
+# fixtures and at most fifty legs per slip, so ten thousand assessed
+# instances is far above any lawful board. Past the bound the board
+# record is malformed or hostile: assessment stops, one hard
+# incident row names the row limit, and booking blocks. Rows are
+# never silently truncated to make a board pass.
+MAX_ASSESSED_INSTANCES = 10000
+
 
 def _named_size(value):
     """Name a huge or container value by type and size.
@@ -583,6 +591,7 @@ def assess_board(verdicts=None, slips=None):
     malformed_verdict_records = 0
     selected_by_event = {}
     cache = {}
+    row_limit_exceeded = False
 
     def assess_cached(row, source):
         # One identity resolves once. Repeated slip instances of
@@ -622,6 +631,12 @@ def assess_board(verdicts=None, slips=None):
                      "raw": "verdicts container"},
             "sources": ["selection"], "occurrences": 1})
     for row in verdict_rows:
+        if (len(assessed) >= MAX_ASSESSED_INSTANCES
+                or selected + skipped_no_bet
+                + malformed_verdict_records
+                >= MAX_ASSESSED_INSTANCES):
+            row_limit_exceeded = True
+            break
         if not isinstance(row, dict):
             malformed_verdict_records += 1
             assessed.append(assess_cached(row, source="selection"))
@@ -654,6 +669,10 @@ def assess_board(verdicts=None, slips=None):
         assessed.append(assess_cached(row, source="selection"))
     slip_instances = 0
     for source, leg in _slip_leg_rows(slips):
+        if (len(assessed) >= MAX_ASSESSED_INSTANCES
+                or slip_instances >= MAX_ASSESSED_INSTANCES):
+            row_limit_exceeded = True
+            break
         slip_instances += 1
         if isinstance(leg, str) and leg in selected_by_event:
             # A bare event leg carries no market of its own. It
@@ -662,6 +681,29 @@ def assess_board(verdicts=None, slips=None):
             # event with no selection record stays malformed.
             leg = selected_by_event[leg]
         assessed.append(assess_cached(leg, source=source))
+    if row_limit_exceeded:
+        assessed.append({
+            "status": "malformed_hard_incident",
+            "grade_key": None, "missing_basis": None,
+            "reason": (
+                "the board record passed the grading preflight "
+                "row limit of %d assessed instances, so the "
+                "remaining rows were not assessed"
+                % MAX_ASSESSED_INSTANCES),
+            "label": (
+                "Grading preflight hard incident: the board "
+                "record passed the row limit of %d assessed "
+                "instances, so no selected pick past that bound "
+                "can be trusted as assessed. Booking and "
+                "delivery must stop until the board record is "
+                "repaired at cause. No signed pick is dropped "
+                "or changed by this refusal."
+                % MAX_ASSESSED_INSTANCES),
+            "pick": {"eventId": None, "market": None,
+                     "specifier": None, "outcome": None,
+                     "market_family": None,
+                     "raw": "row limit"},
+            "sources": ["selection"], "occurrences": 1})
 
     rows = []
     by_identity = {}
@@ -758,6 +800,8 @@ def assess_board(verdicts=None, slips=None):
         "input_verdict_records": (
             selected + skipped_no_bet + malformed_verdict_records),
         "malformed_verdict_records": malformed_verdict_records,
+        "row_limit": MAX_ASSESSED_INSTANCES,
+        "row_limit_exceeded": 1 if row_limit_exceeded else 0,
     }
     blocked = (counts["unmapped_hard_incidents"]
                + counts["malformed_hard_incidents"])
