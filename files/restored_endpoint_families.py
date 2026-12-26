@@ -322,12 +322,19 @@ def attach_restored_context(events, records_by_family=None,
                 continue
             try:
                 raw = float(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
+                # A huge integer from a records file overflows
+                # float conversion. It refuses with no
+                # contribution, never a crash.
                 continue
             if raw != raw or raw in (float("inf"), float("-inf")):
                 continue
             raw = max(-1.0, min(1.0, raw))
             contribution = round(spec["weight"] * raw, 4)
+            if contribution == 0.0:
+                # Affected means nonzero movement. A recorded
+                # zero moves nothing and claims nothing.
+                continue
             total += contribution
             contributions.append({
                 "family": family_id, "raw_lean": raw,

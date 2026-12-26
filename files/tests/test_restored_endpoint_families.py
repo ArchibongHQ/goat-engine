@@ -162,6 +162,50 @@ class TestAttach(unittest.TestCase):
             self.assertEqual(signal["score"], 0.0, value)
             self.assertFalse(signal["affects_selections"], value)
 
+    def test_huge_integer_score_refuses_without_crash(self):
+        # A records file can carry a 400 digit integer. It must
+        # refuse with no contribution, never crash the attach,
+        # and a lawful family beside it still lands.
+        huge = 10 ** 400
+        for value in ({"score": huge}, {"score": -huge},
+                      {"lean_score": huge}, {"lean_score": -huge}):
+            events = [event()]
+            ref.attach_restored_context(
+                events,
+                record("fixture_intel_panel", value=value),
+                retrieved_at=NOW)
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["contributions"], [], value)
+            self.assertEqual(signal["score"], 0.0, value)
+            self.assertFalse(signal["affects_selections"], value)
+        events = [event()]
+        records = record("fixture_intel_panel",
+                         value={"score": huge})
+        records.update(record(
+            "live_odds_consensus", value={"lean_score": 0.8}))
+        ref.attach_restored_context(events, records,
+                                    retrieved_at=NOW)
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(len(signal["contributions"]), 1)
+        self.assertEqual(signal["contributions"][0]["family"],
+                         "live_odds_consensus")
+        self.assertTrue(signal["affects_selections"])
+
+    def test_zero_score_never_claims_affected(self):
+        # Affected means nonzero movement. A recorded zero moves
+        # nothing, so it appends no contribution.
+        for value in ({"score": 0}, {"score": 0.0},
+                      {"lean_score": 0}):
+            events = [event()]
+            ref.attach_restored_context(
+                events,
+                record("fixture_intel_panel", value=value),
+                retrieved_at=NOW)
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["contributions"], [], value)
+            self.assertEqual(signal["score"], 0.0, value)
+            self.assertFalse(signal["affects_selections"], value)
+
 
 if __name__ == "__main__":
     unittest.main()

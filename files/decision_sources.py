@@ -49,7 +49,9 @@ def _clip(value, low=0.001, high=0.999):
 def _prob(value):
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # A huge integer from a records file overflows float
+        # conversion. It refuses with no vote, never a crash.
         return None
     if number > 1.0 and number <= 100.0:
         number = number / 100.0
@@ -63,7 +65,7 @@ def _devig(odds_by_outcome):
     for outcome, odds in (odds_by_outcome or {}).items():
         try:
             price = float(odds)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if price > 1.0:
             inverse[str(outcome)] = 1.0 / price

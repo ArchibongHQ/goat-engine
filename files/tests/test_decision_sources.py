@@ -100,6 +100,32 @@ class TestDecisionSources(unittest.TestCase):
         self.assertEqual(votes[0]["probability"], 0.71)
         self.assertEqual(votes[0]["outcome"], "Home")
 
+    def test_huge_integer_probability_refuses_without_crash(self):
+        # A records file can carry a 400 digit integer. It must
+        # refuse with no vote, never crash the whole call, and a
+        # lawful family beside it still votes.
+        huge = 10 ** 400
+        for value in ({"lean": "home", "lean_probability": huge},
+                      {"lean": "home", "lean_probability": -huge},
+                      {"market": "1X2", "outcome": "Home",
+                       "probability": huge},
+                      {"market": "1X2",
+                       "fair_probs": {"Home": huge}},
+                      {"market": "1X2",
+                       "odds_by_outcome": {"Home": huge}}):
+            votes = ds.votes_from_context(context(
+                "fixture_intel_panel", value))
+            self.assertEqual(votes, [], value)
+        mixed = context("fixture_intel_panel",
+                        {"lean": "home", "lean_probability": huge})
+        mixed.update(context(
+            "live_odds_consensus",
+            {"lean": "home", "lean_probability": 0.71}))
+        votes = ds.votes_from_context(mixed)
+        self.assertEqual(len(votes), 1)
+        self.assertEqual(votes[0]["family"], "live_odds_consensus")
+        self.assertEqual(votes[0]["probability"], 0.71)
+
     def test_daily_scoring_fits_weight_on_settled_rows(self):
         rows = []
         for index in range(40):
