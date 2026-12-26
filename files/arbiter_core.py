@@ -121,6 +121,7 @@ _SECRET_ASSIGNMENT = re.compile(
 LOCAL_GATE_KINDS = frozenset((
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
+    "judge_route_dark_slot_required",
     "judge_route_misconfigured", "no_judge_checker_injected"))
 JUDGE_COHORTS = ("judge", "deterministic_fallback_degraded",
                  "no_trigger", "producer_fault")
@@ -149,6 +150,7 @@ JUDGE_READER_PROVIDERS = tuple(
 JUDGE_ERROR_KINDS = (
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
+    "judge_route_dark_slot_required",
     "judge_route_misconfigured", "authentication_failed",
     "rate_limited", "provider_unavailable",
     "provider_rejected_request", "timeout", "network_unavailable",
@@ -3334,6 +3336,13 @@ def _coherent_judge_cohort(record):
     model, degraded flag, error kind, fallback cause, triggers,
     and model flags all agree. Every contradictory or partial
     group returns None, which every surface counts as unknown.
+
+    Shape limit, named plainly: this validator judges shape,
+    not authorship. A fully forged coherent stamp reads as its
+    cohort, so a stamp alone is never proof that a model ran.
+    Proof weight sits on generation and head binding, held
+    census recompute from the bound artefacts, independent
+    recompute, and live proof, never on the stamp by itself.
     """
     if not isinstance(record, Mapping):
         return None
@@ -4380,12 +4389,14 @@ def _coherent_judge_cohort(record):
         elif provider == "gemini_testing":
             if _kind0 in ("token_pass_not_purchased",
                           "judge_route_disabled",
+                          "judge_route_dark_slot_required",
                           "no_judge_checker_injected"):
                 return None
         elif provider == "kimi_token_pass":
             if _kind0 in ("credential_route_not_configured",
                           "credential_route_unavailable",
                           "judge_route_disabled",
+                          "judge_route_dark_slot_required",
                           "no_judge_checker_injected"):
                 return None
         elif provider in ("claude_connector", "vercel_gateway"):
@@ -6384,7 +6395,8 @@ def _checker_failure_kind(exc):
     known = {
         "credential_route_not_configured",
         "credential_route_unavailable", "token_pass_not_purchased",
-        "judge_route_disabled", "judge_route_misconfigured",
+        "judge_route_disabled", "judge_route_dark_slot_required",
+        "judge_route_misconfigured",
         "authentication_failed", "rate_limited",
         "provider_unavailable", "provider_rejected_request",
         "timeout", "network_unavailable", "malformed_response",
@@ -6778,6 +6790,70 @@ def _sampled(seed, rate):
     return int(hashlib.sha256(str(seed).encode()).hexdigest(), 16) % 10000 < rate * 10000
 
 
+AGREEMENT_AUDIT_SEED_FORMULA = "agreement-audit-seed-v1"
+AGREEMENT_AUDIT_SAMPLER = "sha256_mod_10000"
+AGREEMENT_AUDIT_MOD = 10000
+AGREEMENT_AUDIT_DENOMINATOR = "strong_agreement_fixtures"
+
+
+def agreement_audit_seed_provenance(seed=None, source="missing",
+                                    event_id=None, rate=0.10,
+                                    strong_agreement=False):
+    """Seed provenance for the strong agreement audit sample.
+
+    Future records stamp every field a recompute needs: the
+    formula and sampler names, the bucket value, where the seed
+    came from, the event it bound to, the seed hash, the rate,
+    the mod, whether the sample drew this fixture, whether the
+    agreement was strong, whether audit is due, and the
+    denominator the rate applies to. The raw seed is never
+    stamped, only its hash, and the bucket recomputes from
+    that hash alone. A missing seed samples nothing and names
+    the missing reason instead of hashing a placeholder.
+    Frozen records without this block are never backfilled;
+    readers name them missing.
+    """
+    try:
+        rate_value = float(rate)
+    except (TypeError, ValueError, OverflowError):
+        rate_value = None
+    if rate_value is not None and (
+            isinstance(rate, bool)
+            or rate_value != rate_value
+            or rate_value in (float("inf"), float("-inf"))
+            or not 0.0 <= rate_value <= 1.0):
+        rate_value = None
+    strong = strong_agreement is True
+    if seed is None:
+        return {
+            "formula": AGREEMENT_AUDIT_SEED_FORMULA,
+            "sampler": AGREEMENT_AUDIT_SAMPLER,
+            "bucket": None, "source": "missing",
+            "event_id": event_id, "seed_sha256": None,
+            "rate": rate_value, "mod": AGREEMENT_AUDIT_MOD,
+            "sampled": False, "strong_agreement": strong,
+            "audit_due": False,
+            "denominator": AGREEMENT_AUDIT_DENOMINATOR,
+            "missing_reason": "seed_and_bucket_hash_missing",
+        }
+    digest = hashlib.sha256(str(seed).encode()).hexdigest()
+    bucket = int(digest, 16) % AGREEMENT_AUDIT_MOD
+    sampled = bool(rate_value is not None
+                   and bucket < rate_value * AGREEMENT_AUDIT_MOD)
+    return {
+        "formula": AGREEMENT_AUDIT_SEED_FORMULA,
+        "sampler": AGREEMENT_AUDIT_SAMPLER,
+        "bucket": bucket,
+        "source": source if source in (
+            "explicit_seed", "bucket_hash") else "explicit_seed",
+        "event_id": event_id, "seed_sha256": digest,
+        "rate": rate_value, "mod": AGREEMENT_AUDIT_MOD,
+        "sampled": sampled, "strong_agreement": strong,
+        "audit_due": bool(strong and sampled),
+        "denominator": AGREEMENT_AUDIT_DENOMINATOR,
+    }
+
+
 # Gate failures that mean the evidence conflicts or cannot be verified
 # from the frozen bucket. Kickoff timing and the banned direction are
 # rules, not evidence, so they do not fire this trigger on their own.
@@ -6918,6 +6994,10 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     """
     assert config["mode"] == "live", "arbiter core is live only"
     _validate_owner_options(config)
+    _seed_source = ("explicit_seed" if seed is not None
+                    else "bucket_hash"
+                    if bucket.get("bucket_hash") is not None
+                    else "missing")
     seed = seed if seed is not None else bucket.get("bucket_hash")
     fixture = bucket.get("fixture") if isinstance(bucket, dict) \
         else None
@@ -6959,9 +7039,12 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
                           and b.get("verdict") == "pick"
                           and claim_gap <= 0.10)
     strong_agreement = agreement_case and not triggers
-    agreement_audit_due = bool(
-        strong_agreement
-        and _sampled(seed, config["agreement_audit_rate"]))
+    audit_seed = agreement_audit_seed_provenance(
+        seed=seed, source=_seed_source,
+        event_id=bucket.get("event_id"),
+        rate=config["agreement_audit_rate"],
+        strong_agreement=strong_agreement)
+    agreement_audit_due = audit_seed["audit_due"]
     if agreement_audit_due:
         triggers = triggers + ["agreement_audit_sample"]
     # Stamp intended_judge_model means Kimi launch intent
@@ -7003,6 +7086,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "badge": None, "confidence": None, "path": "producer_fault",
               "reason": None, "factcheck": None,
               "agreement_audit_due": agreement_audit_due,
+              "agreement_audit_seed": audit_seed,
               "judge_route": "none_producer_fault",
               "judge_triggers": triggers,
               "judge_model": None,
@@ -7072,6 +7156,9 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
             judge_triggers=[trigger for trigger in triggers
                             if trigger
                             != "agreement_audit_sample"])
+        record["agreement_audit_seed"] = dict(
+            record.get("agreement_audit_seed") or {},
+            strong_agreement=False, audit_due=False)
         return record
 
     def winner_by_score(keys=None):
@@ -7299,12 +7386,15 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         _mapped_cause = "judge_route_misconfigured"
     elif _provider0 == "gemini_testing" and fallback_cause in (
             "token_pass_not_purchased", "judge_route_disabled",
+            "judge_route_dark_slot_required",
             "no_judge_checker_injected"):
         _mapped_cause = "unavailable"
     elif _provider0 == "kimi_token_pass" and fallback_cause in (
             "credential_route_not_configured",
             "credential_route_unavailable",
-            "judge_route_disabled", "no_judge_checker_injected"):
+            "judge_route_disabled",
+            "judge_route_dark_slot_required",
+            "no_judge_checker_injected"):
         _mapped_cause = "unavailable"
     elif _provider0 in ("claude_connector", "vercel_gateway") \
             and fallback_cause in (
@@ -7335,7 +7425,8 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     _false_kinds = (
         "credential_route_not_configured",
         "credential_route_unavailable", "token_pass_not_purchased",
-        "judge_route_disabled", "judge_route_misconfigured",
+        "judge_route_disabled", "judge_route_dark_slot_required",
+        "judge_route_misconfigured",
         "no_judge_checker_injected")
     # A mixed failure keeps its exact final provider cause. When
     # the first reply abstained or was invalid and the second
@@ -7456,6 +7547,9 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
             "Kimi through Token Pass Plus has not been bought and "
             "wired yet"),
         "judge_route_disabled": "the judge route is disabled",
+        "judge_route_dark_slot_required": (
+            "the dark judge route slot flag does not name this "
+            "route, so the route stayed dark"),
         "judge_route_misconfigured": "the judge route is misconfigured",
         "authentication_failed": "judge authentication failed",
         "rate_limited": "the judge provider rate limited the call",
@@ -7643,6 +7737,7 @@ def judge_census(records):
                 "credential_route_not_configured",
                 "credential_route_unavailable",
                 "token_pass_not_purchased", "judge_route_disabled",
+                "judge_route_dark_slot_required",
                 "judge_route_misconfigured", "authentication_failed",
                 "rate_limited", "provider_unavailable",
                 "provider_rejected_request", "timeout",
@@ -7791,6 +7886,9 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
                         r"[A-Za-z0-9_:\-]{1,80}", str(error))
                     else "shape_fault"),
                 "factcheck": None, "agreement_audit_due": False,
+                "agreement_audit_seed": {
+                    "state":
+                        "missing_malformed_fixture_not_backfilled"},
                 "judge_route": "none_producer_fault",
                 "judge_triggers": [], "judge_model": None,
                 "intended_judge_model": None, "judge_verdict": None,
