@@ -167,6 +167,10 @@ ALIASES = {
     "galatasaray": ["galatasaray"],
     "fenerbahce": ["fenerbahce"],
     "besiktas": ["besiktas"],
+    # Exact bookie display shape only. Prefix inheritance is banned:
+    # inter_miami must never reach the inter aliases, ajax_cape_town
+    # must never reach ajax, reserves sides never reach senior aliases.
+    "besiktas_istanbul": ["besiktas"],
 }
 
 # Negative phrases: if one of these appears (normalised) the slug is NOT
@@ -360,15 +364,16 @@ def match_phrases(slug, display_name):
     """Phrases that identify a team in normalised item text: the normed
     display name plus the conservative alias list.
 
-    Bookie display names carry suffixes headlines never carry, so three
+    Bookie display names carry suffixes headlines never carry, so two
     widenings apply to phrases only, never to the slug key the consumer
     joins on: a parenthetical country tag is dropped (AL Ahly SC (EGY)
     also tries al ahly), a leading or trailing generic token is dropped
     (FC Machida Zelvia also tries machida zelvia, Raja Casablanca
-    Athletic also tries raja casablanca), and the alias table is also
-    consulted for slug prefixes (besiktas_istanbul reaches the besiktas
-    alias). Single word phrases still need a capitalised occurrence in
-    match_item, so ordinary words stay safe."""
+    Athletic also tries raja casablanca). Aliases apply by exact slug
+    only, never by slug prefix, so a distinct club sharing a prefix
+    cannot inherit another club's aliases. Single word phrases still
+    need a capitalised occurrence in match_item, so ordinary words
+    stay safe."""
     core = norm(re.sub(r"\([^)]*\)", " ", str(display_name or "")))
     phrases = [norm(display_name), core]
     tokens = core.split()
@@ -377,9 +382,6 @@ def match_phrases(slug, display_name):
     if len(tokens) > 2 and tokens[-1] in _GENERIC_TOKENS:
         phrases.append(" ".join(tokens[:-1]))
     phrases += ALIASES.get(slug, [])
-    parts = slug.split("_")
-    for cut in range(1, len(parts)):
-        phrases += ALIASES.get("_".join(parts[:cut]), [])
     # De-dup, drop empties and single 1-2 char phrases.
     seen = []
     for p in phrases:
