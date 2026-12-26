@@ -421,7 +421,10 @@ def records_from_rss_news(work_dir, events, retrieved_at,
         for row in slug_rows:
             if not isinstance(row, dict):
                 continue
-            spec = feed_by_source.get(row.get("source"))
+            source = row.get("source")
+            if not isinstance(source, str):
+                continue
+            spec = feed_by_source.get(source)
             if spec is None:
                 continue
             raw_text = _row_text(row)

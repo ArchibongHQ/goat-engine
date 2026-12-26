@@ -545,6 +545,30 @@ class TestSkySportsProducer(unittest.TestCase):
             [event(league="SRL Simulated League")])
         self.assertEqual(records, {})
 
+    def test_espn_list_source_refuses_without_crash(self):
+        row = espn_row("Alpha FC name squad for Beta United")
+        row["source"] = ["espn"]
+        records = self._records({"alpha": [row]}, [event()])
+        self.assertEqual(records, {})
+
+    def test_espn_record_source_refuses_without_crash(self):
+        row = espn_row("Alpha FC name squad for Beta United")
+        row["source"] = {"name": "espn"}
+        records = self._records({"alpha": [row]}, [event()])
+        self.assertEqual(records, {})
+
+    def test_sky_list_source_refuses_without_crash(self):
+        row = sky_row("Alpha FC name squad for Beta United")
+        row["source"] = ["sky_sports"]
+        records = self._records({"alpha": [row]}, [event()])
+        self.assertEqual(records, {})
+
+    def test_sky_record_source_refuses_without_crash(self):
+        row = sky_row("Alpha FC name squad for Beta United")
+        row["source"] = {"name": "sky_sports"}
+        records = self._records({"alpha": [row]}, [event()])
+        self.assertEqual(records, {})
+
     def test_sky_and_espn_rows_coexist_in_one_call(self):
         records = self._records(
             {"alpha": [sky_row(
