@@ -9,6 +9,7 @@
 // until a sender returns success for that channel.
 import { randomBytes } from 'node:crypto';
 import { trackSlip } from './live-tracking.mjs';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 export const TRACKING_CHANNELS = Object.freeze(['telegram', 'whatsapp']);
 export const MAX_WATCHES_PER_USER = 10;
@@ -57,9 +58,28 @@ export function diffLegAlerts(prev, next) {
   const merged = [];
   for (const leg of Array.isArray(next) ? next : []) {
     const old = before.get(legKey(leg));
-    if (old?.score && leg.score
-      && Date.parse(leg.score.observedAt) < Date.parse(old.score.observedAt)) {
+    // Lane807: strict parse both stamps. An overflow observed
+    // time rolls forward under Date.parse and would replace a
+    // newer valid score; here it never replaces, never alerts,
+    // and its raw string rides nowhere.
+    const nextMs = leg.score
+      ? parseStrictTimestampMs(leg.score.observedAt) : NaN;
+    const oldMs = old?.score
+      ? parseStrictTimestampMs(old.score.observedAt) : NaN;
+    // Lane821: a stored previous score whose stamp fails strict
+    // parse, as a watch saved before lane807 can carry, is no
+    // score at all. It is never kept in merged output and never
+    // an alert baseline, so its raw string rides nowhere.
+    const oldScore = old?.score && Number.isFinite(oldMs)
+      ? old.score : null;
+    if (oldScore && leg.score
+      && (!Number.isFinite(nextMs) || nextMs < oldMs)) {
       merged.push(old);
+      continue;
+    }
+    if (leg.score && !Number.isFinite(nextMs)) {
+      merged.push({ ...leg, score: null,
+        alerted: { ...(old?.alerted || {}) } });
       continue;
     }
     const kept = { ...leg, alerted: { ...(old?.alerted || {}) } };
@@ -68,16 +88,16 @@ export function diffLegAlerts(prev, next) {
     const base = { fixtureId: leg.fixtureId ?? null, home: leg.home, away: leg.away,
       market: leg.market ?? null, selection: leg.selection ?? null,
       score: { ...leg.score } };
-    if (!old?.score) {
+    if (!oldScore) {
       const early = leg.score.minute != null && leg.score.minute <= 15
         && !leg.score.finished;
       alerts.push({ ...base, kind: early ? 'kickoff' : 'first_score',
         text: early ? `Kick-off seen: ${scoreText(leg)}.`
           : `First sourced score: ${scoreText(leg)}.` });
-    } else if (leg.score.homeGoals !== old.score.homeGoals
-      || leg.score.awayGoals !== old.score.awayGoals) {
-      const down = leg.score.homeGoals < old.score.homeGoals
-        || leg.score.awayGoals < old.score.awayGoals;
+    } else if (leg.score.homeGoals !== oldScore.homeGoals
+      || leg.score.awayGoals !== oldScore.awayGoals) {
+      const down = leg.score.homeGoals < oldScore.homeGoals
+        || leg.score.awayGoals < oldScore.awayGoals;
       alerts.push({ ...base, kind: down ? 'score_corrected' : 'goal',
         text: down
           ? `Score corrected: ${scoreText(leg)}. The earlier score was wrong, so treat any alert from it as withdrawn.`
@@ -91,7 +111,7 @@ export function diffLegAlerts(prev, next) {
           ? `Leg cut: ${leg.home} v ${leg.away}, ${leg.market} ${leg.selection}. The score ${leg.score.homeGoals}-${leg.score.awayGoals} means this leg can no longer land. The slip is not settled here.`
           : `Leg landed: ${leg.home} v ${leg.away}, ${leg.market} ${leg.selection}. The score ${leg.score.homeGoals}-${leg.score.awayGoals} means this leg cannot be lost. The slip is not settled here.` });
     }
-    if (leg.score.finished && !old?.score?.finished) {
+    if (leg.score.finished && !oldScore?.finished) {
       alerts.push({ ...base, kind: 'full_time',
         text: `Full time: ${scoreText(leg)}. Settlement follows the scored record, not this alert.` });
     } else if (leg.state === 'stale' && old?.state === 'live') {

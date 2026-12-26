@@ -87,6 +87,10 @@ def _passing_checklist(tmp):
     with open(os.path.join(tmp, "checklist.json"), "w",
               encoding="utf-8") as f:
         json.dump({"validator_exit": 0, "board_fingerprint": _fp, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+    # Lane 269: fresh manifest beside the checklist, as
+    # run_checklist.py leaves a passed board.
+    from manifest_fixture import write_fresh_manifest
+    write_fresh_manifest(tmp)
 
 
 def _codes_text(tmp):

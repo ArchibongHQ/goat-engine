@@ -5787,6 +5787,12 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "xg_band": r.get("xg_band"),
             "xg_source": r.get("xg_source"),
             "market_band": r.get("market_band"),
+            "band_unknown": bool(r.get("band_unknown")
+                                 or r.get("over25_odds") is None),
+            "market_band_label": (r.get("market_band_label")
+                                  or ("band unknown"
+                                      if r.get("over25_odds") is None
+                                      else r.get("market_band"))),
             "over25_odds": r.get("over25_odds"),
             "over25_odds_source": r.get("over25_odds_source"),
             "attack_home": r.get("attack_home"),
@@ -5811,6 +5817,12 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "combined_xg": r.get("combined_xg"),
         "xg_band": r.get("xg_band"),
         "market_band": r.get("market_band"),
+        "band_unknown": bool(r.get("band_unknown")
+                                 or r.get("over25_odds") is None),
+        "market_band_label": (r.get("market_band_label")
+                                  or ("band unknown"
+                                      if r.get("over25_odds") is None
+                                      else r.get("market_band"))),
         "over25_odds": r.get("over25_odds"),
         "over25_odds_source": r.get("over25_odds_source"),
         "attack_home": r.get("attack_home"),
@@ -5991,7 +6003,9 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
     thin_data, early_pass, band (C admitted only to band_cap when
     admit_band_c, else all C out), xg_reject (a league base rate
     below the floor penalty-ranks with a printed label, lane 211,
-    and never fences),
+    and never fences; a missing Over 2.5 price likewise labels
+    and penalty-ranks with band unknown printed, decision A2
+    25 Dec 2026, and never fences alone),
     shape_fail, over15_unpriced (FT Over 1.5 unpriced in the
     inventory — plan §2.1.3 priced-inventory gate; a leg with no live
     Over 1.5 price cannot be booked, so it never reaches the pool) —
@@ -6022,12 +6036,43 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
     # are unchanged. A stale band_cap key in an old config is
     # read by nobody and fences nothing.
     if r.get("over25_odds") is None:
-        # No Over 2.5 price in the odds packet and none in the
-        # labelled reason-text fallback. That is unpriced, never
-        # above cap: before 24 Dec 2026 a missing prose price
-        # defaulted to band C and excluded lawful legs whose real
-        # packet prices sat inside the cap.
-        return False, "over25_unpriced"
+        # Decision A2, 25 Dec 2026: no Over 2.5 price in the
+        # odds packet and none in the labelled reason-text
+        # fallback labels and penalty-ranks the Over 1.5 leg
+        # and prints band unknown. The missing price in the
+        # different Over 2.5 market never fences the leg out
+        # alone, the same label shape as a league below the
+        # floor. Green-flag evidence, thin data, shape and a
+        # priced Over 1.5 leg still gate exactly as before.
+        r["band_unknown"] = True
+        r["market_band_label"] = "band unknown"
+        if not r.get("over25_unpriced_label"):
+            r["over25_unpriced_label"] = True
+            r["tier1_penalty_pts"] = (
+                r.get("tier1_penalty_pts") or 0.0) + 25.0
+        labels = r.get("tier1_labels")
+        if isinstance(labels, list) and \
+                "over25_unpriced_band_unknown" not in labels:
+            labels.append("over25_unpriced_band_unknown")
+    else:
+        if r.get("over25_unpriced_label"):
+            # A price arrived after an unpriced pass: the band
+            # is known again, so the label and its penalty clear
+            # instead of ranking a priced leg as unknown
+            # (lane 361).
+            r["over25_unpriced_label"] = False
+            r["band_unknown"] = False
+            r["market_band_label"] = r.get("market_band")
+            r["tier1_penalty_pts"] = max(
+                0.0, (r.get("tier1_penalty_pts") or 0.0) - 25.0)
+            labels = r.get("tier1_labels")
+            if isinstance(labels, list):
+                r["tier1_labels"] = [
+                    label for label in labels
+                    if label != "over25_unpriced_band_unknown"]
+        else:
+            r.setdefault("band_unknown", False)
+            r.setdefault("market_band_label", r.get("market_band"))
     if r["market_band"] == "C" and not admit_c:
         return False, "market_band_C"
     if r["xg_band"] == "reject":
@@ -6046,10 +6091,12 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
             r["league_below_floor_label"] = True
             r["tier1_penalty_pts"] = (
                 r.get("tier1_penalty_pts") or 0.0) + 25.0
-            labels = r.get("tier1_labels")
-            if isinstance(labels, list) and \
-                    "league_below_floor" not in labels:
-                labels.append("league_below_floor")
+        # The printed label re-adds if a caller rebuilds the
+        # label list; the penalty charges once (lane 361).
+        labels = r.get("tier1_labels")
+        if isinstance(labels, list) and \
+                "league_below_floor" not in labels:
+            labels.append("league_below_floor")
     if not r["shape_pass"]:
         return False, "shape_fail"
     if r.get("ft_over15_odds") is None:

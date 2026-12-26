@@ -255,6 +255,14 @@
       "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
       "expiry": "2027-03-24",
       "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/public-app/test/free-trial-kill-cases-lane1166.test.mjs",
+      "fingerprint": "553fb4bdb2d538d4",
+      "reason": "Confirmed synthetic test fixture. The literal is a synthetic signing value inside this Free Trial kill-case test file only, asserted absent from every surface the harness touches and never printed. It is not a live credential and no production path reads it. Reviewed in the lane3240 independent security review on 26 December 2026, which blocked a rename that would have hidden the finding and named this baseline path instead.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane3240-review2 independent security review, independent of the candidate author"
     }
   ]
 }

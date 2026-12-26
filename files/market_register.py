@@ -45,6 +45,53 @@ __all__ = ["classify_market", "register_summary", "STAGES",
            "canonical_market_identity", "effective_market_name"]
 
 
+def _name_tokens(value):
+    return _re.findall(r"[a-z]+", str(value or "").lower())
+
+
+def _normalised_market(value):
+    """Market name in the native judge token form (lane 425).
+
+    Punctuation and whitespace runs become single spaces, so
+    "Win-Either-Half", a double-spaced "Win Either Half" and
+    "Both Halves - Under 1.5" judge as the plain spellings.
+    A decimal line such as 1.5 keeps its dot."""
+    text = _re.sub(r"[^a-z0-9.]+", " ",
+                   str(value or "").strip().lower())
+    return " ".join(token.strip(".") for token in text.split()
+                    if token.strip("."))
+
+
+def _exact_zero_score(tokens):
+    """True for a Correct Score outcome that is exact zero only.
+
+    "0:0", "00:00" and "Nil-Nil" judge exact zero, and so do
+    the annotated spellings "0:0 draw" and "Nil-Nil (no
+    goals)" (lane 425). A combo such as "0:0 or 1:1" names
+    another score beside zero, so it is not exact zero only
+    and stays lawful."""
+    if len(tokens) < 2:
+        return False
+    head, rest = tokens[:2], tokens[2:]
+    zero = head == ["nil", "nil"] or all(
+        token.isdigit() and int(token) == 0 for token in head)
+    return zero and all(
+        token in ("draw", "no", "goal", "goals") for token in rest)
+
+
+def _has_srl_marker(tokens):
+    """SRL as a token, or dotted S.R.L. as consecutive letters.
+
+    Separator variants judge the same (lane 393): "SRL League",
+    "Alpha (Srl)" and "Alpha S.R.L." are the simulated marker,
+    while a name merely containing the letters, such as
+    Srlovci, is not."""
+    if "srl" in tokens or "simulated" in tokens:
+        return True
+    return any(tokens[i:i + 3] == ["s", "r", "l"]
+               for i in range(len(tokens) - 2))
+
+
 def is_simulated_fixture(row):
     """True for Simulated Reality League fixtures (Peter: banned).
 
@@ -52,25 +99,21 @@ def is_simulated_fixture(row):
     analysed, arbitrated, slipped or booked. One shared classifier
     so every stage drops the same shapes by the named reason
     ``srl_simulated``: league, competition or country naming the
-    simulated league, an SRL league suffix, or a team name ending
-    in Srl."""
+    simulated league in any separator spelling, or a team name
+    carrying the SRL marker as a token or dotted letters."""
     if not isinstance(row, dict):
         return False
     for key in ("league", "competition", "country", "country_name",
                 "category_name"):
-        text = str(row.get(key) or "").strip().lower()
-        if "simulated" in text or text == "srl" \
-                or text.endswith(" srl") or " srl " in text:
+        if _has_srl_marker(_name_tokens(row.get(key))):
             return True
     cat = row.get("category")
-    if isinstance(cat, dict):
-        text = str(cat.get("name") or "").strip().lower()
-        if "simulated" in text or text.endswith(" srl"):
-            return True
+    if isinstance(cat, dict) \
+            and _has_srl_marker(_name_tokens(cat.get("name"))):
+        return True
     for key in ("home", "away", "home_team", "away_team",
                 "participant1Name", "participant2Name"):
-        text = str(row.get(key) or "").strip().lower()
-        if text.endswith(" srl") or "simulated" in text:
+        if _has_srl_marker(_name_tokens(row.get(key))):
             return True
     return False
 
@@ -146,7 +189,11 @@ def canonical_market_identity(market, specifier=""):
     spec = str(specifier or "").strip().lower()
     return (display_market_name(market, specifier).lower(), spec)
 
-_GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
+# Markers are in normalised market form (lane 433): the GG arm
+# judges the same token form as every other register arm, so
+# "GG-NG", "GG NG" and a hyphenated or double-spaced
+# "Both Teams To Score" carry the marker the plain spellings do.
+_GG_MARKERS = ("gg ng", "btts", "both teams to score", "both teams")
 
 
 def is_gg_no(market, outcome, family=None):
@@ -155,19 +202,49 @@ def is_gg_no(market, outcome, family=None):
     exactly like Under, only GG-Yes whitelisted). GG-Yes is never
     banned by this check. Half GG/NG mixed outcomes (Yes/No,
     No/Yes) are not flagged; that decision is in the run rules."""
-    m = (market or "").strip().lower()
+    m = _normalised_market(market)
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
-    if fam in ("btts", "gg_ng", "both_teams_to_score") and o in ("no", "n"):
+    oc = _re.sub(r"[^a-z0-9]", "", o)
+    tokens = _re.findall(r"[a-z0-9]+", o)
+    # Separator spellings judge as the code: "N/G" is NG. An
+    # annotated No side judges by its first token, so
+    # "No (GG No)" bans. A code-first annotated No side judges
+    # by its token prefix, so "GG No (annotation)",
+    # "GG-No (annotation)" and "BTTS No (annotation)" ban
+    # (lane 436). Mixed "No/Yes", "GG No/Yes" and
+    # "GG No or GG Yes" stay unflagged by the docstring
+    # decision above.
+    code_no_prefix = (
+        tokens[:2] in (["gg", "no"], ["btts", "no"])
+        and tokens[2:3] != ["yes"]
+        and tokens[2:4] != ["or", "yes"]
+        and tokens[2:5] not in (["or", "gg", "yes"],
+                                ["or", "btts", "yes"]))
+    no_side = (oc in ("no", "n", "ng", "ggno", "bttsno")
+               or (tokens[:1] == ["no"] and tokens[1:2] != ["yes"])
+               or code_no_prefix
+               or ("&" in o
+                   and oc.endswith(("no", "ggno", "bttsno"))))
+    if fam in ("btts", "gg_ng", "both_teams_to_score") and no_side:
         return True
     if not any(marker in m for marker in _GG_MARKERS):
         return False
-    oc = o.replace(" ", "")
-    return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
-            or oc.endswith(("&no", "&ggno", "&bttsno")))
+    return no_side
 
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+
+# Exact zero goal outcomes judge by token list on any market
+# spelling (lane 436), as the native judge judges the plural
+# forms. The register also judges the singular zero forms.
+# Bare "0" is not in this list: it stays scoped to exact and
+# multigoals markets below. "No goal or 1 goal" names another
+# count beside zero and stays lawful.
+_EXACT_ZERO_GOAL_OUTCOMES = (
+    ["no", "goal"], ["no", "goals"],
+    ["0", "goal"], ["0", "goals"],
+    ["zero", "goal"], ["zero", "goals"])
 
 
 def is_under_direction(market, outcome, family=None):
@@ -195,7 +272,13 @@ def is_under_direction(market, outcome, family=None):
     branch meets this branch, this helper is the one place
     to point at that fence.
     """
-    m = (market or "").strip().lower()
+    # The market name normalises once, punctuation and
+    # whitespace runs to single spaces like the native judge,
+    # before every substring arm below (lane 425). A banned
+    # leg does not become lawful by hyphenating the market
+    # name or doubling its spaces, and the lawful Both Halves
+    # Under 1.5 No exception keeps its plain shape.
+    m = _normalised_market(market)
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
     if o.startswith("under") or o == "u":
@@ -215,17 +298,54 @@ def is_under_direction(market, outcome, family=None):
         return True
     if re.search(r"\bng\b", o):
         return True
+    # An Under proposition affirmed by Yes is Under direction
+    # however the market is named, for example market
+    # "Under 2.5 Goals" outcome Yes (lane 393). The No
+    # complement is the Over side and stays lawful, as does
+    # the Over side of a market naming both Over and Under.
+    # Both Halves Under is judged by its own arms below:
+    # Yes banned, No allowed.
+    market_tokens = set(re.findall(r"[a-z]+", m))
+    outcome_tokens = set(re.findall(r"[a-z]+", o))
+    outcome_token_list = re.findall(r"[a-z0-9]+", o)
+    if "under" in market_tokens and "over" not in market_tokens \
+            and "both halves under" not in m \
+            and "yes" in outcome_tokens:
+        return True
     # Exact zero goals is the Under side in exact clothing:
     # Exact Goals "0", Multigoals "No goal" and Which Team
-    # To Score "None" all win only on no goals.
-    if ("exact goals" in m or "multigoals" in m) \
-            and o in ("0", "no goal"):
+    # To Score "None" all win only on no goals. The outcome
+    # judges by token form (lane 433), so "No-goal",
+    # "No goals" and a double-spaced "No  goal" ban like
+    # "No goal", while "No goal or 1 goal" names another
+    # count beside zero and stays lawful. The token list
+    # judges without depending on the market spelling
+    # (lane 436), so Multi-Goals and Total Goals ban like
+    # Exact Goals. Bare "0" stays scoped to exact and
+    # multigoals markets.
+    if outcome_token_list in _EXACT_ZERO_GOAL_OUTCOMES \
+            or (("exact goals" in m or "multigoals" in m)
+                and outcome_token_list == ["0"]):
         return True
     if "which team to score" in m and o == "none":
         return True
-    if "both halves under" in m and o == "yes":
+    # Correct Score exact zero is Under direction in exact
+    # clothing, every separator spelling: "0:0", "0-0",
+    # "Nil-Nil", "00:00" and the annotated "0:0 draw" judge
+    # as the native judge judges them (lanes 414 and 425).
+    # One-sided zero scores and a "0:0 or 1:1" combo, which
+    # is not exact zero only, stay lawful.
+    if {"correct", "score"} <= market_tokens \
+            and _exact_zero_score(re.findall(r"[a-z0-9]+", o)):
         return True
-    if "both halves over" in m and o == "no":
+    # Both-halves arms judge by outcome token, never exact
+    # equality, so "Yes." and "Yes - both halves" ban like
+    # plain Yes (lane 414). The lawful exception is the No
+    # token on Both Halves Under, plain or dashed; it carries
+    # no yes token and stays lawful.
+    if "both halves under" in m and "yes" in outcome_tokens:
+        return True
+    if "both halves over" in m and "no" in outcome_tokens:
         return True
     # Or Under combos ("Home Team Or Under X.5" / Yes) win on
     # the Under leg alone, so the market name bans them. The
@@ -241,7 +361,7 @@ def is_under_direction(market, outcome, family=None):
     # result part fails and the total stays Under. The No complement
     # of an Or GG market wins only when the result part fails and
     # GG-No holds. Both are banned direction, not lawful No sides.
-    if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+    if o == "no" and (" or over " in m or m.endswith(" or gg ng")):
         return True
     if "or under" in o:
         return True
@@ -250,28 +370,34 @@ def is_under_direction(market, outcome, family=None):
     if fam in ("totals", "asian_totals", "team_totals") \
             and o.startswith("under"):
         return True
-    if ("total" in m or "over/under" in m or "o/u" in m) \
-            and "under" in o:
+    if ("total" in m or "over under" in m
+            or re.search(r"\bo u\b", m)) and "under" in o:
         return True
     if "goal bounds" in m and o.replace(" ", "") \
             in LOW_GOAL_BOUNDS:
         return True
-    # Exact-count low shapes are Under by another name: exactly
-    # zero, No goal, and the same low ranges banned on Goal Bounds.
-    # Wide 0-anchored ranges such as 0-3 stay lawful, as they do on
-    # Goal Bounds. Excluding the open tail ("5+", "3+") settles as
-    # below the tail, also Under-direction. Excluding one exact
-    # count, including zero, is lawful.
+    # Exact-count low ranges are Under by another name: the
+    # same low ranges banned on Goal Bounds. Exact zero goal
+    # token lists already judged above on any market
+    # spelling. Wide 0-anchored ranges such as 0-3 stay
+    # lawful, as they do on Goal Bounds. Excluding the open
+    # tail ("5+", "3+") settles as below the tail, also
+    # Under-direction. Excluding one exact count, including
+    # zero, is lawful.
     if ("exact goals" in m or "multigoals" in m
-            or "goal range" in m) and (
-            o == "no goal"
-            or o.replace(" ", "") in LOW_GOAL_BOUNDS):
+            or "goal range" in m) \
+            and o.replace(" ", "") in LOW_GOAL_BOUNDS:
         return True
     if "excluded" in m and o.replace(" ", "").endswith("+"):
         return True
-    if "to score in both halves" in m and o == "no":
+    # Either-half and both-halves scoring No judge by token,
+    # with or without the "to": "Win Either Half" outcome
+    # "No - Home" and "Home To Win Either Half" outcome "No."
+    # ban like plain No, as the native judge bans them
+    # (lane 414).
+    if "to score in both halves" in m and "no" in outcome_tokens:
         return True
-    if "to win either half" in m and o == "no":
+    if "either half" in m and "no" in outcome_tokens:
         return True
     if "result" in m and "total goals" in m and "under" in o:
         return True

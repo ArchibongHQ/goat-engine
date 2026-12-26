@@ -31,6 +31,7 @@ if FILES not in sys.path:
 
 import board_generation  # noqa: E402
 import release_gate_composition as composition  # noqa: E402
+import run_manifest  # noqa: E402
 
 GENERATION_ID = "fixture-board-gen-20261225-1"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -198,4 +199,17 @@ def write_passing_gate_composition(run_dir):
     if not _HEAD_RE.match(str(suite.get("repo_head") or "")):
         suite["repo_head"] = "d" * 40
     _write(run_dir, "suite_result.json", suite)
+    # Lane 269: manifest.json is a governing record. Write the
+    # real manifest bound to the exact slips object on disk, so
+    # composition judges freshness exactly as in production. A
+    # test that rebuilds slips after this fixture must rerun the
+    # manifest or composition refuses stale by name.
+    # Temp fixture folders are not always named by run date,
+    # and the manifest writer refuses a non-date run_date.
+    manifest = run_manifest.build_manifest(
+        run_dir, verdicts_doc, slips_doc, None,
+        run_date=base if _DATE_RE.match(base) else "2026-12-25",
+        on_cap_breach="record")
+    run_manifest.write_manifest_atomic(
+        os.path.join(run_dir, "manifest.json"), manifest)
     return GENERATION_ID

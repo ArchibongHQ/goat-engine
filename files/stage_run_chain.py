@@ -238,6 +238,13 @@ STAGE_FILES = (
     "reader_wording.py",
     "generation_producers.py",
     "board_generation_agreement.py",
+    # 26 Dec 2026: build_report hard imports the native Oracle
+    # slip plumbing on every board build to write the held
+    # categories artefact beside slips.json. It was in the gate
+    # module manifest but missing from this staging list, so a
+    # staged run folder died on import at the slips step. The
+    # imported Oracle tree it reads already stages below.
+    "oracle_native_slips.py",
 )
 
 

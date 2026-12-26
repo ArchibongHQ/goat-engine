@@ -570,6 +570,12 @@ class TestPicksTextFlag(unittest.TestCase):
         with open(os.path.join(tmp, "checklist.json"), "w",
                   encoding="utf-8") as f:
             json.dump({"validator_exit": 0, "board_fingerprint": _fp, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+        # Lane 269: fresh manifest beside the checklist, as
+        # run_checklist.py leaves a passed board.
+        sys.path.insert(0, os.path.dirname(
+            os.path.abspath(__file__)))
+        from manifest_fixture import write_fresh_manifest
+        write_fresh_manifest(tmp)
         path = os.path.join(tmp, "codes.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write("GOAT AI codes\nQV2EF0\n")

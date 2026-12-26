@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
@@ -168,6 +170,9 @@ class ProducerOrderFixture(unittest.TestCase):
             "checks": {"board_content": {"passed": True,
                                           "failures": []}}})
         _checklist(self.run, generation, fingerprint)
+        # Lane 269: manifest.json is a governing record, fresh
+        # beside the slips it describes.
+        write_fresh_manifest(self.run)
         # Suite result recorded last, after the board is final,
         # through the real recorder.
         record = suite_gate.record_suite_result(

@@ -87,13 +87,88 @@ class TestOver25PacketPrice(unittest.TestCase):
         self.assertTrue(ok, why)
 
     def test_missing_packet_price_is_unpriced_not_above_cap(self):
+        # Test-change-reason: decision A2, 25 Dec 2026. A missing
+        # Over 2.5 price labels and penalty-ranks the Over 1.5
+        # leg and prints band unknown. It never fences the leg
+        # out for the missing price alone.
         r = tr.rate_fixture(event(over25=None), verdict(), None, None)
+        r["tier1_labels"] = []
+        r["tier1_penalty_pts"] = 0.0
         self.assertIsNone(r["over25_odds"])
         self.assertEqual(r["over25_odds_source"], "unpriced")
         self.assertIsNone(r["market_band"])
         ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
+        self.assertTrue(ok, why)
+        self.assertTrue(r["band_unknown"])
+        self.assertEqual(r["market_band_label"], "band unknown")
+        self.assertIn("over25_unpriced_band_unknown",
+                      r["tier1_labels"])
+        self.assertEqual(r["tier1_penalty_pts"], 25.0)
+        # A second gate pass never double-charges the penalty.
+        ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
+        self.assertTrue(ok, why)
+        self.assertEqual(r["tier1_penalty_pts"], 25.0)
+        self.assertEqual(
+            r["tier1_labels"].count(
+                "over25_unpriced_band_unknown"), 1)
+
+    def test_unpriced_leg_enters_pool_below_clean_leg(self):
+        rated, ranked, reasons, notes, _ = \
+            sb._tier1_rate_board(
+                [verdict("unpriced"), verdict("clean")],
+                [event("unpriced", over15=1.10, over25=None),
+                 event("clean", over15=1.35, over25=1.90)],
+                {}, None, None, BUILD)
+        self.assertEqual([r["eventId"] for r in ranked],
+                         ["clean", "unpriced"], (reasons, notes))
+        self.assertNotIn("over25_unpriced", reasons)
+        leg = [r for r in ranked
+               if r["eventId"] == "unpriced"][0]
+        self.assertTrue(leg["band_unknown"])
+        self.assertTrue(any(
+            "over25_unpriced_band_unknown" in n for n in notes),
+            notes)
+
+    def test_band_unknown_prints_on_synthetic_leg(self):
+        r = tr.rate_fixture(event(over25=None), verdict(), None, None)
+        r["tier1_labels"] = []
+        r["tier1_penalty_pts"] = 0.0
+        ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
+        self.assertTrue(ok, why)
+        leg = sb._tier1_synthetic_leg(verdict(), r)
+        self.assertEqual(leg["outcome"], "Over 1.5")
+        self.assertTrue(leg["band_unknown"])
+        self.assertEqual(leg["market_band_label"], "band unknown")
+        self.assertIn("over25_unpriced_band_unknown",
+                      leg["tier1_labels"])
+        self.assertTrue(
+            leg["score_breakdown"]["band_unknown"])
+        self.assertEqual(
+            leg["score_breakdown"]["market_band_label"],
+            "band unknown")
+
+    def test_priced_leg_carries_no_band_unknown_label(self):
+        r = tr.rate_fixture(event(over25=1.66), verdict(), None, None)
+        r["tier1_labels"] = []
+        r["tier1_penalty_pts"] = 0.0
+        ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
+        self.assertTrue(ok, why)
+        self.assertFalse(r.get("band_unknown"))
+        self.assertEqual(r["tier1_labels"], [])
+        self.assertEqual(r["tier1_penalty_pts"], 0.0)
+
+    def test_unpriced_never_rescues_other_fences(self):
+        # Thin data and an unpriced Over 1.5 leg still fence.
+        # Only the missing Over 2.5 price stopped fencing.
+        r = tr.rate_fixture(event(over25=None), verdict(), None, None)
+        ok, why = sb._tier1_gates(r, BUILD, True, False, None, None)
         self.assertFalse(ok)
-        self.assertEqual(why, "over25_unpriced")
+        self.assertEqual(why, "thin_data")
+        r2 = tr.rate_fixture(event(over25=None), verdict(), None, None)
+        r2["ft_over15_odds"] = None
+        ok, why = sb._tier1_gates(r2, BUILD, False, False, None, None)
+        self.assertFalse(ok)
+        self.assertEqual(why, "over15_unpriced")
 
     def test_reason_text_is_labelled_fallback_only(self):
         reason = ("Over 2.5 @1.66 P 55.0% imp 57.0% "

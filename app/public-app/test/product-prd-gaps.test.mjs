@@ -11,13 +11,23 @@ import { createApp } from '../server.mjs';
 import { normalizeAiSearchScores, createProduct } from '../product.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-product-'));
+// Lane742: the 3 odds slip carries its generation and leg tuples,
+// as a real board document must, so board-feed can bind the B8
+// claim identity. Without them the coded day reads identity
+// unbound and the reveal correctly refuses without consuming.
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: '2026-12-17',
+  generation_id: 'gen-2026-12-17-fixture',
   codes: { 'Steady 2': 'TEST22', 'Banker Treble': 'TEST23', '3 odds': 'TEST03' },
   slips: [
     { category: 'steady_2', display_name: 'Steady 2', code: 'TEST22', legs: 2, combined_odds: 2.4 },
     { category: 'banker_treble', display_name: 'Banker Treble', code: 'TEST23', legs: 3, combined_odds: 3.1 },
-    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', legs: 3, combined_odds: 3.1 },
+    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', combined_odds: 3.1,
+      legs: [
+        { eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
+        { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' },
+        { eventId: 'sr:match:3', market: 'Home Win', specifier: '', outcome: 'Home' },
+      ] },
     { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST33', legs: 3, combined_odds: 3.2 },
   ],
 }));
@@ -25,7 +35,11 @@ writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', v
 
 let server, base;
 before(async () => {
-  server = createApp({ env: {}, boardDir: dir });
+  // Lane759: pin the app clock to the fixture board date. The
+  // date guard correctly refuses a stale coded reveal, so a
+  // fixture board dated before Lagos today can no longer reveal.
+  server = createApp({ env: {}, boardDir: dir,
+    now: () => new Date(Date.parse('2026-12-17T10:00:00+01:00')) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -201,17 +215,27 @@ test('conversion fan-out: per-direction outcomes, Betway refused, code never min
 // slip, must not consume the one time reveal.
 test('trial: empty 3 odds day does not consume the one time reveal', () => {
   const db = { data: { trials: [], entitlements: [] }, save() {}, audit() {} };
-  const product = createProduct({ db, prices: {}, now: () => 1000,
-    getBoard: () => ({ date: '2026-12-20', freeTrialSlip: null }) });
+  const legs = [{ eventId: 'sr:match:1', market: 'Total Goals',
+    specifier: '1.5', outcome: 'Over 1.5' }];
+  const codedDay = { status: 'published', date: '2026-12-21',
+    generationId: 'gen-2026-12-21',
+    freeTrialSlip: { category: 'three_odds', code: 'TEST03', legs,
+      combinedOdds: 3.1 } };
+  let clock = Date.parse('2026-12-20T10:00:00+01:00');
+  const product = createProduct({ db, prices: {}, now: () => clock,
+    getBoard: () => ({ status: 'published', date: '2026-12-20',
+      generationId: 'gen-2026-12-20', freeTrialSlip: null }) });
   assert.equal(product.startTrial('u1').ok, true);
   const empty = product.revealFreeTrialCode('u1',
-    { date: '2026-12-20', freeTrialSlip: { category: 'three_odds', code: null } });
-  assert.deepEqual(empty, { slip: null, state: 'empty-today' });
-  const revealed = product.revealFreeTrialCode('u1',
-    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
+    { status: 'published', date: '2026-12-20', generationId: 'gen-2026-12-20',
+      freeTrialSlip: { category: 'three_odds', code: null } });
+  assert.deepEqual(empty,
+    { slip: null, state: 'empty-today', reason: 'three_odds_empty' });
+  clock = Date.parse('2026-12-21T10:00:00+01:00');
+  const revealed = product.revealFreeTrialCode('u1', codedDay);
   assert.equal(revealed.state, 'revealed');
-  assert.equal(revealed.slip.code, 'TEST03');
-  const again = product.revealFreeTrialCode('u1',
-    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
-  assert.deepEqual(again, { slip: null, state: 'already-revealed' });
+  assert.ok(revealed.slip.code === 'TEST03');
+  const again = product.revealFreeTrialCode('u1', codedDay);
+  assert.deepEqual(again,
+    { slip: null, state: 'already-revealed', reason: 'already_revealed' });
 });

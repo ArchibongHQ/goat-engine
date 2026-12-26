@@ -7,9 +7,11 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verify } from 'node:crypto';
+import { createHash, verify } from 'node:crypto';
 import { CATEGORY_DEFS, fingerprint } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
+import { runDateNames } from './public-record.mjs';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
@@ -160,11 +162,14 @@ export function boardCoverage(fixtures = [], expectedEventIds = null) {
   };
 }
 
-export function findBoardDir(env = process.env) {
+export function findBoardDir(env = process.env, runsDir = null) {
   if (env.GOAT_BOARD_DIR) return env.GOAT_BOARD_DIR;
-  const runs = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
+  const runs = runsDir
+    ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
   if (!existsSync(runs)) return null;
-  const dates = readdirSync(runs).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse();
+  // Lane800: an impossible date directory is never the board day,
+  // however late it sorts.
+  const dates = runDateNames(runs).names.reverse();
   for (const date of dates) {
     const day = join(runs, date);
     const finals = readdirSync(day).filter((d) => d.startsWith('final-'))
@@ -257,6 +262,43 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // paid categories so no surface can serve it by accident. The
   // enhanced variant is a different slip and never substitutes.
   const freeTrialSlip = rowFor(FREE_TRIAL_DEF);
+  // B8 claim identity, computed from the raw slip legs before
+  // rowFor strips them to a count. Hashes only; the code itself
+  // never enters the identity. Missing generation, leg identity,
+  // or code leaves identity null and the claim refuses
+  // board_identity_unbound without consuming the reveal.
+  const rawTrial = slipById.get('three_odds');
+  const generationId = codes.generation_id || codes.generationId
+    || codes.board_generation || verdictsDoc.generation_id
+    || verdictsDoc.generationId || null;
+  const boardDate = verdictsDoc.date || codes.date || null;
+  let freeTrialClaim = null;
+  if (rawTrial?.code && generationId && boardDate
+    && Array.isArray(rawTrial.legs) && rawTrial.legs.length) {
+    const tuples = [];
+    let bound = true;
+    for (const leg of rawTrial.legs) {
+      const event = leg?.eventId ?? leg?.event_id ?? leg?.fixtureId;
+      const market = leg?.market ?? leg?.market_name;
+      const outcome = leg?.outcome ?? leg?.selection;
+      if (!event || !market || !('specifier' in (leg || {})) || !outcome) {
+        bound = false; break;
+      }
+      tuples.push([String(event), String(market),
+        String(leg.specifier ?? ''), String(outcome)]);
+    }
+    if (bound) {
+      tuples.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const hash = (kind, value) => createHash('sha256')
+        .update(`free-trial-b8:${kind}:${value}`).digest('hex');
+      freeTrialClaim = { category: 'three_odds', boardDate,
+        generationId: String(generationId),
+        legIdentityHash: hash('legs', JSON.stringify(tuples)),
+        codeHash: hash('code', String(rawTrial.code)),
+        legCount: rawTrial.legs.length,
+        combinedOdds: num(rawTrial.combined_odds ?? rawTrial.combinedOdds) };
+    }
+  }
   const earlyOvernight = present.has('overnight') ? rowFor(['overnight', 'Overnight']) : null;
   const stripped = (kind) => ALL_DEFS
     .filter(([id, , k]) => k === kind && present.has(id)).map(strippedRow);
@@ -283,7 +325,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source,
-    slips, freeTrialSlip, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
+    slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
@@ -329,8 +371,10 @@ function loadSignedBoard(dir, env, now) {
   const envelope = readJson(path);
   const payload = envelope?.payload;
   const nowMs = (now instanceof Date ? now : new Date(now ?? Date.now())).getTime();
-  const issuedMs = Date.parse(envelope?.issuedAt);
-  const expiresMs = Date.parse(envelope?.expiresAt);
+  // Lane807: strict parse. An overflow expiry inside the signed
+  // string must never extend validity by rolling forward.
+  const issuedMs = parseStrictTimestampMs(envelope?.issuedAt);
+  const expiresMs = parseStrictTimestampMs(envelope?.expiresAt);
   const categoryIds = Array.isArray(payload?.categories)
     ? payload.categories.map((c) => c?.category) : [];
   const ok = envelope && payload && typeof payload === 'object'
@@ -397,7 +441,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null) {
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
-      ? 'Free Trial value is the 3 odds slip code, shown one time only. Every other code and the full fixtures need a paid plan.'
+      ? 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
   };
 }
@@ -458,10 +502,12 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     freeTrialSlip: revealed,
     freeTrialRevealState: revealState,
     freeTrialNote: revealed
-      ? 'Your one Free Trial code is the 3 odds slip code. It is shown one time only.'
+      ? 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.'
       : revealState === 'already-revealed'
         ? 'Your one Free Trial code has already been shown. It is not shown again.'
-        : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
+        : revealState === 'trial_expired'
+          ? 'Your one coded 3 odds day has passed, so the Free Trial code does not carry to another coded day.'
+          : 'No coded 3 odds slip today. An unavailable day does not use the reveal; the next coded day is the one reveal day, and nothing is padded.',
     dailyReport: dailyReport(view, 'free-trial', [], revealed),
     feelingLucky,
   };

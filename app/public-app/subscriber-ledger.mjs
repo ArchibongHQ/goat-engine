@@ -7,6 +7,7 @@
 // land in this same thread: the admin queue reads and writes this
 // same store file, and support reads reload it first.
 import { randomBytes } from 'node:crypto';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const RESULTS = ['won', 'lost', 'void'];
@@ -63,7 +64,14 @@ export function personalRecords(entries, { from = null, to = null } = {}) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return NaN;
     const ms = Date.parse(`${v}T00:00:00.000Z`);
-    return Number.isFinite(ms) ? ms + (end ? 24 * 60 * 60 * 1000 - 1 : 0) : NaN;
+    // Lane789: shape plus Date.parse is not a calendar check,
+    // because Date.parse rolls overflow days forward instead of
+    // refusing, so from 2026-02-30 silently read from 2 March.
+    // Round-trip: the parsed instant formatted back to an ISO date
+    // must equal the input string exactly, else invalid_period.
+    if (!Number.isFinite(ms)
+        || new Date(ms).toISOString().slice(0, 10) !== v) return NaN;
+    return ms + (end ? 24 * 60 * 60 * 1000 - 1 : 0);
   };
   const fromMs = parseDay(from, false);
   const toMs = parseDay(to, true);
@@ -73,7 +81,7 @@ export function personalRecords(entries, { from = null, to = null } = {}) {
   }
   const settled = (Array.isArray(entries) ? entries : []).filter((e) => {
     if (!e || e.status === 'open' || !e.settledAt) return false;
-    const at = Date.parse(e.settledAt);
+    const at = parseStrictTimestampMs(e.settledAt);
     if (!Number.isFinite(at)) return false;
     return (fromMs === null || at >= fromMs) && (toMs === null || at <= toMs);
   });

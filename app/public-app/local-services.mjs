@@ -5,7 +5,7 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const VENDOR_SLOTS = Object.freeze({
@@ -133,7 +133,8 @@ export const LEGAL_VERSION = '2026-12-draft';
 const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
   telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], identityTombstones: [],
   recoveryRequests: [], usage: [], codeHubEntries: [],
-  challengeEntries: [] });
+  challengeEntries: [], codedDayRegistry: [], freeTrialClaims: [],
+  freeTrialClaimIntents: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -156,7 +157,7 @@ const corruptDb = (detail) => {
   e.code = 'local_db_corrupt';
   return e;
 };
-export function createLocalDb({ path = null } = {}) {
+export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 30000 } = {}) {
   let data = emptyDb();
   if (path) {
     let raw = null;
@@ -261,8 +262,10 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.challengeEntries = [...byId.values()];
   };
-  const save = () => {
-    if (!path) return;
+  // Returns true once the rename has landed. A failure after that
+  // point is an unknown commit outcome, never a clean rollback.
+  const saveInternal = (onRenamed = null) => {
+    if (!path) return false;
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
@@ -277,13 +280,224 @@ export function createLocalDb({ path = null } = {}) {
       fsyncSync(fd);
     } finally { closeSync(fd); }
     renameSync(tmp, path);
+    if (onRenamed) onRenamed();
     const dirFd = openSync(dirname(path), 'r');
     try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    return true;
+  };
+  const save = () => { saveInternal(); };
+  // B8 claim transaction. One cross-process exclusive lock file is
+  // held across reload, evaluate, draft mutation, audit append, one
+  // save, fsync, rename, and directory fsync, so stale process
+  // memory cannot reveal twice. The mutator returns a result; a
+  // result with commit false rolls the draft back with no save.
+  // Audit rows are appended to data.audit inside the mutator and
+  // commit in the same save, never separately before it. A save
+  // failure before rename rolls back as claim_persistence_failed.
+  // A failure after rename is claim_outcome_unknown: the caller
+  // must not show the slip and must not reshow on retry. Lock
+  // ownership is a random token written inside the lock file with
+  // the owner process identifier and heartbeat time. A lock is
+  // stolen only when its owner process is proven dead, or when no
+  // owner can be read from it and its heartbeat is stale beyond
+  // the named bound; every steal is recorded in a sidecar log
+  // beside the database before the lock is removed. A live owner
+  // is never stolen, however stale the heartbeat, because a slow
+  // synchronous save cannot heartbeat while it runs; waiters time
+  // out as claim_persistence_failed instead. Release removes the
+  // lock only when token and inode still prove it is ours, and
+  // ownership lost before the save fails closed as
+  // claim_outcome_unknown with nothing written. A dead owner whose
+  // process identifier was reused by a live process reads as live
+  // and blocks until that process ends; that is the named limit
+  // of the local adapter. The production database adapter
+  // replaces this seam at deploy.
+  const transact = (mutator) => {
+    if (!path) {
+      const snapshot = structuredClone(data);
+      try {
+        const result = mutator(data);
+        if (result?.commit === false) data = snapshot;
+        return result;
+      } catch (e) { data = snapshot; throw e; }
+    }
+    mkdirSync(dirname(path), { recursive: true });
+    const lockPath = `${path}.lock`;
+    const deadline = Date.now() + lockWaitMs;
+    const lockToken = randomBytes(16).toString('hex');
+    const parseLock = (raw) => {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number.isInteger(parsed.pid)) return parsed;
+      } catch { /* legacy shape below */ }
+      const legacy = /^(\d+)\s+(\d+)$/.exec(String(raw).trim());
+      return legacy ? { pid: Number(legacy[1]), token: null,
+        heartbeatAt: Number(legacy[2]) } : null;
+    };
+    const pidAlive = (pid) => {
+      if (!Number.isInteger(pid) || pid <= 0) return false;
+      if (pid === process.pid) return true;
+      try { process.kill(pid, 0); return true; }
+      catch (e) { return e.code === 'EPERM'; }
+    };
+    let lockFd = null;
+    // Every retry path in the acquire loop is bounded by the same
+    // deadline and the same wait, including a steal whose sidecar
+    // append or unlink throws and a lock read that keeps throwing.
+    // Expiry throws claim_persistence_failed naming the lock and
+    // sidecar state classes only, never raw lock content, and
+    // nothing has been written. An unrecorded steal never happens:
+    // a failed append leaves the lock in place until the deadline.
+    const waitOrThrow = (detail) => {
+      if (Date.now() > deadline) {
+        const err = new Error('db_lock_timeout');
+        err.code = 'claim_persistence_failed';
+        err.detail = detail;
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    };
+    // Steal records are appended once per exact judged lock
+    // content, so an unlink that keeps throwing after a recorded
+    // steal does not spam the sidecar on every retry.
+    let recordedStealRaw = null;
+    while (lockFd === null) {
+      try {
+        lockFd = openSync(lockPath, 'wx', 0o600);
+        writeSync(lockFd, JSON.stringify({ pid: process.pid,
+          token: lockToken, startedAt: Date.now(),
+          heartbeatAt: Date.now() }));
+        fsyncSync(lockFd);
+      } catch (e) {
+        if (e.code !== 'EEXIST') {
+          // Create, write, or sync failed. Remove a partial lock
+          // this process just created so it cannot block others
+          // as an unowned stale lock, then fail by name.
+          if (lockFd !== null) {
+            try { closeSync(lockFd); } catch { /* already closed */ }
+            lockFd = null;
+            try {
+              if (parseLock(readFileSync(lockPath, 'utf8'))?.token
+                === lockToken) unlinkSync(lockPath);
+            } catch { /* already gone or replaced */ }
+          }
+          const err = new Error('db_lock_create_failed');
+          err.code = 'claim_persistence_failed';
+          err.detail = { lock: 'create_failed', sidecar: 'not_attempted' };
+          err.cause = e;
+          throw err;
+        }
+        let raw = null; let mtimeMs = null;
+        try { raw = readFileSync(lockPath, 'utf8');
+          mtimeMs = statSync(lockPath).mtimeMs; }
+        catch {
+          waitOrThrow({ lock: 'unreadable', sidecar: 'not_attempted' });
+          continue;
+        }
+        const owner = parseLock(raw);
+        const stealReason = owner && !pidAlive(owner.pid) ? 'owner_dead'
+          : !owner && Date.now() - mtimeMs > lockStaleMs
+            ? 'heartbeat_stale_unowned' : null;
+        if (stealReason) {
+          const lockState = stealReason === 'owner_dead'
+            ? 'dead_owner' : 'unowned_stale';
+          if (recordedStealRaw !== raw) {
+            try {
+              appendFileSync(`${path}.lock-steals.log`,
+                `${JSON.stringify({ at: new Date().toISOString(),
+                  stolenPid: owner?.pid ?? null,
+                  stolenTokenHash: owner?.token
+                    ? createHash('sha256').update(owner.token).digest('hex')
+                    : null,
+                  reason: stealReason, byPid: process.pid })}\n`,
+                { mode: 0o600 });
+              recordedStealRaw = raw;
+            } catch {
+              waitOrThrow({ lock: lockState, sidecar: 'append_failed' });
+              continue;
+            }
+          }
+          // Remove only the exact lock judged stealable. If the
+          // content changed, a new owner holds it; judge again
+          // after the same bounded wait.
+          let removed = false;
+          try {
+            if (readFileSync(lockPath, 'utf8') === raw) {
+              unlinkSync(lockPath);
+              removed = true;
+            }
+          } catch {
+            waitOrThrow({ lock: lockState, sidecar: 'unlink_failed' });
+            continue;
+          }
+          if (!removed) {
+            waitOrThrow({ lock: 'replaced', sidecar: 'recorded' });
+          }
+          continue;
+        }
+        waitOrThrow({ lock: 'live_owner', sidecar: 'not_attempted' });
+      }
+    }
+    const lockIsOurs = () => {
+      try {
+        return parseLock(readFileSync(lockPath, 'utf8'))?.token === lockToken
+          && statSync(lockPath).ino === fstatSync(lockFd).ino;
+      } catch { return false; }
+    };
+    try {
+      if (existsSync(path)) {
+        let parsed;
+        try { parsed = JSON.parse(readFileSync(path, 'utf8')); }
+        catch { throw corruptDb('db file is not valid JSON'); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+          throw corruptDb('db file shape is not an object');
+        for (const key of DB_COLLECTIONS) {
+          if (key in parsed && !Array.isArray(parsed[key]))
+            throw corruptDb(`db collection ${key} is not an array`);
+        }
+        data = { ...emptyDb(), ...parsed };
+      }
+      const snapshot = structuredClone(data);
+      let result;
+      try { result = mutator(data); }
+      catch (e) { data = snapshot; throw e; }
+      if (result?.commit === false) { data = snapshot; return result; }
+      if (!lockIsOurs()) {
+        // Ownership was lost during the transaction. Another owner
+        // may have committed from a newer reload, so this draft
+        // must not land and the outcome is unknown, never a clean
+        // rollback the caller could retry into a second reveal.
+        data = snapshot;
+        const err = new Error('claim_outcome_unknown');
+        err.code = err.message;
+        throw err;
+      }
+      let landed = false;
+      try { saveInternal(() => { landed = true; }); }
+      catch (e) {
+        data = snapshot;
+        // The rename is the commit point. Failure before it rolls
+        // back cleanly; failure after it means the commit landed
+        // and only its confirmation failed.
+        const err = new Error(landed ? 'claim_outcome_unknown'
+          : 'claim_persistence_failed');
+        err.code = err.message;
+        err.cause = e;
+        throw err;
+      }
+      return result;
+    } finally {
+      // Never delete a lock this process does not own: a
+      // replacement owner lock must survive this transaction.
+      try { if (lockIsOurs()) unlinkSync(lockPath); } catch { /* gone */ }
+      try { closeSync(lockFd); } catch { /* already closed */ }
+    }
   };
   return {
     get data() { return data; },
     mode: path ? 'local-file' : 'local-memory',
     save,
+    transact,
     // The admin support queue writes staff replies into this same
     // file (CP-18 join). Reload one collection from disk before a
     // support read or write, so a staff reply shows in the user

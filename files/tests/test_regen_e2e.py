@@ -72,9 +72,13 @@ def _stage_chain_files(run_dir):
     # folder. Copying that exact set keeps this proof aligned
     # with production staging instead of chasing each new import
     # in the report builder one module at a time.
-    for name in stage_run_chain.STAGE_FILES:
-        shutil.copy(os.path.join(STAGE, name),
-                    os.path.join(run_dir, name))
+    # Use the production staging call itself, not a flat copy
+    # of the file list: the chain also stages the imported
+    # Oracle tree byte for byte, and the native slip plumbing
+    # build_report imports reads that tree beside itself. A
+    # flat copy left the tree behind and the staged build died
+    # on import (26 Dec 2026).
+    stage_run_chain.stage_chain(run_dir, STAGE)
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 REAL_STEPS = ("slips", "verify", "arbiter", "report", "book",

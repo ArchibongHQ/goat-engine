@@ -41,6 +41,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/auth/telegram/redeem', 'public', 'Retired, returns 410: a caller-supplied Telegram identifier is never bound (SEC-014)'],
   ['POST', '/api/auth/telegram/unlink', 'user', 'Unlink Telegram'],
   ['GET', '/api/telegram/parity', 'webhook', 'Bot parity read, shared secret header'],
+  ['POST', '/api/internal/board-identity', 'webhook', 'Internal board identity publish, server to server, x-board-identity-secret header, identity fields only with booking code stripped'],
   ['GET', '/api/auth/me', 'user', 'Current user and entitlement'],
   ['POST', '/api/payments/checkout', 'user', 'Start checkout, entitlement by webhook only'],
   ['POST', '/api/payments/webhook', 'webhook', 'Signed provider webhook, only path that grants'],
@@ -124,7 +125,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/ticket/preview', 'user', 'Ticket tool preview, paid plan only'],
   ['POST', '/api/ticket/execute', 'user', 'Ticket tool execute, paid plan only'],
   ['GET', '/api/trial', 'user', 'Free Trial status'],
-  ['POST', '/api/trial/start', 'user', 'Start the one-day Free Trial'],
+  ['POST', '/api/trial/start', 'user', 'Start the Free Trial: Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.'],
   ['GET', '/api/referral', 'user', 'Own referral state'],
   ['POST', '/api/referral/claim', 'user', 'Claim a referral code'],
   ['GET', '/api/founding', 'user', 'Founding member state'],
@@ -165,6 +166,135 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/v1/convert', 'user', 'Convert supplied legs with an API key and idempotency key (CP-35)'],
 ].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
 
+// Lane1791: the one internal route carries its exact server
+// shape. Header name only, never a secret value. Identity fields
+// only: a code, shareCode, or loadUrl field refuses by name
+// board_identity_code_forbidden, because the booking code is
+// stripped before the request is made. Responses are the exact
+// answers server.mjs and publishBoardIdentity return.
+// Lane1818: built fresh on every call. A shared object let one
+// caller mutate the contract for every later build in the process.
+function boardIdentityOperation() {
+  const hashOrNull = { anyOf: [
+    { type: 'string', pattern: '^[0-9a-f]{64}$' },
+    { type: 'null' },
+  ] };
+  return {
+  parameters: [{
+    name: 'x-board-identity-secret', in: 'header', required: true,
+    description: 'Shared secret header, name only. The value comes '
+      + 'from the secure vault through the environment at deploy '
+      + 'and is never documented, logged, or returned. Deployed '
+      + 'mode with the secret unset refuses every call.',
+    schema: { type: 'string' },
+  }],
+  requestBody: {
+    required: true,
+    content: { 'application/json': { schema: {
+      type: 'object', additionalProperties: false,
+      required: ['boardDate', 'status', 'generationId', 'category',
+        'codeHash', 'legIdentityHash', 'legIdentityHashLimit',
+        'legCount', 'combinedOdds'],
+      properties: {
+        boardDate: { type: 'string', format: 'date' },
+        status: { type: 'string',
+          enum: ['coded', 'withheld', 'empty', 'unknown',
+            'identity_unbound'] },
+        generationId: { anyOf: [
+          { type: 'string', minLength: 1, maxLength: 200 },
+          { type: 'null' },
+        ] },
+        category: { type: 'string', enum: ['three_odds'] },
+        codeHash: { ...hashOrNull,
+          description: 'Hash of the code, never the code itself. '
+            + 'Coded days carry the 64 lower case hex hash, '
+            + 'other days null.' },
+        legIdentityHash: { anyOf: [
+          { type: 'string', pattern: '^[0-9a-f]{64}$' },
+          { type: 'null' },
+        ] },
+        legIdentityHashLimit: { type: ['string', 'null'],
+          enum: ['leg_hash_unproven_stripped_slip',
+            'registry_leg_hash_absent', null] },
+        legCount: { type: ['integer', 'null'],
+          minimum: 1, maximum: 50 },
+        combinedOdds: { type: ['number', 'null'],
+          exclusiveMinimum: 0 },
+        legTuples: { anyOf: [
+          { type: 'array', minItems: 1, maxItems: 50,
+            items: { type: 'array', minItems: 4, maxItems: 4,
+              prefixItems: [
+                { type: 'string', minLength: 1, maxLength: 500 },
+                { type: 'string', minLength: 1, maxLength: 500 },
+                { type: 'string', maxLength: 500 },
+                { type: 'string', minLength: 1, maxLength: 500 },
+              ],
+              items: false } },
+          { type: 'null' },
+        ],
+          description: 'Event, market, specifier, outcome tuples. '
+            + 'Event, market, and outcome are non empty, specifier '
+            + 'may be empty. Tuple count must equal legCount, a '
+            + 'rule plain JSON Schema cannot express, so the server '
+            + 'refuses a mismatch. Recomputed server side, never '
+            + 'trusted alone.' },
+      },
+      allOf: [
+        { if: { properties: { status: { const: 'coded' } },
+            required: ['status'] },
+          then: { properties: {
+            generationId: { type: 'string', minLength: 1,
+              maxLength: 200 },
+            codeHash: { type: 'string',
+              pattern: '^[0-9a-f]{64}$' },
+            legCount: { type: 'integer', minimum: 1, maximum: 50 },
+          },
+          anyOf: [
+            { properties: {
+              legIdentityHash: { type: 'string',
+                pattern: '^[0-9a-f]{64}$' },
+              legIdentityHashLimit: { type: 'null' } } },
+            { properties: {
+              legIdentityHash: { type: 'null' },
+              legIdentityHashLimit: { type: 'string',
+                enum: ['leg_hash_unproven_stripped_slip',
+                  'registry_leg_hash_absent'] } } },
+          ] } },
+        { if: { properties: { status: { enum: ['withheld',
+              'empty', 'unknown', 'identity_unbound'] } },
+            required: ['status'] },
+          then: { properties: {
+            codeHash: { type: 'null' },
+            legIdentityHash: { type: 'null' },
+            legIdentityHashLimit: { type: 'null' },
+            legCount: { type: 'null' },
+            combinedOdds: { type: 'null' },
+            legTuples: { type: 'null' },
+          } } },
+      ],
+    } } },
+  },
+  responses: {
+    200: { description: 'Identity recorded, or exact republication '
+      + 'with recorded false. Body carries ok, recorded, status, '
+      + 'reason, boardDate, and mismatch false. No code is returned.' },
+    400: { description: 'invalid_json: body is not valid JSON, or '
+      + 'body is over 65536 characters' },
+    401: { description: 'board_identity_auth_required: secret '
+      + 'header missing or wrong, or secret unset in deployed mode' },
+    422: { description: 'Refused and nothing recorded, plain '
+      + 'reason named. An empty body parses as an empty object '
+      + 'and reaches this refusal as board_identity_malformed. '
+      + 'Full reason set: board_identity_code_forbidden, '
+      + 'board_identity_malformed, board_identity_mismatch, '
+      + 'board_malformed, board_unavailable, '
+      + 'board_publication_future_date, '
+      + 'board_publication_out_of_order, b8_store_corrupt, '
+      + 'board_record_failed' },
+  },
+  };
+}
+
 export function buildOpenApi() {
   const paths = {};
   for (const r of PUBLIC_ROUTES) {
@@ -172,11 +302,13 @@ export function buildOpenApi() {
     paths[r.path][r.method.toLowerCase()] = {
       summary: r.summary,
       'x-auth': r.auth,
-      responses: {
-        200: { description: 'OK' },
-        ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
-        422: { description: 'Refused with a plain reason' },
-      },
+      ...(r.path === '/api/internal/board-identity'
+        ? boardIdentityOperation()
+        : { responses: {
+          200: { description: 'OK' },
+          ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
+          422: { description: 'Refused with a plain reason' },
+        } }),
     };
   }
   return {

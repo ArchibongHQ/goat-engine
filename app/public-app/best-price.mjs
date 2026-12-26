@@ -10,6 +10,8 @@
 // book that pays it, and how the break even win rate moves
 // against the source book price when one is in the data.
 
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
+
 export const BEST_PRICE_MAX_LEGS = 50;
 export const BEST_PRICE_MAX_BOOKS_PER_LEG = 20;
 export const BEST_PRICE_STALE_AFTER_MS = 15 * 60 * 1000;
@@ -44,8 +46,9 @@ function cleanPrice(price, nowMs) {
   if (!SOURCES.includes(price.source)) {
     return { ok: false, reason: 'price_source_invalid' };
   }
-  const capturedMs = typeof price.capturedAt === 'string'
-    ? Date.parse(price.capturedAt) : NaN;
+  // Lane807: strict parse, an overflow capture day refuses
+  // instead of rolling forward into a fresh-looking price.
+  const capturedMs = parseStrictTimestampMs(price.capturedAt);
   // A capture time in the future cannot be trusted as fresh.
   if (!Number.isFinite(capturedMs) || capturedMs > nowMs + 5 * 60 * 1000) {
     return { ok: false, reason: 'price_time_invalid' };

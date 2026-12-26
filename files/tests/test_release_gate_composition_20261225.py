@@ -25,6 +25,7 @@ sys.path.insert(0, FILES)
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
+import run_manifest  # noqa: E402
 
 GEN = "board-2026-12-25-gen107"
 NOW = datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
@@ -123,6 +124,12 @@ def _passing_records(run):
         "ran_line": "Ran 8909 tests in 4240.273s",
         "log_completed_at_utc": "2026-12-25T00:48:00+00:00",
         "recorded_at_utc": "2026-12-25T00:48:00+00:00"})
+    # Lane 269: manifest.json is a governing record bound to the
+    # exact slips object; a stale one refuses booking by name.
+    manifest = run_manifest.build_manifest(
+        run, verdicts, slips, None, on_cap_breach="record")
+    run_manifest.write_manifest_atomic(
+        os.path.join(run, "manifest.json"), manifest)
 
 
 class ReleaseGateComposition(unittest.TestCase):
