@@ -499,5 +499,126 @@ class UnknownAndIdentityGateTests(unittest.TestCase):
                          "every_board_record")
 
 
+class CanonicalIdentityTests(unittest.TestCase):
+    """Lane815: padded and None-string identity cannot count.
+
+    Producer exact form: stripped empty or stripped exact None
+    is no identity, and the bucket identity is a plain string
+    conversion, so a missing identity arrives as the string
+    None. Canonical identity is the stripped spelling, with
+    zero-width characters removed, keyed everywhere.
+    """
+
+    def assert_blocked(self, census, name):
+        self.assertFalse(
+            census["non_audit_present_class_proof_met"])
+        self.assertEqual(census["gap_class"], "wider_uncovered")
+        self.assertFalse(census["ruling_coverable"])
+        self.assertIn(name, census["uncovered_names"])
+
+    def test_padded_duplicate_split_classes_covers_neither(self):
+        for padded in (" sr:dup ", "\u00a0sr:dup\u00a0",
+                       "\u2003sr:dup\t", "sr:\u200bdup",
+                       "\ufeffsr:dup"):
+            with self.subTest(padded=repr(padded)):
+                rows = [
+                    judge_row("sr:dup", ["odds_anomaly", CONFLICT]),
+                    judge_row(padded, ["no_bet_vs_pick", CONFLICT]),
+                    judge_row("sr:margin",
+                              ["low_margin", "disagreement",
+                               CONFLICT]),
+                    judge_row("sr:disagree",
+                              ["disagreement", CONFLICT]),
+                ]
+                census = arb.present_class_census(rows)
+                self.assertEqual(census["duplicate_event_rows"], 2)
+                self.assertEqual(census["duplicate_event_ids"],
+                                 ["sr:dup"])
+                self.assertEqual(census["invalid_event_id_rows"], 0)
+                self.assertEqual(census["unknown"], 2)
+                self.assertEqual(
+                    census["classes"]["odds_anomaly"]["present"], 1)
+                self.assertEqual(
+                    census["classes"]["odds_anomaly"]["decided"], 0)
+                self.assertEqual(
+                    census["classes"]["no_bet_vs_pick"]["decided"],
+                    0)
+                self.assertEqual(census["classes"][CONFLICT]
+                                 ["present"], 3)
+                self.assertEqual(census["distinct_decided_fixtures"],
+                                 2)
+                self.assertEqual(census["model_decided"], 2)
+                self.assert_blocked(
+                    census, "duplicate_event_rows_present")
+
+    def test_whitespace_only_rows_are_not_distinct_fixtures(self):
+        rows = [
+            judge_row(" ", ["odds_anomaly", CONFLICT]),
+            judge_row("\u00a0\u2003", ["no_bet_vs_pick", CONFLICT]),
+            judge_row("\t\n", ["low_margin", "disagreement",
+                                CONFLICT]),
+        ]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed_identity_valid"], 0)
+        self.assertEqual(census["invalid_event_id_rows"], 3)
+        self.assertEqual(census["duplicate_event_rows"], 0)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["distinct_decided_fixtures"], 0)
+        self.assertEqual(census["model_decided"], 0)
+        for row in census["classes"].values():
+            self.assertEqual(row["decided"], 0)
+            self.assertEqual(row["decided_event_ids"], [])
+        self.assert_blocked(census, "invalid_event_id_rows_present")
+
+    def test_none_string_rows_block_and_earn_no_coverage(self):
+        rows = [
+            judge_row("None", ["odds_anomaly", CONFLICT]),
+            judge_row(" None ", ["no_bet_vs_pick", CONFLICT]),
+            judge_row("\u00a0None\u00a0",
+                      ["low_margin", "disagreement", CONFLICT]),
+        ]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed_identity_valid"], 0)
+        self.assertEqual(census["invalid_event_id_rows"], 3)
+        self.assertEqual(census["duplicate_event_rows"], 0)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["distinct_decided_fixtures"], 0)
+        self.assertEqual(census["model_decided"], 0)
+        self.assert_blocked(census, "invalid_event_id_rows_present")
+        # One None-string row beside covered primaries blocks
+        # proof even though distinct decided stays four.
+        census = arb.present_class_census(
+            decided_rows()
+            + [judge_row("None", ["disagreement", CONFLICT])])
+        self.assertEqual(census["invalid_event_id_rows"], 1)
+        self.assertEqual(census["unknown"], 1)
+        self.assertEqual(census["distinct_decided_fixtures"], 4)
+        self.assert_blocked(census, "invalid_event_id_rows_present")
+
+    def test_padded_single_identity_carrier_prints_canonical(self):
+        for padded in (" sr:p-odds ", "\u00a0sr:p-odds\u2003",
+                       "\ufeffsr:p-odds"):
+            with self.subTest(padded=repr(padded)):
+                rows = decided_rows()
+                rows[0] = judge_row(
+                    padded,
+                    ["odds_anomaly", "disagreement", "low_margin",
+                     CONFLICT])
+                census = arb.present_class_census(rows)
+                self.assertEqual(census["unknown"], 0)
+                self.assertEqual(census["duplicate_event_rows"], 0)
+                self.assertEqual(census["invalid_event_id_rows"], 0)
+                self.assertEqual(census["distinct_decided_fixtures"],
+                                 4)
+                self.assertEqual(
+                    census["classes"]["odds_anomaly"]
+                    ["decided_event_ids"], ["sr:p-odds"])
+                self.assertTrue(
+                    census["non_audit_present_class_proof_met"])
+                self.assertEqual(census["gap_class"],
+                                 "audit_absence_only")
+                self.assertTrue(census["ruling_coverable"])
+
+
 if __name__ == "__main__":
     unittest.main()
