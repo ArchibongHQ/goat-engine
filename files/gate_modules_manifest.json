@@ -323,6 +323,7 @@
     "restored_endpoint_families.py",
     "results_fetch.py",
     "rss_news.py",
+    "rss_sources_config.json",
     "rss_news_consumer.py",
     "shots_input.py",
     "verify_board.py",
@@ -417,7 +418,8 @@
     "Booking journal integrity, 24 Dec 2026: booking_journal.py is the one journal schema, leg identity hash and atomic writer imported by all three bookers and delivery_receipts.py. It must sync with the gate set or every booker fails closed on import in the run folder.",
     "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder.",
     "Oracle native slips (25 Dec 2026 lane 269): oracle_native_slips.py is imported by build_report.py, a core module, to write the held oracle_native_categories.json beside slips.json on every board build; it must sync with the gate set or generation fails closed on import in the run folder. Recount by name: 51 core plus 342 import closure equals 393 unique names.",
-    "Grading preflight (25 Dec 2026): grading_preflight.py is imported by validate_board.py to resolve every selected pick and slip leg through the grading adapter before booking; it must sync with the gate set or validation fails closed on import in the run folder. Serial slot recount by name on predecessor b3f1ed7b, 27 Dec 2026: 53 core plus 344 import closure equals 397 unique names, claimed_probability.py, grading_preflight.py and oracle_native_slips.py all present."
+    "Grading preflight (25 Dec 2026): grading_preflight.py is imported by validate_board.py to resolve every selected pick and slip leg through the grading adapter before booking; it must sync with the gate set or validation fails closed on import in the run folder. Serial slot recount by name on predecessor b3f1ed7b, 27 Dec 2026: 53 core plus 344 import closure equals 397 unique names, claimed_probability.py, grading_preflight.py and oracle_native_slips.py all present.",
+    "Rss source config, 26 Dec 2026: rss_sources_config.json is in the set beside rss_news.py, which reads its source list from the config next to it. Without it the sync never carried the config, the 25 Dec 2026 run folder had none, and the news route fell back to BBC Sport and The Athletic only, so ESPN and Sky Sports never ran. Live sync and run folder sync now carry it with the module that reads it, and the sync regression test requires it by name and proves a sync carries it byte for byte."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"
