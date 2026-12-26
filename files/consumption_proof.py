@@ -32,9 +32,16 @@ head. A row counts as done only when every part holds:
   is not in the future and does not predate the generation date
   in the generation identifier, an affirmative scope naming the
   generation with no negation or voiding word anywhere in it.
-  The one exception is the honest "not done" disclosure as a
+  The one exception is the honest "not done" or "never done"
+  disclosure, with or without "counted as" between, as a
   trailing clause at the end of the scope, never inside a verb
-  phrase and never mid-scope. A ruling on a generation whose
+  phrase and never mid-scope. The exact separator set before
+  that trailing clause is comma, semicolon, colon, full stop
+  plus space, the word and, or opening parenthesis, with an
+  optional closing parenthesis and final full stop after it.
+  Dash-separated, hyphenated not-done, counted as not done and
+  is not done shapes refuse fail-closed; reword with a comma,
+  for example "ships with this gap disclosed, not done". A ruling on a generation whose
   identifier carries no parseable date refuses by name, because
   its date floor cannot be checked. The ruling also needs an
   expiry or review date today or later in Nigerian time. A ruled
@@ -92,9 +99,12 @@ expected_proof_identity pinning, per mechanism, the artefact path
 and field and the reflection artefact and field that mechanism
 must reflect in, and withhold naming mechanism and failure code.
 Every identity entry must carry all four pinned values as
-non-empty strings. An empty or partial entry refuses as
+non-empty strings. A null, empty or partial entry refuses as
 gate_expected_identity_invalid naming the missing fields, so an
-incompletely built mapping never reads pinned. The command line
+incompletely built mapping never reads pinned. Every entry in
+the mapping is validated, including entries for mechanisms
+outside the ledger, and an unknown field beside the four
+pinned values refuses by name. The command line
 accepts the same mapping as a JSON file argument. A command line
 pass without that pin is never booking permission. The caller
 never passes a today value or the private test clock seam
@@ -304,7 +314,13 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
     # named exception is the honest disclosure phrase "not done"
     # or "never done", with or without "counted as" between, and
     # it counts only as a trailing clause at the end of the
-    # scope, set off by punctuation or "and". Inserted into a
+    # scope. The exact separator set before it is comma,
+    # semicolon, colon, full stop plus space, the word "and",
+    # or opening parenthesis, with an optional closing
+    # parenthesis and final full stop after it. Dash-separated,
+    # hyphenated not-done, counted as not done and is not done
+    # shapes refuse fail-closed and are rewordable with a comma.
+    # Inserted into a
     # verb phrase or mid-scope it erases nothing and the negation
     # word itself refuses. A scope saying the ruling is void,
     # inapplicable, fails to cover, leaves the gap exempt or
@@ -805,18 +821,91 @@ def _json_document(raw):
         return _MISSING
 
 
+IDENTITY_FIELDS = ("artefact_path", "artefact_field",
+                   "reflection_artefact", "reflection_field")
+
+
+def _identity_entry_faults(mechanism_id, entry):
+    """Plain fault sentences for one identity entry, or empty.
+
+    A null, empty, partial or wrongly shaped entry pins nothing
+    or only part of the identity, and an unknown field means
+    the caller built the entry to a different contract. Every
+    fault names the fields involved so the refusal is fixable
+    without reading the checker.
+    """
+    if entry is None:
+        return ["does not pin %s as non-empty strings. A null "
+                "entry pins nothing and never reads pinned, so "
+                "the entry must name artefact path and field and "
+                "reflection artefact and field in full"
+                % ", ".join(IDENTITY_FIELDS)]
+    if not isinstance(entry, dict):
+        return ["is not a record naming artefact and reflection "
+                "path and field"]
+    faults = []
+    missing = [name for name in IDENTITY_FIELDS
+               if not isinstance(entry.get(name), str)
+               or not entry.get(name).strip()]
+    if missing:
+        faults.append(
+            "does not pin %s as non-empty strings. A partial "
+            "identity pin leaves the rest unpinned and never "
+            "reads verified, so the entry must name artefact "
+            "path and field and reflection artefact and field "
+            "in full" % ", ".join(missing))
+    unknown = sorted(str(name) for name in entry
+                     if name not in IDENTITY_FIELDS)
+    if unknown:
+        faults.append(
+            "carries unknown field %s beside the four pinned "
+            "identity values, so the entry was built to a "
+            "different contract than the gate checks"
+            % ", ".join(unknown))
+    return faults
+
+
+def _validate_extra_identity_entries(expected, ledger_ids, failures):
+    """Validate mapping entries for mechanisms outside the ledger.
+
+    Every entry the caller supplies is checked, so a junk,
+    empty or null entry for another mechanism refuses by name
+    instead of riding beside a full pin for the ledger rows.
+    Entries for ledger mechanisms are validated with their row.
+    """
+    if not isinstance(expected, dict):
+        return
+    for mechanism_id, entry in expected.items():
+        if mechanism_id in ledger_ids:
+            continue
+        if not isinstance(mechanism_id, str) \
+                or not mechanism_id.strip():
+            _fail(failures, "", "gate_expected_identity_invalid",
+                  "The caller expected proof identity carries an "
+                  "entry keyed by %r, which names no mechanism, "
+                  "so that entry pins nothing the gate can "
+                  "check." % (mechanism_id,))
+            continue
+        for fault in _identity_entry_faults(mechanism_id, entry):
+            _fail(failures, mechanism_id,
+                  "gate_expected_identity_invalid",
+                  "The caller expected proof identity for %s %s."
+                  % (mechanism_id, fault))
+
+
 def _check_expected_identity(row, mechanism_id, expected, failures):
     """Caller-pinned artefact and reflection identity for one row.
 
     expected maps mechanism_id to artefact_path, artefact_field,
     reflection_artefact and reflection_field. Every entry must
-    carry all four pinned values as non-empty strings. An empty
-    or partial entry refuses as gate_expected_identity_invalid
-    naming the missing fields, so a caller that builds the
-    mapping incompletely never gets a pass that reads pinned.
-    A row pointing at any other path or field refuses, so a
-    self-authored packet cannot rename its way to done. Returns
-    True when an entry exists for this mechanism.
+    carry all four pinned values as non-empty strings. A null,
+    empty or partial entry refuses as
+    gate_expected_identity_invalid naming the missing fields,
+    so a caller that builds the mapping incompletely never
+    gets a pass that reads pinned. A row pointing at any other
+    path or field refuses, so a self-authored packet cannot
+    rename its way to done. Returns True when an entry exists
+    for this mechanism.
     """
     if expected is None:
         return False
@@ -826,30 +915,16 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
               "keyed by mechanism, so no identity pin can be "
               "checked.")
         return False
-    entry = expected.get(mechanism_id)
-    if entry is None:
+    if mechanism_id not in expected:
         return False
-    if not isinstance(entry, dict):
-        _fail(failures, mechanism_id, "gate_expected_identity_invalid",
-              "The caller expected proof identity for %s is not "
-              "a record naming artefact and reflection path and "
-              "field." % mechanism_id)
-        return True
-    missing = [name for name in ("artefact_path", "artefact_field",
-                                 "reflection_artefact",
-                                 "reflection_field")
-               if not isinstance(entry.get(name), str)
-               or not entry.get(name).strip()]
-    if missing:
-        _fail(failures, mechanism_id,
-              "gate_expected_identity_invalid",
-              "The caller expected proof identity for %s does "
-              "not pin %s as non-empty strings. A partial "
-              "identity pin leaves the rest unpinned and never "
-              "reads verified, so the entry must name artefact "
-              "path and field and reflection artefact and field "
-              "in full."
-              % (mechanism_id, ", ".join(missing)))
+    entry = expected[mechanism_id]
+    faults = _identity_entry_faults(mechanism_id, entry)
+    if faults:
+        for fault in faults:
+            _fail(failures, mechanism_id,
+                  "gate_expected_identity_invalid",
+                  "The caller expected proof identity for %s %s."
+                  % (mechanism_id, fault))
         return True
     artefact = row.get("artefact") or {}
     reflection = row.get("board_reflection") or {}
@@ -1179,6 +1254,11 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
                     "", failures, verified, "producer source")
 
     rows = ledger.get("rows")
+    ledger_ids = {str(row.get("mechanism_id") or "")
+                  for row in rows if isinstance(row, dict)} \
+        if isinstance(rows, list) else set()
+    _validate_extra_identity_entries(
+        expected_proof_identity, ledger_ids, failures)
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
