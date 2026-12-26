@@ -21,7 +21,7 @@ import { createProduct } from '../product.mjs';
 import { createLocalDb } from '../local-services.mjs';
 import { completeGeneration } from '../publish-board-identity.mjs';
 
-const SECRET = 'synthetic-secret-lane1166';
+const SYNTHETIC_SIGNING_VALUE = 'synthetic-secret-lane1166';
 const DATE = '2026-12-26';
 const at = (date) => Date.parse(`${date}T10:00:00+01:00`);
 const legs = () => [
@@ -74,7 +74,7 @@ function world({ db = createLocalDb({}) } = {}) {
       assert.equal(blob.includes(code), false,
         'code value absent by boolean');
     }
-    assert.equal(blob.includes(SECRET), false,
+    assert.equal(blob.includes(SYNTHETIC_SIGNING_VALUE), false,
       'secret value absent by boolean');
   };
   const claim = (b) => {
@@ -90,7 +90,7 @@ function world({ db = createLocalDb({}) } = {}) {
   // (injected), or wire (default path with fake fetch, secret
   // given or unset).
   const run = async (boards, { killAt = null,
-    publishMode = 'registry', secret = SECRET } = {}) => {
+    publishMode = 'registry', secret = SYNTHETIC_SIGNING_VALUE } = {}) => {
     const byGen = new Map(boards.map((b) => [b.generationId, b]));
     let fetches = 0;
     const result = await completeGeneration({
@@ -380,7 +380,7 @@ try {
     for (const child of [one, two]) {
       assert.equal(child.err, null);
       assert.equal(child.stdout.includes(code), false);
-      assert.equal(child.stdout.includes(SECRET), false);
+      assert.equal(child.stdout.includes(SYNTHETIC_SIGNING_VALUE), false);
       w.surfaces.push(child.stdout);
     }
     const reveals = [one, two].filter((c) => c.out?.slip).length;
