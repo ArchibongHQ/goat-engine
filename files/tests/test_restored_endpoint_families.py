@@ -75,7 +75,61 @@ class TestAttach(unittest.TestCase):
             out["coverage"]["espn_fixture_discovery"]["present"], 1)
         entry = [e for e in out["consumption_ledger"]
                  if e["family"] == "espn_fixture_discovery"][0]
+        # Lane 1235: attachment is not consumption. A context
+        # record present and attached proves no decision use.
+        self.assertEqual(entry["present"], 1)
+        self.assertEqual(entry["attached"], 1)
+        self.assertFalse(entry["consumed"])
+        self.assertEqual(entry["consumed_count"], 0)
+        self.assertFalse(entry["affected"])
+        self.assertEqual(entry["affected_count"], 0)
+        self.assertIn("attached only", entry["honest_gap"])
+
+    def test_empty_votes_present_never_consumed(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("perplexity_platform_predictions",
+                   value={"votes": [], "count": 0}),
+            retrieved_at=NOW)
+        entry = [e for e in out["consumption_ledger"] if e[
+            "family"] == "perplexity_platform_predictions"][0]
+        self.assertEqual(entry["present"], 1)
+        self.assertEqual(entry["attached"], 1)
+        self.assertFalse(entry["consumed"])
+        self.assertFalse(entry["affected"])
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["contributions"], [])
+        self.assertFalse(signal["affects_selections"])
+        self.assertEqual(signal["score"], 0.0)
+
+    def test_real_lean_consumed_and_affected(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("perplexity_platform_predictions",
+                   value={"lean": "home"}),
+            retrieved_at=NOW)
+        entry = [e for e in out["consumption_ledger"] if e[
+            "family"] == "perplexity_platform_predictions"][0]
         self.assertTrue(entry["consumed"])
+        self.assertEqual(entry["consumed_count"], 1)
+        self.assertTrue(entry["affected"])
+        self.assertEqual(entry["affected_count"], 1)
+        self.assertIsNone(entry["honest_gap"])
+
+    def test_zero_score_consumed_not_affected(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("google_ai_mode", value={"score": 0.0}),
+            retrieved_at=NOW)
+        entry = [e for e in out["consumption_ledger"]
+                 if e["family"] == "google_ai_mode"][0]
+        self.assertTrue(entry["consumed"])
+        self.assertFalse(entry["affected"])
+        signal = events[0]["restored_decision_signal"]
+        self.assertFalse(signal["affects_selections"])
 
     def test_missing_family_named_honestly(self):
         events = [event()]

@@ -35,7 +35,9 @@ records. Each record names eventId, home, away, retrieved_at, source,
 and value. A lawful transport or an approved substitute producer
 writes that file in the run folder. This module validates identity,
 attaches context to the matching fixture, and returns coverage and
-ledger entries that prove consumption or name the honest gap.
+ledger entries that separate present, attached, consumed and
+affected, or name the honest gap. Attachment never proves
+consumption.
 """
 import re
 import unicodedata
@@ -216,7 +218,10 @@ def attach_restored_context(events, records_by_family=None,
                             retrieved_at=None):
     """Attach restored family context to SportyBet fixtures only.
 
-    Returns coverage and consumption ledger entries. Events are
+    Returns coverage and ledger entries. Present and attached
+never read consumed. Consumed needs an explicit decision
+input read here, affected needs a nonzero contribution.
+Events are
     mutated in place with a restored_endpoint_context block that
     names every family as present with provenance or missing with
     the reason. No fixture is added and no selection is affected.
@@ -290,17 +295,25 @@ def attach_restored_context(events, records_by_family=None,
             "consumer": spec["consumer"], "role": spec["role"],
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"]}
+        # Lane 1235: present and attached are proven here.
+        # Consumed and affected start false and are only set
+        # below from actual decision use, never attachment.
         ledger.append({
             "family": family_id, "group": spec["group"],
             "consumer": spec["consumer"], "role": spec["role"],
-            "present": present, "eligible": total,
-            "consumed": present > 0,
-            "honest_gap": None if present else (
+            "present": present, "attached": present,
+            "eligible": total,
+            "consumed": False, "consumed_count": 0,
+            "affected": False, "affected_count": 0,
+            "honest_gap": (
+                "attached only, no decision use proven yet"
+                if present else
                 "no lawful record acquired yet, family reads "
                 "missing on every fixture"),
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"],
             "recorded_at": retrieved_at})
+    tally = {family_id: [0, 0] for family_id in REGISTRY}
     for event in eligible:
         contributions = []
         total = 0.0
@@ -313,19 +326,30 @@ def attach_restored_context(events, records_by_family=None,
                 continue
             value = row.get("value") if isinstance(
                 row.get("value"), dict) else {}
+            # Consumed needs an explicit decision input: a
+            # numeric score, or a recognised lean. Presence
+            # beside empty votes is attached only.
             raw = value.get("score", value.get("lean_score"))
-            if raw is None:
+            if isinstance(raw, bool):
+                raw = None
+            if raw is not None:
+                try:
+                    raw = max(-1.0, min(1.0, float(raw)))
+                except (TypeError, ValueError):
+                    continue
+            else:
                 lean = str(value.get("lean") or value.get(
                     "direction") or "").lower()
-                raw = 1.0 if lean in ("home", "over", "yes",
-                                      "positive") else (
-                    -1.0 if lean in ("away", "under", "no",
-                                     "negative") else 0.0)
-            try:
-                raw = max(-1.0, min(1.0, float(raw)))
-            except (TypeError, ValueError):
-                raw = 0.0
+                if lean in ("home", "over", "yes", "positive"):
+                    raw = 1.0
+                elif lean in ("away", "under", "no", "negative"):
+                    raw = -1.0
+                else:
+                    continue
             contribution = round(spec["weight"] * raw, 4)
+            tally[family_id][0] += 1
+            if contribution:
+                tally[family_id][1] += 1
             total += contribution
             contributions.append({
                 "family": family_id, "raw_lean": raw,
@@ -338,8 +362,17 @@ def attach_restored_context(events, records_by_family=None,
         event["restored_decision_signal"] = {
             "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
             "contributions": contributions,
-            "affects_selections": bool(contributions),
+            "affects_selections": any(
+                c["contribution"] for c in contributions),
             "recorded_at": retrieved_at}
+    for entry in ledger:
+        consumed, affected = tally[entry["family"]]
+        entry["consumed"] = consumed > 0
+        entry["consumed_count"] = consumed
+        entry["affected"] = affected > 0
+        entry["affected_count"] = affected
+        if consumed:
+            entry["honest_gap"] = None
     for event in events:
         if _is_simulated(event):
             event["restored_endpoint_context"] = {
