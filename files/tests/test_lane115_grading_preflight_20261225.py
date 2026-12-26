@@ -473,6 +473,41 @@ class TestGradingPreflight(unittest.TestCase):
         self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
         self.assertLessEqual(report["counts"]["assessed_instances"], 3)
 
+    def test_slip_entry_scan_bound_blocks_empty_entries(self):
+        # Empty slips yield no legs, so the assessed row bound in
+        # assess_board never sees them. The entry scan itself must
+        # stop at the bound and block instead of scanning forever.
+        empty = [{"name": "x", "legs": []} for _ in range(10)]
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 3):
+            report = gp.assess_board(
+                verdicts=[], slips={"slips": empty})
+        self.assertFalse(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
+        self.assertTrue(any(
+            "row limit" in (row.get("reason") or "")
+            for row in report["rows"]))
+        # The bare list shape and the category mapping shape with a
+        # huge metadata list are bounded the same way.
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 3):
+            report = gp.assess_board(verdicts=[], slips=empty)
+        self.assertFalse(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 3):
+            report = gp.assess_board(
+                verdicts=[], slips={"note": ["free text"] * 10})
+        self.assertFalse(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 1)
+        # Empty slips at or under the bound stay lawful and clean.
+        with unittest.mock.patch.object(
+                gp, "MAX_ASSESSED_INSTANCES", 3):
+            report = gp.assess_board(
+                verdicts=[], slips={"slips": empty[:3]})
+        self.assertTrue(report["booking_allowed_by_grading"])
+        self.assertEqual(report["counts"]["row_limit_exceeded"], 0)
+
     def test_manifest_carries_preflight_module(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
