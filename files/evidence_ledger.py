@@ -1,0 +1,225 @@
+"""Evidence row ledger for launch proof findings.
+
+Purpose: one record per audit finding, so a finding can only read
+closed when a frozen generation evidence backs it. A synthetic ledger
+validates shape only and closes zero rows. Landing this module
+closes zero rows by itself.
+
+Inputs are plain dictionaries. Outputs are lists of refusal strings;
+an empty list means the ledger shape is valid, never that a finding
+is proven. Failure behaviour is refusal by name, never a silent pass.
+"""
+
+import re
+from datetime import date, datetime, timedelta, timezone
+
+# Wave sizes for the board-blocking subset, plus launch-only rows.
+WAVE_SIZES = {1: 10, 2: 30, 3: 25}
+BOARD_BLOCKING_TOTAL = 65
+LAUNCH_ONLY_TOTAL = 68
+FINDING_TOTAL = 133
+
+# Evidence kinds that can never close a row on their own.
+NON_CLOSING_KINDS = frozenset({"blank", "carried", "synthetic", "branch", "cheap_gate"})
+
+# The only evidence kind that can close a row. Any kind outside the
+# known set, including an invented one, is refused by name.
+CLOSING_KINDS = frozenset({"frozen_generation"})
+KNOWN_KINDS = NON_CLOSING_KINDS | CLOSING_KINDS
+
+REQUIRED_FIELDS = (
+    "identity", "wave", "landed_head", "landed_tree", "live_surface",
+    "artefact_path", "artefact_hash", "generation_identity",
+    "proof_time_wat", "producer", "evaluator", "method", "expiry",
+    "verdict", "evidence_kind",
+)
+
+VERDICTS = frozenset({"open", "closed", "waived"})
+
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TOKEN_EDGE = r"A-Za-z0-9_-"
+_LAGOS = timezone(timedelta(hours=1))
+
+
+def _blank(value):
+    """Return True when a field carries no usable value."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _norm_name(value):
+    """Normalise a producer or evaluator name for inequality checking.
+
+    Case and all whitespace are ignored, so a case or spacing change
+    cannot pretend one agent is two separate reviewers.
+    """
+    return re.sub(r"\s+", "", str(value)).casefold()
+
+
+def _parse_wat(value):
+    """Parse a Nigerian time stamp, or return None when unparsed.
+
+    Accepted forms are ``YYYY-MM-DD HH:MM[:SS] WAT`` and an ISO time
+    carrying the fixed +01:00 offset. A naive or foreign-offset stamp
+    returns None because it is not Nigerian time.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith(" WAT"):
+        body = text[:-4].strip()
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(body, fmt).replace(tzinfo=_LAGOS)
+            except ValueError:
+                continue
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(hours=1):
+        return None
+    return parsed
+
+
+def _parse_expiry(value):
+    """Parse an expiry date or Nigerian time stamp, or return None."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if _DATE.match(text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
+    return _parse_wat(text)
+
+
+def _count(value):
+    """Return True when value is a non-negative, non-boolean number."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value == value and value >= 0)
+
+
+def validate_row(row, frozen_generation=None):
+    """Validate one evidence row.
+
+    Inputs: a row dictionary and, when known, the frozen generation
+    identity every board-related row must match.
+    Output: refusal strings naming each defect. Empty means shape
+    valid only. A closed verdict needs non-blank proof fields, a
+    recognised closing evidence kind, and an evaluator different from
+    producer after case and whitespace are ignored. A waived verdict
+    needs Peter exact words naming the identity as a whole token.
+    """
+    refusals = []
+    if not isinstance(row, dict):
+        return ["row_not_a_record"]
+    identity = row.get("identity") or "unknown"
+    for field in REQUIRED_FIELDS:
+        if _blank(row.get(field)):
+            refusals.append(f"{identity}:blank_{field}")
+    verdict = row.get("verdict")
+    if verdict not in VERDICTS:
+        refusals.append(f"{identity}:verdict_not_open_closed_or_waived")
+    wave = row.get("wave")
+    if type(wave) is not int or (wave not in WAVE_SIZES and wave != 0):
+        refusals.append(f"{identity}:wave_not_0_1_2_or_3")
+    kind = row.get("evidence_kind")
+    if not _blank(kind) and kind not in KNOWN_KINDS:
+        refusals.append(f"{identity}:unknown_evidence_kind_{kind}")
+    if not _blank(row.get("producer")) and not _blank(row.get("evaluator")) \
+            and _norm_name(row.get("producer")) == _norm_name(row.get("evaluator")):
+        refusals.append(f"{identity}:producer_equals_evaluator")
+    if "percentage" in row:
+        numerator = row.get("numerator")
+        denominator = row.get("denominator")
+        if _blank(numerator) or _blank(denominator):
+            refusals.append(f"{identity}:percentage_without_counts")
+        elif not _count(numerator) or not _count(denominator):
+            refusals.append(f"{identity}:percentage_count_not_number")
+        elif denominator <= 0:
+            refusals.append(f"{identity}:percentage_denominator_not_positive")
+    if frozen_generation and row.get("generation_identity") != frozen_generation:
+        refusals.append(f"{identity}:generation_mismatch")
+    if verdict == "closed" and kind in NON_CLOSING_KINDS:
+        refusals.append(f"{identity}:non_closing_evidence_kind_{kind}")
+    head = row.get("landed_head")
+    if not _blank(head) and not (isinstance(head, str) and _HEX40.match(head)):
+        refusals.append(f"{identity}:landed_head_bad_format")
+    tree = row.get("landed_tree")
+    if not _blank(tree) and not (isinstance(tree, str) and _HEX40.match(tree)):
+        refusals.append(f"{identity}:landed_tree_bad_format")
+    artefact_hash = row.get("artefact_hash")
+    if not _blank(artefact_hash) and not (
+            isinstance(artefact_hash, str) and _SHA256.match(artefact_hash)):
+        refusals.append(f"{identity}:artefact_hash_bad_format")
+    proof_time = row.get("proof_time_wat")
+    if not _blank(proof_time) and _parse_wat(proof_time) is None:
+        refusals.append(f"{identity}:proof_time_unparsed")
+    expiry = row.get("expiry")
+    if not _blank(expiry) and _parse_expiry(expiry) is None:
+        refusals.append(f"{identity}:expiry_unparsed")
+    if verdict == "waived":
+        words = row.get("waiver_exact_words") or ""
+        pattern = ("(?<![" + _TOKEN_EDGE + "])" + re.escape(str(identity))
+                   + "(?![" + _TOKEN_EDGE + "])")
+        if _blank(words) or not re.search(pattern, str(words)):
+            refusals.append(f"{identity}:waiver_without_exact_words_naming_identity")
+        for field in ("waiver_reason", "waiver_compensating_control"):
+            if _blank(row.get(field)):
+                refusals.append(f"{identity}:blank_{field}")
+    return refusals
+
+
+def validate_ledger(rows, expected_identities, frozen_generation=None):
+    """Validate a whole ledger against the expected finding list.
+
+    Inputs: row dictionaries, the expected identities in order, and
+    the frozen generation identity when known.
+    Output: refusal strings. Duplicate, missing, or unexpected rows
+    fail whole. Wave counts must sum to 65 board-blocking plus 68
+    launch-only equals 133 when the full register is supplied.
+    """
+    refusals = []
+    seen = []
+    for row in rows:
+        refusals.extend(validate_row(row, frozen_generation))
+        seen.append(row.get("identity") if isinstance(row, dict) else None)
+    for identity in expected_identities:
+        if seen.count(identity) == 0:
+            refusals.append(f"{identity}:missing_row")
+        elif seen.count(identity) > 1:
+            refusals.append(f"{identity}:duplicate_row")
+    for identity in seen:
+        if identity not in expected_identities:
+            refusals.append(f"{identity}:unexpected_row")
+    if len(expected_identities) == FINDING_TOTAL:
+        for wave, size in WAVE_SIZES.items():
+            count = sum(1 for row in rows
+                        if isinstance(row, dict) and type(row.get("wave")) is int
+                        and row.get("wave") == wave)
+            if count != size:
+                refusals.append(f"wave{wave}:count_{count}_not_{size}")
+        launch_only = sum(1 for row in rows
+                          if isinstance(row, dict) and type(row.get("wave")) is int
+                          and row.get("wave") == 0)
+        if launch_only != LAUNCH_ONLY_TOTAL:
+            refusals.append(f"launch_only:count_{launch_only}_not_{LAUNCH_ONLY_TOTAL}")
+    return refusals
+
+
+def subset_open_count(rows):
+    """Count board-blocking rows not closed or waived.
+
+    Input: row dictionaries. Output: the open count. The proof spin
+    bar is this count at zero with Peter confirmation of the 65.
+    """
+    return sum(
+        1 for row in rows
+        if isinstance(row, dict) and type(row.get("wave")) is int
+        and row.get("wave") in WAVE_SIZES
+        and row.get("verdict") not in ("closed", "waived")
+    )
