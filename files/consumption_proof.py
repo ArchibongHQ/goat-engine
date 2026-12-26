@@ -793,7 +793,7 @@ def _extract_field(document, field):
     for part in str(field or "").split("."):
         if isinstance(current, dict) and part in current:
             current = current[part]
-        elif isinstance(current, list) and part.isdigit() \
+        elif isinstance(current, list) and part.isascii() and part.isdigit() \
                 and len(part) <= 10 and int(part) < len(current):
             current = current[int(part)]
         else:
@@ -810,7 +810,7 @@ def _verify_gate_json_value(run_dir, relative, claimed_hash, field,
         return
     try:
         document = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         document = _MISSING
     actual = _extract_field(document, field) \
         if document is not _MISSING else _MISSING
@@ -827,7 +827,8 @@ def _verify_gate_json_value(run_dir, relative, claimed_hash, field,
 def _json_document(raw):
     try:
         return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, AttributeError):
+    except (UnicodeDecodeError, ValueError, AttributeError,
+            RecursionError):
         return _MISSING
 
 
@@ -1183,7 +1184,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
     else:
         try:
             board = json.loads(board_raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             board = {}
         if not isinstance(board, dict):
             board = {}
@@ -1231,7 +1232,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
     result["ledger_sha256"] = hashlib.sha256(raw).hexdigest()
     try:
         ledger = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         _fail(failures, "", "gate_ledger_unreadable",
               "The pinned consumption ledger could not be read: %s."
               % error)
