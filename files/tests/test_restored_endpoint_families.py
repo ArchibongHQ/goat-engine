@@ -960,6 +960,66 @@ class TestLivescoreProducer(unittest.TestCase):
                     work, [simulated], "2026-12-25T02:00:00+01:00",
                     run_date="2026-12-25"), {})
 
+    def _records(self, payload, events=None,
+                 retrieved="2026-12-25T02:00:00+01:00"):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            self._write(work, payload)
+            return ref.records_from_livescore_diff(
+                work, events if events is not None else [event()],
+                retrieved, run_date="2026-12-25")
+
+    def test_kickoff_agreement_is_judged_not_trusted(self):
+        bad_rows = [
+            self._row(fixture_kickoff="2026-12-25T23:00:00+01:00"),
+            self._row(kickoff_wat=None, fixture_kickoff=None),
+            self._row(kickoff_wat="not a time"),
+            self._row(fixture_kickoff="2026-12-25T18:00:00"),
+            self._row(kickoff_uts=1798218000,
+                      fixture_kickoff_uts=1798236000),
+            self._row(kickoff_uts=1798236000),
+            self._row(fixture_kickoff_uts="1798218000"),
+            self._row(kickoff_uts=True),
+        ]
+        for row in bad_rows:
+            self.assertEqual(
+                self._records(self._payload([row])), {}, row)
+        good = self._row(kickoff_uts=1798218000,
+                         fixture_kickoff_uts=1798218000)
+        self.assertEqual(
+            len(self._records(self._payload([good]))
+                ["livescore_fixture_discovery"]), 1)
+
+    def test_generated_time_bound_to_run_date_window(self):
+        for generated in ("2020-12-25T01:03:53+01:00",
+                          "2026-12-24T23:59:59+01:00",
+                          "2026-12-26T00:00:01+01:00"):
+            payload = self._payload(
+                [self._row()], generated_at_wat=generated)
+            self.assertEqual(
+                self._records(
+                    payload,
+                    retrieved="2026-12-27T02:00:00+01:00"),
+                {}, generated)
+        payload = self._payload(
+            [self._row()],
+            generated_at_wat="2026-12-25T03:00:00+01:00")
+        self.assertEqual(
+            self._records(payload, retrieved="garbage"), {})
+
+    def test_status_echo_bounded_and_names_required(self):
+        records = self._records(self._payload(
+            [self._row(status="x" * 5000)]))
+        status = records["livescore_fixture_discovery"][0][
+            "value"]["status"]
+        self.assertLessEqual(len(status), 96)
+        self.assertIn("5000", status)
+        for events in ([event(home=None)], [event(home="  ")],
+                       [event(away=None)], [event(away="")]):
+            self.assertEqual(
+                self._records(self._payload([self._row()]),
+                              events=events), {})
+
 
 if __name__ == "__main__":
     unittest.main()
