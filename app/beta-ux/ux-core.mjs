@@ -3,7 +3,7 @@
 import { countryGate, oneTickBox } from '../legal/policy.mjs';
 
 export const TIERS = [
-  { id: 'free-trial', name: 'Free Trial', prices: [{ days: 1, naira: 0 }], chatDelaySeconds: null, note: 'One day, the 3 odds slip code one time only, no chat.' },
+  { id: 'free-trial', name: 'Free Trial', prices: [{ days: 1, naira: 0 }], chatDelaySeconds: null, note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat.' },
   { id: 'jjc', name: 'JJC', prices: [{ days: 1, naira: 200 }], chatDelaySeconds: 60, note: 'Day pass. Chat answers after 60 seconds.' },
   { id: 'obong-owo', name: 'Ọbọñg Owo', prices: [{ days: 7, naira: 1899 }, { days: 30, naira: 5999 }], chatDelaySeconds: 10, note: 'Chat answers after 10 seconds.' },
   { id: 'odogwu', name: 'Òdógwú', prices: [{ days: 1, naira: 599 }, { days: 7, naira: 3499 }, { days: 30, naira: 9999 }], chatDelaySeconds: 0, note: 'Instant chat answers.' },
@@ -79,7 +79,7 @@ export const trialPick = ({ signedUpAt } = {}) => ({
   cardRequired: false,
   signedUpAt,
   headline: 'Your Free Trial 3 odds code',
-  body: 'Here is your one Free Trial code, the 3 odds slip code, shown one time only. No card needed.',
+  body: 'Here is your coded 3 odds slip. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No card needed.',
 });
 
 // Share cards carry the pick label only. Account data embedded in the
