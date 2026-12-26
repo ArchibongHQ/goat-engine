@@ -262,7 +262,12 @@ def fetch_feed(feed):
     for attempt in range(1, RETRIES + 1):
         try:
             status, body = _http_get(feed["url"])
-            return status, body, None
+            if body and body.strip():
+                return status, body, None
+            # Empty or whitespace body is not a feed, whatever the
+            # status (ESPN answered HTTP 202 with no body). Retry
+            # inside the existing paced route, then fail named.
+            last_error = "HTTP %s empty body" % status
         except urllib.error.HTTPError as e:
             status, last_error = e.code, "HTTP %s %s" % (e.code, e.reason)
             if e.code == 429:
