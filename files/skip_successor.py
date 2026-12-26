@@ -121,10 +121,33 @@ def _is_placeholder(value, reason=False):
                 phrase + " " for phrase in _PLACEHOLDER_PHRASES))
     # Identity fields refuse when any token is a placeholder
     # word, wherever it sits. A placeholder moved to second
-    # position still means nobody is assigned.
+    # position still means nobody is assigned, and so does one
+    # wearing dots between letters, spaces between letters, or
+    # a trailing digit. Each whitespace token judges by its
+    # compact form with trailing digits stripped, and a run of
+    # single-letter tokens judges joined. Comparison stays
+    # whole-token after those normalisations, never substring,
+    # so lawful names such as Unknownson keep passing.
+    def dressed(text):
+        return re.sub(r"\d+$", "", _compact(text)) \
+            in _PLACEHOLDER_COMPACT
+
+    words = canon.split(" ")
+    if any(dressed(word) for word in words):
+        return True
+    run = ""
+    for word in words + [""]:
+        compact = _compact(word)
+        if len(compact) == 1 and compact.isalpha():
+            run += compact
+            continue
+        if len(run) > 1 and dressed(run):
+            return True
+        run = ""
     tokens = [token for token in re.split(r"[^a-z0-9]+", canon)
               if token]
-    if any(token in _PLACEHOLDER_WORDS for token in tokens):
+    if any(token in _PLACEHOLDER_WORDS or dressed(token)
+           for token in tokens):
         return True
     if _PLACEHOLDER_LANE.search(canon):
         return True

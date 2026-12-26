@@ -363,5 +363,52 @@ class SecondTokenPlaceholderTest(unittest.TestCase):
         self.assertIn("row_reason_unset", found)
 
 
+class PlaceholderDressTest(unittest.TestCase):
+    """Lane 1174 finding: placeholder in dotted, spaced-letter,
+    or digit-suffix dress is the same nobody-assigned meaning."""
+
+    VARIANTS = ("owner U.N.K.N.O.W.N", "lead u.n.k.n.o.w.n team",
+                "owner u n k n o w n", "u n k n o w n lead",
+                "team t b d lead", "TBD2", "unknown2",
+                "owner TBD123", "team pending2 lead",
+                "owner-unknown2", "none3 lead")
+
+    def test_header_identity_placeholder_dress_refuses(self):
+        for variant in self.VARIANTS:
+            record = clean_record()
+            record["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("role_unset", found, variant)
+            self.assertFalse(any(result["grants"].values()), variant)
+
+    def test_row_identity_placeholder_dress_refuses(self):
+        for variant in self.VARIANTS:
+            record = clean_record()
+            record["rows"][0]["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("unknown_owner_or_expiry", found, variant)
+            record = clean_record()
+            record["rows"][0]["evaluator"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_evaluator_unset", found, variant)
+            record = clean_record()
+            record["rows"][0]["check_id"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("row_check_id_unset", found, variant)
+
+    def test_lawful_substring_names_still_pass(self):
+        for name in ("Unknownson", "Pendleton", "Nullman",
+                     "Nonette", "Tbdawson", "Adaeze Okafor"):
+            record = clean_record()
+            record["owner"] = name
+            result, found = codes(record)
+            self.assertEqual(found, [], name)
+            self.assertTrue(result["ok"], name)
+
+
 if __name__ == "__main__":
     unittest.main()
