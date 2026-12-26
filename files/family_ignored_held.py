@@ -119,8 +119,11 @@ def evaluate_family_ignored(records):
         if type(record) is not dict:
             malformed += 1
             continue
+        # An absent prior key is no stamp, not an ignored row.
+        # A present null or junk stamp still judges as ignored.
         valid, ignored, ignored_families = _judge_prior(
-            record.get("prior_contributions"))
+            record["prior_contributions"]
+            if "prior_contributions" in record else [])
         valid_families = [row["family"] for row in valid]
         spent = sum(float(row["weight"]) for row in valid)
         spent = min(max(spent, 0.0), ds.TOTAL_WEIGHT_CAP)
@@ -133,7 +136,10 @@ def evaluate_family_ignored(records):
         moving_again = [_echo_family(name)
                         for name in kept_families
                         if name in ignored_families]
-        ignored_beside_fresh = bool(ignored and kept)
+        # Count only beside actual fresh movement. A kept vote
+        # at zero combined weight, cap already spent or weight
+        # zero, moves nothing and reopens nothing.
+        ignored_beside_fresh = bool(ignored and combined > 0)
         fails_open = ignored_beside_fresh
         if fails_open:
             fails_open_count += 1

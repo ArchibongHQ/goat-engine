@@ -175,6 +175,46 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
         self.assertFalse(row["fails_open"])
         self.assertEqual(report["fails_open_count"], 0)
 
+    def test_no_actual_fresh_movement_not_fails_open(self):
+        shapes = [
+            {"prior_contributions": [
+                {"family": "live_odds_consensus", "weight": 0.35},
+                {"family": "betfair_exchange", "weight": "junk"}],
+             "fresh_votes": fresh("betfair_exchange")},
+            {"prior_contributions": "junk",
+             "fresh_votes": [{"family": "betfair_exchange",
+                              "weight": 0.0}]},
+        ]
+        for record in shapes:
+            report = held.evaluate_family_ignored([record])
+            row = report["records"][0]
+            self.assertTrue(row["ignored"], record)
+            self.assertEqual(row["fresh_combined_weight"], 0.0)
+            self.assertFalse(
+                row["ignored_beside_fresh_movement"], record)
+            self.assertFalse(row["fails_open"], record)
+            self.assertEqual(report["fails_open_count"], 0, record)
+
+    def test_absent_prior_key_is_no_stamp_not_ignored(self):
+        report = held.evaluate_family_ignored([{
+            "fresh_votes": fresh("betfair_exchange")}])
+        row = report["records"][0]
+        self.assertEqual(row["ignored"], [])
+        self.assertGreater(row["fresh_combined_weight"], 0.0)
+        self.assertFalse(row["fails_open"])
+        self.assertEqual(report["fails_open_count"], 0)
+
+    def test_present_null_or_junk_prior_still_counts(self):
+        for prior in (None, "junk", 7):
+            report = held.evaluate_family_ignored([{
+                "prior_contributions": prior,
+                "fresh_votes": fresh("betfair_exchange")}])
+            row = report["records"][0]
+            self.assertTrue(row["ignored"], prior)
+            self.assertGreater(row["fresh_combined_weight"], 0.0)
+            self.assertTrue(row["fails_open"], prior)
+            self.assertEqual(report["fails_open_count"], 1, prior)
+
     def test_command_line_not_a_list_record_counts(self):
         records = [{"prior_contributions": "junk",
                     "fresh_votes": fresh("betfair_exchange")}]
