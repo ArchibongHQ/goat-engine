@@ -16,6 +16,9 @@ decision. A recorded score or recorded lean probability
 governs where present, and a malformed numeric field blocks
 the restored invented maximum. Recorded counts rows once;
 recorded_readings keeps the per reading count beside it.
+Only status present rows in the six decision families count,
+mirroring live filtering. Other rows name filtered_status or
+filtered_family and count no reading.
 
 This evaluator only names the shape. It changes no behaviour
 and grants nothing. Whether a bare lean word should earn no
@@ -30,6 +33,10 @@ POSITIVE = ("home", "over", "yes", "positive")
 NEGATIVE = ("away", "under", "no", "negative")
 DECISION_LEANS = ("home", "away", "draw", "over", "under",
                   "yes", "btts_yes")
+DECISION_FAMILIES = ("betfair_exchange", "live_odds_consensus",
+                     "perplexity_platform_predictions",
+                     "fixture_intel_panel", "google_ai_mode",
+                     "gemini_odds_gap_fill")
 RULE = ("Peter rule decision: whether a bare lean word earns "
         "no magnitude, a named smaller magnitude, or keeps "
         "the invented maximum is Peter's to rule. "
@@ -132,6 +139,8 @@ def evaluate(rows):
               "decision_overflow": 0, "recorded": 0,
               "recorded_rows": 0, "recorded_readings": 0,
               "blocked_invalid_numeric": 0, "malformed": 0,
+              "filtered": 0, "filtered_status": 0,
+              "filtered_family": 0,
               "rows": [], "rule_decision": RULE,
               "grants": _grants()}
     if not isinstance(rows, list):
@@ -152,6 +161,18 @@ def evaluate(rows):
                  "decision_probability": None,
                  "decision_reading": "none",
                  "reading": "none"}
+        if row.get("status") != "present":
+            entry["filter"] = "filtered_status"
+            report["filtered"] += 1
+            report["filtered_status"] += 1
+            report["rows"].append(entry)
+            continue
+        if row.get("family") not in DECISION_FAMILIES:
+            entry["filter"] = "filtered_family"
+            report["filtered"] += 1
+            report["filtered_family"] += 1
+            report["rows"].append(entry)
+            continue
         recorded = None
         row_recorded = False
         invalid = False
