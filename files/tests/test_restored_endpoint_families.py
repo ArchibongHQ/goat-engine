@@ -894,6 +894,9 @@ class TestBbcRssProducer(unittest.TestCase):
             ({"sporting_cp": [self._row(
                 "Sporting Kansas City face Arsenal in the cup")]},
              event(home="Sporting CP", away="Arsenal")),
+            ({"sporting_cp": [self._row(
+                "Sporting KC face Arsenal in the cup")]},
+             event(home="Sporting CP", away="Arsenal")),
         ]
         for teams, fixture in cases:
             with tempfile.TemporaryDirectory() as tmp:
