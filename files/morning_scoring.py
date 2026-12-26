@@ -294,14 +294,16 @@ def _canonical_status(value):
     return "partial"
 
 
-_DIAGNOSTIC_LABEL_PREFIXES = (
-    "market odds incomplete",
-    "present subset diagnostic",
-    "partial subset diagnostic",
-    "stopped claimed state",
-    "stopped duplicate identity",
-    "empty denominator",
-)
+_DIAGNOSTIC_LABELS = frozenset((
+    "market odds incomplete subset diagnostic only "
+    "not headline",
+    "present subset diagnostic only not headline",
+    "partial subset diagnostic only not headline",
+    "stopped claimed state subset diagnostic only "
+    "not headline",
+    "stopped duplicate identity no subset mean",
+    "empty denominator no subset mean",
+))
 
 
 def _canonical_label(value):
@@ -473,11 +475,11 @@ def brier_block(calibration):
                     subset_n = claimed.get("present")
                 subset_label = ("present subset diagnostic only, "
                                 "not headline")
-        elif not any(_label_has_prefix(
-                _canonical_label(subset_label), prefix)
-                for prefix in _DIAGNOSTIC_LABEL_PREFIXES):
-            # A non-complete status carries a closed set of
-            # diagnostic labels. Any other stated label, in
+        elif _canonical_label(subset_label) \
+                not in _DIAGNOSTIC_LABELS:
+            # A non-complete status carries exact canonical
+            # diagnostic labels only. Any other stated label,
+            # including a diagnostic prefix with a suffix, in
             # whatever spelling, reads against the resolved
             # status, so it takes the diagnostic label here.
             # A stated subset count stands; only an absent or
