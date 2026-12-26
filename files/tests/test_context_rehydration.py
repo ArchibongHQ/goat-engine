@@ -117,7 +117,9 @@ class RehydrationTest(unittest.TestCase):
             "basis": "registry",
             "cited_row_ids": ["D09"],
             "deferred_rows": [{"row_id": "D02", "owner": "lane 212",
-                               "reason": "Catalogue table not yet landed."}],
+                               "reason": "Blocked on the catalogue "
+                                         "gate landing.",
+                               "review_point": "2027-01-05"}],
             "items": [{"kind": "step", "registry_id": "D09",
                        "text": "Remove the league fence."}],
             "artefact_fields_checked": [
@@ -169,3 +171,164 @@ class RehydrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lane246IncidentTest(RehydrationTest):
+    """Incident cases from the lane 246 review. Each bypass must fail
+    by name. Registry-bound and real deferral shapes must pass."""
+
+    def _checked(self):
+        return [{"path": self.artefact,
+                 "sha256": self.pack["artefacts"][0]["sha256"]}]
+
+    def test_defer_all_placeholder_fails(self):
+        plan = {
+            "basis": "registry", "cited_row_ids": [],
+            "deferred_rows": [
+                {"row_id": "D02", "owner": "x", "reason": "later"},
+                {"row_id": "D09", "owner": "x", "reason": "later"}],
+            "items": [], "artefact_fields_checked": self._checked(),
+        }
+        result = check_plan(self.pack, plan)
+        self.assertFalse(result["ok"])
+        self.assertIn("deferral_incomplete",
+                      {f["code"] for f in result["findings"]})
+
+    def test_real_deferral_all_required_with_countersign_passes(self):
+        plan = {
+            "basis": "registry", "cited_row_ids": [],
+            "deferred_rows": [
+                {"row_id": "D02", "owner": "lane 212",
+                 "reason": "Blocked on the catalogue gate landing.",
+                 "review_point": "2027-01-05"},
+                {"row_id": "D09", "owner": "lane 212",
+                 "reason": "Waiting on the fence audit dependency.",
+                 "review_point": "2027-01-05"}],
+            "deferral_countersign": {"by": "coordinator",
+                                     "at_wat": "2026-12-25T15:00:00+01:00"},
+            "items": [], "artefact_fields_checked": self._checked(),
+        }
+        self.assertEqual(check_plan(self.pack, plan)["findings"], [])
+        del plan["deferral_countersign"]
+        result = check_plan(self.pack, plan)
+        self.assertIn("deferral_countersign_missing",
+                      {f["code"] for f in result["findings"]})
+
+    def test_restriction_as_task_item_is_orphan(self):
+        for item in (
+                {"kind": "task", "registry_id": None,
+                 "text": "Maximum two legs per league, watchlist "
+                         "demoted leagues."},
+                {"registry_id": None,
+                 "text": "Cap each league at two legs."},
+                {"kind": "note", "registry_id": None, "waiver": True,
+                 "text": "Never book a league below the floor."}):
+            plan = {"basis": "registry", "cited_row_ids": ["D02", "D09"],
+                    "items": [item],
+                    "artefact_fields_checked": self._checked()}
+            result = check_plan(self.pack, plan)
+            self.assertIn("orphan_rule",
+                          {f["code"] for f in result["findings"]}, item)
+
+    def test_missing_artefact_refused_at_build_and_in_check(self):
+        missing = os.path.join(self.tmp.name, "nope.json")
+        with self.assertRaises(ValueError):
+            build_pack(matrix_path=self.matrix_path,
+                       artefact_paths=[missing])
+        pack = json.loads(json.dumps(self.pack))
+        pack["artefacts"] = [{"path": missing, "exists": False,
+                              "bytes": None, "sha256": None}]
+        plan = {"basis": "registry", "cited_row_ids": ["D02", "D09"],
+                "items": [],
+                "artefact_fields_checked": [{"path": missing,
+                                             "sha256": None}]}
+        result = check_plan(pack, plan)
+        self.assertIn("artefact_missing",
+                      {f["code"] for f in result["findings"]})
+
+    def test_stale_or_doctored_pack_fails(self):
+        plan = {"basis": "registry", "cited_row_ids": ["D02", "D09"],
+                "items": [], "artefact_fields_checked": self._checked()}
+        for mutate, code in (
+                (lambda p: p.update(generated_at_wat="2026-01-01T00:00:00+01:00"),
+                 "pack_stale"),
+                (lambda p: p["summary"].update(authoritative=True),
+                 "summary_basis"),
+                (lambda p: p.update(schema="other-v9"), "pack_schema"),
+                (lambda p: p["matrix"].update(sha256="deadbeef"),
+                 "matrix_stale"),
+                (lambda p: p.update(heads={"local_main": "deadbeef"}),
+                 "head_mismatch")):
+            pack = json.loads(json.dumps(self.pack))
+            mutate(pack)
+            result = check_plan(
+                pack, plan,
+                expected_heads={"local_main": "2337c32b"})
+            self.assertIn(code, {f["code"] for f in result["findings"]},
+                          code)
+
+    def test_duplicate_row_and_status_typo_fail_closed(self):
+        bad = json.loads(json.dumps(MATRIX))
+        bad["rows"].append(dict(bad["rows"][0], status="proven"))
+        path = os.path.join(self.tmp.name, "dup.json")
+        with open(path, "w") as fh:
+            json.dump(bad, fh)
+        with self.assertRaises(ValueError):
+            build_pack(matrix_path=path)
+        pack = json.loads(json.dumps(self.pack))
+        pack["registry_rows"].append(
+            dict(pack["registry_rows"][0], status="proven"))
+        for row in pack["registry_rows"]:
+            if row["id"] == "D09":
+                row["status"] = "violatd"
+        pack["required_row_ids"] = []
+        plan = {"basis": "registry", "cited_row_ids": [],
+                "items": [], "artefact_fields_checked": self._checked()}
+        codes = {f["code"] for f in check_plan(pack, plan)["findings"]}
+        self.assertIn("duplicate_row", codes)
+        self.assertIn("missing_row", codes)
+
+    def test_acknowledgement_tamper_fields_fail(self):
+        ack = make_acknowledgement(self.pack, agent="lane 257")
+        self.assertTrue(verify_acknowledgement(self.pack, ack)["ok"])
+        for field, value in (("heads", {"local_main": "deadbeef"}),
+                             ("generation_state", {"codes": 9}),
+                             ("pack_generated_at_wat",
+                              "2026-01-01T00:00:00+01:00"),
+                             ("agent", "")):
+            tampered = json.loads(json.dumps(ack))
+            tampered[field] = value
+            result = verify_acknowledgement(self.pack, tampered)
+            self.assertFalse(result["ok"], field)
+            self.assertIn("ack_incomplete",
+                          {f["code"] for f in result["findings"]}, field)
+
+    def test_registry_hash_recorded_and_exact_conflict_flagged(self):
+        registry = {"rows": [
+            {"id": "D02", "exact_peter_words": "A real quoted directive.",
+             "scope": "slips"},
+            {"id": "D09",
+             "exact_peter_words": "A different real quoted directive."}]}
+        matrix = json.loads(json.dumps(MATRIX))
+        matrix["rows"][1]["exact_peter_words"] = (
+            "The original real quoted directive.")
+        mpath = os.path.join(self.tmp.name, "m2.json")
+        rpath = os.path.join(self.tmp.name, "registry.json")
+        with open(mpath, "w") as fh:
+            json.dump(matrix, fh)
+        with open(rpath, "w") as fh:
+            json.dump(registry, fh)
+        pack = build_pack(matrix_path=mpath, registry_path=rpath,
+                          artefact_paths=[self.artefact])
+        self.assertEqual(pack["registry"]["path"], rpath)
+        self.assertEqual(len(pack["registry"]["sha256"]), 64)
+        self.assertEqual([c["row_id"] for c in pack["registry_conflicts"]],
+                         ["D09"])
+        plan = {"basis": "registry", "cited_row_ids": ["D02", "D09"],
+                "items": [],
+                "artefact_fields_checked": [
+                    {"path": self.artefact,
+                     "sha256": pack["artefacts"][0]["sha256"]}]}
+        result = check_plan(pack, plan)
+        self.assertIn("registry_conflict",
+                      {f["code"] for f in result["findings"]})
