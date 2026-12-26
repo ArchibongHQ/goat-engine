@@ -347,7 +347,8 @@ class GoatVerify:
                 self.effective_dir, self.date, self.run_id, list(codes), "")
         except Exception:
             event = {
-                "date": self.date, "run_id": self.run_id,
+                "date": self.date, "run_date": self.date,
+                "status": "withheld", "run_id": self.run_id,
                 "event_type": "WITHHELD", "failing_checks": list(codes),
                 "verdict_file": "", "timestamp_utc": now_iso(),
                 "fixed": False, "fix_attempts": [],

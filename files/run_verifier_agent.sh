@@ -54,7 +54,8 @@ if [ "$CLI_EXIT" -ne 0 ] && [ ! -f "$RUN_DIR/verifier_result_${DATE}.json" ]; th
 import json, os
 run_dir = os.environ["RUN_DIR"]
 date = os.environ["DATE"]
-event = {"date": date, "run_id": date + "T04:15", "event_type": "WITHHELD",
+event = {"date": date, "run_date": date, "status": "withheld",
+         "run_id": date + "T04:15", "event_type": "WITHHELD",
          "failing_checks": ["AGENT_CRASH"],
          "verdict_file": "", "timestamp_utc": "",
          "fixed": False, "fix_attempts": []}
