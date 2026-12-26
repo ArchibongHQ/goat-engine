@@ -285,6 +285,22 @@ def archive_superseded(journal, new_fingerprint):
     })
 
 
+def parsed_biz_code(resp):
+    """Business code from a parsed mint response, or None.
+
+    A non-record response is a parsed rejection, never a crash
+    and never a code. Only a record can carry a business code.
+    """
+    return resp.get("bizCode") if isinstance(resp, dict) else None
+
+
+def valid_mint_result(code_info):
+    """True only for a record carrying code and load URL."""
+    return (isinstance(code_info, dict)
+            and bool(code_info.get("code"))
+            and bool(code_info.get("loadUrl")))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
@@ -317,9 +333,18 @@ def main():
     journal_path = os.path.join(out_dir, "feeling_lucky_journal.json")
     code_path = os.path.join(out_dir, "feeling_lucky_code.json")
 
-    with open(os.path.join(run_dir, "feeling_lucky.json"),
-              encoding="utf-8") as f:
-        slip = json.load(f)
+    try:
+        with open(os.path.join(run_dir, "feeling_lucky.json"),
+                  encoding="utf-8") as f:
+            slip = booking_journal.strict_json_load(f)
+    except (OSError, ValueError) as exc:
+        print(f"FATAL: feeling_lucky.json unreadable ({exc}); "
+              "refusing to book Feeling Lucky")
+        return 2
+    if not isinstance(slip, dict):
+        print("FATAL: feeling_lucky.json is not a JSON object; "
+              "refusing to book Feeling Lucky")
+        return 2
     try:
         # Acceptance judges the merged delivery declaration set,
         # including legacy correction sibling files. Resolve
@@ -564,7 +589,7 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
               f"never auto-retried")
         return 1 if mark_outcome("ambiguous", error) else 2
     if code_info is None:
-        biz = (resp or {}).get("bizCode")
+        biz = parsed_biz_code(resp)
         if biz == 19411:
             print(f"E3 rate-limited (bizCode 19411) — waiting "
                   f"{RATE_LIMIT_WAIT_S}s for the limit to lift, one retry")
@@ -577,13 +602,19 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
                       f"ambiguous, never auto-retried")
                 return 1 if mark_outcome(
                     "ambiguous", error) else 2
-            biz = (resp or {}).get("bizCode")
+            biz = parsed_biz_code(resp)
         if code_info is None:
             error = booking_journal.safe_response_label(resp)
             print(f"E3 FAILED {error}; marked failed, a later "
                   f"run may retry")
             return 1 if mark_outcome("failed", error) else 2
 
+    if not valid_mint_result(code_info):
+        error = ("mint result is not a record carrying code "
+                 "and loadUrl; a code may exist server-side")
+        print(f"E3 AMBIGUOUS ({error}); marked ambiguous, "
+              f"never auto-retried")
+        return 1 if mark_outcome("ambiguous", error) else 2
     total = 1.0
     for s in sels:
         total *= s["odds"]
