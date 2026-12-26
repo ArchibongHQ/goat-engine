@@ -49,7 +49,8 @@ class HeadHealthTest(unittest.TestCase):
         (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         (git_dir / "refs" / "heads" / "main").write_text(head + "\n", encoding="utf-8")
 
-    def run_cli(self, head=HEAD, content_hash=None, extra=(), files_dir=None):
+    def run_cli(self, head=HEAD, content_hash=None, extra=(), files_dir=None,
+                cwd=None):
         cmd = [
             sys.executable,
             str(FILES_DIR / "head_health.py"),
@@ -58,7 +59,8 @@ class HeadHealthTest(unittest.TestCase):
             "--expected-content-hash", content_hash or self.content_hash,
             *extra,
         ]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                              cwd=cwd)
 
     def test_ok_full_match_one_line(self):
         self.write_git_head()
@@ -222,6 +224,45 @@ class HeadHealthTest(unittest.TestCase):
         result = self.run_cli(content_hash=self.content_hash + "\n")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("reason=bad_expected_content_hash", result.stdout)
+
+    def make_loop(self):
+        loop = self.root / "loop"
+        os.symlink(loop, loop)
+        return loop
+
+    def test_symlink_loop_files_dir_stops_named(self):
+        self.assert_symlink_stop(self.run_cli(files_dir=self.make_loop()))
+
+    def test_symlink_loop_with_subdirectory_stops_named(self):
+        self.assert_symlink_stop(
+            self.run_cli(files_dir=self.make_loop() / "engine"))
+
+    def test_symlink_loop_manifest_stops_named(self):
+        result = self.run_cli(extra=("--manifest", str(self.make_loop())))
+        self.assert_symlink_stop(result)
+
+    def test_symlink_loop_checkout_stops_named(self):
+        result = self.run_cli(extra=("--checkout", str(self.make_loop())))
+        self.assert_symlink_stop(result)
+
+    def test_relative_explicit_spellings_stop_named(self):
+        self.write_git_head()
+        self.assert_symlink_stop(
+            self.run_cli(files_dir=Path("files"), cwd=self.root))
+        result = self.run_cli(
+            extra=("--manifest", "files/gate_modules_manifest.json"),
+            cwd=self.root)
+        self.assert_symlink_stop(result)
+        result = self.run_cli(extra=("--checkout", "."), cwd=self.root)
+        self.assert_symlink_stop(result)
+
+    def test_relative_under_linked_working_directory_stops_named(self):
+        self.write_git_head()
+        link = self.root.parent / (self.root.name + "_link")
+        os.symlink(self.root, link)
+        self.addCleanup(lambda: link.unlink(missing_ok=True))
+        self.assert_symlink_stop(
+            self.run_cli(files_dir=Path("files"), cwd=link))
 
     def test_no_writes(self):
         before = {

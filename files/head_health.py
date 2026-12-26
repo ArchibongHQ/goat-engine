@@ -153,10 +153,17 @@ def canonical_path(value, key):
     The lexical absolute spelling collapses dot and dotdot without
     following links. When resolution lands anywhere else, some
     component of the spelling was a link, so the path does not prove
-    the exact tree it names. Callers must bind canonical paths.
+    the exact tree it names. Relative spellings and resolution errors
+    such as a symlink loop stop the same way. Callers must bind
+    canonical absolute paths.
     """
+    if not Path(value).is_absolute():
+        raise Stop("symlink_path", key)
     lexical = Path(os.path.abspath(value))
-    resolved = Path(value).resolve()
+    try:
+        resolved = Path(value).resolve()
+    except (OSError, RuntimeError):
+        raise Stop("symlink_path", key)
     if resolved != lexical:
         raise Stop("symlink_path", key)
     return resolved
