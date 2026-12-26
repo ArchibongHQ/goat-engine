@@ -213,7 +213,7 @@ function parsePasswordHash(value) {
 // Tier catalogue as decided for the beta. Counts start at zero because the
 // local store is empty. No users are invented.
 export const TIERS = Object.freeze([
-  { code: 'free-trial', label: 'Free Trial', days: 1, naira: 0, chatDelaySeconds: null, note: 'One day, no chat.' },
+  { code: 'free-trial', label: 'Free Trial', days: 1, naira: 0, chatDelaySeconds: null, note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat.' },
   { code: 'jjc', label: 'JJC', days: 1, naira: 200, chatDelaySeconds: 60, note: 'Local rails once per 7 days.' },
   { code: 'obong-owo', label: 'Tier 2', days: 7, naira: 1899, chatDelaySeconds: 10, note: '30 days: 5999.' },
   { code: 'odogwu', label: 'Tier 3', days: 1, naira: 599, chatDelaySeconds: 0, note: '7 days: 3499. 30 days: 9999. Instant.' },

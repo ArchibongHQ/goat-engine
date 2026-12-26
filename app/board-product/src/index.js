@@ -226,7 +226,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       ? freeTrialSlip : null;
     return { ...base, pick: null,
       pickLabel: revealed
-        ? 'Your one Free Trial code is the 3 odds slip code. It is shown one time only.'
+        ? 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.'
         : freeTrialRevealState === 'already-revealed'
           ? 'Your one Free Trial code has already been shown. It is not shown again.'
           : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
@@ -234,7 +234,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       slips: revealed ? [{ category: 'three_odds', name: revealed.name || '3 odds',
         code: revealed.code, legs: revealed.legs || 0,
         synthetic: board.synthetic === true,
-        label: 'Free Trial 3 odds code, shown one time only.' }] : [] };
+        label: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.' }] : [] };
   }
   const clean = sanitizeBoardPayload(board);
   const paidCategories = clean.categories;
