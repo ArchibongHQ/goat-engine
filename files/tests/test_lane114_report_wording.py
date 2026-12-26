@@ -255,6 +255,64 @@ class ReaderWordingScanTests(unittest.TestCase):
         self.assertEqual(
             reader_wording.scan_reader_html(page, "withheld"), [])
 
+    def test_absent_tokens_run_no_regex(self):
+        # Test-change-reason: lane 2637. The frozen board report
+        # carries about 135000 tiny text nodes. Running every
+        # shorthand pattern regex on every node made the regen
+        # end to end test pass its 300 second bound under suite
+        # load. A pattern whose literal token is absent cannot
+        # match, so it must not run at all. Present tokens must
+        # still clean and scan exactly as before.
+        calls = []
+
+        class Counting:
+            def __init__(self, pattern):
+                self.pattern = pattern
+
+            def sub(self, full, text):
+                calls.append(("sub", text))
+                return self.pattern.sub(full, text)
+
+            def findall(self, text):
+                calls.append(("findall", text))
+                return self.pattern.findall(text)
+
+        def counted(rows):
+            out = []
+            for row in rows:
+                row = list(row)
+                for index, value in enumerate(row):
+                    if hasattr(value, "sub") and hasattr(
+                            value, "findall"):
+                        row[index] = Counting(value)
+                out.append(tuple(row))
+            return tuple(out)
+
+        names = ("_TOKEN_PATTERNS", "_COMPOUND_PATTERNS",
+                 "_REPLACEMENT_PATTERNS")
+        saved = {name: getattr(reader_wording, name)
+                 for name in names}
+        try:
+            for name in names:
+                setattr(reader_wording, name,
+                        counted(saved[name]))
+            cleaned = reader_wording.clean_reader_html(
+                "<p>Verified</p><p>Handicap</p>")
+            self.assertEqual(cleaned,
+                             "<p>Verified</p><p>Handicap</p>")
+            self.assertEqual(
+                reader_wording.scan_reader_html(cleaned), [])
+            self.assertEqual(calls, [])
+            calls.clear()
+            cleaned = reader_wording.clean_reader_html(
+                "<p>kickoff 20:00 WAT, +3 pts</p>")
+            self.assertIn("Nigerian time", cleaned)
+            self.assertIn("points", cleaned)
+            self.assertTrue(calls)
+        finally:
+            for name in names:
+                setattr(reader_wording, name, saved[name])
+
 
 if __name__ == "__main__":
     unittest.main()
