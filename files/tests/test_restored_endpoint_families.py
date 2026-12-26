@@ -170,6 +170,58 @@ class TestAttach(unittest.TestCase):
         coverage = summary["coverage"]["live_odds_consensus"]
         self.assertEqual(coverage["duplicate_records"], 1)
 
+    def test_list_event_identifier_refused_by_name(self):
+        events = [event()]
+        hostile = {"eventId": ["sr:match:12345678"],
+                   "home": "Alpha FC", "away": "Beta United",
+                   "retrieved_at": NOW, "source": "hostile source",
+                   "value": {"note": "synthetic hostile"}}
+        summary = ref.attach_restored_context(
+            events, {"espn_fixture_discovery": [hostile]},
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("event identifier is not text", row["reason"])
+        coverage = summary["coverage"]["espn_fixture_discovery"]
+        self.assertEqual(coverage["refused_records"], 1)
+        self.assertIn("event identifier is not text",
+                      coverage["refused_reason"])
+
+    def test_list_event_identifier_on_event_does_not_crash(self):
+        events = [event(eventId=["sr:match:12345678"])]
+        ref.attach_restored_context(
+            events, record("espn_fixture_discovery"),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "missing")
+
+    def test_duplicate_source_copy_is_bounded(self):
+        events = [event()]
+        first = {"eventId": "sr:match:12345678", "home": "Alpha FC",
+                 "away": "Beta United", "retrieved_at": NOW,
+                 "source": "first lawful source",
+                 "value": {"note": "synthetic context"}}
+        duplicates = [dict(first, source="x" * 5000)
+                      for _ in range(149)]
+        duplicates.append(dict(first, source=["y"] * 5000))
+        summary = ref.attach_restored_context(
+            events,
+            {"live_odds_consensus": [first] + duplicates},
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "live_odds_consensus"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["duplicate_records"], 150)
+        self.assertLessEqual(len(row["duplicate_sources"]), 100)
+        self.assertEqual(row["duplicate_sources_omitted"], 50)
+        for source in row["duplicate_sources"]:
+            self.assertIsInstance(source, str)
+            self.assertLessEqual(len(source), 200)
+        coverage = summary["coverage"]["live_odds_consensus"]
+        self.assertEqual(coverage["duplicate_records"], 150)
+
 
 class TestEspnRssProducer(unittest.TestCase):
     """Lane 1137: the ESPN fixture discovery family had a consumer
