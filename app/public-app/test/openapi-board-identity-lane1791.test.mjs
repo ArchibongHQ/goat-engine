@@ -150,3 +150,15 @@ test('lane2519 schema bounds match server enforcement', () => {
   assert.equal(op.responses['400'].content['application/json']
     .schema.properties.error.const, 'invalid_json');
 });
+
+test('lane2550 response schemas match real server answer shapes', () => {
+  const op = buildOpenApi().paths[PATH].post;
+  const bad = op.responses['400'].content['application/json'].schema;
+  // Server returns json(res, 400, { error: 'invalid_json' }) verbatim.
+  assert.deepEqual(bad.required, ['error']);
+  assert.deepEqual(Object.keys(bad.properties), ['error']);
+  const refused = op.responses['422'].content['application/json'].schema;
+  assert.deepEqual(refused.properties.status.enum,
+    [null, 'coded', 'withheld', 'empty', 'unknown',
+      'identity_unbound', 'identity_mismatch', 'malformed']);
+});

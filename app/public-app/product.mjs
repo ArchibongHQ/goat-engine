@@ -765,8 +765,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     'identity_unbound'];
   const LEG_HASH_LIMITS = ['leg_hash_unproven_stripped_slip',
     'registry_leg_hash_absent'];
+  const REFUSAL_STATUSES = [...IDENTITY_STATUSES,
+    'identity_mismatch', 'malformed'];
   const identityRefusal = (reason, boardDate = null, status = null) =>
-    ({ ok: false, recorded: false, status, reason, boardDate,
+    ({ ok: false, recorded: false,
+      status: REFUSAL_STATUSES.includes(status) ? status : null,
+      reason, boardDate,
       mismatch: reason === 'board_identity_mismatch' });
   const tupleLegHash = (tuples) => {
     if (!Array.isArray(tuples) || !tuples.length || tuples.length > 50) {
