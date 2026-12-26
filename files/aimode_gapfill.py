@@ -1689,8 +1689,18 @@ def apply_gapfill(event, entries, run_date=None):
                         "n", value.get("matches_sample"))) or 0),
                     "src": BACKFILL_XG_LABEL}
                 written.append("event.xg." + side)
-            if all(isinstance(xg.get(s), dict)
-                   and xg[s].get("xgf") is not None
+            # Lane 3675 review: presence is claimed only when
+            # both sides carry usable figures. A junk, boolean,
+            # or non-finite xgf or xga on either side must not
+            # copy into oracle_xg or set xg_present, because
+            # Arbiter and scoring readers trust that flag.
+            def _usable_side(block):
+                return isinstance(block, dict) and all(
+                    isinstance(block.get(k), (int, float))
+                    and not isinstance(block.get(k), bool)
+                    and math.isfinite(block[k])
+                    for k in ("xgf", "xga"))
+            if all(_usable_side(xg.get(s))
                    for s in ("home", "away")):
                 event["oracle_xg"] = {s: dict(xg[s])
                                       for s in ("home", "away")}

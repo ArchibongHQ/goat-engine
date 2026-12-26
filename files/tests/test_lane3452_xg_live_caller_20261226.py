@@ -159,6 +159,26 @@ class LiveCallerTest(unittest.TestCase):
                 self.assertEqual(row["xg"]["home"]["xgf"], 1.62)
                 self.assertEqual(result["consumed"]["xg"], 1)
 
+    def test_junk_other_side_never_claims_xg_present(self):
+        # Lane 3675 review: a junk xgf on the other side still
+        # copied into oracle_xg and set xg_present, claiming
+        # presence no reader can use as a number.
+        for junk in ("junk", True, math.nan, math.inf):
+            with self.subTest(junk=repr(junk)):
+                ev = _event()
+                ev["xg"] = {"away": {"xgf": junk, "xga": 1.0,
+                                      "n": 10}}
+                result = self._run(
+                    [_xg_entry("home", "Alpha FC"),
+                     _xg_entry("away", "Beta FC",
+                               xgf=1.21, xga=1.35)], event=ev)
+                row = result["events"][0]
+                self.assertEqual(row["xg"]["home"]["xgf"], 1.62)
+                self.assertNotIn("oracle_xg", row)
+                self.assertFalse(
+                    (row.get("statscoverage") or {}).get(
+                        "xg_present"))
+
     def test_live_caller_lands_xg_and_counts_once(self):
         result = self._run([
             _xg_entry("home", "Alpha FC"),
