@@ -203,6 +203,68 @@ class WithheldStatusWriterTest(unittest.TestCase):
         with open(outside, "r", encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "sentinel")
 
+    def test_fallback_swap_after_validation_cannot_redirect_write(self):
+        # Lane 2640: validation passes, then a link is swapped in as the
+        # temporary path before the fallback write. The fallback open
+        # must refuse the link instead of writing through it.
+        outside = os.path.join(self.dir, "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("sentinel")
+
+        def swap_after(real_validate):
+            def validate(run_dir, date):
+                resolved = real_validate(run_dir, date)
+                os.symlink(
+                    outside,
+                    os.path.join(
+                        resolved, "withheld_%s.json.tmp" % date))
+                return resolved
+            return validate
+
+        agent_dir = os.path.join(self.dir, "agent-run")
+        os.makedirs(agent_dir)
+        agent = self._agent(agent_dir)
+        real_agent_validate = verifier_agent._validate_withheld_run_dir
+        verifier_agent._validate_withheld_run_dir = swap_after(
+            real_agent_validate)
+        saved = sys.modules.get("engine.goat_verifier_withheld")
+        sys.modules["engine.goat_verifier_withheld"] = types.ModuleType(
+            "engine.goat_verifier_withheld")
+        try:
+            with self.assertRaises(OSError):
+                agent._write_withheld_event(["X"])
+        finally:
+            verifier_agent._validate_withheld_run_dir = (
+                real_agent_validate)
+            if saved is None:
+                del sys.modules["engine.goat_verifier_withheld"]
+            else:
+                sys.modules["engine.goat_verifier_withheld"] = saved
+        self.assertFalse(os.path.exists(
+            os.path.join(agent_dir, "withheld_%s.json" % DATE)))
+
+        cli_dir = os.path.join(self.dir, "cli-run")
+        os.makedirs(cli_dir)
+        loader = importlib.machinery.SourceFileLoader(
+            "goat_verify_lane2640", os.path.join(FILES, "goat_verify"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cli = mod.GoatVerify.__new__(mod.GoatVerify)
+        cli.args = {"verifier_dir": self.dir}
+        cli.effective_dir = cli_dir
+        cli.date = DATE
+        cli.run_id = "r"
+        mod._validate_withheld_run_dir = swap_after(
+            mod._validate_withheld_run_dir)
+        with self.assertRaises(OSError):
+            cli._write_withheld_event(["X"])
+        self.assertFalse(os.path.exists(
+            os.path.join(cli_dir, "withheld_%s.json" % DATE)))
+
+        with open(outside, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "sentinel")
+
     def test_shell_crash_writer_refuses_bad_run_folder(self):
         fake = os.path.join(self.dir, "agent")
         os.makedirs(fake)
