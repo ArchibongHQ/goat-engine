@@ -94,9 +94,17 @@ def _d(v):
 
 
 def _num(v):
+    """Float value of v, or None when v is not a usable number.
+
+    A huge integer raises OverflowError inside float(), so it
+    refuses here like any other unusable value instead of
+    crashing the caller. Booleans still convert, so a caller
+    that must refuse a flag as a measurement checks for bool
+    before calling, as the expected-goals writer does.
+    """
     try:
         return float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1487,9 +1495,12 @@ def _clean_xg_value_reason(event, side, value, run_date=None):
     side. A legacy parser or record shape without proof fields
     must still name this side team when it names one, clear
     the per-match and total bounds, and clear the sample
-    floor. Basis unavailable never writes, and a goals basis
-    never relabels as measured expected goals. Source
-    addresses are audit side only and are stripped from the
+    floor. A boolean in any of the three figures refuses as
+    not a measurement, since True would otherwise convert to
+    a lawful looking 1.0. Basis unavailable never writes, and
+    a goals basis never relabels as measured expected goals.
+    Source addresses are audit side only and are stripped
+    from the
     stored shape. Returns the clean record shape the xg
     consumer reads, or None with the refusal reason.
     """
@@ -1507,12 +1518,21 @@ def _clean_xg_value_reason(event, side, value, run_date=None):
     if value.get("team") is not None and not _same_team(
             team, value.get("team")):
         return None, "team_mismatch"
-    xgf = _num(value.get("xgf", value.get(
-        "xg_for_per_match", value.get("xg_for"))))
-    xga = _num(value.get("xga", value.get(
-        "xg_against_per_match", value.get("xg_against"))))
-    n = _num(value.get("n", value.get(
-        "matches_sample", value.get("matches"))))
+    raw_xgf = value.get("xgf", value.get(
+        "xg_for_per_match", value.get("xg_for")))
+    raw_xga = value.get("xga", value.get(
+        "xg_against_per_match", value.get("xg_against")))
+    raw_n = value.get("n", value.get(
+        "matches_sample", value.get("matches")))
+    # Lane 3482: bool is a subclass of int, so True converts
+    # to 1.0 and sits inside the lawful bounds. A flag is not
+    # a measurement, so it refuses by name before conversion.
+    if any(isinstance(raw, bool)
+           for raw in (raw_xgf, raw_xga, raw_n)):
+        return None, "xg_value_not_measurement"
+    xgf = _num(raw_xgf)
+    xga = _num(raw_xga)
+    n = _num(raw_n)
     proof_shaped = any(value.get(k) is not None for k in
                        ("competition", "season", "as_of",
                         "source_urls", "sources", "source"))
