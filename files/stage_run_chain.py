@@ -187,6 +187,9 @@ STAGE_FILES = (
     # Selector extraction stage eight: story_selector.py loads the
     # extracted leg identity beside itself by explicit path.
     "selector_leg_identity.py",
+    # Selector extraction stage nine: story_selector.py loads the
+    # extracted candidate identity beside itself by explicit path.
+    "selector_candidate_identity.py",
     # The staging command freezes the calibration map through this
     # module and the report builder imports it in the run folder,
     # so it stages with the chain like every other support file.

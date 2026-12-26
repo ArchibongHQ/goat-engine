@@ -129,6 +129,7 @@
     "selector_data_scoring.py",
     "selector_routing.py",
     "selector_leg_identity.py",
+    "selector_candidate_identity.py",
     "calibration_freeze.py",
     "generate_checklist_template.py",
     "hypothesis_registry.py",
