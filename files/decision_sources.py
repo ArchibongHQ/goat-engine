@@ -108,7 +108,12 @@ def votes_from_context(context):
         odds_map = value.get("odds_by_outcome") or value.get(
             "book_odds") or value.get("exchange_odds")
         if isinstance(odds_map, dict):
-            probs.update(_devig(odds_map))
+            # Consensus fair probabilities win where present. A
+            # single independent book de-vigged here only fills
+            # outcomes the consensus did not price, never silently
+            # replaces the consensus number.
+            for outcome, probability in _devig(odds_map).items():
+                probs.setdefault(outcome, probability)
         single = _prob(value.get("probability", value.get(
             "prob", value.get("estimated_probability"))))
         if single is not None and value.get("outcome"):
@@ -262,6 +267,9 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             leg["p_win"] = p_win
             leg["p_win_outright"] = p_win
             leg["ev"] = float(odds) * p_win + float(p_push) - 1.0
+        for record in records:
+            record["p_stats_before"] = round(before, 6)
+            record["p_stats_after"] = round(adjusted, 6)
         leg["decision_sources"] = {
             "contributions": records,
             "p_stats_before": round(before, 6),
@@ -324,6 +332,9 @@ def apply_votes_to_candidates(candidates, votes):
             candidate["confidence"] = round(
                 float(candidate["confidence"])
                 + (adjusted - before) * 100.0, 4)
+        for record in records:
+            record["raw_prob_before"] = round(before, 6)
+            record["raw_prob_after"] = round(adjusted, 6)
         candidate["decision_sources"] = {
             "contributions": records,
             "raw_prob_before": round(before, 6),
@@ -437,14 +448,31 @@ def records_from_run_files(work_dir, events, retrieved_at):
             "retrieved_at": retrieved_at, "source": source,
             "value": value})
 
+    # One live odds record per fixture. The independent book
+    # comparison and the consensus file both describe the same
+    # fixture, so they merge into one record carrying both values
+    # and both sources. Nothing is silently replaced by whichever
+    # file happened to be read last, and the consensus fair
+    # probabilities win in votes_from_context where present.
+    live_odds = {}
+    live_order = []
+
+    def live_slot(event_id):
+        if event_id not in live_odds:
+            live_odds[event_id] = {"value": {"market": "1X2"},
+                                   "sources": []}
+            live_order.append(event_id)
+        return live_odds[event_id]
+
     msport = load("msport_comparison.json") or {}
     if isinstance(msport, dict):
         for event_id, row in msport.items():
             odds = (row or {}).get("msport_1x2") if isinstance(
                 row, dict) else None
             if isinstance(odds, dict) and odds:
-                add("live_odds_consensus", by_id.get(event_id),
-                    {"market": "1X2", "odds_by_outcome": odds},
+                slot = live_slot(event_id)
+                slot["value"]["odds_by_outcome"] = odds
+                slot["sources"].append(
                     "independent book comparison already acquired")
     for path in sorted(glob.glob(os.path.join(
             work_dir, "consensus_*.json"))):
@@ -456,9 +484,22 @@ def records_from_run_files(work_dir, events, retrieved_at):
                 fair = (row or {}).get("fair_probs") if isinstance(
                     row, dict) else None
                 if isinstance(fair, dict) and fair:
-                    add("live_odds_consensus", by_id.get(event_id),
-                        {"market": "1X2", "fair_probs": fair},
-                        "consensus file already built in run folder")
+                    slot = live_slot(event_id)
+                    existing = slot["value"].get("fair_probs") or {}
+                    for outcome, probability in fair.items():
+                        existing.setdefault(outcome, probability)
+                    slot["value"]["fair_probs"] = existing
+                    source = ("consensus file already built in "
+                              "run folder")
+                    if source not in slot["sources"]:
+                        slot["sources"].append(source)
+    for event_id in live_order:
+        slot = live_odds[event_id]
+        slot["value"]["duplicate_sources_merged"] = len(
+            slot["sources"])
+        slot["value"]["sources"] = list(slot["sources"])
+        add("live_odds_consensus", by_id.get(event_id),
+            slot["value"], "; ".join(slot["sources"]))
     enrichment = load("enrichment_v2.json") or {}
     if isinstance(enrichment, dict):
         for event_id, row in enrichment.items():

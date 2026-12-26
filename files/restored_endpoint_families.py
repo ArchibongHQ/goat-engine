@@ -226,10 +226,25 @@ def attach_restored_context(events, records_by_family=None,
         timezone.utc).isoformat()
     eligible = [e for e in events if not _is_simulated(e)]
     by_id = {}
+    duplicates = {}
     for family_id in REGISTRY:
         rows = records_by_family.get(family_id) or []
-        by_id[family_id] = {r.get("eventId"): r for r in rows
-                            if isinstance(r, dict)}
+        by_id[family_id] = {}
+        duplicates[family_id] = {}
+        for record in rows:
+            if not isinstance(record, dict):
+                continue
+            event_id = record.get("eventId")
+            if event_id in by_id[family_id]:
+                # Deterministic duplicate rule: the first record
+                # wins and every later duplicate is named with its
+                # source. Silent last record wins is banned, since
+                # which source voted must never depend on read order
+                # without a trace.
+                duplicates[family_id].setdefault(
+                    event_id, []).append(record.get("source"))
+            else:
+                by_id[family_id][event_id] = record
     coverage = {}
     ledger = []
     for family_id, spec in REGISTRY.items():
@@ -256,6 +271,8 @@ def attach_restored_context(events, records_by_family=None,
                     "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
+            extra = duplicates[family_id].get(
+                event.get("eventId")) or []
             problem = _validate_record(family_id, record, event)
             if problem:
                 block[family_id] = {
@@ -266,7 +283,9 @@ def attach_restored_context(events, records_by_family=None,
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
                     "affects_selections": spec["affects_selections"],
-                    "unverified": spec["group"] in DECISION_GROUPS}
+                    "unverified": spec["group"] in DECISION_GROUPS,
+                    "duplicate_records": len(extra),
+                    "duplicate_sources": list(extra)}
                 reasons[problem] = reasons.get(problem, 0) + 1
                 continue
             present += 1
@@ -278,13 +297,18 @@ def attach_restored_context(events, records_by_family=None,
                 "terms_blocker": spec["terms_blocker"],
                 "role": spec["role"], "weight": spec["weight"],
                 "affects_selections": spec["affects_selections"],
-                "unverified": spec["group"] in DECISION_GROUPS}
+                "unverified": spec["group"] in DECISION_GROUPS,
+                "duplicate_records": len(extra),
+                "duplicate_sources": list(extra)}
         total = len(eligible)
         coverage[family_id] = {
             "group": spec["group"], "data_type": spec["data_type"],
             "present": present, "eligible": total,
             "share": round(present / total, 4) if total else None,
             "missing_reasons": reasons,
+            "duplicate_records": sum(
+                len(rows) for rows in
+                duplicates[family_id].values()),
             "lawful_route": spec["lawful_route"],
             "terms_blocker": spec["terms_blocker"],
             "consumer": spec["consumer"], "role": spec["role"],
