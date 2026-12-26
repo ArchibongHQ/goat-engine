@@ -105,6 +105,36 @@ def _today_wat():
     return datetime.now(WAT).strftime("%Y-%m-%d")
 
 
+def _validate_withheld_run_dir(run_dir, date):
+    """Canonical run folder, or refuse before any withheld write.
+
+    Duplicated from the engine writer because this fallback must stay
+    safe when the engine writer is unavailable. The folder must exist
+    as a directory and the event paths must not be symbolic links.
+    """
+    if not isinstance(run_dir, (str, os.PathLike)):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    raw = os.fspath(run_dir)
+    if isinstance(raw, bytes) or not raw or "\x00" in raw:
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    resolved = os.path.realpath(raw)
+    if not os.path.isdir(resolved):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    name = "withheld_%s.json" % date
+    for candidate in (os.path.join(resolved, name),
+                      os.path.join(resolved, name + ".tmp")):
+        if os.path.islink(candidate):
+            raise ValueError(
+                "withheld run folder event path must not be a link")
+        if os.path.commonpath([resolved, candidate]) != resolved:
+            raise ValueError(
+                "withheld run folder event path escapes the folder")
+    return resolved
+
+
 def board_hash(verdicts, slips_raw):
     """Same canonical hash as C1 goat_verifier.board_hash, so the agent
     can verify the gate ran P1+P2 over the same board it was given."""
@@ -363,11 +393,12 @@ class VerifierAgent:
         if _parsed.isoformat() != str(self.date):
             raise ValueError(
                 "withheld run_date must be a real YYYY-MM-DD date")
+        run_dir = _validate_withheld_run_dir(self.out_dir, self.date)
         try:
             sys.path.insert(0, self.args["verifier_dir"])
             from engine.goat_verifier_withheld import write_withheld_event
             return write_withheld_event(
-                self.out_dir, self.date, self.run_id, list(codes),
+                run_dir, self.date, self.run_id, list(codes),
                 self.verdict_path or "")
         except Exception:
             event = {
@@ -377,7 +408,7 @@ class VerifierAgent:
                 "verdict_file": self.verdict_path or "",
                 "timestamp_utc": now_iso(), "fixed": False, "fix_attempts": [],
             }
-            path = os.path.join(self.out_dir, "withheld_%s.json" % self.date)
+            path = os.path.join(run_dir, "withheld_%s.json" % self.date)
             atomic_write_json(path, event)
             return path
 
