@@ -809,7 +809,7 @@ def fetch_listing():
         if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
             raise RuntimeError(
                 f"listing fetch failed page {page}: "
-                f"bizCode={resp.get('bizCode') if isinstance(resp, dict) else 'n/a'}")
+                f"bizCode={booking_journal.safe_biz_code_label(resp)}")
         data = resp.get("data") or {}
         # Live shape (verified 6 Dec 2026): data.tournaments[].events[];
         # tolerate a flat data.events[] as well.
@@ -2514,7 +2514,8 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
             return None, f"fetch_failed:{type(e).__name__}", audit
     d = event_cache[eid]
     if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode') if isinstance(d, dict) else 'n/a'}", audit
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d)), audit
     data = d["data"]
     audit["match_status"] = str(data.get("matchStatus") or "")
     kickoff_ok, kickoff_reason, _ko_audit = kickoff_check(leg, data)
@@ -2866,7 +2867,7 @@ def verify_code(code, want_legs, want_total, want_selections=None,
     resp = _share_read(code)
     if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
         return False, {"error": "share_read_failed",
-                       "bizCode": resp.get("bizCode") if isinstance(resp, dict) else None}
+                       "bizCode": booking_journal.safe_biz_code(resp)}
     legs, total, _ = _share_legs_and_total(resp)
     detail = {"reload_legs": len(legs),
               "reload_total": round(total, 2) if total is not None else None}
@@ -3023,12 +3024,11 @@ def load_journal(journal_path):
     if not os.path.exists(journal_path):
         return {"slips": {}}
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            j = json.load(f)
-        # Strict entry schema: a corrupt or non-record entry
-        # aborts here, named, instead of falling through to a
-        # duplicate mint. --force never bypasses this.
-        return booking_journal.validate_journal(j)
+        # Strict entry schema and duplicate-key refusal: a
+        # corrupt or non-record entry aborts here, named,
+        # instead of falling through to a duplicate mint.
+        # --force never bypasses this.
+        return booking_journal.load_journal_file(journal_path)
     except Exception as e:
         print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
         print("Aborting. The journal may already hold live codes and "
@@ -3169,7 +3169,7 @@ def load_early_codes(run_dir):
     if not os.path.exists(path):
         return {"slips": []}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def load_early_booking(run_dir):
@@ -3180,7 +3180,7 @@ def load_early_booking(run_dir):
     if not os.path.exists(path):
         return {"slips": {}}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def load_slips(run_dir):
@@ -3252,7 +3252,7 @@ def _load_existing_json(path):
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            return booking_journal.strict_json_load(f)
     except Exception as e:
         print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
               "to overwrite it")
@@ -5318,13 +5318,15 @@ def main():
                              _backfill_added],
                         "backfill_candidates_dropped":
                             _candidates_dropped,
-                        "error": str(resp)[:300]}
+                        "error": booking_journal.safe_response_label(resp)}
                     journal_ambiguous(
                         part_name,
                         "E3 response without a code: %s"
-                        % str(resp)[:300], _requested)
+                        % booking_journal.safe_response_label(resp),
+                        _requested)
                     print(f"{part_name}: E3 FAILED "
-                          f"bizCode={resp.get('bizCode')}")
+                          f"bizCode="
+                          f"{booking_journal.safe_biz_code_label(resp)}")
                     return
                 total = 1.0
                 for s in chunk:

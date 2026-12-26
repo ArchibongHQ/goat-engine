@@ -180,7 +180,7 @@ def code_record_refusal(entry, code_path):
     case; it never re-mints to rebuild the file."""
     try:
         with open(code_path, encoding="utf-8") as f:
-            record = json.load(f)
+            record = booking_journal.strict_json_load(f)
     except (OSError, ValueError):
         return (
             "REFUSED: Feeling Lucky journal holds a booked "
@@ -198,6 +198,47 @@ def code_record_refusal(entry, code_path):
             "entry (generation or board fingerprint differs); "
             "refusing to re-mint" % code_path)
     return None
+
+
+def orphan_code_record_refusal(entry, code_path):
+    """Refusal when a code record has no journal entry beside it.
+
+    The booked journal write lands before the code record, so
+    a code record beside a missing journal entry, or beside
+    an entry carrying no code, means the intent or booked
+    entry was removed after a mint may already have happened.
+    Minting again could duplicate that code. A code-bearing
+    entry is judged by the normal skip, superseding, and
+    force paths and never by this orphan guard.
+    """
+    if entry and entry.get("code"):
+        return None
+    if not os.path.lexists(code_path):
+        return None
+    if entry is None:
+        beside = "a missing journal entry"
+    else:
+        beside = "a journal entry carrying no code"
+    return (
+        "REFUSED: Feeling Lucky code record %s sits beside %s; "
+        "a code may already exist server-side, so this run "
+        "mints nothing until recovery evidence closes it: "
+        "reload of a found code proving leg identity then a "
+        "journal completion entry, or a recorded Peter "
+        "decision that no code exists" % (code_path, beside))
+
+
+def standing_code_record_refusal(entry, code_path):
+    """Refusal when a standing booked entry code record does
+    not match it. A superseding or forced mint must never
+    silently overwrite a record from another generation: that
+    record may be the only local trace of a newer code while
+    the journal was rolled back to an older entry."""
+    if not entry or not entry.get("code"):
+        return None
+    if not os.path.lexists(code_path):
+        return None
+    return code_record_refusal(entry, code_path)
 
 
 def intent_entry(slip, generation_id, requested, sels):
@@ -396,6 +437,25 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
         print(skip_message(entry))
         return 0
 
+    orphan_refusal = orphan_code_record_refusal(entry, code_path)
+    if orphan_refusal:
+        if args.dry_run:
+            print("DRY-RUN WARNING: %s This slip is not "
+                  "bookable." % orphan_refusal)
+            return 0
+        print(orphan_refusal)
+        return 2
+
+    standing_refusal = standing_code_record_refusal(
+        entry, code_path)
+    if standing_refusal:
+        if args.dry_run:
+            print("DRY-RUN WARNING: %s This slip is not "
+                  "bookable." % standing_refusal)
+            return 0
+        print(standing_refusal)
+        return 2
+
     event_cache = {}
     bound = {}
     for leg in legs:
@@ -519,7 +579,7 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
                     "ambiguous", error) else 2
             biz = (resp or {}).get("bizCode")
         if code_info is None:
-            error = f"bizCode={biz}: {str(resp)[:300]}"
+            error = booking_journal.safe_response_label(resp)
             print(f"E3 FAILED {error}; marked failed, a later "
                   f"run may retry")
             return 1 if mark_outcome("failed", error) else 2
