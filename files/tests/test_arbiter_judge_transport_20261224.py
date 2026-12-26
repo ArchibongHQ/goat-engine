@@ -473,12 +473,12 @@ class ParallelBoardTests(unittest.TestCase):
             with lock:
                 active[0] += 1
                 peak[0] = max(peak[0], active[0])
-            time.sleep(0.05)
+            time.sleep(0.5)
             with lock:
                 active[0] -= 1
             output = verdict()
             output["_meta"] = {"model": "test", "provider": "fake",
-                               "latency_ms": 50}
+                               "latency_ms": 500}
             return output
 
         fixtures = []
@@ -1929,7 +1929,8 @@ class NinthReviewRegressionTests(unittest.TestCase):
             "judge_model_attempted": True,
             "judge_model_response_received": True,
             "judge_model_decided": True,
-            "model_fact_check_ran": True,
+            "model_fact_check_ran": True, "judge_attempts": 1,
+            "judge_transport_attempts": 1,
             "judge_latency_ms": 900}}
         gate = {"arbiter": {
             "decision_cohort": "deterministic_fallback_degraded",
@@ -3090,7 +3091,9 @@ class TenthReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro",
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0,
             intended_judge_model="Kimi K3.1 Pro",
             grade="W", closing_odds=1.8)
         poisoned = dict(
@@ -3182,7 +3185,9 @@ class TenthReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro",
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0,
             intended_judge_model="Kimi K3.1 Pro",
             judge_triggers=["agreement_audit_sample"],
             agreement_audit_due=True, agreement=True,
@@ -3742,7 +3747,9 @@ class TwentiethReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro")
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0)
 
     def test_settlement_strip_shared_rule_both_orders(self):
         import nightly_settlement
@@ -3967,7 +3974,9 @@ class TwentyFirstReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro")
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0)
 
     def test_generic_identity_any_position(self):
         import nightly_settlement
@@ -4223,7 +4232,9 @@ class TwentySecondReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro")
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0)
 
     def test_identity_stem_prefix_suffix_plural(self):
         import nightly_settlement
@@ -4617,7 +4628,9 @@ class TwentyThirdReviewRegressionTests(unittest.TestCase):
             judge_route="kimi_judge",
             judge_route_attempted="kimi_judge",
             judge_provider="kimi_token_pass",
-            judge_model="kimi-k3.1-pro")
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0)
 
     def test_identity_company_and_role_stems_dynamic(self):
         stamp = self.kimi_stamp()
@@ -5324,3 +5337,3652 @@ class TwentySixthReviewRegressionTests(unittest.TestCase):
                 blob = json.dumps(surface)
                 self.assertNotIn("alpha26", blob, text)
                 self.assertNotIn("beta26", blob, text)
+
+
+class TwentySeventhReviewRegressionTests(unittest.TestCase):
+    def board(self, checker, seed="r27"):
+        a, b = split()
+        return arb.arbitrate_board([{
+            "bucket": bucket(), "a": a, "b": b, "now_ts": NOW,
+            "booking_ts": NOW, "seed": seed}], checker=checker)
+
+    def test_attribution_provenance_and_prefix_forms(self):
+        stamp = judge_group()
+        for key in ("selected_by", "produced_via",
+                    "generated_through", "decision_attribution",
+                    "verdict_provenance", "official_signatories",
+                    "official_attribution_name", "live_signatories",
+                    "underlying_attribution_name"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        row = dict(stamp, decision_sources=["packet"],
+                   verdict_source="model",
+                   resolution_source="latest",
+                   judge_resolution_source="pinned")
+        self.assertEqual(arb.coherent_judge_cohort(row), "judge")
+        for name in ("official_provider_name", "live_model_name",
+                     "underlying_route_name",
+                     "verified_provider_name",
+                     "trusted_decision_source",
+                     "authoritative_generated_by",
+                     "canonical_signatories", "selected_by",
+                     "decision_attribution"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            self.assertEqual(
+                self.board(Dynamic())["records"][0]
+                ["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_terminal_marketplace_and_card_packet_forms(self):
+        planted = "PLANTED27TOKEN"
+        for key in ("quote_terminal", "terminal_quote",
+                    "line_kiosk", "odds_marketplace",
+                    "tax_reference", "birth_city",
+                    "card_valid_thru", "identity_card",
+                    "bank_card", "card_details"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("quote terminal: alpha27 beta27.",
+                     "terminal quote: alpha27 beta27.",
+                     "quote centres: alpha27 beta27.",
+                     "centres quote: alpha27 beta27.",
+                     "books warehouse: alpha27 beta27.",
+                     "tax identification number is alpha27 beta27.",
+                     "taxpayer identification number is alpha27 beta27.",
+                     "birth city is alpha27 beta27.",
+                     "card valid thru is alpha27 beta27.",
+                     "identity card is alpha27 beta27.",
+                     "bank card is alpha27 beta27."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha27", blob, text)
+                self.assertNotIn("beta27", blob, text)
+
+    def test_attempt_log_aliases_and_cross_log_values(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0)
+        bad = {"attempts": 0, "transport_attempts": 0,
+               "latency_ms": 0, "tokens_in": 999, "cost": 9.9}
+        for field in ("fact_check", "factcheck_attempt_log",
+                      "attempt_log", "judge_log"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row), field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            row = dict(no_trigger_group(), **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row), field)
+        for over in (
+                {"factcheck": {"attempts": 1, "tokens_in": 10,
+                               "tokens_out": 2, "cost": 0.1},
+                 "judge_attempt_log": {
+                     "attempts": 1, "tokens_in": 999,
+                     "tokens_out": 99, "cost": 9.9}},
+                {"factcheck": {"attempts": 1, "latency_ms": 50},
+                 "judge_attempt_log": {
+                     "attempts": 1, "latency_ms": 999}},
+                {"judge_attempt_log": {
+                    "attempts": 1, "latency_ms": 999}},
+                {"factcheck": {"attempts": 1,
+                               "thinking_tokens": 5},
+                 "judge_attempt_log": {
+                     "attempts": 1, "thinking_tokens": 9}},
+                {"factcheck": {"attempts": 1,
+                               "cached_tokens": 5},
+                 "judge_attempt_log": {
+                     "attempts": 1, "cached_tokens": 9}}):
+            row = dict(kimi, **over)
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              str(over))
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), str(over))
+
+
+class TwentyEighthReviewRegressionTests(unittest.TestCase):
+    def board(self, checker, seed="r28"):
+        a, b = split()
+        return arb.arbitrate_board([{
+            "bucket": bucket(), "a": a, "b": b, "now_ts": NOW,
+            "booking_ts": NOW, "seed": seed}], checker=checker)
+
+    def test_confirmed_prefix_and_party_identity_forms(self):
+        stamp = judge_group()
+        for key in ("chosen_through", "generated_with",
+                    "created_via", "made_by", "composed_by",
+                    "drafted_by", "prepared_by", "submitted_by",
+                    "presented_by", "backed_by", "funded_by",
+                    "run_by", "managed_by", "controlled_by",
+                    "governed_by", "opinion_by", "finding_by",
+                    "conclusion_by", "determination_by",
+                    "resolution_by", "settled_by", "ratified_by",
+                    "sanctioned_by", "licensed_by",
+                    "registered_by", "witnessed_by",
+                    "signing_party", "signing_authority",
+                    "attesting_party", "certifying_party",
+                    "credit_line", "byline", "derivation",
+                    "lineage"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("confirmed_provider_name",
+                     "genuine_model_name", "certified_route_name",
+                     "validated_provider", "authenticated_model",
+                     "designated_provider_name",
+                     "declared_provider_name",
+                     "verified_provenance", "trusted_attribution",
+                     "genuine_signatories",
+                     "confirmed_attribution_name",
+                     "authoritative_producer"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            self.assertEqual(
+                self.board(Dynamic())["records"][0]
+                ["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_bazaar_showroom_and_identity_document_packet(self):
+        planted = "PLANTED28TOKEN"
+        keys = ["quote_bazaar", "odds_showroom", "line_booth",
+                "price_counter", "bet_stand", "wager_desk",
+                "quote_window", "odds_gallery", "line_arcade",
+                "market_emporium", "price_plaza", "bet_pavilion",
+                "quote_concourse", "odds_atrium", "line_lobby",
+                "market_hall", "quote_yard", "odds_dock",
+                "line_cabinet", "market_drawer",
+                "tax_file_number", "tax_registration_number",
+                "birth_town", "birth_village", "birth_country",
+                "birth_county", "birth_state", "card_valid_until",
+                "card_valid_to", "valid_thru", "valid_until",
+                "identity_document", "identity_document_number",
+                "driver_licence_number", "drivers_license_number",
+                "social_insurance_number",
+                "health_insurance_number", "voter_id_number",
+                "residence_permit_number", "work_permit_number",
+                "account_holder_name", "card_holder_name",
+                "payment_account", "payment_instrument",
+                "bank_statement", "bank_instrument",
+                "card_issue_date"]
+        for key in keys:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        texts = ["quote bazaar: alpha28 beta28.",
+                 "bazaar quote: alpha28 beta28.",
+                 "odds showroom: alpha28 beta28.",
+                 "line booth: alpha28 beta28.",
+                 "market stall: alpha28 beta28.",
+                 "price counter: alpha28 beta28.",
+                 "tax file number is alpha28 beta28.",
+                 "birth town is alpha28 beta28.",
+                 "card valid until is alpha28 beta28.",
+                 "valid thru is alpha28 beta28.",
+                 "identity document number is alpha28 beta28.",
+                 "driver licence number is alpha28 beta28.",
+                 "social insurance number is alpha28 beta28.",
+                 "tax registration number is alpha28 beta28.",
+                 "taxpayer reference is alpha28 beta28.",
+                 "birth country is alpha28 beta28.",
+                 "card holder name is alpha28 beta28.",
+                 "payment instrument is alpha28 beta28.",
+                 "national identity card is alpha28 beta28."]
+        for text in texts:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha28", blob, text)
+                self.assertNotIn("beta28", blob, text)
+
+    def test_attempt_history_alias_and_field_alias_clashes(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0)
+        bad = {"attempts": 0, "transport_attempts": 0,
+               "latency_ms": 0, "tokens_in": 999, "cost": 9.9}
+        for field in ("attempt_history", "factcheck_history",
+                      "fact_check_history", "attempt_record",
+                      "factcheck_record", "call_log",
+                      "request_log", "response_log",
+                      "execution_log", "run_log", "audit_log",
+                      "proof_log", "attempts_log", "factchecks"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row), field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            census = arb.judge_census([row])
+            self.assertEqual(census["judge_decided"], 0, field)
+        for field, first, second in (
+                ("input_tokens", 10, 999),
+                ("prompt_tokens", 10, 999),
+                ("total_tokens", 12, 1098),
+                ("reasoning_tokens", 5, 9),
+                ("cache_read_tokens", 5, 9),
+                ("duration_ms", 50, 999),
+                ("elapsed_ms", 50, 999),
+                ("cost_usd", 0.1, 9.9),
+                ("retries", 1, 2)):
+            row = dict(
+                kimi,
+                factcheck={"attempts": 1, field: first},
+                judge_attempt_log={"attempts": 1, field: second})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for over in (
+                {"judge_attempt_log": {
+                    "attempts": 1, "error_kind": "timeout"}},
+                {"judge_attempt_log": {
+                    "attempts": 1, "decided": False}},
+                {"factcheck": {
+                    "attempts": 1, "response_received": False}}):
+            self.assertIsNone(
+                arb.coherent_judge_cohort(dict(kimi, **over)),
+                str(over))
+        fallback = fallback_group(
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "cost": 0.1},
+            factcheck={"attempts": 1, "transport_attempts": 1,
+                       "latency_ms": 999.0, "tokens_in": 999,
+                       "cost": 9.9})
+        self.assertIsNone(arb.coherent_judge_cohort(fallback))
+
+
+class TwentyNinthReviewRegressionTests(unittest.TestCase):
+    def board(self, checker, seed="r29"):
+        a, b = split()
+        return arb.arbitrate_board([{
+            "bucket": bucket(), "a": a, "b": b, "now_ts": NOW,
+            "booking_ts": NOW, "seed": seed}], checker=checker)
+
+    def test_authorised_prefix_and_opinion_source_forms(self):
+        stamp = judge_group()
+        for key in ("opinion_source", "finding_source",
+                    "conclusion_source", "determination_source",
+                    "sanctioned_source", "source_of_opinion",
+                    "source_of_finding"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("authorised_model",
+                     "authorized_provider_name",
+                     "legitimate_route", "real_model",
+                     "true_provider", "sanctioned_model_name",
+                     "attested_provider"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            self.assertEqual(
+                self.board(Dynamic())["records"][0]
+                ["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_fair_boutique_and_bank_details_packet_forms(self):
+        planted = "PLANTED29TOKEN"
+        for key in ("odds_fair", "odds_boutique", "betting_tent",
+                    "market_forum", "quote_square", "bank_details",
+                    "driving_licence", "tax_code", "voter_card",
+                    "identity_paper", "residence_card",
+                    "payment_details", "account_details"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("odds fair: alpha29 beta29.",
+                     "betting tent: alpha29 beta29.",
+                     "bank details are alpha29 beta29.",
+                     "driving licence is alpha29 beta29.",
+                     "voter card is alpha29 beta29.",
+                     "tax code is alpha29 beta29.",
+                     "identity paper is alpha29 beta29.",
+                     "residence card is alpha29 beta29.",
+                     "payment details are alpha29 beta29.",
+                     "account details are alpha29 beta29."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha29", blob, text)
+                self.assertNotIn("beta29", blob, text)
+
+    def test_attempt_ledger_and_seconds_field_aliases(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0)
+        bad = {"attempts": 0, "transport_attempts": 0,
+               "latency_ms": 0, "tokens_in": 999, "cost": 9.9}
+        for field in ("attempt_ledger", "call_journal",
+                      "request_trace", "response_transcript",
+                      "execution_diary", "audit_trail",
+                      "proof_bundle", "attempt_archive"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row), field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            census = arb.judge_census([row])
+            self.assertEqual(census["judge_decided"], 0, field)
+        for field, first, second in (
+                ("prompt_token_count", 10, 999),
+                ("input_token_count", 10, 999),
+                ("output_token_count", 2, 99),
+                ("total_token_count", 12, 1098),
+                ("reasoning_token_count", 5, 9),
+                ("cached_input_token_count", 5, 9),
+                ("elapsed_seconds", 0.05, 0.999),
+                ("duration_seconds", 0.05, 0.999),
+                ("latency_seconds", 0.05, 0.999),
+                ("cost_amount", 0.1, 9.9),
+                ("transport_retries", 1, 2),
+                ("retry_attempts", 1, 2),
+                ("attempt_total", 1, 2)):
+            row = dict(
+                kimi,
+                factcheck={"attempts": 1, field: first},
+                judge_attempt_log={"attempts": 1, field: second})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+
+
+class ThirtiethReviewRegressionTests(unittest.TestCase):
+    def board(self, checker, seed="r30"):
+        a, b = split()
+        return arb.arbitrate_board([{
+            "bucket": bucket(), "a": a, "b": b, "now_ts": NOW,
+            "booking_ts": NOW, "seed": seed}], checker=checker)
+
+    def test_dynamic_vocabulary_and_authority_stamp_forms(self):
+        stamp = judge_group()
+        for key in ("assessment_source", "evaluation_source",
+                    "review_source", "verdict_by", "ruling_by",
+                    "judgment_by", "answer_by", "call_by",
+                    "record_by", "pick_by", "outcome_by",
+                    "ruling_authority", "decision_authority",
+                    "opinion_authority", "sanctioning_body",
+                    "approving_body", "certifying_body",
+                    "signing_body", "attesting_body",
+                    "issuing_authority", "governing_body",
+                    "controlling_party", "managing_party",
+                    "decision_body", "verdict_body",
+                    "source_of_assessment", "assessment_by",
+                    "evaluation_by", "review_by", "appraisal_by",
+                    "tribunal", "panel", "bench", "jury",
+                    "arbitrator", "mediator", "ombudsman",
+                    "magistrate"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("authorised_vendor", "authorized_checker",
+                     "legitimate_source", "real_vendor_name",
+                     "true_checker", "sanctioned_decision_source",
+                     "attested_signed_by", "opinion_source",
+                     "finding_source", "conclusion_source",
+                     "determination_source", "sanctioned_source",
+                     "source_of_opinion", "source_of_finding",
+                     "authorised_decision_source",
+                     "legitimate_signed_by", "authorised_producer",
+                     "sanctioned_producer", "real_producer_name",
+                     "attested_opinion_source",
+                     "authorised_opinion_by",
+                     "verified_opinion_source",
+                     "official_opinion_source"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            self.assertEqual(
+                self.board(Dynamic())["records"][0]
+                ["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_carnival_expo_and_health_card_packet_forms(self):
+        planted = "PLANTED30TOKEN"
+        keys = ["odds_carnival", "betting_expo", "odds_festival",
+                "quote_fete", "wager_carnival", "expo_betting",
+                "odds_exhibition", "market_convention",
+                "price_summit", "betting_conference",
+                "odds_gathering", "quote_assembly", "health_card",
+                "insurance_card", "wallet_address",
+                "crypto_wallet", "biometric_id",
+                "fingerprint_id", "face_id", "voiceprint",
+                "medical_record", "health_record", "work_card",
+                "national_card", "citizen_card", "resident_card",
+                "permit_card", "licence_card", "license_card",
+                "travel_document", "birth_certificate",
+                "marriage_certificate", "benefit_card",
+                "pension_card", "student_card", "employee_card"]
+        for key in keys:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("odds carnival: alpha30 beta30.",
+                     "betting expo: alpha30 beta30.",
+                     "carnival odds: alpha30 beta30.",
+                     "health card is alpha30 beta30.",
+                     "passbook is alpha30 beta30.",
+                     "bank book is alpha30 beta30.",
+                     "wallet address is alpha30 beta30.",
+                     "birth certificate is alpha30 beta30.",
+                     "travel document is alpha30 beta30.",
+                     "medical record is alpha30 beta30.",
+                     "insurance card is alpha30 beta30.",
+                     "work card is alpha30 beta30.",
+                     "national card is alpha30 beta30.",
+                     "cheque book is alpha30 beta30."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha30", blob, text)
+                self.assertNotIn("beta30", blob, text)
+
+    def test_attempt_register_and_top_level_canonical(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 2,
+                               "total_tokens": 12, "cost": 0.1})
+        self.assertEqual(arb.coherent_judge_cohort(kimi), "judge")
+        bad = {"attempts": 0, "transport_attempts": 0,
+               "latency_ms": 0, "tokens_in": 999, "cost": 9.9}
+        for field in ("attempt_register", "call_register",
+                      "request_register", "audit_register",
+                      "proof_register", "attempt_file",
+                      "call_file", "attempt_dossier",
+                      "proof_dossier", "attempt_folder",
+                      "proof_packet", "attempt_book",
+                      "call_chronicle", "audit_minutes",
+                      "verdict_ledger", "decision_ledger",
+                      "attempt_notes", "proof_notes", "call_notes",
+                      "execution_register", "run_register",
+                      "response_register"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row), field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            census = arb.judge_census([row])
+            self.assertEqual(census["judge_decided"], 0, field)
+        for field, first, second in (
+                ("input_token_total", 10, 999),
+                ("prompt_token_total", 10, 999),
+                ("output_token_total", 2, 99),
+                ("completion_token_count", 2, 99),
+                ("reasoning_token_total", 5, 9),
+                ("cached_token_count", 5, 9),
+                ("cache_token_count", 5, 9),
+                ("total_cost", 0.1, 9.9),
+                ("cost_total", 0.1, 9.9),
+                ("amount_usd", 0.1, 9.9),
+                ("charge_usd", 0.1, 9.9),
+                ("billed_amount", 0.1, 9.9),
+                ("total_attempts", 1, 2),
+                ("attempts_total", 1, 2),
+                ("attempt_number", 1, 2),
+                ("try_count", 1, 2),
+                ("call_count", 1, 2),
+                ("request_count", 1, 2),
+                ("transport_tries", 1, 2),
+                ("retry_total", 1, 2),
+                ("retries_total", 1, 2),
+                ("total_latency_ms", 100, 999),
+                ("latency_total_ms", 100, 999),
+                ("time_ms", 100, 999),
+                ("runtime_ms", 100, 999),
+                ("elapsed_time_ms", 100, 999),
+                ("wall_time_ms", 100, 999),
+                ("response_time_ms", 100, 999),
+                ("elapsed_secs", 0.1, 0.999),
+                ("duration_secs", 0.1, 0.999),
+                ("latency_secs", 0.1, 0.999),
+                ("time_seconds", 0.1, 0.999),
+                ("runtime_seconds", 0.1, 0.999),
+                ("tokens", 12, 1098),
+                ("token_total", 12, 1098),
+                ("usage_tokens", 12, 1098)):
+            row = dict(
+                kimi,
+                factcheck={"attempts": 1, field: first},
+                judge_attempt_log=dict(
+                    kimi["judge_attempt_log"],
+                    **{field: second}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for field, value in (
+                ("tokens_in", 999), ("tokens_out", 99),
+                ("total_tokens", 1098), ("cost", 9.9),
+                ("cost_usd", 9.9), ("latency_seconds", 0.999),
+                ("attempts", 2), ("transport_attempts", 2),
+                ("retries", 2), ("judge_tokens_in", 999),
+                ("judge_cost", 9.9),
+                ("judge_total_tokens", 1098)):
+            row = dict(kimi, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+
+
+class ThirtyFirstReviewRegressionTests(unittest.TestCase):
+    def test_selection_authority_panel_officer_identity(self):
+        stamp = judge_group()
+        for key in ("selection_by", "choice_by", "choice_source",
+                    "source_of_selection", "source_of_choice",
+                    "selection_authority", "choice_authority",
+                    "verdict_authority", "ruling_body",
+                    "judgment_body", "opinion_body",
+                    "assessment_body", "evaluation_party",
+                    "review_party", "appraisal_party",
+                    "verdict_party", "adjudication_by",
+                    "arbitration_by", "source_of_adjudication",
+                    "source_of_arbitration", "finding_authority",
+                    "conclusion_authority",
+                    "determination_authority",
+                    "resolution_authority", "outcome_authority",
+                    "pick_authority", "assessment_authority",
+                    "evaluation_authority", "review_authority",
+                    "court", "judiciary", "council", "commission",
+                    "committee", "review_board", "appeals_board",
+                    "hearing_panel", "decision_panel",
+                    "review_panel", "verdict_panel",
+                    "judging_panel", "panel_name", "bench_name",
+                    "opinion_via", "opinion_through",
+                    "opinion_from", "verdict_via", "verdict_from",
+                    "assessment_from", "decided_from",
+                    "chosen_from", "selected_from",
+                    "generated_from", "produced_from",
+                    "created_from", "made_via", "credit",
+                    "acknowledgement", "source_credit",
+                    "derived_from", "sourced_from", "sourced_by",
+                    "emanated_from", "issued_from", "issued_via",
+                    "approved_via", "certified_via", "signed_via",
+                    "signing_officer", "approving_officer",
+                    "decision_officer", "review_officer",
+                    "responsible_party", "deciding_party",
+                    "deciding_body", "deciding_authority"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("selection_by", "choice_source",
+                     "verdict_authority", "review_board",
+                     "decision_panel", "panel_name", "opinion_via",
+                     "sourced_by", "signing_officer",
+                     "deciding_party", "court", "committee",
+                     "authorised_selection_by",
+                     "verified_choice_source",
+                     "official_verdict_authority"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            a, b = split()
+            board = arb.arbitrate_board([{
+                "bucket": bucket(), "a": a, "b": b,
+                "now_ts": NOW, "booking_ts": NOW,
+                "seed": "r31"}], checker=Dynamic())
+            self.assertEqual(
+                board["records"][0]["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_jamboree_and_library_card_packet_forms(self):
+        planted = "PLANTED31TOKEN"
+        keys = ["odds_jamboree", "betting_gala", "quote_parade",
+                "market_rally", "odds_roadshow",
+                "betting_showcase", "quote_symposium",
+                "odds_colloquium", "market_meetup",
+                "betting_mixer", "odds_soiree", "quote_banquet",
+                "wager_feast", "odds_picnic", "library_card",
+                "membership_card", "loyalty_card", "gift_card",
+                "medical_history", "health_history",
+                "dental_record", "vaccination_record",
+                "vaccination_card", "visa_number",
+                "visa_document", "work_visa", "student_visa",
+                "residence_document", "citizenship_certificate",
+                "death_certificate", "divorce_certificate",
+                "crypto_address", "bitcoin_wallet",
+                "ethereum_address", "bitcoin_address",
+                "solana_wallet", "solana_address",
+                "retinal_scan", "iris_scan", "palm_print",
+                "dna_profile", "facial_recognition", "voice_id",
+                "thumbprint", "health_certificate",
+                "medical_certificate",
+                "vaccination_certificate",
+                "insurance_certificate",
+                "identity_certificate", "travel_card",
+                "entry_permit", "cheque_stub", "bank_draft",
+                "money_order"]
+        for key in keys:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("odds jamboree: alpha31 beta31.",
+                     "jamboree odds: alpha31 beta31.",
+                     "library card is alpha31 beta31.",
+                     "membership card is alpha31 beta31.",
+                     "gift card is alpha31 beta31.",
+                     "medical history is alpha31 beta31.",
+                     "vaccination record is alpha31 beta31.",
+                     "visa number is alpha31 beta31.",
+                     "citizenship certificate is alpha31 beta31.",
+                     "death certificate is alpha31 beta31.",
+                     "bank account is alpha31 beta31.",
+                     "crypto address is alpha31 beta31.",
+                     "bitcoin wallet is alpha31 beta31.",
+                     "deposit book is alpha31 beta31.",
+                     "savings book is alpha31 beta31.",
+                     "retinal scan is alpha31 beta31.",
+                     "health certificate is alpha31 beta31.",
+                     "travel card is alpha31 beta31.",
+                     "entry permit is alpha31 beta31."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha31", blob, text)
+                self.assertNotIn("beta31", blob, text)
+
+    def test_attempt_binder_and_field_qty_forms(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 2,
+                               "thinking_tokens": 5,
+                               "cached_tokens": 5,
+                               "total_tokens": 12, "cost": 0.1})
+        bad = {"attempts": 0, "transport_attempts": 0,
+               "latency_ms": 0, "tokens_in": 999, "cost": 9.9}
+        for field in ("attempt_binder", "call_binder",
+                      "proof_binder", "attempt_portfolio",
+                      "attempt_album", "attempt_envelope",
+                      "proof_envelope", "attempt_pouch",
+                      "attempt_crate", "attempt_carton",
+                      "attempt_container", "proof_container",
+                      "attempt_repository", "proof_repository",
+                      "attempt_depository", "attempt_sheet",
+                      "call_sheet", "proof_sheet", "attempt_card",
+                      "attempt_roll", "attempt_roster",
+                      "attempt_index", "attempt_inventory",
+                      "attempt_manifest", "attempt_schedule",
+                      "completion_log", "generation_log",
+                      "latency_log", "token_log", "cost_log",
+                      "usage_log", "billing_log", "retry_log",
+                      "error_log", "failure_log", "fallback_log",
+                      "trigger_log", "census_log"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+        for field, first, second in (
+                ("attempt_qty", 1, 2),
+                ("number_of_attempts", 1, 2),
+                ("attempts_made", 1, 2), ("tries", 1, 2),
+                ("try_total", 1, 2), ("total_tries", 1, 2),
+                ("calls_made", 1, 2), ("requests_made", 1, 2),
+                ("execution_count", 1, 2), ("run_count", 1, 2),
+                ("invocation_count", 1, 2),
+                ("transport_total", 1, 2),
+                ("total_transport_attempts", 1, 2),
+                ("number_of_retries", 1, 2),
+                ("retries_made", 1, 2),
+                ("latency_total", 100, 999),
+                ("duration_total_ms", 100, 999),
+                ("total_duration_ms", 100, 999),
+                ("elapsed_total_ms", 100, 999),
+                ("time_taken_ms", 100, 999),
+                ("processing_time_ms", 100, 999),
+                ("inference_time_ms", 100, 999),
+                ("generation_time_ms", 100, 999),
+                ("completion_time_ms", 100, 999),
+                ("latency_millis", 100, 999),
+                ("duration_millis", 100, 999),
+                ("wall_clock_ms", 100, 999),
+                ("response_latency_ms", 100, 999),
+                ("request_duration_ms", 100, 999),
+                ("round_trip_ms", 100, 999),
+                ("wall_time_seconds", 0.1, 0.999),
+                ("response_time_seconds", 0.1, 0.999),
+                ("runtime_secs", 0.1, 0.999),
+                ("time_secs", 0.1, 0.999),
+                ("total_seconds", 0.1, 0.999),
+                ("elapsed_sec", 0.1, 0.999),
+                ("duration_sec", 0.1, 0.999),
+                ("latency_sec", 0.1, 0.999),
+                ("processing_seconds", 0.1, 0.999),
+                ("inference_seconds", 0.1, 0.999),
+                ("token_count", 12, 1098),
+                ("tokens_total", 12, 1098),
+                ("usage_total_tokens", 12, 1098),
+                ("billable_tokens", 12, 1098),
+                ("charged_tokens", 12, 1098),
+                ("prompt_token", 10, 999),
+                ("completion_token", 2, 99),
+                ("reasoning_token", 5, 9),
+                ("cached_token", 5, 9),
+                ("cache_creation_tokens", 5, 9),
+                ("total_cost_usd", 0.1, 9.9),
+                ("cost_in_usd", 0.1, 9.9),
+                ("usd_cost", 0.1, 9.9),
+                ("billed_cost", 0.1, 9.9),
+                ("charged_amount", 0.1, 9.9),
+                ("amount_charged", 0.1, 9.9),
+                ("spend_usd", 0.1, 9.9),
+                ("total_spend", 0.1, 9.9),
+                ("fee_usd", 0.1, 9.9),
+                ("billing_amount", 0.1, 9.9)):
+            row = dict(
+                kimi,
+                factcheck={"attempts": 1, field: first},
+                judge_attempt_log=dict(
+                    kimi["judge_attempt_log"],
+                    **{field: second}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for field, value in (
+                ("judge_attempt_count", 2),
+                ("judge_total_attempts", 2),
+                ("judge_duration_ms", 999),
+                ("judge_elapsed_seconds", 0.999),
+                ("judge_input_tokens", 999),
+                ("judge_prompt_tokens", 999),
+                ("judge_output_tokens", 99),
+                ("judge_completion_tokens", 99),
+                ("judge_total_token_count", 1098),
+                ("judge_cost_usd", 9.9),
+                ("judge_total_cost", 9.9),
+                ("judge_retries", 2),
+                ("judge_retry_count", 2),
+                ("judge_thinking_token_count", 9),
+                ("judge_cached_token_count", 9)):
+            row = dict(kimi, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+
+
+class ThirtySecondReviewRegressionTests(unittest.TestCase):
+    def test_decision_agency_and_actor_identity(self):
+        stamp = judge_group()
+        for key in ("decision_agency", "decision_office",
+                    "decision_bureau", "decision_chamber",
+                    "decision_forum", "decision_assembly",
+                    "decision_institution", "decision_department",
+                    "decision_division", "decision_unit",
+                    "decision_team", "decision_group",
+                    "verdict_agency", "ruling_office",
+                    "opinion_chamber", "selection_team",
+                    "choice_group", "signing_office",
+                    "certifying_office", "issuing_office",
+                    "approving_office", "governing_office",
+                    "decider", "selector", "picker", "chooser",
+                    "decision_taker", "verdict_giver",
+                    "ruling_giver", "opinion_giver",
+                    "answer_giver", "decision_resolver",
+                    "verdict_resolver", "decision_lead",
+                    "decision_chief", "decision_head",
+                    "final_decider", "actual_selector"):
+            row = dict(stamp, **{key: "Cerebras"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("verdict_panel", "opinion_panel",
+                     "selection_panel", "review_committee",
+                     "signing_committee", "decision_council",
+                     "ruling_board", "verdict_board",
+                     "opinion_board", "decision_officer",
+                     "verdict_officer", "ruling_party",
+                     "opinion_party", "selection_authority",
+                     "choice_authority", "ruling_authority",
+                     "decision_authority", "opinion_authority",
+                     "assessment_authority",
+                     "evaluation_authority", "review_authority",
+                     "final_ruling_authority",
+                     "actual_verdict_panel",
+                     "effective_decision_council", "court_name",
+                     "tribunal_name", "jury_name", "bench_name",
+                     "panel_member", "committee_member",
+                     "authority_name", "board_name",
+                     "decision_agency", "decider"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "Cerebras"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            a, b = split()
+            board = arb.arbitrate_board([{
+                "bucket": bucket(), "a": a, "b": b,
+                "now_ts": NOW, "booking_ts": NOW,
+                "seed": "r32"}], checker=Dynamic())
+            self.assertEqual(
+                board["records"][0]["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_odds_basket_and_permit_number_packet(self):
+        planted = "PLANTED32TOKEN"
+        keys = ["odds_basket", "leg_basket", "selection_basket",
+                "market_basket", "bet_basket", "wager_basket",
+                "price_basket", "quote_basket", "line_basket",
+                "odds_crate", "odds_carton", "odds_box",
+                "odds_bag", "odds_sack", "odds_bin",
+                "odds_chest", "odds_trunk", "odds_tray",
+                "odds_stack", "odds_pile", "odds_heap",
+                "odds_group", "odds_compilation", "odds_digest",
+                "odds_summary", "odds_report", "odds_statement",
+                "odds_account", "odds_data", "permit_number",
+                "licence_number", "license_number", "licence",
+                "license", "permit_id", "certificate_number",
+                "card_id", "wallet_id", "medical_id",
+                "health_id", "dental_id", "vaccination_id",
+                "residence_id", "cheque_number", "check_number",
+                "palm_id", "dna_id", "facial_id", "face_data",
+                "voice_data", "medical_data", "health_data",
+                "dental_data", "vaccination_data",
+                "residence_data", "identity_data",
+                "personal_data", "bank_data", "payment_data",
+                "account_data", "card_data", "wallet_data"]
+        for key in keys:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("odds basket: alpha32 beta32.",
+                     "leg basket: alpha32 beta32.",
+                     "selection basket: alpha32 beta32.",
+                     "basket of odds: alpha32 beta32.",
+                     "odds crate: alpha32 beta32.",
+                     "odds box: alpha32 beta32.",
+                     "odds summary: alpha32 beta32.",
+                     "odds report: alpha32 beta32.",
+                     "odds statement: alpha32 beta32.",
+                     "odds account: alpha32 beta32.",
+                     "odds data: alpha32 beta32.",
+                     "permit number is alpha32 beta32.",
+                     "licence number is alpha32 beta32.",
+                     "certificate number is alpha32 beta32.",
+                     "card id is alpha32 beta32.",
+                     "wallet id is alpha32 beta32.",
+                     "medical id is alpha32 beta32.",
+                     "health data is alpha32 beta32.",
+                     "personal data is alpha32 beta32.",
+                     "bank data is alpha32 beta32.",
+                     "payment data is alpha32 beta32."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha32", blob, text)
+                self.assertNotIn("beta32", blob, text)
+
+    def test_attempt_box_nested_and_camel_case_fields(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "thinking_tokens": 2,
+                               "cached_tokens": 3,
+                               "total_tokens": 15, "cost": 1.0})
+        self.assertEqual(arb.coherent_judge_cohort(kimi), "judge")
+        bad = {"attempts": 99, "transport_attempts": 99,
+               "latency_ms": 99999, "tokens_in": 999,
+               "cost": 9}
+        for field in ("attempt_box", "attempt_bag",
+                      "attempt_chest", "attempt_vault",
+                      "attempt_drawer", "attempt_cabinet",
+                      "attempt_sack", "attempt_bin",
+                      "attempt_case", "attempt_trunk",
+                      "attempt_tray", "attempt_stack",
+                      "attempt_pile", "attempt_group",
+                      "attempt_set", "attempt_collection",
+                      "attempt_compilation", "attempt_digest",
+                      "attempt_summary", "attempt_report",
+                      "attempt_statement", "attempt_account",
+                      "attempt_evidence", "attempt_data",
+                      "attempt_details", "attempt_info",
+                      "attempt_information", "attempt_figures",
+                      "attempt_numbers", "attempt_metrics",
+                      "attempt_stats", "attempt_statistics",
+                      "attempt_results", "attempt_proof",
+                      "attempt_document", "attempt_page",
+                      "metadata", "details", "proof", "evidence",
+                      "summary", "report"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+        for nested in ({"metadata": {"attempt_log": dict(bad)}},
+                       {"details": {"judge_attempt_log":
+                                    dict(bad)}},
+                       {"proof": {"attempts": 99}},
+                       {"judge_attempt_log":
+                        {"attempts": dict(bad)}}):
+            row = dict(kimi, **nested)
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              str(nested))
+        for field in ("attempts_completed", "calls_completed",
+                      "requests_sent", "invocations",
+                      "executions", "runs", "try_number",
+                      "number_of_calls", "total_calls",
+                      "transport_calls", "retry_calls",
+                      "number_of_transport_attempts",
+                      "latency_milliseconds", "response_ms",
+                      "processing_ms", "inference_ms",
+                      "generation_ms", "completion_ms",
+                      "wall_ms", "request_ms", "roundtrip_ms",
+                      "elapsed_millis", "response_duration_ms",
+                      "request_time_ms", "wall_clock_time_ms",
+                      "duration", "elapsed", "response_time",
+                      "request_latency_ms", "round_trip_seconds",
+                      "response_seconds", "generation_seconds",
+                      "completion_seconds", "wall_seconds",
+                      "request_seconds", "prompt_tokens_used",
+                      "input_tokens_used", "output_tokens_used",
+                      "completion_tokens_used", "tokens_used",
+                      "token_usage", "billable_token_count",
+                      "charged_token_count", "cached_tokens_used",
+                      "thinking_tokens_used",
+                      "reasoning_tokens_used",
+                      "cache_read_token_count",
+                      "cache_creation_token_count", "amount",
+                      "charge", "spend", "fee", "price",
+                      "billing_total", "cost_dollars", "dollars",
+                      "usd_amount", "amount_spent", "total_charge",
+                      "total_fee", "invoice_amount",
+                      "attemptCount", "attempt-count",
+                      "Attempt_Count", "promptTokenCount",
+                      "inputTokenCount", "outputTokenCount",
+                      "totalTokenCount", "tokensIn", "tokensOut",
+                      "latencyMs", "durationMs", "elapsedMs",
+                      "costUsd", "totalCost", "transportAttempts"):
+            row = dict(
+                kimi,
+                factcheck={"attempts": 1, field: 99},
+                judge_attempt_log=dict(
+                    kimi["judge_attempt_log"]))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for field in ("judge_attempts_completed", "judgeAttempts",
+                      "judge-attempts", "Judge_attempts",
+                      "judge_attemptCount", "judgeLatencyMs",
+                      "judge_latency_milliseconds",
+                      "judge_response_ms", "judge_amount",
+                      "judge_charge", "judge_tokens_used",
+                      "judge_prompt_tokens_used",
+                      "judge_total_tokens_used",
+                      "judge_cost_dollars",
+                      "judge_invoice_amount",
+                      "judge_thinking_tokens_used",
+                      "judge_cached_tokens_used"):
+            row = dict(kimi, **{field: 99})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+
+
+class ThirtyThirdReviewRegressionTests(unittest.TestCase):
+    def test_dynamic_subject_actor_and_actor_name(self):
+        stamp = judge_group()
+        for key in ("decider_name", "selector_member",
+                    "picker_name", "chooser_member",
+                    "judgment_agency", "judgement_board",
+                    "call_officer", "record_panel",
+                    "verdict_taker", "selection_lead",
+                    "choice_chief", "assessment_head"):
+            row = dict(stamp, **{key: "Anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("judgment_agency", "judgement_board",
+                     "call_officer", "record_panel",
+                     "verdict_taker", "selection_lead",
+                     "choice_chief", "assessment_head",
+                     "decider_name", "selector_member"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "DeepSeek"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {"model": "gemini-3.5-flash",
+                                    "provider": "gemini_testing",
+                                    "route": "gemini_testing"}
+                    return out
+            self.assertEqual(
+                arb.identity_attributes(Dynamic()).get(name),
+                "DeepSeek", name)
+            a, b = split()
+            board = arb.arbitrate_board([{
+                "bucket": bucket(), "a": a, "b": b,
+                "now_ts": NOW, "booking_ts": NOW,
+                "seed": "r33"}], checker=Dynamic())
+            self.assertEqual(
+                board["records"][0]["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_pick_container_and_personal_matrix(self):
+        planted = "PLANTED33TOKEN"
+        keys = ["leg_container", "pick_basket", "outcome_case",
+                "selection_folder", "rate_repository",
+                "prediction_box", "forecast_tray",
+                "odds_holder", "container_legs",
+                "residence_number", "medical_number",
+                "health_number", "dental_number",
+                "vaccination_number", "wallet_number",
+                "identity_identifier", "personal_number",
+                "bank_number", "payment_number", "face_number",
+                "voice_number", "palm_number", "dna_number",
+                "facial_number", "card_identifier",
+                "permit_identifier", "licence_data",
+                "certificate_data", "cheque_data",
+                "check_data"]
+        for key in keys:
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("container of legs: alpha33 beta33.",
+                     "case of outcomes: alpha33 beta33.",
+                     "folder of selections: alpha33 beta33.",
+                     "my residence number is alpha33 beta33.",
+                     "medical number: alpha33 beta33.",
+                     "health number is alpha33 beta33.",
+                     "wallet number: alpha33 beta33.",
+                     "identity identifier: alpha33 beta33.",
+                     "personal number is alpha33 beta33.",
+                     "bank number: alpha33 beta33.",
+                     "payment number is alpha33 beta33."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick", "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                blob = json.dumps(surface)
+                self.assertNotIn("alpha33", blob, text)
+                self.assertNotIn("beta33", blob, text)
+        packet = {"event_id": "e", "bucket_hash": "h",
+                  "triggers": ["disagreement"],
+                  "candidates": {
+                      "A": {"verdict": "pick",
+                            "coverage": {"scorecard": "kept33",
+                                         "wildcard": "kept33"}},
+                      "B": {"verdict": "pick"}}}
+        self.assertIn("kept33", json.dumps(
+            arb._strip_secrets(packet)))
+
+    def test_nested_alias_proof_and_generated_aliases(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "thinking_tokens": 3,
+                               "cached_tokens": 3,
+                               "total_tokens": 15, "cost": 0.01})
+        self.assertEqual(arb.coherent_judge_cohort(kimi), "judge")
+        for nested in (
+                {"metadata": {"summary": {"call_count": 99}}},
+                {"metadata": {"proof": {"judge_attempts": 99}}},
+                {"record": {"attempts": 99}},
+                {"log": {"attempts": 99}},
+                {"context": {"attempts": 99}},
+                {"meta": {"attempts": 99}},
+                {"metadata": {"details": {"summary": {
+                    "report": {"data": {"attempts": 99}}}}}}):
+            row = dict(kimi, **nested)
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              str(nested))
+        for field, value in (("judge_attempts", 99),
+                             ("judge_latency_ms", 999)):
+            row = dict(kimi, judge_attempt_log=dict(
+                kimi["judge_attempt_log"], **{field: value}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for field, value in (
+                ("checker_attempts", 99), ("attempts_count", 99),
+                ("calls", 99), ("requests", 99),
+                ("completed_calls", 99),
+                ("response_latency", 999),
+                ("processing_time", 999), ("wall_time", 999)):
+            row = dict(kimi, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        for field, value in (
+                ("cache_read_input_tokens", 99),
+                ("cache_creation_input_tokens", 99),
+                ("thinking_token_total", 99),
+                ("input_token_usage", 99),
+                ("amount_billed", 99), ("total_price", 99)):
+            row = dict(kimi, judge_attempt_log=dict(
+                kimi["judge_attempt_log"], **{field: value}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        matching = dict(kimi, judge_attempt_log=dict(
+            kimi["judge_attempt_log"], attemptCount=1,
+            latencyMs=100, cache_read_input_tokens=3,
+            thinking_token_total=3, input_token_usage=10,
+            amount_billed=0.01, total_price=0.01))
+        self.assertEqual(arb.coherent_judge_cohort(matching),
+                         "judge")
+
+
+class ThirtyFourthReviewRegressionTests(unittest.TestCase):
+    def test_picker_chooser_name_member_stamp(self):
+        stamp = judge_group()
+        for key in ("verdict_picker_name",
+                    "judgment_picker_member",
+                    "call_chooser_member", "decision_picker_name",
+                    "selection_chooser_name",
+                    "assessment_picker_member"):
+            row = dict(stamp, **{key: "Anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+
+    def test_unnamed_container_proof_and_identity_ending(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "total_tokens": 15, "cost": 0.01})
+        bad = {"attempts": 0, "latency_ms": 999,
+               "tokens_in": 999, "cost": 9}
+        for field in ("notes", "payload", "attachment",
+                      "appendix", "extras", "misc", "extra"):
+            row = dict(kimi, **{field: dict(bad)})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+        nested = dict(kimi, wrapper={"inner": dict(bad)})
+        self.assertIsNone(arb.coherent_judge_cohort(nested))
+        legit = dict(kimi, evidence={"attempts": 14,
+                                     "shots": 9, "corners": 6})
+        self.assertEqual(arb.coherent_judge_cohort(legit),
+                         "judge")
+        planted = "PLANTED34TOKEN"
+        for stem in ("bank", "payment", "card", "wallet",
+                     "medical", "health", "residence",
+                     "personal", "account", "identity",
+                     "permit", "licence", "certificate",
+                     "dental", "vaccination", "cheque",
+                     "face", "voice"):
+            key = stem + "_identity"
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+            text = stem + " identity is alpha34 beta34."
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                self.assertNotIn("alpha34", json.dumps(surface),
+                                 text)
+
+    def test_checker_completed_total_seconds_aliases(self):
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=100.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 100.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "total_tokens": 15, "cost": 0.01})
+        for field, value in (
+                ("checker_calls", 2), ("completed_requests", 2),
+                ("total_requests", 2),
+                ("response_latency_seconds", 9),
+                ("processing_time_seconds", 9),
+                ("total_input_tokens", 99),
+                ("input_token", 99), ("billed_total", 9),
+                ("total_amount", 9),
+                ("judge_checker_calls", 2),
+                ("judge_completed_requests", 2),
+                ("judge_total_requests", 2),
+                ("judge_response_latency_seconds", 9),
+                ("judge_total_input_tokens", 99),
+                ("judge_billed_total", 9),
+                ("checker_attempts_total", 2),
+                ("attempts_completed_total", 2)):
+            row = dict(kimi, judge_attempt_log=dict(
+                kimi["judge_attempt_log"], **{field: value}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            top = dict(kimi, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(top),
+                              field)
+        matching = dict(kimi, judge_attempt_log=dict(
+            kimi["judge_attempt_log"], checker_calls=1,
+            total_input_tokens=10, billed_total=0.01,
+            response_latency_seconds=0.1))
+        self.assertEqual(arb.coherent_judge_cohort(matching),
+                         "judge")
+
+
+class ThirtyFifthReviewRegressionTests(unittest.TestCase):
+    def kimi(self):
+        return judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=1000.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 1000.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "total_tokens": 15, "cost": 0.01})
+
+    def test_list_tuple_and_deep_proof(self):
+        kimi = self.kimi()
+        bad = {"transport_attempts": 2, "latency_ms": 0,
+               "tokens_in": 999}
+        for nested in ({"notes": [dict(bad)]},
+                       {"extras": [dict(bad)]},
+                       {"metadata": [dict(bad)]},
+                       {"payload": (dict(bad),)},
+                       {"appendix": [[dict(bad)]]}):
+            row = dict(kimi, **nested)
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              str(nested))
+        for wrappers in (5, 10, 20):
+            value = dict(bad)
+            for _ in range(wrappers):
+                value = {"wrapper": value}
+            row = dict(kimi, notes=value)
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              str(wrappers))
+        legit = dict(kimi, notes=[{"attempts": 14, "shots": 9,
+                                   "corners": 6}])
+        self.assertEqual(arb.coherent_judge_cohort(legit),
+                         "judge")
+
+    def test_compositional_aliases_and_actor_spellings(self):
+        kimi = self.kimi()
+        for field, value in (
+                ("total_completed_attempts", 2),
+                ("attempts_done", 2), ("calls_done", 2),
+                ("requests_done", 2),
+                ("number_of_completed_calls", 2),
+                ("call_attempts", 2),
+                ("request_latency_seconds", 2),
+                ("inference_time_seconds", 2),
+                ("elapsed_time_seconds", 2),
+                ("wall_clock_seconds", 2),
+                ("latency_total_seconds", 2),
+                ("response_latency_total_seconds", 2),
+                ("processing_time_total_seconds", 2),
+                ("generation_time_seconds", 2),
+                ("completion_time_seconds", 2),
+                ("tokens_input", 999), ("tokens_output", 999),
+                ("input_tokens_count", 999),
+                ("prompt_tokens_count", 999),
+                ("output_tokens_count", 999),
+                ("completion_tokens_count", 999),
+                ("billed_amount_usd", 9), ("charge_amount", 9),
+                ("total_charge_amount", 9),
+                ("cost_total_usd", 9), ("invoice_total", 9),
+                ("amount_due", 9)):
+            row = dict(kimi, notes=dict(
+                transport_attempts=1, **{field: value}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            top = dict(kimi, **{"judge_" + field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(top),
+                              field)
+        stamp = judge_group()
+        for key in ("picker_members", "chooser_members",
+                    "decision_picker_members", "court_members",
+                    "picker_identity", "chooser_id",
+                    "decider_id", "selector_code",
+                    "picker_label", "chooser_type", "determiner",
+                    "determiner_name", "resolver_name",
+                    "decision_person", "verdict_person",
+                    "picking_person", "choosing_agent",
+                    "decision_agent", "verdict_agent",
+                    "umpire_name", "examiner_name",
+                    "auditor_name", "validator_name",
+                    "verifier_name", "signer_name",
+                    "approver_name", "issuer_name",
+                    "witness_name", "juror_name",
+                    "verdict_maker"):
+            row = dict(stamp, **{key: "anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("picker_identity", "chooser_id",
+                     "verdict_maker", "determiner_name",
+                     "decision_person", "picker_members"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "anthropic"
+                    raise AttributeError(attr)
+            self.assertEqual(
+                arb.identity_attributes(Dynamic()).get(name),
+                "anthropic", name)
+
+    def test_surname_family_personal_details(self):
+        planted = "PLANTED35TOKEN"
+        for key in ("maternal_family_name",
+                    "paternal_family_name", "birth_family_name",
+                    "previous_surname", "former_surname",
+                    "original_surname", "guardian_surname",
+                    "personal_details", "personal_info",
+                    "personal_information", "personal_record",
+                    "personal_file", "identity_details",
+                    "identity_info", "identity_record"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("maternal family name is alpha35 beta35.",
+                     "paternal family name: alpha35 beta35.",
+                     "birth family name is alpha35 beta35.",
+                     "previous surname is alpha35 beta35.",
+                     "guardian surname is alpha35 beta35.",
+                     "personal details: alpha35 beta35.",
+                     "identity details: alpha35 beta35."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                self.assertNotIn("alpha35", json.dumps(surface),
+                                 text)
+
+
+class ThirtySixthReviewRegressionTests(unittest.TestCase):
+    def test_sole_source_canonical_and_single_field_container(self):
+        gate = fallback_group(
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_error_kind="token_pass_not_purchased",
+            judge_fallback_cause="token_pass_not_purchased",
+            judge_model_attempted=False,
+            judge_model_response_received=False,
+            model_fact_check_ran=False)
+        self.assertEqual(arb.token_pass_purchase_state([gate]),
+                         False)
+        for field, value in (("tokens_in", 999),
+                             ("call_count", 99),
+                             ("latency_seconds", 9),
+                             ("attempt_count", 99)):
+            row = dict(gate, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=1000.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 1000.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "total_tokens": 15, "cost": 0.01})
+        for field, value in (("call_count", 99),
+                             ("retry_count", 99),
+                             ("attempt_count", 99),
+                             ("duration_ms", 9999),
+                             ("elapsed_ms", 9999),
+                             ("latency", 9999)):
+            for container in ("notes", "extras"):
+                row = dict(kimi, **{container: {field: value}})
+                self.assertIsNone(
+                    arb.coherent_judge_cohort(row),
+                    container + field)
+            row = dict(kimi, notes=[{field: value}])
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+        bare = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1,
+            judge_latency_ms=1000.0)
+        for field, value in (("attempt_count", 0),
+                             ("attempt_count", 99),
+                             ("call_count", 99),
+                             ("retry_count", 99),
+                             ("duration_ms", -5),
+                             ("latency_seconds", -1),
+                             ("total_tokens", -1)):
+            row = dict(bare, judge_attempt_log={field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+
+    def test_qualified_actor_and_compositional_aliases(self):
+        stamp = judge_group()
+        for key in ("final_picker_name", "actual_chooser_name",
+                    "effective_decider_name",
+                    "official_selector_member",
+                    "verified_picker_identity", "picker_title",
+                    "picker_role", "picker_handle",
+                    "picker_email", "chooser_account",
+                    "signer_title", "approver_role",
+                    "witness_account", "juror_username",
+                    "certifier_name", "attester_name",
+                    "endorser_name", "ratifier_name",
+                    "finalizer_name", "finaliser_name",
+                    "settler_name", "concluder_name",
+                    "elector_name", "nominator_name",
+                    "appointer_name", "assigner_name"):
+            row = dict(stamp, **{key: "anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+        for name in ("final_picker_name", "picker_title",
+                     "certifier_name"):
+            class Dynamic:
+                judge_route = "gemini_testing"
+                judge_provider = "gemini_testing"
+                intended_judge_model = "gemini-3.5-flash"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "anthropic"
+                    raise AttributeError(attr)
+            self.assertEqual(
+                arb.identity_attributes(Dynamic()).get(name),
+                "anthropic", name)
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro",
+            judge_attempts=1, judge_transport_attempts=1,
+            judge_latency_ms=1000.0,
+            judge_attempt_log={"attempts": 1,
+                               "transport_attempts": 1,
+                               "latency_ms": 1000.0,
+                               "tokens_in": 10, "tokens_out": 5,
+                               "total_tokens": 15, "cost": 0.01})
+        for field, value in (
+                ("inference_latency_seconds", 2),
+                ("processing_latency_seconds", 2),
+                ("generation_latency_seconds", 2),
+                ("completion_latency_seconds", 2),
+                ("request_time_seconds", 2),
+                ("response_processing_time_seconds", 2),
+                ("elapsed_wall_time_seconds", 2),
+                ("duration_milliseconds", 9999),
+                ("elapsed_milliseconds", 9999),
+                ("response_time_milliseconds", 9999),
+                ("processing_time_milliseconds", 9999),
+                ("prompt_token_usage", 999),
+                ("completion_token_usage", 999),
+                ("used_input_tokens", 999),
+                ("billed_input_tokens", 999),
+                ("charged_output_tokens", 999),
+                ("billed_dollars", 9), ("invoiced_amount", 9),
+                ("amount_payable", 9), ("balance_due", 9),
+                ("total_charges", 9),
+                ("total_completed_done_attempts", 2)):
+            row = dict(kimi, notes=dict(
+                transport_attempts=1, **{field: value}))
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            top = dict(kimi, **{"judge_" + field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(top),
+                              field)
+
+    def test_birth_name_and_personal_profile_packet(self):
+        planted = "PLANTED36TOKEN"
+        for key in ("birth_name", "former_name",
+                    "previous_name", "original_name",
+                    "legal_name", "full_legal_name", "nee_name",
+                    "ancestral_surname",
+                    "ancestral_family_name", "spouse_surname",
+                    "personal_profile", "identity_profile",
+                    "personal_document"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in ("birth name is alpha36 beta36.",
+                     "former name is alpha36 beta36.",
+                     "previous name: alpha36 beta36.",
+                     "ancestral surname is alpha36 beta36.",
+                     "nee name is alpha36 beta36.",
+                     "legal name is alpha36 beta36.",
+                     "personal profile: alpha36 beta36."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                self.assertNotIn("alpha36", json.dumps(surface),
+                                 text)
+
+
+class ThirtySeventhReviewRegressionTests(unittest.TestCase):
+    def _kimi(self):
+        return judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1, judge_latency_ms=1000.0,
+            judge_attempt_log={
+                "attempts": 1, "transport_attempts": 1,
+                "latency_ms": 1000.0, "tokens_in": 10,
+                "tokens_out": 5, "total_tokens": 15,
+                "cost": 0.01})
+
+    def test_actor_subject_qualifier_and_ending_composition(self):
+        kimi = self._kimi()
+        for key in (
+                "outcome_determiner_name",
+                "verdict_certifier_name",
+                "selection_validator_name",
+                "decision_approver_name", "pick_signer_name",
+                "final_official_picker_name",
+                "actual_final_picker_name", "picker_profile",
+                "picker_contact", "picker_address",
+                "picker_signature", "decision_clerk_name",
+                "verdict_clerk_name", "chief_justice_name",
+                "verdict_writer_name", "selection_official_name",
+                "decision_official_name"):
+            row = dict(kimi, **{key: "anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), key)
+        for name in ("attested_picker_name", "real_picker_name",
+                     "true_chooser_email",
+                     "outcome_determiner_name",
+                     "final_official_picker_name",
+                     "picker_profile", "chief_justice_name"):
+            class Dynamic:
+                judge_route = "kimi_judge"
+                judge_provider = "kimi_token_pass"
+                intended_judge_model = "Kimi K3.1 Pro"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "anthropic"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {
+                        "model": "kimi-k3.1-pro",
+                        "provider": "kimi_token_pass",
+                        "route": "kimi_judge"}
+                    return out
+            self.assertEqual(
+                arb.identity_attributes(Dynamic()).get(name),
+                "anthropic", name)
+            a, b = split()
+            board = arb.arbitrate_board([{
+                "bucket": bucket(), "a": a, "b": b,
+                "now_ts": NOW, "booking_ts": NOW,
+                "seed": "r37"}], checker=Dynamic())
+            self.assertEqual(
+                board["records"][0]["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_canonical_proof_neighbour_composition(self):
+        kimi = self._kimi()
+        gate = fallback_group(
+            judge_route_attempted="kimi_token_pass",
+            judge_provider="kimi_token_pass",
+            judge_error_kind="token_pass_not_purchased",
+            judge_fallback_cause="token_pass_not_purchased",
+            judge_model_attempted=False)
+        proof = (
+            ("api_calls", 99), ("api_requests", 99),
+            ("network_calls", 99), ("http_requests", 99),
+            ("request_attempts", 99),
+            ("attempts_executed", 99),
+            ("calls_performed", 99), ("number_of_tries", 99),
+            ("number_of_requests", 99),
+            ("transport_requests", 99), ("retry_tries", 99),
+            ("transport_attempt_count", 99),
+            ("latency_microseconds", 9000000),
+            ("duration_minutes", 9), ("elapsed_minutes", 9),
+            ("time_taken_seconds", 9),
+            ("time_elapsed_seconds", 9),
+            ("clock_time_seconds", 9),
+            ("real_time_seconds", 9),
+            ("tokens_consumed", 999),
+            ("token_consumption", 999),
+            ("input_tokens_billed", 999),
+            ("output_tokens_charged", 999),
+            ("thinking_tokens_billed", 999),
+            ("cache_tokens", 999), ("cache_hit_tokens", 999),
+            ("amount_paid", 9), ("paid_amount", 9),
+            ("payment_amount", 9), ("cost_in_dollars", 9),
+            ("price_in_usd", 9), ("invoiced_amount_usd", 9),
+            ("amount_due_usd", 9), ("fee_amount_usd", 9),
+            ("usd_total", 9), ("dollar_total", 9),
+            ("dollars_spent", 9), ("money_spent", 9),
+            ("billing_charge", 9), ("attempts_finished", 99),
+            ("successful_calls", 99), ("finished_calls", 99),
+            ("api_latency_ms", 9999),
+            ("network_latency_ms", 9999),
+            ("upstream_latency_ms", 9999),
+            ("total_total_total_total_total_attempts", 99),
+            ("completed_completed_completed_completed_"
+             "completed_calls", 99),
+            ("done_done_done_done_done_attempts", 99),
+            ("total_completed_done_total_completed_"
+             "attempts", 99))
+        for field, value in proof:
+            row = dict(gate, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            row = dict(kimi, notes={
+                "transport_attempts": 1, field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            row = dict(kimi, **{"judge_" + field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+
+    def test_personal_and_catalogue_packet_composition(self):
+        planted = "PLANTED37TOKEN"
+        for key in (
+                "personal_name", "identity_name",
+                "personal_email", "personal_phone",
+                "home_address", "residential_address",
+                "personal_address", "personal_contact_details",
+                "personal_profile_url",
+                "personal_document_number",
+                "personal_record_id", "birth_name_value",
+                "legal_name_text", "former_surname_value",
+                "partner_name", "husband_name", "wife_name",
+                "child_name", "emergency_contact_name",
+                "next_of_kin_name", "relative_name",
+                "odds_library", "market_library",
+                "odds_depository", "odds_locker", "odds_safe",
+                "odds_bank", "market_bank", "bet_bank",
+                "odds_reservoir", "odds_payload",
+                "market_payload", "odds_blob", "market_json",
+                "odds_dump", "odds_api_response",
+                "complete_market", "entire_market",
+                "full_market", "full_selection",
+                "complete_selection", "entire_selection"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in (
+                "personal name is alpha37 beta37.",
+                "home address is alpha37 street.",
+                "partner name is alpha37 beta37.",
+                "next of kin is alpha37 beta37.",
+                "complete market: alpha37 beta37.",
+                "full selection: alpha37 beta37.",
+                "odds library: alpha37 beta37.",
+                "market payload: alpha37 beta37.",
+                "bet bank: alpha37 beta37."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                self.assertNotIn("alpha37", json.dumps(surface),
+                                 text)
+        packet = {"event_id": "e", "bucket_hash": "h",
+                  "triggers": ["disagreement"],
+                  "candidates": {
+                      "A": {"verdict": "pick", "coverage": {
+                          "scorecard": "kept37",
+                          "wildcard": "kept37",
+                          "team_name": "kept37",
+                          "player_name": "kept37",
+                          "referee_name": "kept37"}},
+                      "B": {"verdict": "pick"}},
+                  "feedback": {"scorecard": "kept37"}}
+        self.assertIn("kept37", json.dumps(
+            arb._strip_secrets(packet)))
+
+    def test_legitimate_football_and_probability_evidence(self):
+        kimi = self._kimi()
+        for field, value in (
+                ("referee_name", "John Smith"),
+                ("captain_name", "Jane Doe"),
+                ("vice_captain_name", "Jane Doe"),
+                ("team_captain_name", "Jane Doe"),
+                ("main_team_name", "Home FC"),
+                ("available_player_name", "Jane Doe"),
+                ("training_ground_name", "North Field"),
+                ("domain_name", "example.com"),
+                ("model_probability", 0.62), ("model_xg", 1.4),
+                ("probability_model_name", "poisson-v2"),
+                ("fair_probability_model_name", "poisson-v2"),
+                ("pricing_model_version", "v2"),
+                ("scoring_model_name", "score-v2")):
+            row = dict(kimi, evidence={field: value})
+            self.assertEqual(arb.coherent_judge_cohort(row),
+                             "judge", field)
+            self.assertIs(arb.token_pass_purchase_state([row]),
+                          True, field)
+            census = arb.judge_census([row])
+            self.assertEqual(census["triggered"], 1, field)
+            self.assertEqual(census["judge_decided"], 1, field)
+        row = dict(kimi, match_evidence={
+            "duration_ms": 5400000, "attempts": 12,
+            "shots": 9, "corners": 4})
+        self.assertEqual(arb.coherent_judge_cohort(row), "judge")
+        # A known provider family under a football name still
+        # rejects, so the exception cannot hide a conflict.
+        row = dict(kimi, evidence={"referee_name": "anthropic"})
+        self.assertIsNone(arb.coherent_judge_cohort(row))
+
+    def test_immutable_mapping_and_large_legitimate_evidence(self):
+        from types import MappingProxyType
+        kimi = self._kimi()
+        row = dict(kimi, notes=MappingProxyType(
+            {"call_count": 99}))
+        self.assertIsNone(arb.coherent_judge_cohort(row))
+        row = dict(kimi, evidence_ids=[
+            "ev%d" % index for index in range(201)])
+        self.assertEqual(arb.coherent_judge_cohort(row), "judge")
+        row = dict(kimi, coverage={
+            "field_%03d" % index: index for index in range(101)})
+        self.assertEqual(arb.coherent_judge_cohort(row), "judge")
+        deep = "leaf"
+        for _index in range(13):
+            deep = {"level": deep}
+        row = dict(kimi, evidence=deep)
+        self.assertEqual(arb.coherent_judge_cohort(row), "judge")
+        hostile = {"call_count": 99}
+        for _index in range(15):
+            hostile = {"wrap": hostile}
+        row = dict(kimi, notes=hostile)
+        self.assertIsNone(arb.coherent_judge_cohort(row))
+
+
+class ThirtyEighthReviewRegressionTests(unittest.TestCase):
+    def _kimi(self):
+        return judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro", judge_attempts=1,
+            judge_transport_attempts=1, judge_latency_ms=1000.0,
+            judge_attempt_log={
+                "attempts": 1, "transport_attempts": 1,
+                "latency_ms": 1000.0, "tokens_in": 10,
+                "tokens_out": 5, "total_tokens": 15,
+                "cost": 0.01})
+
+    def test_actor_grammar_and_dynamic_permutations(self):
+        kimi = self._kimi()
+        for key in (
+                "picker_contact_details",
+                "picker_email_address", "picker_profile_url",
+                "picker_contact_number",
+                "match_outcome_determiner_name",
+                "fixture_decision_approver_name",
+                "daily_pick_signer_name", "ultimate_picker_name",
+                "sole_decider_name", "designated_approver_name",
+                "responsible_official_name",
+                "presiding_justice_name", "acting_clerk_name",
+                "conclusive_picker_name",
+                "appointed_validator_name",
+                "named_approver_name",
+                "accountable_official_name",
+                "controlling_picker_name",
+                "selection_recorder_name",
+                "decision_registrar_name", "countersigner_name",
+                "co_signer_name", "co_approver_name",
+                "head_of_decision_name"):
+            row = dict(kimi, **{key: "anthropic"})
+            self.assertIsNone(arb.coherent_judge_cohort(row), key)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), key)
+        for name in ("attested_real_picker_name",
+                     "outcome_final_determiner_name",
+                     "final_actual_official_picker_name"):
+            class Dynamic:
+                judge_route = "kimi_judge"
+                judge_provider = "kimi_token_pass"
+                intended_judge_model = "Kimi K3.1 Pro"
+                def __getattr__(self, attr, _name=name):
+                    if attr == _name:
+                        return "anthropic"
+                    raise AttributeError(attr)
+                def __call__(self, packet, feedback=None,
+                             route=None):
+                    out = verdict()
+                    out["_meta"] = {
+                        "model": "kimi-k3.1-pro",
+                        "provider": "kimi_token_pass",
+                        "route": "kimi_judge"}
+                    return out
+            a, b = split()
+            board = arb.arbitrate_board([{
+                "bucket": bucket(), "a": a, "b": b,
+                "now_ts": NOW, "booking_ts": NOW,
+                "seed": "r38"}], checker=Dynamic())
+            self.assertEqual(
+                board["records"][0]["decision_cohort"],
+                "deterministic_fallback_degraded", name)
+
+    def test_canonical_proof_subject_marker_currency_classes(self):
+        kimi = self._kimi()
+        gate = fallback_group(
+            judge_route_attempted="kimi_token_pass",
+            judge_provider="kimi_token_pass",
+            judge_error_kind="token_pass_not_purchased",
+            judge_fallback_cause="token_pass_not_purchased",
+            judge_model_attempted=False)
+        proof = (
+            ("upstream_calls", 99), ("inference_calls", 99),
+            ("remote_calls", 99), ("endpoint_calls", 99),
+            ("https_requests", 99),
+            ("connection_attempts", 99),
+            ("fetch_attempts", 99), ("send_attempts", 99),
+            ("failed_attempts", 99), ("failed_calls", 99),
+            ("cumulative_attempts", 99),
+            ("aggregate_calls", 99), ("overall_attempts", 99),
+            ("grand_total_attempts", 99),
+            ("transport_latency_ms", 9999),
+            ("wait_time_ms", 9999), ("queue_time_ms", 9999),
+            ("endpoint_latency_ms", 9999),
+            ("http_latency_ms", 9999),
+            ("call_duration_ms", 9999),
+            ("attempt_duration_ms", 9999),
+            ("retry_latency_ms", 9999),
+            ("latency_nanoseconds", 9000000000),
+            ("tokens_spent", 999), ("token_units", 999),
+            ("input_cached_tokens", 999), ("cash_paid", 9),
+            ("funds_spent", 9), ("expenditure", 9),
+            ("expense_total", 9), ("outlay", 9),
+            ("cost_value", 9), ("price_value", 9),
+            ("payment_made", 9), ("dollars_charged", 9),
+            ("charged_usd", 9), ("cost_in_euros", 9),
+            ("euros_spent", 9), ("amount_in_gbp", 9),
+            ("naira_spent", 9), ("cumulative_cost", 9),
+            ("overall_cost", 9))
+        for field, value in proof:
+            row = dict(gate, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            self.assertIsNone(
+                arb.token_pass_purchase_state([row]), field)
+            row = dict(kimi, notes={
+                "transport_attempts": 1, field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            row = dict(kimi, **{"judge_" + field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+
+    def test_alias_map_proof_alone_in_unnamed_container(self):
+        kimi = self._kimi()
+        for field, value in (
+                ("retries", 99), ("runtime_ms", 9999),
+                ("cached_input_tokens", 999),
+                ("cache_read_input_tokens", 999),
+                ("usage_tokens", 999), ("amount_charged", 9),
+                ("charged_amount", 9)):
+            row = dict(kimi, notes={field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            row = dict(kimi, notes={
+                "transport_attempts": 1, field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+            row = dict(kimi, **{field: value})
+            self.assertIsNone(arb.coherent_judge_cohort(row),
+                              field)
+
+    def test_personal_modifier_and_catalogue_synonym_packet(self):
+        planted = "PLANTED38TOKEN"
+        for key in (
+                "personal_full_name", "personal_display_name",
+                "personal_mobile_number",
+                "personal_cell_phone", "personal_work_email",
+                "personal_home_address", "home_phone_number",
+                "residential_phone_number",
+                "partner_email_address", "spouse_phone_number",
+                "family_member_name", "family_contact_details",
+                "household_address", "dwelling_address",
+                "domicile_address", "mailing_address",
+                "postal_address", "street_address",
+                "permanent_address", "current_address",
+                "full_name", "display_name", "given_name",
+                "first_name", "last_name", "middle_name",
+                "legal_full_name", "preferred_name",
+                "nickname", "user_name", "account_username",
+                "login_name", "odds_trove", "market_trove",
+                "selection_trove", "odds_cellar",
+                "market_cellar", "odds_silo", "market_silo",
+                "odds_bunker", "odds_file", "market_file",
+                "selection_file", "odds_document",
+                "whole_market", "total_selection",
+                "exhaustive_selection",
+                "comprehensive_selection"):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "coverage": {key: planted}},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {key: planted}}
+            self.assertNotIn(planted, json.dumps(
+                arbiter_judge.judge_request(packet)), key)
+            self.assertNotIn(planted, json.dumps(
+                arb._strip_secrets(packet)), key)
+        for text in (
+                "personal full name is alpha38 beta38.",
+                "mailing address is alpha38 street.",
+                "full name is alpha38 beta38.",
+                "family contact details: alpha38 beta38.",
+                "first name is alpha38.",
+                "whole market: alpha38 beta38.",
+                "odds trove: alpha38 beta38.",
+                "market file: alpha38 beta38."):
+            packet = {"event_id": "e", "bucket_hash": "h",
+                      "triggers": ["disagreement"],
+                      "candidates": {
+                          "A": {"verdict": "pick",
+                                "rationale": text},
+                          "B": {"verdict": "pick"}},
+                      "feedback": {"note": text}}
+            for surface in (arbiter_judge.judge_request(packet),
+                            arb._strip_secrets(packet)):
+                self.assertNotIn("alpha38", json.dumps(surface),
+                                 text)
+        packet = {"event_id": "e", "bucket_hash": "h",
+                  "triggers": ["disagreement"],
+                  "candidates": {
+                      "A": {"verdict": "pick", "coverage": {
+                          "scorecard": "kept38",
+                          "wildcard": "kept38",
+                          "team_name": "kept38",
+                          "player_name": "kept38",
+                          "referee_name": "kept38",
+                          "market_name": "kept38",
+                          "home_team_name": "kept38",
+                          "full_time": "kept38",
+                          "complete_match": "kept38"}},
+                      "B": {"verdict": "pick"}},
+                  "feedback": {"scorecard": "kept38"}}
+        self.assertIn("kept38", json.dumps(
+            arb._strip_secrets(packet)))
+
+    def test_legitimate_role_and_statistical_model_evidence(self):
+        kimi = self._kimi()
+        for field, value in (
+                ("assistant_referee_name", "John Smith"),
+                ("main_referee_name", "John Smith"),
+                ("match_referee_name", "John Smith"),
+                ("host_team_name", "Home FC"),
+                ("referee_full_name", "John Smith"),
+                ("expected_goals_model_name", "poisson-v2"),
+                ("xg_model_name", "poisson-v2"),
+                ("poisson_model_name", "poisson-v2"),
+                ("elo_model_name", "elo-v2"),
+                ("rating_model_name", "rating-v2"),
+                ("win_probability_model_name", "poisson-v2"),
+                ("goal_probability_model_name", "poisson-v2"),
+                ("probability_model_id", "poisson-v2"),
+                ("pricing_model_id", "v2"),
+                ("scoring_model_code", "score-v2"),
+                ("expected_goals_model_version", "v2"),
+                ("model_win_probability", 0.62),
+                ("model_home_probability", 0.55),
+                ("model_away_xg", 1.1),
+                ("model_total_goals", 2.7),
+                ("model_predicted_score", "2-1"),
+                ("model_forecast", "home"),
+                ("model_prediction", "home"),
+                ("model_estimate", 0.62)):
+            row = dict(kimi, evidence={field: value})
+            self.assertEqual(arb.coherent_judge_cohort(row),
+                             "judge", field)
+            self.assertIs(arb.token_pass_purchase_state([row]),
+                          True, field)
+            self.assertEqual(
+                arb.judge_census([row])["judge_decided"], 1,
+                field)
+        for container, value in (
+                ("match_evidence", {"duration_seconds": 5400}),
+                ("match_evidence", {"elapsed_seconds": 5400}),
+                ("team_statistics",
+                 {"duration_ms": 5400000, "shots": 9}),
+                ("evidence", {"duration_minutes": 90})):
+            row = dict(kimi, **{container: value})
+            self.assertEqual(arb.coherent_judge_cohort(row),
+                             "judge", container)
+        row = dict(kimi, notes={"duration_ms": 9999})
+        self.assertIsNone(arb.coherent_judge_cohort(row))
+        row = dict(kimi, evidence={"referee_name": "anthropic"})
+        self.assertIsNone(arb.coherent_judge_cohort(row))
+
+
+def test_round_thirty_nine_actor_proof_packet_and_legitimate_neighbours():
+    base = dict(judge_group(), judge_attempts=1,
+                judge_transport_attempts=1,
+                judge_latency_ms=1000.0)
+    actor_keys = [
+        "presiding_officer_name", "returning_officer_name",
+        "duly_appointed_picker_name",
+        "lawfully_appointed_picker_name",
+        "jointly_appointed_picker_name", "final_ruler_name",
+        "outcome_ruler_name", "decision_ruler",
+        "binding_picker_name", "definitive_decider_name",
+        "executive_picker_name", "picker_telephone_number",
+        "picker_mobile", "picker_whatsapp",
+        "picker_telegram_handle", "picker_social_profile",
+        "picker_webpage", "picker_initials",
+        "picker_signature_image",
+    ]
+    for key in actor_keys:
+        record = dict(base)
+        record[key] = "Jane Operator"
+        assert arb.coherent_judge_cohort(record) is None, key
+
+    class Dynamic:
+        def __getattr__(self, name):
+            if name in ("duly_appointed_picker_name",
+                        "presiding_officer_name",
+                        "final_ruler_name",
+                        "picker_telephone_number"):
+                return "Jane Operator"
+            raise AttributeError(name)
+
+    found = arb.identity_attributes(Dynamic())
+    assert set(found) == {
+        "duly_appointed_picker_name",
+        "presiding_officer_name", "final_ruler_name",
+        "picker_telephone_number"}
+
+    proof_fields = [
+        "gateway_latency_ms", "service_latency_ms",
+        "backend_latency_ms", "server_latency_ms",
+        "client_latency_ms", "downstream_latency_ms",
+        "external_latency_ms", "third_party_latency_ms",
+        "response_delay_ms", "processing_delay_seconds",
+        "inference_delay_ms", "turnaround_time_ms",
+        "queueing_delay_ms", "gateway_calls",
+        "service_calls", "backend_requests",
+        "client_requests", "downstream_attempts",
+        "external_calls", "llm_calls", "ai_calls",
+        "cached_prompt_tokens", "cached_completion_tokens",
+        "cache_read_prompt_tokens", "prompt_cache_tokens",
+        "input_cache_tokens", "token_expenditure",
+        "tokens_burned", "billable_input_token_units",
+        "prompt_token_spend", "cost_in_bitcoin",
+        "charged_in_credits", "cost_credits",
+        "cost_in_aed", "amount_aed", "cost_in_krw",
+        "cost_in_kobo", "charged_kobo", "fee_kobo",
+        "price_in_pence", "tariff", "tariff_amount",
+        "rate_charged", "billing_rate", "unit_price",
+        "cash_outlay", "sum_of_attempts", "attempts_sum",
+        "running_total_attempts", "lifetime_attempts",
+        "all_time_attempts", "latency_sum_ms",
+        "year_to_date_cost", "month_to_date_spend",
+    ]
+    for field in proof_fields:
+        record = dict(base)
+        record["notes"] = {field: 999999}
+        assert arb.coherent_judge_cohort(record) is None, field
+
+    packet_keys = [
+        "surname", "forename", "given_names", "first_names",
+        "last_names", "full_names", "display_names",
+        "preferred_names", "usernames", "login_id",
+        "account_handle", "social_handle", "profile_handle",
+        "home_telephone_number", "personal_telephone",
+        "family_telephone_number", "spouse_telephone",
+        "next_of_kin_telephone",
+        "emergency_contact_telephone_number",
+        "residential_street_address", "home_street_address",
+        "postal_street_address", "mailing_street_address",
+        "permanent_home_address", "billing_address",
+        "delivery_address", "contact_address", "odds_atlas",
+        "market_atlas", "selection_compendium",
+        "odds_encyclopedia", "market_gazetteer",
+        "leg_almanac", "odds_anthology", "market_treasury",
+        "selection_hoard", "odds_stash", "market_cache",
+        "odds_cache", "selection_cache", "complete_slate",
+        "entire_slate", "full_slate", "whole_slate",
+        "complete_board", "entire_board", "full_board",
+        "complete_menu", "entire_menu", "whole_menu",
+        "unabridged_market", "uncut_selection", "all_market",
+        "all_selection", "all_leg", "all_outcome",
+        "every_market", "every_selection", "each_market",
+    ]
+    for key in packet_keys:
+        assert arb.secret_shaped_key(
+            arb._normalised_identity_key(key), key), key
+    for text in ("Surname: Smith",
+                 "Home telephone number: 0803",
+                 "Billing address: 1 Street",
+                 "Given names: Adaeze",
+                 "Odds atlas: Over 1.9 Under 1.9",
+                 "Every market: Over 1.9",
+                 "Complete slate: Over 1.9"):
+        assert "Smith" not in arb.redact_secret_text(text)
+        assert "0803" not in arb.redact_secret_text(text)
+        assert "1.9" not in arb.redact_secret_text(text) \
+            or "Street" not in text
+    for key in ("scorecard", "wildcard", "team_name",
+                "player_name", "referee_name", "market_name",
+                "full_time", "complete_match",
+                "home_team_name"):
+        assert not arb.secret_shaped_key(
+            arb._normalised_identity_key(key), key), key
+
+    legitimate = {
+        "video_assistant_referee_name": "Jane Ref",
+        "assistant_video_referee_name": "Jane Ref",
+        "match_official_name": "Jane Ref",
+        "dixon_coles_model_name": "Dixon-Coles",
+        "bradley_terry_model_version": "2.1",
+        "monte_carlo_model_name": "Monte Carlo",
+        "bivariate_poisson_model_name": "BivPoisson",
+        "team_strength_model_name": "Strength",
+        "expected_points_model_name": "xP",
+        "model_draw_probability": 0.27,
+        "model_btts_probability": 0.52,
+        "model_clean_sheet_probability": 0.31,
+        "model_over_probability": 0.61,
+        "model_correct_score_probability": 0.11,
+        "model_first_goal_probability": 0.58,
+        "model_corner_count": 9.4,
+        "model_shots_forecast": 12.2,
+    }
+    for key, value in legitimate.items():
+        record = dict(base)
+        record[key] = value
+        assert arb.coherent_judge_cohort(record) == "judge", key
+        record[key] = "anthropic"
+        assert arb.coherent_judge_cohort(record) is None, key
+
+
+class RoundThirtyNineRegressionTests(unittest.TestCase):
+    def test_round_thirty_nine_neighbours(self):
+        test_round_thirty_nine_actor_proof_packet_and_legitimate_neighbours()
+
+
+class RoundFortyRegressionTests(unittest.TestCase):
+    def test_round_forty_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        actor_keys = [
+            "formally_appointed_officer_name",
+            "officially_designated_officer_name",
+            "legally_appointed_ruler_name",
+            "interim_officer_name", "reigning_ruler_name",
+            "decision_chair_name", "verdict_president_name",
+            "decision_director_name", "signing_manager_name",
+            "officer_cellphone", "officer_phone",
+            "officer_whatsapp_number",
+            "officer_telegram_username",
+            "officer_social_handle", "officer_profile_link",
+            "officer_homepage", "officer_avatar",
+            "officer_signature_file", "officer_screen_name",
+            "officer_user_id", "officer_contact_email",
+            "final_officer_whatsapp_number",
+        ]
+        for key in actor_keys:
+            record = dict(base)
+            record[key] = "Cerebras"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("formally_appointed_officer_name",
+                            "officer_cellphone",
+                            "officer_whatsapp_number",
+                            "decision_chair_name",
+                            "interim_officer_name"):
+                    return "Cerebras"
+                raise AttributeError(name)
+
+        found = arb.identity_attributes(Dynamic())
+        self.assertEqual(set(found), {
+            "formally_appointed_officer_name",
+            "officer_cellphone", "officer_whatsapp_number",
+            "decision_chair_name", "interim_officer_name"})
+
+        proof_fields = [
+            "proxy_latency_ms", "vendor_latency_ms",
+            "platform_latency_ms", "host_latency_ms",
+            "origin_latency_ms", "edge_latency_ms",
+            "llm_latency_ms", "ai_latency_ms",
+            "latency_in_seconds", "time_spent_ms",
+            "waiting_time_ms", "cache_tokens_read",
+            "tokens_cache_read", "read_cache_tokens",
+            "tokens_read_from_cache", "tokens_cached",
+            "hit_cache_tokens", "token_burn", "tokens_burnt",
+            "burned_token_count", "token_outlay",
+            "token_expense", "token_charges",
+            "token_units_billed", "token_spending",
+            "expenditure_input_tokens", "credits_used",
+            "used_credits", "credit_spend", "gbp_total",
+            "pence_total", "total_pence", "amount_tariff",
+            "charged_rate", "price_per_unit",
+            "per_unit_price", "outlay_cash", "spent_money",
+            "dollar_spend", "quarter_to_date_cost",
+            "week_to_date_cost", "day_to_date_cost",
+            "to_date_cost", "historical_cost",
+            "inception_to_date_cost", "proxy_calls",
+            "vendor_calls", "third_party_attempts",
+            "proxy_attempts", "platform_attempts",
+            "host_attempts", "retried_calls", "call_retries",
+        ]
+        for field in proof_fields:
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+        for field in ("exchange_rate", "win_rate",
+                      "sum_of_goals"):
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                field)
+
+        packet_keys = [
+            "surnames", "forenames", "login_identifier",
+            "screen_name", "display_handle",
+            "personal_mobile", "home_mobile",
+            "primary_home_address", "main_home_address",
+            "invoice_address", "registered_address",
+            "official_address", "work_address",
+            "office_address", "legal_names", "birth_names",
+            "former_names", "previous_names", "family_names",
+            "personal_names", "login_username", "user_login",
+            "login_handle_name", "handle_name",
+            "social_username", "telephone_home",
+            "telephone_personal", "mobile_home",
+            "cellphone_number", "complete_legs",
+            "complete_markets", "complete_selections",
+            "complete_boards", "complete_menus", "all_board",
+            "all_boards", "all_menu", "all_menus",
+            "all_slate", "all_archive", "all_atlas",
+            "all_cache", "all_library", "every_board",
+            "every_menu", "every_markets", "each_board",
+            "each_menu", "each_selections",
+        ]
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for text in ("Surnames: Smith", "Forenames: Ada",
+                     "Login identifier: ada1",
+                     "Screen name: ada1",
+                     "Personal mobile: 0803",
+                     "Shipping address: 1 Street",
+                     "Registered address: 1 Street",
+                     "Work address: 1 Street",
+                     "Office address: 1 Street",
+                     "Family names: Smith",
+                     "Personal names: Ada",
+                     "Cellphone number: 0803",
+                     "Atlas of odds: Over 1.9",
+                     "Compendium of odds: Over 1.9",
+                     "Cache of odds: Over 1.9",
+                     "Complete markets: Over 1.9",
+                     "Complete selections: Over 1.9",
+                     "All slate: Over 1.9",
+                     "Every board: Over 1.9",
+                     "Each menu: Over 1.9"):
+            redacted = arb.redact_secret_text(text)
+            self.assertNotIn("Smith", redacted, text)
+            self.assertNotIn("0803", redacted, text)
+            self.assertNotIn("1.9", redacted, text)
+        for key in ("team_name", "player_name", "coach_name",
+                    "venue_name", "home_team_name",
+                    "market_name", "referee_full_name",
+                    "full_time", "complete_match", "scorecard",
+                    "wildcard"):
+            self.assertFalse(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+
+        legitimate = {
+            "video_assistant_referee": "Jane Ref",
+            "assistant_referee": "Jane Ref",
+            "match_official": "Jane Ref",
+            "model_both_teams_to_score": 0.5,
+            "latest_resolution_source": "latest",
+        }
+        for key, value in legitimate.items():
+            record = dict(base)
+            record[key] = value
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+        for key in ("president_name", "team_manager_name"):
+            record = dict(base)
+            record[key] = "Jane Ordinary"
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+
+
+class RoundFortyOneRegressionTests(unittest.TestCase):
+    def test_round_forty_one_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        actor_keys = [
+            "caretaker_officer_name",
+            "provisional_picker_name", "current_officer_name",
+            "approval_officer_name", "endorsement_chair_name",
+            "decision_boss_name", "verdict_secretary_name",
+            "decision_overseer_name", "officer_signal_number",
+            "officer_discord_handle",
+            "officer_linkedin_profile", "picker_fingerprint",
+            "decision_from", "ruling_through",
+            "approved_with",
+        ]
+        for key in actor_keys:
+            record = dict(base)
+            record[key] = "Jane Operator"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("caretaker_officer_name",
+                            "approval_officer_name",
+                            "decision_boss_name",
+                            "officer_signal_number",
+                            "officer_discord_handle"):
+                    return "Jane Operator"
+                raise AttributeError(name)
+
+        self.assertEqual(
+            set(arb.identity_attributes(Dynamic())),
+            {"caretaker_officer_name",
+             "approval_officer_name", "decision_boss_name",
+             "officer_signal_number",
+             "officer_discord_handle"})
+
+        proof_fields = [
+            "relay_latency_ms",
+            "artificial_intelligence_latency_ms",
+            "supplier_attempts", "completion_calls",
+            "resent_calls", "attempts_used", "rtt_ms",
+            "time_to_first_token_ms", "credits_consumed",
+            "price_per_token", "cache_reads",
+            "tokens_saved", "bill_amount", "amount_owed",
+            "usd_bill", "cedis_total", "eth_total",
+            "ytd_cost", "cumulative_fees",
+            "season_to_date_cost",
+        ]
+        for field in proof_fields:
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+
+        packet_keys = [
+            "email", "phone", "mobile_phone_number",
+            "contact_number", "whatsapp", "married_name",
+            "alias_name", "pen_name", "former_address",
+            "correspondence_address", "emails",
+            "phone_numbers", "mobile_numbers",
+            "telephone_numbers", "landline_number",
+            "work_phone_number", "office_phone_number",
+            "cell_number", "contact_numbers",
+            "whatsapp_numbers", "signal_number",
+            "discord_username", "slack_handle",
+            "linkedin_profile", "social_profile",
+            "profile_url", "profile_link", "homepage_url",
+            "personal_website", "home_postcode",
+            "residential_postcode", "home_zip_code",
+            "postcode", "postal_code", "temporary_address",
+            "secondary_address", "alternate_address",
+            "previous_address", "parent_address",
+            "emergency_address", "guardian_address",
+            "beneficiary_name", "beneficiary_address",
+            "children_names", "parents_names",
+            "sibling_name", "dependant_name",
+            "emergency_contacts_names",
+            "next_of_kins_names", "spouses_names",
+            "partners_names", "relatives_names",
+            "odds_inventories", "market_libraries",
+            "aggregate_markets", "selection_directories",
+            "leg_repositories", "outcome_compendia",
+            "market_inventories", "selection_libraries",
+            "leg_directories", "outcome_repositories",
+            "overall_market", "consolidated_selection",
+        ]
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for text in ("Email: ada@example.com",
+                     "Mobile phone number: 0803",
+                     "Married name: Smith",
+                     "Former address: 1 Street",
+                     "Odds inventories: Over 1.9",
+                     "Inventories of odds: Over 1.9",
+                     "Aggregate markets: Over 1.9",
+                     "Directories of markets: Over 1.9",
+                     "Repositories of selections: Over 1.9",
+                     "Compendia of odds: Over 1.9",
+                     "Libraries of odds: Over 1.9",
+                     "Overall market: Over 1.9"):
+            redacted = arb.redact_secret_text(text)
+            self.assertNotIn("ada@example.com", redacted,
+                             text)
+            self.assertNotIn("0803", redacted, text)
+            self.assertNotIn("Smith", redacted, text)
+            self.assertNotIn("1.9", redacted, text)
+        for key in ("team_name", "player_name", "coach_name",
+                    "venue_name", "home_team_name",
+                    "market_name", "referee_full_name",
+                    "full_time", "complete_match", "scorecard",
+                    "wildcard"):
+            self.assertFalse(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+
+        legitimate = {
+            "form_model_name": "Form",
+            "glicko_model_name": "Glicko",
+            "bayesian_model_name": "Bayesian",
+            "logistic_model_name": "Logistic",
+            "neural_network_model_name": "Neural",
+            "both_teams_to_score_model": 0.5,
+            "model_expected_points": 1.4,
+            "additional_assistant_referee_name": "Jane Ref",
+            "reserve_assistant_referee_name": "Jane Ref",
+            "referee_observer_name": "Jane Ref",
+            "club_owner_name": "Jane Owner",
+            "president_name": "Jane President",
+            "team_manager_name": "Jane Manager",
+        }
+        for key, value in legitimate.items():
+            record = dict(base)
+            record[key] = value
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            if key not in ("president_name",
+                           "team_manager_name"):
+                record[key] = "anthropic"
+                self.assertIsNone(
+                    arb.coherent_judge_cohort(record), key)
+
+
+class RoundFortyTwoRegressionTests(unittest.TestCase):
+    def test_round_forty_two_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        actor_keys = [
+            "decision_chairman_name", "substitute_picker_name",
+            "alternate_chooser_name", "relief_decider_name",
+            "award_picker_name", "pronouncement_by",
+            "decision_on_behalf_of", "verdict_as_per",
+            "validated_by", "authenticated_by", "audited_by",
+            "evaluated_by", "assessed_by", "arbitrated_by",
+            "signed_off_by", "picker_instagram_handle",
+            "picker_twitter_handle", "picker_voiceprint",
+            "picker_passport", "sentencer_name",
+            "decision_captain_name", "reseller_name",
+        ]
+        for key in actor_keys:
+            record = dict(base)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("decision_chairman_name",
+                            "substitute_picker_name",
+                            "picker_instagram_handle"):
+                    return "anthropic"
+                raise AttributeError(name)
+
+        self.assertEqual(
+            set(arb.identity_attributes(Dynamic())),
+            {"decision_chairman_name",
+             "substitute_picker_name",
+             "picker_instagram_handle"})
+
+        proof_fields = [
+            "repeated_calls", "attempts_spent",
+            "attempts_expended", "retries_spent",
+            "machine_learning_latency_ms",
+            "time_to_last_token_ms", "tokens_spared",
+            "token_price", "sum_owed", "balance_owed",
+            "total_bitcoins", "total_won", "total_pesos",
+            "quarter_to_date_total",
+            "fiscal_year_to_date_total", "aggregate_costs",
+            "aggregate_bills", "broker_latency_ms",
+            "calls_placed", "responses_received",
+            "turnaround_ms", "total_spent",
+        ]
+        for field in proof_fields:
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+
+        packet_keys = [
+            "telegram_handle", "instagram_handle",
+            "twitter_handle", "tiktok_handle",
+            "youtube_channel", "github_profile",
+            "mastodon_handle", "bluesky_handle",
+            "threads_handle", "snapchat_handle",
+            "reddit_username", "twitch_handle", "wechat_id",
+            "viber_number", "born_on", "hometown",
+            "nationality", "nin_number",
+            "national_identity_number", "bvn_number",
+            "bank_verification_number", "blood_type",
+            "retina_scan", "house_number",
+            "apartment_number", "school_name",
+            "employer_name", "occupation", "salary",
+            "annual_income", "marital_status", "religion",
+            "ethnicity", "health_condition", "diagnosis",
+            "medication", "criminal_record", "credit_score",
+            "sons_name", "daughters_name", "husbands_name",
+            "roommate_name", "landlord_name",
+            "girlfriend_name", "complete_offering",
+            "complete_offerings",
+        ]
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for text in ("Telegram handle: ada",
+                     "Instagram handle: ada",
+                     "Blood type: O",
+                     "Nationality: Nigerian",
+                     "Employer name: Acme", "Salary: 100",
+                     "Marital status: single",
+                     "Complete offering: Over 1.9",
+                     "Complete offerings: Over 1.9"):
+            redacted = arb.redact_secret_text(text)
+            self.assertNotIn("ada", redacted, text)
+            self.assertNotIn("Acme", redacted, text)
+            self.assertNotIn("1.9", redacted, text)
+        self.assertIn(
+            "offering",
+            arb.redact_secret_text(
+                "The team offering chances down the left."))
+
+        legitimate = {
+            "president_name": "Jane President",
+            "club_president_name": "Jane President",
+            "team_manager_name": "Jane Manager",
+            "manager_name": "Jane Manager",
+            "foreman_name": "Jane Foreman",
+            "probability_model": "Poisson",
+            "captain_name": "Jane Captain",
+            "coach_name": "Jane Coach",
+        }
+        for key, value in legitimate.items():
+            record = dict(base)
+            record[key] = value
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+        record = dict(base)
+        record["probability_model"] = {"name": "Poisson"}
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+
+
+class RoundFortyThreeRegressionTests(unittest.TestCase):
+    def test_round_forty_three_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        actor_keys = [
+            "standin_picker_name", "elected_decider_name",
+            "cleared_by", "vetted_by", "checked_by",
+            "endorsed_picker_name", "picker_via",
+            "by_way_of", "under_authority_of",
+            "at_direction_of", "on_orders_of",
+            "representing", "acting_for", "speaking_for",
+            "for_and_on_behalf_of", "wholesaler_name",
+            "contractor_name", "subcontractor_name",
+            "aggregator_name", "licensee_name",
+            "carrier_name", "retailer_name",
+            "marketplace_name", "picker_facebook_profile",
+            "picker_face_id", "picker_thumbprint",
+            "picker_dna_profile", "picker_skype_id",
+            "picker_of_record", "decider_of_record",
+            "final_say", "final_word", "last_word",
+            "tiebreaker_name", "tie_breaker_name",
+            "casting_vote_name",
+        ]
+        for key in actor_keys:
+            record = dict(base)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("standin_picker_name",
+                            "picker_via", "final_say",
+                            "wholesaler_name",
+                            "interim_manager_name",
+                            "head_coach_name"):
+                    return "anthropic"
+                raise AttributeError(name)
+
+        self.assertEqual(
+            set(arb.identity_attributes(Dynamic())),
+            {"standin_picker_name", "picker_via",
+             "final_say", "wholesaler_name",
+             "interim_manager_name", "head_coach_name"})
+
+        roles = [
+            "interim_manager_name",
+            "caretaker_manager_name",
+            "acting_captain_name", "youth_coach_name",
+            "goalkeeping_coach_name", "fitness_coach_name",
+            "head_coach_name", "sporting_director_name",
+            "technical_director_name",
+            "academy_director_name", "kit_manager_name",
+            "stadium_manager_name", "physio_name",
+            "scout_name", "analyst_name",
+            "stand_in_goalkeeper_name",
+            "substitute_goalkeeper_name",
+            "former_coach_name", "incoming_manager_name",
+            "outgoing_manager_name",
+            "assistant_manager_name",
+            "first_team_coach_name",
+            "reserve_team_manager_name",
+            "under21_coach_name",
+            "womens_team_manager_name",
+        ]
+        for key in roles:
+            record = dict(base)
+            record[key] = "Jane Ordinary"
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        proof_fields = [
+            "duplicate_calls", "extra_calls",
+            "additional_calls", "further_attempts",
+            "more_retries", "queries_sent", "executions",
+            "attempts_burned", "budget_consumed",
+            "quota_used", "quota_consumed",
+            "allowance_used", "tokens_remaining",
+            "tokens_left", "token_allowance",
+            "token_quota", "token_budget",
+            "tokens_credited", "tokens_refunded",
+            "aggregator_latency_ms",
+            "wholesaler_latency_ms",
+            "contractor_latency_ms",
+            "operator_latency_ms", "time_to_first_byte_ms",
+            "time_to_response_ms",
+            "time_to_completion_ms", "time_to_answer_ms",
+            "cost_per_call", "price_per_request",
+            "total_coins", "total_sterling",
+            "life_to_date_total", "trailing_total",
+            "rolling_total", "all_time_total",
+            "grand_total", "net_cost", "gross_cost",
+            "total_expenses", "sum_total",
+        ]
+        for field in proof_fields:
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+        for field in ("total_shots", "total_corners",
+                      "total_goals", "aggregate_score",
+                      "combined_goals", "rolling_form",
+                      "trailing_form", "lifetime_goals"):
+            record = dict(base)
+            record["notes"] = {field: 12}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                field)
+
+        packet_keys = [
+            "skype_id", "mobile_number", "email_address",
+            "gender", "race", "disability",
+            "political_affiliation", "union_membership",
+            "drivers_licence", "brother_name",
+            "sister_name", "uncle_name", "aunt_name",
+            "cousin_name", "nephew_name", "niece_name",
+            "neighbour_name", "neighbor_name",
+            "friend_name", "colleague_name",
+            "teacher_name", "doctor_name", "face_scan",
+            "voice_sample", "height_cm", "weight_kg",
+            "shoe_size", "complete_listings",
+            "full_listings", "listings_complete",
+            "menu_complete", "assortment_complete",
+        ]
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for key in ("fixture_listings", "match_listings",
+                    "team_name", "player_name"):
+            self.assertFalse(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for text in ("Mobile number: 0803",
+                     "Gender: female",
+                     "Brother name: Bob",
+                     "Face scan: xyz", "Voice sample: xyz",
+                     "Height cm: 180", "Weight kg: 80",
+                     "Political affiliation: example",
+                     "Union membership: example",
+                     "Disability: example",
+                     "Complete listings: Over 1.9",
+                     "Assortment complete: Over 1.9",
+                     "Listings complete: Over 1.9"):
+            redacted = arb.redact_secret_text(text)
+            self.assertNotIn("0803", redacted, text)
+            self.assertNotIn("Bob", redacted, text)
+            self.assertNotIn("1.9", redacted, text)
+        self.assertEqual(
+            arb.redact_secret_text(
+                "Email address: a@example.com"),
+            "[redacted]")
+        for text in (
+                "The team offering chances down the left.",
+                "Height advantage at corners helps.",
+                "The brother club plays tonight.",
+                "Fixture listings show three matches."):
+            self.assertEqual(
+                arb.redact_secret_text(text), text)
+
+        statistical = {
+            "forecasting_model": "Poisson",
+            "simulation_model": "Monte Carlo",
+            "markov_model": "Markov",
+            "match_model": "Poisson",
+            "model_brier_score": 0.21,
+            "model_log_loss": 0.64,
+            "model_auc": 0.71,
+        }
+        for key, value in statistical.items():
+            record = dict(base)
+            record[key] = value
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record["notes"] = {key: value}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+        for key in ("forecasting_model",
+                    "simulation_model", "markov_model",
+                    "match_model"):
+            record = dict(base)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+        record = dict(base)
+        record["forecasting_model"] = {"name": "Poisson"}
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+        record = dict(base)
+        record["notes"] = {"elapsed_minutes": 78,
+                           "shots": 12, "corners": 6}
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+        record["notes"] = {"duration_minutes": 94,
+                           "shots": 12}
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+
+
+class RoundFortyFourRegressionTests(unittest.TestCase):
+    def test_round_forty_four_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+        actor_keys = [
+            "approved_picker_name", "chosen_picker_name",
+            "selected_picker_name",
+            "accredited_picker_name",
+            "recognised_picker_name",
+            "licensed_picker_name",
+            "certified_picker_name",
+            "mandated_picker_name",
+            "delegated_picker_name", "sworn_picker_name",
+            "credentialed_picker_name",
+            "qualified_picker_name", "vetted_picker_name",
+            "cleared_picker_name", "trusted_picker_name",
+            "genuine_picker_name",
+            "canonical_picker_name", "proven_picker_name",
+            "established_picker_name",
+            "nominated_picker_name", "sanctioner_name",
+            "delegator_name", "voter_name",
+            "guarantor_name", "underwriter_name",
+            "patron_name", "decision_accepted_by",
+            "decision_passed_by", "decision_mandated_by",
+            "decision_delegated_by",
+            "decision_appointed_by",
+            "decision_nominated_by",
+            "decision_elected_by",
+            "decision_designated_by",
+            "decision_recognised_by",
+            "decision_allowed_by", "decision_enabled_by",
+            "decision_facilitated_by",
+            "decision_brokered_by",
+            "decision_channelled_by",
+            "decision_relayed_by",
+            "decision_forwarded_by",
+            "decision_transmitted_by",
+            "decision_delivered_by", "decision_served_by",
+            "decision_hosted_by", "decision_sponsored_by",
+            "decision_guaranteed_by",
+            "decision_insured_by", "decision_financed_by",
+            "decision_bankrolled_by", "on_behalf_of",
+            "in_the_name_of", "on_the_authority_of",
+            "at_the_behest_of", "at_the_request_of",
+            "courtesy_of", "through_the_good_offices_of",
+            "per_procurationem", "on_behalf", "in_name_of",
+            "dealer_name", "franchisee_name",
+            "franchisor_name", "concessionaire_name",
+            "stockist_name", "importer_name",
+            "exporter_name", "fabricator_name",
+            "assembler_name", "integrator_name",
+            "picker_orcid", "picker_zoom",
+            "picker_facetime", "picker_kakaotalk",
+            "picker_line", "picker_matrix",
+            "picker_nostr", "picker_keybase",
+            "picker_threema", "picker_wire_handle",
+            "picker_teams_id", "picker_zoom_id",
+            "picker_facetime_id", "picker_orcid_id",
+            "picker_steam_id", "picker_gamertag",
+            "final_decision_name", "final_call_name",
+            "last_call", "deciding_vote",
+            "tie_breaking_vote", "casting_ballot",
+            "swing_vote", "final_voice", "decisive_voice",
+            "deciding_voice", "final_say_so",
+        ]
+        for key in actor_keys:
+            record = dict(base)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("on_behalf_of",
+                            "approved_picker_name",
+                            "joint_manager_name",
+                            "final_decision_name",
+                            "dealer_name"):
+                    return "anthropic"
+                raise AttributeError(name)
+
+        self.assertEqual(
+            set(arb.identity_attributes(Dynamic())),
+            {"on_behalf_of", "approved_picker_name",
+             "joint_manager_name", "final_decision_name",
+             "dealer_name"})
+
+        roles = [
+            "joint_manager_name", "player_manager_name",
+            "interim_head_coach_name",
+            "acting_head_coach_name",
+            "deputy_head_coach_name",
+            "assistant_head_coach_name",
+            "joint_head_coach_name",
+            "senior_team_manager_name",
+            "womens_head_coach_name", "under18_coach_name",
+            "under17_coach_name", "under19_coach_name",
+            "under20_coach_name", "u18_coach_name",
+            "u21_coach_name", "youth_team_coach_name",
+            "set_piece_coach_name",
+            "strength_and_conditioning_coach_name",
+            "director_of_football_name",
+            "head_of_recruitment_name", "club_doctor_name",
+            "team_doctor_name", "club_secretary_name",
+            "equipment_manager_name", "co_manager_name",
+        ]
+        for key in roles:
+            record = dict(base)
+            record[key] = "Jane Ordinary"
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+
+        statistical = [
+            "state_space_model", "hidden_markov_model",
+            "gaussian_process_model", "decision_tree_model",
+            "xgboost_model", "lightgbm_model",
+            "catboost_model", "time_series_model",
+            "autoregressive_model", "arima_model",
+            "copula_model", "probit_model",
+            "zero_inflated_poisson_model",
+            "negative_binomial_model", "skellam_model",
+            "maher_model", "poisson_model",
+        ]
+        for key in statistical:
+            record = dict(base)
+            record[key] = "Poisson"
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = {"name": "Poisson"}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+            record[key] = "anthropic"
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), key)
+        for key in ("model_rmse", "model_mae",
+                    "model_mse", "model_rps",
+                    "model_log_score",
+                    "model_spherical_score",
+                    "model_calibration_error", "model_ece",
+                    "model_sharpness", "model_resolution",
+                    "model_reliability",
+                    "model_discrimination", "model_gini",
+                    "model_ks_statistic"):
+            record = dict(base)
+            record["notes"] = {key: 0.21, "shots": 12,
+                               "corners": 6}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                key)
+
+        proof_fields = [
+            "query_count", "query_total",
+            "additional_query", "queries_dispatched",
+            "queries_issued", "queries_launched",
+            "queries_fired", "requests_dispatched",
+            "requests_submitted", "queries_submitted",
+            "queries_posted", "tries_taken",
+            "attempts_taken", "attempts_logged",
+            "attempts_recorded", "attempts_observed",
+            "attempts_registered", "attempts_counted",
+            "attempts_tallied", "inference_count",
+            "model_calls", "operator_calls",
+            "aggregator_calls", "wholesaler_calls",
+            "contractor_requests", "marketplace_calls",
+            "retailer_calls", "carrier_calls",
+            "licensee_calls", "subcontractor_calls",
+            "repeat_calls", "replayed_calls",
+            "replay_count", "second_attempts",
+            "followup_calls", "follow_up_requests",
+            "subsequent_calls", "another_call",
+            "one_more_call", "tokens_dispatched",
+            "input_tokens_sent", "prompt_tokens_submitted",
+            "output_tokens_generated",
+            "completion_tokens_produced",
+            "tokens_generated", "tokens_produced",
+            "tokens_emitted", "tokens_returned",
+            "tokens_received", "input_tokens_received",
+            "tokens_processed", "tokens_handled",
+            "tokens_invoiced", "tokens_debited",
+            "tokens_deducted", "tokens_withdrawn",
+            "tokens_allocated", "tokens_granted",
+            "tokens_purchased", "tokens_bought",
+            "tokens_expired", "cache_miss_tokens",
+            "cache_miss_count", "uncached_tokens",
+            "non_cached_tokens", "fresh_tokens",
+            "time_to_first_output", "time_to_first_result",
+            "time_to_first_word", "time_to_first_chunk",
+            "time_to_first_delta", "first_token_latency",
+            "first_byte_latency", "response_start_ms",
+            "stream_start_ms", "time_until_response",
+            "time_until_first_token",
+            "latency_to_first_token",
+            "delay_before_response", "wait_before_answer",
+            "elapsed_wall_ms", "dealer_latency_ms",
+            "franchisee_response_ms", "amount_remitted",
+            "amount_transferred", "amount_debited",
+            "amount_deducted", "amount_withdrawn",
+            "total_remitted", "funds_disbursed",
+            "disbursement_amount", "remittance_amount",
+            "settlement_amount", "amount_settled",
+            "spending_total", "outgoings_total",
+            "overhead_cost", "operating_cost",
+            "running_cost", "cost_per_response",
+            "cost_per_completion", "cost_per_generation",
+            "cost_per_execution", "cost_per_run",
+            "cost_per_invocation", "cost_per_try",
+            "cost_per_retry", "cost_per_million_tokens",
+            "price_per_1k_tokens",
+            "usd_per_million_tokens", "amount_in_dirhams",
+            "amount_in_riyals", "amount_in_dinars",
+            "amount_in_taka", "amount_in_hryvnia",
+            "fiscal_year_spend", "calendar_year_cost",
+            "season_spend", "quarter_spend",
+            "monthly_spend", "daily_cost", "weekly_cost",
+            "annual_cost", "yearly_spend",
+            "budget_exhausted", "quota_exhausted",
+            "allowance_exhausted", "budget_depleted",
+            "quota_consumption", "budget_usage",
+            "quota_usage", "allowance_usage",
+            "credits_left", "credit_balance",
+            "balance_remaining", "remaining_balance",
+            "available_credits", "pre_tax_cost",
+            "post_tax_cost", "tax_inclusive_cost",
+            "vat_inclusive_amount", "per_call_cost",
+        ]
+        for field in proof_fields:
+            record = dict(base)
+            record["notes"] = {field: 999999}
+            self.assertIsNone(
+                arb.coherent_judge_cohort(record), field)
+        for field in ("total_shots", "total_corners",
+                      "total_goals", "aggregate_score",
+                      "combined_goals", "rolling_form",
+                      "trailing_form", "lifetime_goals",
+                      "odds_range", "price_range"):
+            record = dict(base)
+            record["notes"] = {field: 12}
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge",
+                field)
+
+        packet_keys = [
+            "brother_in_law_name", "carer_name",
+            "caregiver_name", "flatmate_name",
+            "housemate_name", "tenant_name",
+            "employee_name", "staff_name", "worker_name",
+            "customer_name", "client_name",
+            "user_full_name", "account_name",
+            "member_name", "subscriber_name",
+            "patient_name", "student_name", "pupil_name",
+            "candidate_name", "applicant_name",
+            "sexual_orientation", "sexuality",
+            "political_views", "political_beliefs",
+            "religious_beliefs", "faith", "creed",
+            "ethnic_origin", "national_origin",
+            "country_of_origin", "mother_tongue",
+            "native_language", "first_language",
+            "pregnancy_status", "health_status",
+            "medical_condition", "mental_health",
+            "blood_group", "genetic_data", "facial_image",
+            "voice_recording", "palm_image", "gait_data",
+            "height_metres", "height_meters",
+            "height_feet", "weight_stone", "weight_pounds",
+            "waist_size", "chest_size", "hat_size",
+            "glove_size", "dress_size", "shirt_size",
+            "body_mass_index", "bmi",
+            "body_fat_percentage", "facetime_id",
+            "zoom_id", "teams_id", "kakaotalk_id",
+            "line_id", "matrix_id", "threema_id",
+            "wire_username", "orcid", "orcid_id",
+            "researcher_id", "steam_id", "xbox_gamertag",
+            "contact_email", "contact_phone",
+            "contact_name", "work_email", "office_email",
+            "business_email", "secondary_email",
+            "alternate_email", "primary_email",
+            "work_phone", "office_phone", "daytime_phone",
+            "direct_line", "direct_number",
+            "extension_number", "address",
+            "proposition_list", "specials_board",
+            "betting_coupon", "odds_coupon",
+            "coupon_of_odds", "accumulator_list",
+            "parlay_list", "complete_range_of_markets",
+            "entire_range_of_markets",
+            "full_spectrum_of_markets", "suite_of_markets",
+            "market_suite", "odds_suite", "betting_suite",
+            "selection_suite", "available_propositions",
+            "all_propositions",
+        ]
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for key in ("fixture_listings", "match_listings",
+                    "odds_range", "price_range",
+                    "team_name", "player_name"):
+            self.assertFalse(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        for text in (
+                "Sexual orientation: example",
+                "Political views: example",
+                "Religious beliefs: example",
+                "Ethnic origin: example",
+                "Address: 1 Main Street",
+                "My address is 1 Main Street",
+                "Facetime id: ada", "Zoom id: ada",
+                "Orcid: 0000-1", "Height metres: 1.8",
+                "Weight stone: 12", "Blood group: O",
+                "Complete range of markets: Over 1.9",
+                "Available propositions: Over 1.9",
+                "Betting coupon: Over 1.9",
+                "Proposition list: Over 1.9",
+                "Full suite of odds: 1.9"):
+            redacted = arb.redact_secret_text(text)
+            self.assertNotIn("example", redacted, text)
+            self.assertNotIn("Main", redacted, text)
+            self.assertNotIn("ada", redacted, text)
+            self.assertNotIn("1.9", redacted, text)
+            self.assertNotIn(".8", redacted, text)
+        for text in (
+                "Height advantage at corners helps.",
+                "The brother club plays tonight.",
+                "Fixture listings show three matches.",
+                "The odds range is wide.",
+                "Address the press conference at noon."):
+            self.assertEqual(
+                arb.redact_secret_text(text), text)
+
+        class AlwaysEqual(str):
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                return True
+
+        self.assertIsNone(arb.identity_key_kind(
+            "headcoachname", AlwaysEqual("Jane Ordinary")))
+        self.assertEqual(arb.identity_key_kind(
+            "headcoachname", AlwaysEqual("gemini")),
+            "provider")
+        self.assertEqual(arb.identity_key_kind(
+            "headcoachname", AlwaysEqual("gemini")),
+            "provider")
+        self.assertIsNone(arb.identity_key_kind(
+            "headcoachname", AlwaysEqual("Jane Ordinary")))
+
+        class RaisingHash(str):
+            def __hash__(self):
+                raise RuntimeError("hostile hash")
+
+        self.assertIsNone(arb.identity_key_kind(
+            "headcoachname", RaisingHash("Jane Ordinary")))
+        before = len(arb._IDENTITY_KEY_CACHE)
+        arb.identity_key_kind(
+            "headcoachname", "x" * 200000)
+        for _index in range(5):
+            arb.identity_key_kind(
+                "headcoachname", float("nan"))
+        self.assertEqual(
+            len(arb._IDENTITY_KEY_CACHE), before)
+
+
+class RoundFortyFiveRegressionTests(unittest.TestCase):
+    def test_round_forty_five_neighbours(self):
+        base = dict(judge_group(), judge_attempts=1,
+                    judge_transport_attempts=1,
+                    judge_latency_ms=1000.0)
+
+        def cohort(key, value):
+            record = dict(base)
+            record[key] = value
+            return arb.coherent_judge_cohort(record)
+
+        for key in (
+                "ratified_picker_name",
+                "validated_picker_name", "officer_in_charge",
+                "person_in_charge", "proxy_name",
+                "nominee_name", "appointee_name",
+                "designee_name", "delegate_name",
+                "representative_name", "agent_name",
+                "attorney_name", "envoy_name",
+                "emissary_name", "spokesperson_name",
+                "contracting_party_name",
+                "counterparty_name"):
+            self.assertIsNone(cohort(key, "anthropic"), key)
+        self.assertIsNone(cohort("actor_name", "anthropic"))
+        self.assertIsNone(cohort("actor_name", ["anthropic"]))
+        self.assertIsNone(cohort(
+            "actor_name", {"name": "anthropic"}))
+        self.assertEqual(
+            cohort("actor_name", "Jane Ordinary"), "judge")
+
+        class Dynamic:
+            def __getattr__(self, name):
+                if name in ("proxy_name", "nominee_name",
+                            "agent_name", "officer_in_charge",
+                            "ratified_picker_name"):
+                    return "anthropic"
+                raise AttributeError(name)
+
+        self.assertEqual(
+            set(arb.identity_attributes(Dynamic())),
+            {"proxy_name", "nominee_name", "agent_name",
+             "officer_in_charge", "ratified_picker_name"})
+
+        roles = (
+            "groundskeeper_name", "data_analyst_name",
+            "chief_executive_name", "managing_director_name",
+            "general_manager_name",
+            "operations_manager_name",
+            "commercial_director_name",
+            "finance_director_name",
+            "marketing_director_name",
+            "communications_director_name",
+            "league_president_name",
+            "federation_president_name",
+            "association_president_name",
+            "honorary_president_name",
+            "life_president_name",
+            "executive_chairman_name",
+            "non_executive_director_name",
+            "independent_director_name", "team_member_name",
+            "staff_member_name", "club_member_name",
+            "board_member_name", "boardmember_name",
+            "committee_member_name", "panel_member_name",
+            "club_president_name", "team_manager_name",
+            "joint_manager_name")
+        for key in roles:
+            self.assertEqual(
+                cohort(key, "Jane Ordinary"), "judge", key)
+            self.assertIsNone(cohort(key, "anthropic"), key)
+
+        models = (
+            "logistic_regression_model",
+            "markov_chain_model", "shots_model",
+            "corners_model", "goals_model",
+            "forecast_model", "prediction_model",
+            "bivariate_model", "trivariate_model",
+            "ordered_probit_model", "multinomial_model",
+            "dirichlet_model", "gaussian_model",
+            "kernel_model", "spline_model",
+            "ensemble_model", "stacking_model",
+            "blending_model")
+        for key in models:
+            for value in ("Poisson", {"name": "Poisson"},
+                          {"family": "Poisson",
+                           "rate": 1.2}):
+                self.assertEqual(
+                    cohort(key, value), "judge", (key, value))
+            self.assertIsNone(cohort(key, "anthropic"), key)
+        for key in (
+                "model_precision", "model_recall", "model_f1",
+                "model_pr_auc", "model_clv", "model_roi",
+                "model_yield", "model_profit", "model_loss",
+                "model_variance", "model_std", "model_mean",
+                "model_median", "model_quantile",
+                "model_percentile", "model_rank",
+                "model_index", "model_coefficient",
+                "model_intercept", "model_slope",
+                "model_weight", "model_prior",
+                "model_posterior", "model_likelihood",
+                "model_deviance", "model_aic", "model_bic",
+                "model_p_value", "model_z_score",
+                "model_t_statistic"):
+            self.assertEqual(cohort("notes", {
+                key: 0.21, "shots": 12, "corners": 6}),
+                "judge", key)
+
+        proof = (
+            "duration_seconds", "elapsed_seconds",
+            "disbursements", "completion_count",
+            "generation_count", "sampling_calls",
+            "decode_steps", "decoded_tokens",
+            "encoded_tokens", "context_tokens",
+            "call_volume", "request_volume", "query_volume",
+            "traffic_volume", "usage_total",
+            "consumption_total")
+        for field in proof:
+            self.assertIsNone(cohort("notes", {
+                field: 999999, "shots": 12,
+                "corners": 6}), field)
+            self.assertIsNone(cohort(field, 999999), field)
+        self.assertEqual(cohort("notes", {
+            "duration_minutes": 90, "shots": 12}), "judge")
+        self.assertEqual(cohort("notes", {
+            "match_duration_seconds": 5400,
+            "shots": 12}), "judge")
+        self.assertEqual(cohort("notes", {
+            "duration_seconds": 1.0, "shots": 12}),
+            "judge")
+        record = dict(base, judge_tokens_out=88,
+                      decoded_tokens=88)
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+        record = dict(base, judge_cost=1.5,
+                      disbursements=1.5)
+        self.assertEqual(
+            arb.coherent_judge_cohort(record), "judge")
+
+        packet_keys = (
+            "supervisor_name", "next_of_kin", "citizenship",
+            "relationship_status", "dependents",
+            "number_of_children", "household_size", "wage",
+            "earnings", "pension_number",
+            "insurance_number", "policy_number",
+            "membership_number", "loyalty_number",
+            "frequent_flyer_number", "vehicle_registration",
+            "licence_plate_number", "device_id", "imei",
+            "mac_address", "ip_address", "gps_coordinates",
+            "home_coordinates", "current_location",
+            "live_location", "whereabouts", "itinerary",
+            "travel_plans", "flight_number",
+            "betting_markets")
+        for key in packet_keys:
+            self.assertTrue(arb.secret_shaped_key(
+                arb._normalised_identity_key(key), key), key)
+        stripped = arb._strip_secrets({
+            key: "example" for key in (
+                "next_of_kin", "citizenship",
+                "betting_markets", "supervisor_name",
+                "device_id", "current_location",
+                "fixture_listings", "odds_range",
+                "team_name")})
+        self.assertEqual(
+            set(stripped),
+            {"fixture_listings", "odds_range", "team_name"})
+        for text in ("Betting options with a price 1.9",
+                     "Wagering options with a price 1.9"):
+            self.assertNotIn(
+                "1.9", arb.redact_secret_text(text), text)
+        for text in (
+                "Height advantage at corners helps.",
+                "The brother club plays tonight.",
+                "Fixture listings show three matches.",
+                "Match listings show three matches.",
+                "The odds range is wide.",
+                "The price range is wide.",
+                "Address the press conference at noon."):
+            self.assertEqual(
+                arb.redact_secret_text(text), text)
+
+        class HostileKey(str):
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                return True
+
+        record = dict(base)
+        record[HostileKey("picker_name")] = "anthropic"
+        self.assertIsNone(arb.coherent_judge_cohort(record))
+        record = dict(base)
+        record[b"picker_name"] = "anthropic"
+        self.assertIsNone(arb.coherent_judge_cohort(record))
+        for key in ("picker_name", "judge_name",
+                    "decision_maker", "chosen_by",
+                    "selected_by", "provider_name"):
+            self.assertIsNone(cohort(key, 1), key)
+            self.assertIsNone(cohort(key, True), key)
+        self.assertEqual(
+            cohort("referee_evidence", 0.5), "judge")
+
+        kimi = judge_group(
+            judge_route="kimi_judge",
+            judge_route_attempted="kimi_judge",
+            judge_provider="kimi_token_pass",
+            judge_model="kimi-k3.1-pro")
+        self.assertIsNone(
+            arb.token_pass_purchase_state([kimi]))
+        self.assertIsNone(arb.token_pass_purchase_state([
+            dict(kimi, judge_attempts=1,
+                 judge_transport_attempts=0,
+                 judge_latency_ms=1000.0)]))
+        self.assertIsNone(arb.token_pass_purchase_state([
+            dict(kimi, judge_attempts=1,
+                 judge_transport_attempts=1)]))
+        self.assertTrue(arb.token_pass_purchase_state([
+            dict(kimi, judge_attempts=1,
+                 judge_transport_attempts=1,
+                 judge_latency_ms=1000.0)]))
+        self.assertIsNone(arb.token_pass_purchase_state([
+            dict(kimi, judge_attempts=1,
+                 judge_transport_attempts=1,
+                 judge_latency_ms=1000.0,
+                 proxy_name="anthropic")]))
