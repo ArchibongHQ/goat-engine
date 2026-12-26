@@ -9,8 +9,7 @@
 // refuses by name and is never generation proof. Rows are judged
 // by ok and reason together, never by recorded alone, because
 // exact republication reads recorded false beside ok true. A
-// record failure still moves the pointer and blocks only the
-// trial reveal. A missing secret makes no fetch at all. The
+// record failure still moves the pointer; generationRecordFailed alarms the generation fault and claim self-record still reveals once. A missing secret makes no fetch at all. The
 // secret reaches this caller through the environment only and is
 // never printed. Saved job body adoption stays under its body
 // gate, and vault provisioning on both sides remains owed: until
@@ -21,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { completeGeneration } from './publish-board-identity.mjs';
 
 const refuse = (reason) => ({ ok: false, generationProof: false,
-  reason, revealBlockedByRecordFailure: true, results: [] });
+  reason, generationRecordFailed: true, results: [] });
 
 // Reads finished boards from the named input file, either a bare
 // array or an object with a boards array, and completes the
@@ -49,8 +48,8 @@ export async function runGenerationCompletion({ boardsPath,
     && result.results.every((row) => row.reason === null);
   return { ok: generationProof, generationProof,
     reason: generationProof ? null : result.reason,
-    revealBlockedByRecordFailure:
-      result.revealBlockedByRecordFailure === true,
+    generationRecordFailed:
+      result.generationRecordFailed === true,
     results: result.results };
 }
 

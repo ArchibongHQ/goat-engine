@@ -673,6 +673,7 @@ test('B8 stripped slip, no registry row, journal leg hash is null not bound', ()
   const registry = r.db.data.codedDayRegistry
     .find((x) => x.status === 'coded');
   assert.equal(registry.legIdentityHash, null);
+  assert.equal(registry.source, 'claim_self_record');
 });
 
 test('B8 registry row without leg hash journals null with named limit', () => {

@@ -6,7 +6,7 @@
 // whole board never cross the wire. The app validates the identity
 // against its own loaded signed board and records the day in date
 // order; exact republication is idempotent, so bounded retry is
-// safe. Failure is named and blocks only the trial reveal path;
+// safe. Failure is named as generationRecordFailed: the producer record did not land and must alarm, while claim self-record still records the coded day and reveals once;
 // the board stays readable and paid tiers are unaffected.
 // Downside named plainly: a new authenticated surface, a shared
 // secret that belongs in the secure vault and reaches this client
@@ -248,8 +248,8 @@ export async function publishBoardIdentity({ identity, url, secret,
 // idempotent at the app. Identity is built locally, so the code
 // is stripped before any request and only identity crosses the
 // wire. A record failure still moves the pointer, because the
-// board itself serves and only the trial reveal blocks closed by
-// name; later dates then stop, so a retry publishes the failed
+// board itself serves and generationRecordFailed alarms the
+// fault while claim self-record still reveals once; later dates stop, so a retry publishes the failed
 // day before any later day can poison the recorded order. A
 // signing failure publishes nothing and moves no pointer.
 export async function completeGeneration({ boards, signBundle,
@@ -257,7 +257,7 @@ export async function completeGeneration({ boards, signBundle,
   secret = '', fetchImpl = fetch } = {}) {
   const malformed = { ok: false,
     reason: 'generation_completion_malformed',
-    revealBlockedByRecordFailure: true, results: [] };
+    generationRecordFailed: true, results: [] };
   if (!Array.isArray(boards) || typeof signBundle !== 'function'
     || typeof moveServingPointer !== 'function'
     || (publishIdentity !== null
@@ -291,7 +291,7 @@ export async function completeGeneration({ boards, signBundle,
       row.reason = 'board_bundle_signing_failed';
       results.push(row);
       return { ok: false, reason: row.reason,
-        revealBlockedByRecordFailure: true, results };
+        generationRecordFailed: true, results };
     }
     let published;
     try {
@@ -314,17 +314,17 @@ export async function completeGeneration({ boards, signBundle,
       row.reason = row.reason || 'board_pointer_move_failed';
       results.push(row);
       return { ok: false, reason: row.reason,
-        revealBlockedByRecordFailure: published?.ok !== true,
+        generationRecordFailed: published?.ok !== true,
         results };
     }
     results.push(row);
     if (published?.ok !== true) {
       return { ok: false, reason: row.reason,
-        revealBlockedByRecordFailure: true, results };
+        generationRecordFailed: true, results };
     }
   }
   return { ok: true, reason: null,
-    revealBlockedByRecordFailure: false, results };
+    generationRecordFailed: false, results };
 }
 
 // Command line entry for the generation step. Reads a generation

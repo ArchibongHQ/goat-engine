@@ -499,7 +499,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // only. Returns true on identity mismatch: same generation bound
   // to different leg or code hashes. A replacement generation on
   // the same date is a new row on the same coded day, not mismatch.
-  const recordObservation = (data, obs) => {
+  // Source is closed: producer_publication from the publication seam,
+  // claim_self_record from user start or claim paths. Legacy rows
+  // without source read unknown and are never rewritten.
+  const recordObservation = (data, obs, source = 'claim_self_record') => {
     if (!obs.boardDate) return false;
     // A mismatched board records nothing: recording it as an
     // unavailable day could cure a coded day that was in truth
@@ -547,7 +550,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         return false;
       }
       data.codedDayRegistry.push({ ...obs.identity, status: 'coded',
-        publishedAt: now() });
+        source, publishedAt: now() });
       return false;
     }
     const exists = data.codedDayRegistry.some((r) => r.boardDate === obs.boardDate
@@ -555,7 +558,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     if (!exists) {
       data.codedDayRegistry.push({ boardDate: obs.boardDate, status: obs.status,
         reason: obs.reason, generationId: null, category: 'three_odds',
-        publishedAt: now() });
+        source, publishedAt: now() });
     }
     return false;
   };
@@ -570,9 +573,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // by name and records nothing, exact republication aside, so a
   // late empty record can never cure a skipped day that may in
   // truth have been the coded day that was missed. Record failure
-  // fails closed by name; the caller keeps the board readable
-  // without the trial code. Downside: a registry outage delays
-  // the reveal until recording succeeds, and a day missed before
+  // fails closed by name; the caller keeps the board readable.
+  // Claim self-record still records the coded day and reveals
+  // once, so generationRecordFailed alarms the fault without
+  // claiming the reveal is blocked. Downside: a registry outage and a day missed before
   // any later day is recorded can still arrive late in order,
   // because order is the only proof this seam holds. The producer
   // publication step remains the real fix for missed days.
@@ -697,7 +701,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         }
         const beforeRows = data.codedDayRegistry.length;
         const beforeJson = JSON.stringify(data.codedDayRegistry);
-        const mismatch = recordObservation(data, obs);
+        const mismatch = recordObservation(data, obs, 'producer_publication');
         outcome = { ok: !mismatch, recorded: !mismatch
             && data.codedDayRegistry.length > beforeRows,
           status: obs.status,
@@ -745,9 +749,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // the stated leg hash and with any bound or recomputed proof is
   // proven leg identity even when the served slip strips legs to a
   // count, which ends null leg hash journalling for stamped days.
-  // Failure blocks only the trial reveal path through the existing
-  // publish result; the board stays readable and paid tiers are
-  // unaffected. Downside named plainly: a new authenticated
+  // Failure alarms as generationRecordFailed; claim self-record
+  // still reveals once, the board stays readable and paid tiers
+  // are unaffected. Downside named plainly: a new authenticated
   // surface, secret handling in the vault, and app store
   // availability coupled to generation. An intent file was
   // rejected because unviewed days would still wait for app

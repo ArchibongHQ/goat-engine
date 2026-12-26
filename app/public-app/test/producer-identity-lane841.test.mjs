@@ -65,6 +65,7 @@ test('producer identity records coded day hashes only, idempotent', () => {
   const row = r.db.data.codedDayRegistry[0];
   assert.equal(row.codeHash, identity.codeHash);
   assert.equal(row.legIdentityHash, identity.legIdentityHash);
+  assert.equal(row.source, 'producer_publication');
   assert.equal(JSON.stringify(r.db.data).includes(code), false);
   assert.equal('legTuples' in row, false);
 });

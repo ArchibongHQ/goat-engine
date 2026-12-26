@@ -56,7 +56,7 @@ test('reads named input, sign publish pointer, identity only',
     assert.equal(result.ok, true);
     assert.equal(result.generationProof, true);
     assert.equal(result.reason, null);
-    assert.equal(result.revealBlockedByRecordFailure, false);
+    assert.equal(result.generationRecordFailed, false);
     assert.deepEqual(events, [
       'sign:2026-12-26', 'publish:2026-12-26', 'pointer:2026-12-26',
       'sign:2026-12-27', 'publish:2026-12-27', 'pointer:2026-12-27',
@@ -79,7 +79,7 @@ test('empty batch refuses as generation proof, no step runs',
       assert.equal(result.ok, false);
       assert.equal(result.generationProof, false);
       assert.equal(result.reason, 'generation_runner_empty_batch');
-      assert.equal(result.revealBlockedByRecordFailure, true);
+      assert.equal(result.generationRecordFailed, true);
       assert.deepEqual(result.results, []);
       assert.deepEqual(events, []);
     }
@@ -116,13 +116,13 @@ test('record failure moves pointer and blocks reveal only', async () => {
     });
     assert.equal(result.ok, false);
     assert.equal(result.generationProof, false);
-    assert.equal(result.revealBlockedByRecordFailure, true);
+    assert.equal(result.generationRecordFailed, true);
     assert.equal(result.results[0].pointerMoved, true);
     assert.deepEqual(events, ['sign:2026-12-26',
       'publish:2026-12-26', 'pointer:2026-12-26']);
   });
 
-test('missing secret makes no fetch, pointer moves, reveal blocks',
+test('missing secret makes no fetch, pointer moves, generation record failed alarms',
   async () => {
     const events = [];
     let fetches = 0;
@@ -136,7 +136,7 @@ test('missing secret makes no fetch, pointer moves, reveal blocks',
     assert.equal(fetches, 0);
     assert.equal(result.ok, false);
     assert.equal(result.generationProof, false);
-    assert.equal(result.revealBlockedByRecordFailure, true);
+    assert.equal(result.generationRecordFailed, true);
     assert.equal(result.results[0].pointerMoved, true);
     assert.deepEqual(events, ['sign:2026-12-26', 'pointer:2026-12-26']);
   });

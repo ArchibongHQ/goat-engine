@@ -225,7 +225,7 @@ test('case 4 kill inside registry transaction: whole or nothing',
     const w = world({ db });
     const boards = [coded(code)];
     const killed = await w.run(boards);
-    assert.equal(killed.result.revealBlockedByRecordFailure, true);
+    assert.equal(killed.result.generationRecordFailed, true);
     assertLawful(w.state(),
       { signed: 1, recorded: 0, pointer: `gen-${DATE}`, journal: 0 },
       { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 });
@@ -258,7 +258,7 @@ test('case 5 same kill points with secret unset: no fetch, blocked',
         killAt: killAt === 'publication' ? null : killAt,
         publishMode: 'wire', secret: '' });
       assert.equal(killed.fetches, 0);
-      assert.equal(killed.result.revealBlockedByRecordFailure, true);
+      assert.equal(killed.result.generationRecordFailed, true);
       assertLawful(w.state(),
         { signed: 1, recorded: 0,
           pointer: killAt === 'signing' ? null : `gen-${DATE}`,
@@ -333,7 +333,7 @@ test('case 7 record failure plus two-stealer race: reveal once',
     const boards = [coded(code)];
     const failed = await w.run(boards,
       { publishMode: 'record-failure' });
-    assert.equal(failed.result.revealBlockedByRecordFailure, true);
+    assert.equal(failed.result.generationRecordFailed, true);
     assertLawful(w.state(),
       { signed: 1, recorded: 0, pointer: `gen-${DATE}`, journal: 0 },
       { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 });
