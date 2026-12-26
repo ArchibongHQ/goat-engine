@@ -137,7 +137,9 @@ def votes_from_context(context):
             votes.append(vote)
         lean = str(value.get("lean") or value.get(
             "direction") or "").lower()
-        lean_prob = _prob(value.get("lean_probability")) or 0.62
+        # Bare lean earns nothing: a direction word with no lawful
+        # recorded magnitude used to vote at an invented 0.62.
+        lean_prob = _prob(value.get("lean_probability"))
         lean_map = {
             "home": ("1X2", "Home"), "away": ("1X2", "Away"),
             "draw": ("1X2", "Draw"),
@@ -146,7 +148,7 @@ def votes_from_context(context):
             "yes": ("Both Teams To Score", "Yes"),
             "btts_yes": ("Both Teams To Score", "Yes"),
         }
-        if lean in lean_map and not probs:
+        if lean in lean_map and not probs and lean_prob is not None:
             market, outcome = lean_map[lean]
             vote = dict(base)
             vote.update({"market": value.get("market") or market,
