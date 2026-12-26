@@ -38,6 +38,8 @@ Usage:
   backup_to_r2.py --verify-only
   backup_to_r2.py --restore-check <key> [--require-encryption]
   backup_to_r2.py --restore-download <key> --out <dir>
+  backup_to_r2.py --restore-drill-local <archive.tar.xz> --out <dir>
+                  [--sha256 <hex>]
 
 Encryption scope (B32): validate_backup_config checks the bucket and
 prefix split with one scoped token per bucket, and the encryption
@@ -53,6 +55,11 @@ the worker GET route, joins the parts, verifies each part hash
 and the whole-file hash against the manifest, then extracts a
 .tar.xz archive into the named output folder only. It never
 overwrites live data; the caller names a scratch folder.
+--restore-drill-local drills an archive already on disk: no
+credential, no mint, no object list, no manifest. It checks the
+optional sha256, then extracts through the same member judge as
+--restore-download into the named folder only, and never deletes
+or overwrites the archive or any existing target.
   backup_to_r2.py --engine-snapshot --engine-repo <path> --engine-head <sha>
 
 Engine snapshot is a one-off final snapshot, not part of the daily job.
@@ -541,171 +548,225 @@ def restore_download(key, out_dir):
     log(f"restore-download ok {key} size={entry['size']} "
         f"parts={len(parts)} sha256={entry['sha256']}")
     if key.endswith(".tar.xz"):
-        # Judge every member before extracting any, so a hostile
-        # member refuses the whole restore cleanly by name with
-        # nothing partial extracted. The data filter alone raises
-        # an uncaught exception part-way through extraction and
-        # silently sanitises absolute member names into success.
-        try:
-            with tarfile.open(joined, "r:xz") as tf:
-                members = tf.getmembers()
-                hostile = None
-                for member in members:
-                    if member.name.startswith("/") or \
-                            ".." in member.name.split("/"):
-                        hostile = member.name
-                        break
-                if hostile is not None:
-                    log(f"restore-download FAIL {key}: hostile "
-                        f"archive member {hostile!r:.120} refused, "
-                        "nothing extracted")
-                    joined.unlink(missing_ok=True)
-                    return 1
-                # Simulate the member sequence before extracting
-                # any member. The clash check below judges targets
-                # against the folder as it is now, so it cannot see
-                # a link an earlier member creates, a duplicate
-                # target, or a hardlink aliasing a pre-existing
-                # file. Refuse those by name, nothing extracted.
-                # Lawful shapes stay lawful: a directory member on
-                # a directory an earlier member made or implied, a
-                # symlink no later member writes through, and a
-                # hardlink to an earlier regular member.
-                def norm(name):
-                    return tuple(p for p in name.split("/")
-                                 if p not in ("", "."))
-                seen = {}
-                regular = set()
-                sequence = None
-                for member in members:
-                    parts = norm(member.name)
-                    if not parts:
-                        continue
-                    for i in range(1, len(parts)):
-                        parent_kind = seen.get(parts[:i])
-                        if parent_kind == "symlink":
-                            sequence = (member.name, "travels through "
-                                        "an earlier symlink member")
-                            break
-                        if parent_kind not in (None, "dir",
-                                               "implicit"):
-                            sequence = (member.name, "travels through "
-                                        "an earlier non-directory "
-                                        "member")
-                            break
-                    if sequence is not None:
-                        break
-                    kind = ("dir" if member.isdir() else
-                            "symlink" if member.issym() else
-                            "hardlink" if member.islnk() else
-                            "file" if member.isfile() else "other")
-                    prior = seen.get(parts)
-                    if prior is not None and not (
-                            kind == "dir"
-                            and prior in ("dir", "implicit")):
-                        sequence = (member.name, "duplicates an "
-                                    "earlier member target")
-                        break
-                    if kind == "hardlink" and \
-                            norm(member.linkname) not in regular:
-                        sequence = (member.name, "hardlink does not "
-                                    "point at an earlier regular "
-                                    "member")
-                        break
-                    for i in range(1, len(parts)):
-                        seen.setdefault(parts[:i], "implicit")
-                    seen[parts] = kind
-                    if kind == "file":
-                        regular.add(parts)
-                if sequence is not None:
-                    log(f"restore-download FAIL {key}: hostile "
-                        f"archive member {sequence[0]!r:.120} refused, "
-                        f"{sequence[1]}, nothing extracted")
-                    joined.unlink(missing_ok=True)
-                    return 1
-                targets = [out_dir / m.name for m in members]
-                # Refuse before extracting anything when a target
-                # already exists, except a directory member landing
-                # on a real directory. A pre-existing file or link
-                # parent also refuses, so extraction can never
-                # overwrite first and fail part-way.
-                clash = None
-                for member, target in zip(members, targets):
-                    if target.exists() or target.is_symlink():
-                        if not (member.isdir()
-                                and target.is_dir()
-                                and not target.is_symlink()):
-                            clash = member.name
-                            break
-                    parent = target.parent
-                    while parent != out_dir and \
-                            out_dir in parent.parents:
-                        if parent.exists() or parent.is_symlink():
-                            if parent.is_symlink() or \
-                                    not parent.is_dir():
-                                clash = member.name
-                                break
-                        parent = parent.parent
-                    if clash is not None:
-                        break
-                if clash is not None:
-                    log(f"restore-download FAIL {key}: target "
-                        f"{clash!r:.120} already exists, restore "
-                        "refused, nothing extracted")
-                    joined.unlink(missing_ok=True)
-                    return 1
-                for member in members:
-                    try:
-                        tarfile.data_filter(member, str(out_dir))
-                    except (tarfile.FilterError, OSError):
-                        hostile = member.name
-                        break
-                if hostile is not None:
-                    log(f"restore-download FAIL {key}: hostile "
-                        f"archive member {hostile!r:.120} refused, "
-                        "nothing extracted")
-                    joined.unlink(missing_ok=True)
-                    return 1
-                preexisting = {t for t in targets
-                               if t.exists() or t.is_symlink()}
-                implicit = set()
-                for target in targets:
-                    parent = target.parent
-                    while parent != out_dir and \
-                            out_dir in parent.parents:
-                        if not (parent.exists()
-                                or parent.is_symlink()):
-                            implicit.add(parent)
-                        parent = parent.parent
-                try:
-                    tf.extractall(out_dir, members=members,
-                                  filter="data")
-                except (tarfile.TarError, EOFError, OSError) as exc:
-                    for target in targets:
-                        if target in preexisting:
-                            continue
-                        if not (target.is_dir()
-                                and not target.is_symlink()):
-                            target.unlink(missing_ok=True)
-                    dirs = {t for t in targets
-                            if t not in preexisting} | implicit
-                    for path in sorted(dirs,
-                                       key=lambda p: len(p.parts),
-                                       reverse=True):
-                        if path.is_dir() and not path.is_symlink():
-                            try:
-                                path.rmdir()
-                            except OSError:
-                                pass
-                    raise
-        except (tarfile.TarError, EOFError, OSError) as exc:
-            log(f"restore-download FAIL {key}: unreadable archive "
-                f"({type(exc).__name__}), restore refused")
+        if _extract_tar_xz(joined, out_dir, key,
+                           "restore-download") is None:
             joined.unlink(missing_ok=True)
             return 1
-        log(f"restore-download extracted {key} files={len(members)} "
-            f"into {out_dir}")
     return 0
+
+
+def _extract_tar_xz(archive, out_dir, label, prefix):
+    """Judge every member, then extract into out_dir only.
+
+    Returns the member count on success, None on any refusal.
+    Nothing partial extracts on a refusal, existing targets are
+    never overwritten, and the archive file itself is never
+    deleted here. The caller owns the archive.
+    """
+    import tarfile
+    # Judge every member before extracting any, so a hostile
+    # member refuses the whole restore cleanly by name with
+    # nothing partial extracted. The data filter alone raises
+    # an uncaught exception part-way through extraction and
+    # silently sanitises absolute member names into success.
+    try:
+        with tarfile.open(archive, "r:xz") as tf:
+            members = tf.getmembers()
+            hostile = None
+            for member in members:
+                if member.name.startswith("/") or \
+                        ".." in member.name.split("/"):
+                    hostile = member.name
+                    break
+            if hostile is not None:
+                log(f"{prefix} FAIL {label}: hostile "
+                    f"archive member {hostile!r:.120} refused, "
+                    "nothing extracted")
+                return None
+            # Simulate the member sequence before extracting
+            # any member. The clash check below judges targets
+            # against the folder as it is now, so it cannot see
+            # a link an earlier member creates, a duplicate
+            # target, or a hardlink aliasing a pre-existing
+            # file. Refuse those by name, nothing extracted.
+            # Lawful shapes stay lawful: a directory member on
+            # a directory an earlier member made or implied, a
+            # symlink no later member writes through, and a
+            # hardlink to an earlier regular member.
+            def norm(name):
+                return tuple(p for p in name.split("/")
+                             if p not in ("", "."))
+            seen = {}
+            regular = set()
+            sequence = None
+            for member in members:
+                parts = norm(member.name)
+                if not parts:
+                    continue
+                for i in range(1, len(parts)):
+                    parent_kind = seen.get(parts[:i])
+                    if parent_kind == "symlink":
+                        sequence = (member.name, "travels through "
+                                    "an earlier symlink member")
+                        break
+                    if parent_kind not in (None, "dir",
+                                           "implicit"):
+                        sequence = (member.name, "travels through "
+                                    "an earlier non-directory "
+                                    "member")
+                        break
+                if sequence is not None:
+                    break
+                kind = ("dir" if member.isdir() else
+                        "symlink" if member.issym() else
+                        "hardlink" if member.islnk() else
+                        "file" if member.isfile() else "other")
+                prior = seen.get(parts)
+                if prior is not None and not (
+                        kind == "dir"
+                        and prior in ("dir", "implicit")):
+                    sequence = (member.name, "duplicates an "
+                                "earlier member target")
+                    break
+                if kind == "hardlink" and \
+                        norm(member.linkname) not in regular:
+                    sequence = (member.name, "hardlink does not "
+                                "point at an earlier regular "
+                                "member")
+                    break
+                for i in range(1, len(parts)):
+                    seen.setdefault(parts[:i], "implicit")
+                seen[parts] = kind
+                if kind == "file":
+                    regular.add(parts)
+            if sequence is not None:
+                log(f"{prefix} FAIL {label}: hostile "
+                    f"archive member {sequence[0]!r:.120} refused, "
+                    f"{sequence[1]}, nothing extracted")
+                return None
+            targets = [out_dir / m.name for m in members]
+            # Refuse before extracting anything when a target
+            # already exists, except a directory member landing
+            # on a real directory. A pre-existing file or link
+            # parent also refuses, so extraction can never
+            # overwrite first and fail part-way.
+            clash = None
+            for member, target in zip(members, targets):
+                if target.exists() or target.is_symlink():
+                    if not (member.isdir()
+                            and target.is_dir()
+                            and not target.is_symlink()):
+                        clash = member.name
+                        break
+                parent = target.parent
+                while parent != out_dir and \
+                        out_dir in parent.parents:
+                    if parent.exists() or parent.is_symlink():
+                        if parent.is_symlink() or \
+                                not parent.is_dir():
+                            clash = member.name
+                            break
+                    parent = parent.parent
+                if clash is not None:
+                    break
+            if clash is not None:
+                log(f"{prefix} FAIL {label}: target "
+                    f"{clash!r:.120} already exists, restore "
+                    "refused, nothing extracted")
+                return None
+            for member in members:
+                try:
+                    tarfile.data_filter(member, str(out_dir))
+                except (tarfile.FilterError, OSError):
+                    hostile = member.name
+                    break
+            if hostile is not None:
+                log(f"{prefix} FAIL {label}: hostile "
+                    f"archive member {hostile!r:.120} refused, "
+                    "nothing extracted")
+                return None
+            preexisting = {t for t in targets
+                           if t.exists() or t.is_symlink()}
+            implicit = set()
+            for target in targets:
+                parent = target.parent
+                while parent != out_dir and \
+                        out_dir in parent.parents:
+                    if not (parent.exists()
+                            or parent.is_symlink()):
+                        implicit.add(parent)
+                    parent = parent.parent
+            try:
+                tf.extractall(out_dir, members=members,
+                              filter="data")
+            except (tarfile.TarError, EOFError, OSError) as exc:
+                for target in targets:
+                    if target in preexisting:
+                        continue
+                    if not (target.is_dir()
+                            and not target.is_symlink()):
+                        target.unlink(missing_ok=True)
+                dirs = {t for t in targets
+                        if t not in preexisting} | implicit
+                for path in sorted(dirs,
+                                   key=lambda p: len(p.parts),
+                                   reverse=True):
+                    if path.is_dir() and not path.is_symlink():
+                        try:
+                            path.rmdir()
+                        except OSError:
+                            pass
+                raise
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        log(f"{prefix} FAIL {label}: unreadable archive "
+            f"({type(exc).__name__}), restore refused")
+        return None
+    log(f"{prefix} extracted {label} files={len(members)} "
+        f"into {out_dir}")
+    return len(members)
+
+
+def restore_drill_local(archive, out_dir, expected_sha256=""):
+    """Restore drill on a local archive. No credential is used.
+
+    The archive stays on disk whatever happens. A malformed or
+    mismatched sha256, a missing file, a name that is not
+    .tar.xz, an archive inside the output folder, a hostile
+    member, or an existing target all refuse with nothing
+    extracted and nothing overwritten.
+    """
+    archive = Path(archive)
+    out_dir = Path(out_dir)
+    label = archive.name
+    if not archive.is_file() or archive.is_symlink():
+        log(f"restore-drill-local FAIL {label}: no such archive file")
+        return 1
+    if not label.endswith(".tar.xz"):
+        log(f"restore-drill-local FAIL {label}: not a .tar.xz archive")
+        return 1
+    if expected_sha256 and not re.fullmatch(
+            r"[0-9a-f]{64}", expected_sha256):
+        log(f"restore-drill-local FAIL {label}: sha256 malformed")
+        return 1
+    sha = base.sha256_file(archive)
+    if expected_sha256 and sha != expected_sha256:
+        log(f"restore-drill-local FAIL {label}: sha256 mismatch, "
+            "nothing extracted")
+        return 1
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if archive.resolve().parent == out_dir.resolve() or \
+            out_dir.resolve() in archive.resolve().parents:
+        log(f"restore-drill-local FAIL {label}: archive sits inside "
+            "the output folder, drill refused")
+        return 1
+    count = _extract_tar_xz(archive, out_dir, label,
+                            "restore-drill-local")
+    if count is None:
+        return 1
+    log(f"restore-drill-local ok {label} size={archive.stat().st_size} "
+        f"sha256={sha} files={count} into {out_dir}")
+    return 0
+
 
 
 def upload_split(path, key, extra=None, encryption=None):
@@ -1067,6 +1128,8 @@ def main():
     ap.add_argument("--verify-only", action="store_true")
     ap.add_argument("--restore-check", default="")
     ap.add_argument("--restore-download", default="")
+    ap.add_argument("--restore-drill-local", default="")
+    ap.add_argument("--sha256", default="")
     ap.add_argument("--out", default="")
     ap.add_argument("--require-encryption", action="store_true")
     ap.add_argument("--engine-snapshot", action="store_true")
@@ -1078,7 +1141,8 @@ def main():
     a = ap.parse_args()
     base.STAGING.mkdir(parents=True, exist_ok=True)
     HIDDEN.mkdir(parents=True, exist_ok=True)
-    read_only = a.verify_only or bool(a.restore_check)
+    read_only = (a.verify_only or bool(a.restore_check)
+                 or bool(a.restore_drill_local))
     lock_path = HIDDEN / "backup_to_r2.lock"
     lock = open(lock_path, "a+")
     try:
@@ -1099,6 +1163,16 @@ def main():
     if a.restore_check:
         return restore_check(a.restore_check,
                              require_encryption=a.require_encryption)
+    if a.restore_drill_local:
+        if not a.out:
+            log("FAIL restore drill local: --out <dir> required")
+            return 2
+        try:
+            return restore_drill_local(a.restore_drill_local, a.out,
+                                       a.sha256)
+        except Exception as e:
+            log(f"FAIL restore drill local: {_safe_error(e)}")
+            return 1
     if a.restore_download:
         if not a.out:
             log("FAIL restore download: --out <dir> required")
