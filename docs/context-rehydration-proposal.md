@@ -2,10 +2,13 @@
 
 Status: proposal only, written 25 December 2026 Nigerian time under the
 all-eight halt, repaired after the lane 246 review, the lane 270
-re-review and the lane 289 re-review, which found the coordinator
-binding optional and malformed shapes still crashing in places.
+re-review, the lane 289 re-review and the lane 313 re-review. Lane 313
+showed the independent binding set never bound pack generation time,
+registry identity or artefact hashes, so the lane 320 repair dropped
+that shape and kept one binding only: the expected pack hash recorded
+outside agent-writable files.
 This file changes no standing rule. Adoption comes only after the
-lane 302 repair is independently re-reviewed: the coordinator records
+lane 320 repair is independently re-reviewed: the coordinator records
 adoption, or Peter rules, before any agent is bound by it. Adopting text the
 checker does not enforce would repeat recorded-versus-reflected. The
 checker it describes is `files/context_rehydration.py`, with tests in
@@ -42,15 +45,18 @@ interpretation only and is never authoritative.
 
 The coordinator builds the pack at the handoff and records its pack
 hash outside agent-writable files. At check time the coordinator
-must supply that expected pack hash, or the full independent set:
-expected heads, matrix hash, artefact paths, recorded owners,
-coordinator identities, generation state, summary hash and matrix
-metadata, independently of the pack, with empty lists and objects
-stated explicitly when empty. Without one of those two shapes the
-check refuses pack_binding_missing and work does not resume, because
-the embedded pack hash can be recomputed by anyone who edits the
-pack. Acknowledgement verification likewise requires the dispatched
-lane identity as the expected agent.
+must supply that expected pack hash, 64 lowercase hex characters.
+That is the one binding shape. There is no independent-set
+alternative: expected heads, paths and owners supplied beside the
+pack never bound pack generation time, registry identity or
+artefact hashes, so a refreshed timestamp, invented registry words
+or changed artefact bytes with an updated pack hash passed. Without
+a well-shaped recorded hash the check refuses pack_binding_missing
+and work does not resume, because the embedded pack hash can be
+recomputed by anyone who edits the pack. Empty, short, uppercase or
+non-text binding values are no binding. Acknowledgement verification
+likewise requires the dispatched lane identity as the expected
+agent, beside the same recorded pack hash.
 
 The agent writes an acknowledgement record naming every row read, every
 artefact field checked by hash, the pack generation time, the heads,
@@ -67,22 +73,27 @@ schema-wrong, when its summary is marked authoritative, when the
 matrix or registry file changed after the pack was built, when heads,
 artefact paths, recorded owners, coordinator identities, generation
 state, summary text or matrix metadata do not match the
-coordinator-supplied values, when the plan basis is the summary,
+pack the coordinator recorded by hash, when the plan basis is the
+summary,
 when a violated, unproven or unknown-status row is neither cited
 nor really deferred, when any string key or value in a plan item
 states a restriction tracing to no registry row, or when a checked
 artefact is missing or its current bytes do not match the pack.
 Malformed identifiers, paths and pack shapes refuse by name instead
 of crashing. A real deferral names an answerable recorded owner:
-coordinator-supplied owners rule alone, a placeholder row owner such
-as x, TBD or unknown never counts, and the dependency, gate,
+the owners recorded in the pack, bound by the recorded pack hash,
+rule alone. A placeholder owner never counts, whether it stands in
+the matrix row or in the recorded list: x, TBD with anything after
+it, unknown owner, pending, a lane number alone such as lane 999,
+or the bare words owner, lane or team all refuse. A person or a
+standing role such as catalogue owner passes. The dependency, gate,
 decision or proof waited on is named in a phrase with a review
 point date that parses in full. That reason check is shape only and
 never proves the dependency is real; the recorded owner and review
 point carry that accountability. Deferring every required row
 and citing none needs a countersign from a recorded coordinator
-identity at a Nigerian time that is not future and not before the
-pack. Restriction words in ordinary narrative can false-positive;
+identity that is itself answerable, never a placeholder such as x,
+at a Nigerian time that is not future and not before the pack. Restriction words in ordinary narrative can false-positive;
 the escape is tracing the item to a registry row, never a waiver
 flag. Tracing proves a row was named, never that the row is relevant;
 relevance stays human review. Numeric-only and plain-quantity caps
@@ -105,8 +116,7 @@ Registry rows this lane owns: <row ids, quoted from the pack>
 Rows deferred: <row id, recorded owner, dependency waited on, review point, or none>
 Artefact fields checked by hash: <path and sha256, one per line>
 Summary status: interpretation only, never authoritative.
-Expected pack hash: <hash the coordinator recorded outside agent-writable files>
-Independent binding alternative: <heads, matrix hash, artefact paths, recorded owners, coordinator identities, generation state, summary hash and matrix metadata as --expected-binding-json, empty sets stated explicitly, or the expected pack hash above>
+Expected pack hash: <hash the coordinator recorded outside agent-writable files, 64 lowercase hex characters; the one binding shape, no alternative>
 Drift check: python3 files/context_rehydration.py check --pack <pack> --plan <plan> --expected-pack-sha256 <hash>
 Acknowledgement record: <path the agent writes before continuing>
 Acknowledgement verify: python3 files/context_rehydration.py verify-ack --pack <pack> --ack <ack> --expected-pack-sha256 <hash> --expected-agent <dispatched lane identity>
@@ -127,15 +137,22 @@ citing both required rows, tracing its rule, and checking the artefact
 by hash passes with zero findings. A stale artefact hash fails. An
 acknowledgement with a tampered hash fails verification.
 
-Incident cases from the lane 246 review, lane 270 re-review and
-lane 289 re-review sit in the same test file and must stay in the
-gate: a rehashed doctored pack with doctored owners, emptied
-artefacts, fake heads, generation codes 99, doctored summary,
-doctored matrix metadata or a defer-all countersigned by x refuses
-pack_binding_missing with no coordinator binding, and refuses
-pack_binding_mismatch against the full independent set; empty
-independent sets stated explicitly pass; acknowledgement verify
-without the expected agent or without a binding refuses; malformed
+Incident cases from the lane 246 review, lane 270 re-review, lane 289
+re-review and lane 313 re-review sit in the same test file and must
+stay in the gate: a rehashed doctored pack with doctored owners,
+emptied artefacts, fake heads, generation codes 99, doctored
+summary, doctored matrix metadata or a defer-all countersigned by x
+refuses pack_binding_missing with no coordinator binding, and
+refuses pack_hash_mismatch against the recorded pack hash; the lane
+313 shapes refuse the same way, a stale pack with a refreshed
+timestamp, a registry enriching a row with invented exact words,
+and artefact bytes changed with the pack artefact hash updated;
+binding junk, empty, short, uppercase or non-text, is no binding in
+check and acknowledgement verify; the dropped independent flags are
+unrecognized at the command line and the dropped expected values
+are type errors in the API; an empty pack passes with its own
+recorded hash; acknowledgement verify without the expected agent
+or without a binding refuses; malformed
 list identifiers, list paths and list packs refuse by name through
 the command line at exit 2 with no traceback; a placeholder matrix
 owner cannot take a deferral and a review point with a garbage
@@ -174,12 +191,13 @@ row is relevant, a deferral dependency is real, or an acknowledgement
 agent read the rows. The acknowledgement proves copying, not reading.
 The embedded pack hash catches careless edits and can be recomputed
 by a deliberate editor, so the checker itself refuses without a
-coordinator binding: the expected pack hash from outside
-agent-writable files, or the full independent set including
-generation state, summary hash and matrix metadata. Gate wiring
-must still record that binding outside agent-writable files and
-supply it at every check; a binding the pack author also writes
-proves consistency, not provenance. The pack is only as fresh as its build time and the check
+coordinator binding, one shape only: the expected pack hash from
+outside agent-writable files. Gate wiring must still record that
+hash outside agent-writable files and supply it at every check; a
+hash the pack author also writes proves consistency, not
+provenance, and the checker cannot tell where the supplied hash was
+recorded. That recording discipline is the coordinator half of the
+control and stays human until wiring enforces it. The pack is only as fresh as its build time and the check
 refuses a pack older than the named age limit, 24 hours by default,
 so the coordinator rebuilds it at every compaction handoff and at
 every generation change, then runs the check before continuation with the binding supplied
