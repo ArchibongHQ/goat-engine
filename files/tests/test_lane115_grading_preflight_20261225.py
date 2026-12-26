@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)
@@ -327,6 +328,125 @@ class TestGradingPreflight(unittest.TestCase):
         self.assertIn("100000", row["label"])
         self.assertNotIn("X" * 1000, row["label"])
         self.assertLess(len(json.dumps(report)), 10000)
+
+    def test_huge_integer_shapes_named_not_crashing(self):
+        huge = 10 ** 5000
+        leg = {key: selection()[key] for key in (
+            "eventId", "home", "away", "market", "market_family",
+            "outcome", "specifier", "odds")}
+        diverged = selection(market=huge)
+        diverged["arbiter"] = {"mode": "live", "final_pick": {
+            "market": "Invented Market Zebra",
+            "market_family": "unmapped", "outcome": "Yes",
+            "specifier": None, "odds": 2.0}}
+        cases = (
+            ("odds", [selection(odds=-huge)], None),
+            ("market", [selection(market=huge)], None),
+            ("home", [selection(home=huge)], None),
+            ("away outcome specifier",
+             [selection(away=huge, outcome=huge, specifier=huge)],
+             None),
+            ("event", [selection(eventId=huge)], None),
+            ("market id", [selection(market_id=huge)], None),
+            ("container market", [selection(market=[huge])], None),
+            ("divergence", [diverged], None),
+            ("verdict", [selection(verdict=huge)], None),
+            ("non-record leg", [huge], None),
+            ("slip name", [],
+             {"slips": [{"name": huge, "legs": [leg]}]}),
+            ("slip key", [], {huge: {"legs": [leg]}}),
+        )
+        for name, verdicts, slips in cases:
+            with self.subTest(shape=name):
+                report = gp.assess_board(
+                    verdicts=verdicts, slips=slips)
+                self.assertLess(len(json.dumps(report)), 10000)
+                for row in report["rows"]:
+                    self.assertLess(len(row["label"]), 3000)
+                    for source in row["sources"]:
+                        self.assertLess(len(source), 300)
+                if name in ("odds", "market",
+                            "away outcome specifier",
+                            "container market", "divergence",
+                            "non-record leg"):
+                    self.assertFalse(
+                        report["booking_allowed_by_grading"])
+                if name == "verdict":
+                    self.assertEqual(
+                        report["counts"]["skipped_no_bet"], 1)
+                elif name not in ("slip name", "slip key"):
+                    self.assertIn(
+                        "echo bounded",
+                        json.dumps(report))
+
+    def test_huge_bytes_bounded_in_report_pick(self):
+        pick = selection(market=b"Z" * 50000,
+                         market_family="unmapped")
+        report = gp.assess_board(verdicts=[pick])
+        row = report["rows"][0]
+        self.assertIn(row["status"], ("malformed_hard_incident",
+                                      "unmapped_hard_incident"))
+        self.assertIsInstance(row["pick"]["market"], str)
+        self.assertLess(len(row["pick"]["market"]), 300)
+        self.assertEqual(
+            row["pick_echo_lengths"]["market"], 50000)
+        self.assertLess(len(json.dumps(report)), 10000)
+        small = gp.assess_board(verdicts=[selection(
+            market=b"Invented", market_family="unmapped")])
+        self.assertLess(len(json.dumps(small)), 10000)
+
+    def test_distinct_huge_non_record_legs_stay_distinct(self):
+        huge = 10 ** 5000
+        report = gp.assess_board(verdicts=[huge, huge + 1])
+        self.assertEqual(report["counts"]["unique_picks"], 2)
+        self.assertEqual(
+            report["counts"]["malformed_hard_incidents"], 2)
+        self.assertLess(len(json.dumps(report)), 10000)
+
+    def test_non_text_grade_key_bounded_in_report(self):
+        for grade_key in (b"G" * 50000, 10 ** 5000):
+            with self.subTest(kind=type(grade_key).__name__):
+                with unittest.mock.patch.object(
+                        gp.grading, "market_grade_key",
+                        return_value=grade_key), \
+                        unittest.mock.patch.object(
+                            gp.grading, "grade_goat_pick",
+                            return_value={"outcome": "gradeable"}):
+                    report = gp.assess_board(
+                        verdicts=[selection()])
+                row = report["rows"][0]
+                self.assertIsInstance(row["grade_key"], str)
+                self.assertLess(len(row["grade_key"]), 300)
+                self.assertIn("grade_key_echo_length", row)
+                self.assertLess(len(row["label"]), 3000)
+                self.assertLess(len(json.dumps(report)), 10000)
+
+    def test_small_integer_and_boolean_echo_unchanged(self):
+        row = gp.assess_board(
+            verdicts=[selection(odds=0)])["rows"][0]
+        self.assertIn("odds 0", row["label"])
+        self.assertNotIn("echo bounded", row["label"])
+        row = gp.assess_board(
+            verdicts=[selection(odds=True)])["rows"][0]
+        self.assertIn("odds True", row["label"])
+        leg = {key: selection()[key] for key in (
+            "eventId", "home", "away", "market", "market_family",
+            "outcome", "specifier", "odds")}
+        report = gp.assess_board(
+            verdicts=[],
+            slips={"slips": [{"name": 7, "legs": [leg]}]})
+        self.assertEqual(report["rows"][0]["sources"], ["slip:7"])
+
+    def test_odds_none_and_empty_and_verdict_zero_unchanged(self):
+        report = gp.assess_board(verdicts=[
+            selection(odds=None), selection(odds="")])
+        self.assertEqual(report["counts"]["unique_picks"], 2)
+        self.assertEqual(report["counts"]["gradeable"], 1)
+        self.assertEqual(
+            report["counts"]["malformed_hard_incidents"], 1)
+        report = gp.assess_board(verdicts=[selection(verdict=0)])
+        self.assertEqual(report["counts"]["selected_picks"], 1)
+        self.assertEqual(report["counts"]["skipped_no_bet"], 0)
 
     def test_manifest_carries_preflight_module(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),

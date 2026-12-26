@@ -23,7 +23,9 @@ refuses for a named missing basis.
 """
 import argparse
 import copy
+import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -102,6 +104,31 @@ def _full_words(text):
 _ECHO_LIMIT = 200
 
 
+def _named_size(value):
+    """Name a huge or container value by type and size.
+
+    Turning a huge integer into text raises ValueError past the
+    interpreter digit limit, and turning huge bytes into text
+    copies the whole forged value into the report. Naming the
+    type and the bit length, byte length, or item count avoids
+    both. A lawful short value returns None here and echoes
+    exactly as before.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value.bit_length() > 664:
+        return "<integer with %d bits, echo bounded>" % (
+            value.bit_length())
+    if isinstance(value, (bytes, bytearray)) \
+            and len(value) > _ECHO_LIMIT:
+        return "<%s with %d bytes, echo bounded>" % (
+            type(value).__name__, len(value))
+    if isinstance(value, (list, tuple, dict, set, frozenset)):
+        return "<%s with %d items, echo bounded>" % (
+            type(value).__name__, len(value))
+    return None
+
+
 def _echo(value):
     """Bounded repr for a value named inside a label."""
     if isinstance(value, str):
@@ -109,10 +136,13 @@ def _echo(value):
             return repr(value)
         return "%r (full length %d characters, echo bounded)" % (
             value[:_ECHO_LIMIT], len(value))
-    if isinstance(value, (list, tuple, dict, set, frozenset)):
-        return "<%s with %d items, echo bounded>" % (
-            type(value).__name__, len(value))
-    text = repr(value)
+    named = _named_size(value)
+    if named is not None:
+        return named
+    try:
+        text = repr(value)
+    except Exception:
+        return "<%s, echo bounded>" % type(value).__name__
     if len(text) <= _ECHO_LIMIT:
         return text
     return "%s (full length %d characters, echo bounded)" % (
@@ -121,7 +151,16 @@ def _echo(value):
 
 def _echo_plain(value):
     """Bounded plain text for a value named inside a label."""
-    text = str(value)
+    if isinstance(value, str):
+        text = value
+    else:
+        named = _named_size(value)
+        if named is not None:
+            return named
+        try:
+            text = str(value)
+        except Exception:
+            return "<%s, echo bounded>" % type(value).__name__
     if len(text) <= _ECHO_LIMIT:
         return text
     return "%s (full length %d characters, echo bounded)" % (
@@ -130,11 +169,105 @@ def _echo_plain(value):
 
 def _bound_reason(text):
     """Bound an adapter reason that may carry a forged field."""
-    out = _full_words(text)
+    if not isinstance(text, (str, BaseException)):
+        text = _echo_plain(text)
+    try:
+        out = _full_words(text)
+    except Exception:
+        out = type(text).__name__
     if len(out) <= 1000:
         return out
     return "%s (full length %d characters, echo bounded)" % (
         out[:1000], len(out))
+
+
+def _sort_key(value):
+    """Sort key for identity parts, never text of a huge value."""
+    if isinstance(value, tuple):
+        return tuple(_sort_key(item) for item in value)
+    if isinstance(value, int) and not isinstance(value, bool) \
+            and value.bit_length() > 664:
+        return ("integer", value.bit_length(), hash(value))
+    if isinstance(value, (bytes, bytearray)) \
+            and len(value) > _ECHO_LIMIT:
+        return ("bytes", len(value), hash(bytes(value)))
+    return (type(value).__name__, _echo(value))
+
+
+def _identity_value(value, depth=0):
+    """Exact hashable identity for one pick field.
+
+    Identity must stay exact so two distinct huge picks never
+    merge into one row, and it must never turn a huge integer
+    or a container holding one into text. Small scalars keep
+    their old text identity, so a numeric specifier and its
+    text form still read as the same pick.
+    """
+    if value is None:
+        return ("none",)
+    if value == "":
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int) and value.bit_length() <= 664:
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, (bytes, bytearray)) \
+            and len(value) <= _ECHO_LIMIT:
+        return str(value)
+    if isinstance(value, (list, tuple)) and depth < 8:
+        return (type(value).__name__, tuple(
+            _identity_value(item, depth + 1) for item in value))
+    if isinstance(value, dict) and depth < 8:
+        return ("dict", tuple(sorted(
+            ((_identity_value(key, depth + 1),
+              _identity_value(item, depth + 1))
+             for key, item in value.items()),
+            key=_sort_key)))
+    if isinstance(value, (set, frozenset)) and depth < 8:
+        return (type(value).__name__, tuple(sorted(
+            (_identity_value(item, depth + 1) for item in value),
+            key=_sort_key)))
+    if isinstance(value, (int, bytes, bytearray)):
+        return (type(value).__name__, bytes(value)
+                if isinstance(value, bytearray) else value)
+    return (type(value).__name__, _echo(value))
+
+
+def _same_text(outer, signed):
+    """Old text comparison, without converting a huge value."""
+    def safe(value):
+        return isinstance(value, (str, bool, float)) or (
+            isinstance(value, int)
+            and value.bit_length() <= 664) or (
+            isinstance(value, (bytes, bytearray))
+            and len(value) <= _ECHO_LIMIT)
+    if safe(outer) and safe(signed):
+        return str(outer) != str(signed)
+    return _identity_value(outer) != _identity_value(signed)
+
+
+def _raw_echo(row):
+    """Bounded raw echo that keeps distinct huge legs distinct."""
+    echo = _echo(row)
+    if "echo bounded" not in echo:
+        return echo
+    if isinstance(row, str):
+        digest = hashlib.sha256(row.encode(
+            "utf-8", "surrogatepass")).hexdigest()[:16]
+    elif isinstance(row, (bytes, bytearray)):
+        digest = hashlib.sha256(bytes(row)).hexdigest()[:16]
+    elif isinstance(row, int) and not isinstance(row, bool):
+        size = (row.bit_length() + 8) // 8
+        digest = hashlib.sha256(
+            row.to_bytes(size, "big", signed=True)
+        ).hexdigest()[:16]
+    else:
+        return echo
+    return "%s fingerprint %s" % (echo, digest)
 
 
 def _signed_record(row):
@@ -162,7 +295,7 @@ def _signed_record(row):
         outer = row.get(field)
         signed = nested.get(field)
         if outer not in (None, "") and signed not in (None, "") \
-                and str(outer) != str(signed):
+                and _same_text(outer, signed):
             diverged.append(
                 "%s outer %s against signed %s" % (
                     field, _echo(outer), _echo(signed)))
@@ -203,14 +336,10 @@ def _normalise_pick(row):
 
 
 def _identity(pick):
-    return (
-        str(pick.get("eventId") or ""),
-        str(pick.get("market") or ""),
-        str(pick.get("specifier") or ""),
-        str(pick.get("outcome") or ""),
-        str(pick.get("market_family") or ""),
-        str(pick.get("raw") or ""),
-    )
+    return tuple(_identity_value(pick.get(field) or "")
+                 for field in (
+        "eventId", "market", "specifier", "outcome",
+        "market_family", "raw"))
 
 
 def _describe(pick):
@@ -242,7 +371,7 @@ def assess_pick(row, source="selection"):
                 % (_echo_plain(source), _echo(row))),
             "pick": {"eventId": None, "market": None,
                      "specifier": None, "outcome": None,
-                     "market_family": None, "raw": repr(row)},
+                     "market_family": None, "raw": _raw_echo(row)},
             "sources": [source],
             "occurrences": 1,
         }
@@ -416,12 +545,12 @@ def _slip_leg_rows(slips):
                     categories.append((name, slip))
                 elif leg_like:
                     categories.append(
-                        ("malformed slip entry %s" % name, [slip]))
+                        ("malformed slip entry %s" % _echo_plain(name), [slip]))
                 # No leg-like item at all means free-text run
                 # metadata, which is not a selected pick.
             elif isinstance(slip, dict):
                 categories.append(
-                    ("malformed slip entry %s" % name, [slip]))
+                    ("malformed slip entry %s" % _echo_plain(name), [slip]))
             # Any other value is run metadata beside the slips.
     elif isinstance(slips, list):
         for entry in slips:
@@ -437,7 +566,7 @@ def _slip_leg_rows(slips):
         return
     for name, legs in categories:
         for leg in legs:
-            yield ("slip:%s" % name, leg)
+            yield ("slip:%s" % _echo_plain(name), leg)
 
 
 def assess_board(verdicts=None, slips=None):
@@ -462,8 +591,10 @@ def assess_board(verdicts=None, slips=None):
         if not isinstance(row, dict):
             return assess_pick(row, source=source)
         pick, divergence = _normalise_pick(row)
-        key = (_identity(pick), str(pick.get("odds")),
-               str(pick.get("market_id")), divergence or "")
+        key = (_identity(pick),
+               _identity_value(pick.get("odds")),
+               _identity_value(pick.get("market_id")),
+               divergence or "")
         hit = cache.get(key)
         if hit is None:
             hit = assess_pick(row, source=source)
@@ -495,7 +626,16 @@ def assess_board(verdicts=None, slips=None):
             malformed_verdict_records += 1
             assessed.append(assess_cached(row, source="selection"))
             continue
-        verdict = str(row.get("verdict") or "").upper()
+        raw_verdict = row.get("verdict")
+        if isinstance(raw_verdict, str):
+            verdict = raw_verdict.upper()
+        elif not raw_verdict:
+            verdict = ""
+        elif _named_size(raw_verdict) is None and isinstance(
+                raw_verdict, (bool, int, float, bytes, bytearray)):
+            verdict = str(raw_verdict).upper()
+        else:
+            verdict = "MALFORMED"
         arbiter = row.get("arbiter")
         arbiter_final = (
             (isinstance(arbiter, dict)
@@ -509,7 +649,8 @@ def assess_board(verdicts=None, slips=None):
             continue
         selected += 1
         if row.get("eventId"):
-            selected_by_event[str(row["eventId"])] = row
+            selected_by_event[
+                _identity_value(row["eventId"])] = row
         assessed.append(assess_cached(row, source="selection"))
     slip_instances = 0
     for source, leg in _slip_leg_rows(slips):
@@ -546,6 +687,9 @@ def assess_board(verdicts=None, slips=None):
             if isinstance(value, str) and len(value) > _ECHO_LIMIT:
                 lengths[field] = len(value)
                 pick[field] = value[:_ECHO_LIMIT]
+            elif isinstance(value, (bytes, bytearray)):
+                lengths[field] = len(value)
+                pick[field] = _echo(value)
             elif isinstance(value, (list, tuple, dict, set, frozenset)):
                 lengths[field] = len(value)
                 pick[field] = _echo(value)
@@ -555,6 +699,12 @@ def assess_board(verdicts=None, slips=None):
                 pick[field] = (
                     "<integer with %d bits, echo bounded>"
                     % value.bit_length())
+            elif isinstance(value, float) \
+                    and not math.isfinite(value):
+                pick[field] = _echo(value)
+            elif value is not None and not isinstance(
+                    value, (str, bool, int, float)):
+                pick[field] = _echo(value)
         if lengths:
             row["pick_echo_lengths"] = lengths
         row["sources"] = [_echo_plain(source)
@@ -563,6 +713,21 @@ def assess_board(verdicts=None, slips=None):
         if isinstance(grade_key, str) and len(grade_key) > _ECHO_LIMIT:
             row["grade_key_echo_length"] = len(grade_key)
             row["grade_key"] = grade_key[:_ECHO_LIMIT]
+        elif isinstance(grade_key, (bytes, bytearray, list, tuple,
+                                    dict, set, frozenset)):
+            row["grade_key_echo_length"] = len(grade_key)
+            row["grade_key"] = _echo(grade_key)
+        elif isinstance(grade_key, int) \
+                and not isinstance(grade_key, bool) \
+                and grade_key.bit_length() > 664:
+            row["grade_key_echo_length"] = grade_key.bit_length()
+            row["grade_key"] = _echo(grade_key)
+        elif isinstance(grade_key, float) \
+                and not math.isfinite(grade_key):
+            row["grade_key"] = _echo(grade_key)
+        elif grade_key is not None and not isinstance(
+                grade_key, (str, bool, int, float)):
+            row["grade_key"] = _echo(grade_key)
 
     def instances(status):
         return sum(row["occurrences"] for row in rows
