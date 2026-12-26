@@ -67,7 +67,9 @@ const checks = [
   ['testimonials removed for now', !html.includes('id="voicesRow"') && !html.includes('Example testimonials')],
   ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
   ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
-  ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],
+  // Test-change-reason: pricing section removed 26 Dec 2026, so the
+  // segment toggle markup and its dead CSS are gone; pin the absence.
+  ['segment tabs motion removed with pricing', !html.includes('.seg .thumb')],
   ['loop count honest floor', (html.match(/infinite/g) || []).length >= 32],
 ];
 let failed = 0;
