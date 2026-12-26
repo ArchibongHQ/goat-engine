@@ -8,13 +8,22 @@ Exit code is non-zero on any failure. The pipeline cron's validation
 step runs this before booking: a failure means the gate code changed
 behaviour and the run must stop.
 
+Parallelism (26 Dec 2026, owner approved sharding): shards are
+balanced by measured module duration from a local cache, falling
+back to test-count weight, across up to 8 workers. The exact-head
+full suite gate is unchanged: every module runs exactly once and
+aggregate guards apply. GOAT_SUITE_JOBS sets workers (1 is
+sequential), GOAT_EXPECTED_HEAD binds the run to one commit,
+GOAT_SUITE_LOAD_CEILING refuses to start above a load average,
+and modules registered slow in slow_tests.json, each row
+naming an owner and reason, are scheduled first in their shard.
 Parallelism (14 Dec 2026 suite-gate triage): the suite grew to
 ~4,200 tests / 289 modules; run sequentially it no longer fits the
 pipeline's 1,200s gate budget (14 Dec main run: killed at exit 124
 having reached only modules a-g, 2,197 ok). Modules are therefore
-sharded round-robin across worker subprocesses, capped at 2 workers
-(owner cap, 17 Dec 2026; GOAT_SUITE_JOBS=1 restores the sequential
-run, values above 2 clamp to 2). One full suite at a time: suite_lock
+sharded across worker subprocesses as described above
+(GOAT_SUITE_JOBS=1 restores the sequential run, values above 8
+clamp to 8). One full suite at a time: suite_lock
 queues later runs behind the running one, so parallel agents cannot
 stack suites on the box or race the worker logs.
 Every module still runs exactly once, the MIN_TESTS_RUN /
@@ -39,6 +48,7 @@ flag-ON behaviour stays covered by the tests that pin it.
 import contextlib
 import glob
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -47,6 +57,8 @@ import tempfile
 import time
 import traceback
 import unittest
+
+from suite_shard import plan_shards, validate_slow_registry
 
 ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
                  "GOAT_PHASE3_EDGE_GATE",
@@ -156,46 +168,91 @@ def _module_weight(mod):
         return 1
 
 
+def _load_json(path, default):
+    """Read the JSON duration cache; corrupt data falls back.
+
+    The duration cache is an optimisation only, so a bad file
+    must never break the gate or change which tests run.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _durations():
+    """Measured module seconds from the local duration cache."""
+    path = os.environ.get("GOAT_SUITE_DURATIONS") or os.path.join(
+        HERE, "tmp", "suite_durations.json")
+    data = _load_json(path, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _slow_modules():
+    """Registered slow modules, each with owner and reason.
+
+    The registry is a recorded decision, not a cache, so a
+    corrupt or non-list file refuses the run instead of silently
+    dropping the owner rule.
+    """
+    path = os.path.join(HERE, "slow_tests.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError("slow registry unreadable: %s" % exc)
+    if not isinstance(rows, list):
+        raise ValueError("slow registry is not a list")
+    return validate_slow_registry(rows)
+
+
 def shard_modules(modules, jobs):
-    """Greedy weight-balanced partition: every module in exactly
-    one shard, heaviest module to the lightest shard first."""
-    shards = [[] for _ in range(max(1, jobs))]
-    loads = [0] * len(shards)
-    for mod in sorted(modules, key=lambda m: (-_module_weight(m), m)):
-        i = loads.index(min(loads))
-        shards[i].append(mod)
-        loads[i] += _module_weight(mod)
-    return [sorted(s) for s in shards if s]
+    """Duration-balanced shards reconciling with the module list."""
+    fallback = {m: _module_weight(m) for m in modules}
+    return plan_shards(modules, jobs, _durations(), fallback,
+                       slow=_slow_modules())
 
 
 def _worker(modules, result_path):
+    """Run one shard module by module, timing each module.
+
+    Per-module timing feeds the duration cache that balances
+    the next plan. Aggregate counts are identical to running
+    the shard as one suite: every test still runs exactly once.
+    A module that fails to import surfaces as one error test,
+    never killing the worker and losing the shard result.
+    """
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite()
+    totals = {"testsRun": 0, "failures": [], "errors": [],
+              "skipped": 0, "unexpectedSuccesses": [], "durations": {}}
     for mod in modules:
+        suite = unittest.TestSuite()
         try:
             suite.addTests(loader.loadTestsFromName(mod))
         except Exception:
             traceback.print_exc()
-            # A module that fails to import (CI: missing optional
-            # dependency/fixture) must surface as one error test,
-            # like unittest discover's _FailedTest, never kill the
-            # worker and lose the whole shard's result.
             suite.addTests(loader.loadTestsFromName(
                 "unittest.loader._FailedTest"))
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    payload = {
-        "testsRun": result.testsRun,
-        "failures": [str(t) for t, _ in result.failures],
-        "errors": [str(t) for t, _ in result.errors],
-        "skipped": len(result.skipped),
-        "wasSuccessful": result.wasSuccessful(),
-    }
+        started = time.time()
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        totals["durations"][mod] = time.time() - started
+        totals["testsRun"] += result.testsRun
+        totals["failures"] += [str(t) for t, _ in result.failures]
+        totals["errors"] += [str(t) for t, _ in result.errors]
+        totals["skipped"] += len(result.skipped)
+        totals["unexpectedSuccesses"] += [
+            str(t) for t in result.unexpectedSuccesses]
+    payload = dict(totals)
+    payload["wasSuccessful"] = (not totals["failures"]
+                                and not totals["errors"]
+                                and not totals["unexpectedSuccesses"])
     with open(result_path, "w", encoding="utf-8") as f:
         json.dump(payload, f)
-    return 0 if result.wasSuccessful() else 1
+    return 0 if payload["wasSuccessful"] else 1
 
 
-MAX_JOBS = 2  # owner cap, 17 Dec 2026: suites at most 2 workers
+MAX_JOBS = 8  # owner approved parallel sharding, 26 Dec 2026
 
 
 def _jobs():
@@ -203,7 +260,7 @@ def _jobs():
         return min(MAX_JOBS,
                    max(1, int(os.environ.get("GOAT_SUITE_JOBS", ""))))
     except ValueError:
-        return min(MAX_JOBS, os.cpu_count() or 1)
+        return min(MAX_JOBS, 4, os.cpu_count() or 1)
 
 
 @contextlib.contextmanager
@@ -268,7 +325,42 @@ def _worker_log_dir(base=None):
     return tempfile.mkdtemp(prefix="run-", dir=base)
 
 
+def _check_bindings():
+    """Refuse a run bound to the wrong head or starting overloaded.
+
+    Returns an error string, or None when the run may start.
+    Both checks are opt-in by environment so ordinary local runs
+    are unchanged; slot runs set both.
+    """
+    expected = os.environ.get("GOAT_EXPECTED_HEAD", "").strip()
+    if expected:
+        try:
+            head = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=HERE,
+                text=True).strip()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            return "exact head check failed: %s" % exc
+        if head != expected:
+            return "exact head mismatch: %s != %s" % (head, expected)
+    ceiling = os.environ.get("GOAT_SUITE_LOAD_CEILING", "").strip()
+    if ceiling:
+        try:
+            limit = float(ceiling)
+            if not math.isfinite(limit) or limit <= 0:
+                return "load ceiling is not a positive finite number"
+            load = os.getloadavg()[0]
+        except (ValueError, OSError, AttributeError):
+            return "load guard could not read load average"
+        if load > limit:
+            return "load %.2f above ceiling %.2f" % (load, limit)
+    return None
+
+
 def main():
+    binding_error = _check_bindings()
+    if binding_error:
+        print("FAIL: %s" % binding_error)
+        return 1
     modules = [os.path.splitext(os.path.basename(p))[0]
                for p in glob.glob(os.path.join(HERE, "test_*.py"))]
     jobs = _jobs()
@@ -283,6 +375,8 @@ def main():
         totals = {"testsRun": result.testsRun,
                   "failures": [str(t) for t, _ in result.failures],
                   "errors": [str(t) for t, _ in result.errors],
+                  "unexpectedSuccesses": [
+                      str(t) for t in result.unexpectedSuccesses],
                   "skipped": len(result.skipped)}
         elapsed = 0.0
     else:
@@ -298,9 +392,18 @@ def main():
                  result_path] + shard,
                 stdout=log, stderr=subprocess.STDOUT)
             procs.append((proc, log, result_path, log_path))
-        totals = {"testsRun": 0, "failures": [], "errors": [], "skipped": 0}
+        totals = {"testsRun": 0, "failures": [], "errors": [],
+                  "unexpectedSuccesses": [], "skipped": 0}
+        measured = {}
         for proc, log, result_path, log_path in procs:
-            proc.wait()
+            while proc.poll() is None:
+                print("suite heartbeat: %d workers running, load %.2f"
+                      % (sum(1 for q, *_ in procs if q.poll() is None),
+                         os.getloadavg()[0]), flush=True)
+                try:
+                    proc.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    pass
             log.close()
             if not os.path.exists(result_path):
                 print("ERROR: suite worker died without a result; see %s"
@@ -313,15 +416,35 @@ def main():
             totals["failures"] += payload["failures"]
             totals["errors"] += payload["errors"]
             totals["skipped"] += payload["skipped"]
+            totals["unexpectedSuccesses"] += payload.get(
+                "unexpectedSuccesses") or []
+            # Cache measured per-module elapsed seconds for the
+            # next plan. Safe cache only: timings, never results, and
+            # a corrupt cache falls back to test-count weight.
+            for mod, seconds in (payload.get("durations") or {}).items():
+                if isinstance(seconds, (int, float)) and seconds > 0:
+                    measured[mod] = seconds
             # Surface failure headers for CI grep; full detail in logs.
             with open(log_path, encoding="utf-8", errors="replace") as f:
                 for line in f:
                     if line.startswith(("FAIL: ", "ERROR: ")):
                         print(line, end="")
         elapsed = time.time() - started
+        if measured:
+            cache_path = os.environ.get("GOAT_SUITE_DURATIONS") or \
+                os.path.join(HERE, "tmp", "suite_durations.json")
+            try:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                tmp_path = cache_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(measured, f, sort_keys=True)
+                os.replace(tmp_path, cache_path)
+            except OSError as exc:
+                print("WARN: duration cache not written (%s)" % exc)
         print("suite workers: %d shards, logs in %s" % (len(procs), log_dir))
 
-    ok = not totals["failures"] and not totals["errors"]
+    ok = (not totals["failures"] and not totals["errors"]
+          and not totals["unexpectedSuccesses"])
     if totals["testsRun"] < MIN_TESTS_RUN:
         print("FAIL: only %d tests ran (floor %d) -- "
               "discovery or guards may have skipped the suite"

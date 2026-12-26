@@ -25,17 +25,33 @@ class ShardModulesTest(unittest.TestCase):
             self.assertEqual(run_tests._jobs(), 1)
             os.environ["GOAT_SUITE_JOBS"] = "bogus"
             self.assertGreaterEqual(run_tests._jobs(), 1)
-            # Owner cap (17 Dec 2026): never more than 2 suite workers,
-            # whatever the env or the cpu count says.
+            # Owner approved parallel sharding (26 Dec 2026): env
+            # may request up to 8 workers, clamped there, while the
+            # default stays at most 4 on this shared box.
             os.environ["GOAT_SUITE_JOBS"] = "8"
-            self.assertEqual(run_tests._jobs(), 2)
+            self.assertEqual(run_tests._jobs(), 8)
+            os.environ["GOAT_SUITE_JOBS"] = "99"
+            self.assertEqual(run_tests._jobs(), 8)
             os.environ.pop("GOAT_SUITE_JOBS", None)
-            self.assertLessEqual(run_tests._jobs(), 2)
+            self.assertLessEqual(run_tests._jobs(), 4)
         finally:
             if old is None:
                 os.environ.pop("GOAT_SUITE_JOBS", None)
             else:
                 os.environ["GOAT_SUITE_JOBS"] = old
+
+
+class SlowRegistryTest(unittest.TestCase):
+    def test_corrupt_registry_refuses(self):
+        # A broken registry must not silently drop the owner rule.
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "slow_tests.json"), "w") as fh:
+                fh.write("{not json")
+            with mock.patch.object(run_tests, "HERE", tmp):
+                with self.assertRaises(ValueError):
+                    run_tests._slow_modules()
 
 
 class WorkerLogDirTest(unittest.TestCase):

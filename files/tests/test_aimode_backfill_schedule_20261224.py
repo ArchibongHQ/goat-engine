@@ -195,23 +195,30 @@ class TestRunBackfill(unittest.TestCase):
 
     def test_shards_run_in_parallel(self):
         import threading
-        import time as time_mod
         tasks = sched.build_queue([gap("e%d" % i) for i in range(8)])
         live = {"now": 0, "peak": 0}
         lock = threading.Lock()
+        # Barrier, not a fixed sleep: under pool load a 50ms sleep
+        # can elapse before a second shard thread is scheduled, so
+        # peak read 1 on a parallel run (26 Dec 2026 suite red).
+        # Waiting for a partner proves concurrency deterministically;
+        # a sequential run times out and peak stays 1.
+        barrier = threading.Barrier(2)
 
         def ask(route, task):
             with lock:
                 live["now"] += 1
                 live["peak"] = max(live["peak"], live["now"])
-            time_mod.sleep(0.05)
+            try:
+                barrier.wait(timeout=10)
+            except threading.BrokenBarrierError:
+                pass
             with lock:
                 live["now"] -= 1
             return {"status": "answered", "answer": 1.0}
-
         result, _, _ = self._run(
             tasks, [sched.Route("cloud", pages=4),
-                    sched.Route("hp", pages=4)], ask)
+                    sched.Route("hp", pages=4)], ask, load1=0.0)
         self.assertEqual(result["merged"], 8)
         self.assertEqual(result["consumed"], 0)
         self.assertGreater(live["peak"], 1)
