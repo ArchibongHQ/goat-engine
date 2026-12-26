@@ -67,10 +67,14 @@ LIMITS = [
     "This evaluator judges the record against its bundle, not the board.",
 ]
 
-_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# Lane1838: end of string anchor, never dollar. Dollar matches
+# before a final newline, so hash, commit, and timestamp shapes
+# accepted a trailing newline at schema level. Exact is whole
+# string, nothing before or after, and call sites use fullmatch.
+_HASH_RE = re.compile(r"[0-9a-f]{64}\Z")
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _WAT_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+01:00$")
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+01:00\Z")
 _TOKEN_STRIP = ".,;:()[]{}"
 
 
@@ -290,7 +294,7 @@ def strict_load_json_bytes(data, label):
 def parse_wat_timestamp(value, field="timestamp"):
     """Parse one Nigerian timestamp. Naive values and other offsets
     refuse. Equal timestamps never prove order."""
-    if not isinstance(value, str) or not _WAT_RE.match(value):
+    if not isinstance(value, str) or not _WAT_RE.fullmatch(value):
         raise ValueError("%s is not a Nigerian timestamp with the "
                          "+01:00 offset to the second" % field)
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S+01:00")
@@ -391,7 +395,7 @@ class _Schema:
             return
         if not isinstance(value, str):
             self.err("wrong_type", path, "expected a string")
-        elif value != "" and not pattern.match(value):
+        elif value != "" and not pattern.fullmatch(value):
             self.err(code, path,
                      "non-blank %s is malformed and refuses" % label)
 

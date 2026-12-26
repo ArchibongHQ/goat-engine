@@ -58,7 +58,11 @@ EVALUATOR_FILE = "files/amendment_evaluator.py"
 
 PROBE_DENOMINATOR_CONVENTION = "probe-denominator-lines-1"
 
-_CONTROL_ID_RE = re.compile(r"^C-(LAW|BAN)-[0-9]+$")
+# Lane1838: end of string anchor, never dollar. Dollar matches
+# before a final newline, so an identifier with a trailing newline
+# read as exact and echoed raw into findings. Exact is whole
+# string, nothing before or after, and call sites use fullmatch.
+_CONTROL_ID_RE = re.compile(r"C-(LAW|BAN)-[0-9]+\Z")
 _MARKER_RES = {
     field: re.compile(r"(?:^|\s)%s=([^\s]+)" % marker)
     for field, marker in (("shape_executions", "shape"),
@@ -75,7 +79,7 @@ def classify_control_id(control_id):
     """Lawful, banned, or None for unclassified, exact prefixes."""
     if not isinstance(control_id, str):
         return None
-    match = _CONTROL_ID_RE.match(control_id)
+    match = _CONTROL_ID_RE.fullmatch(control_id)
     if match is None:
         return None
     return "lawful" if match.group(1) == "LAW" else "banned"

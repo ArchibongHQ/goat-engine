@@ -832,6 +832,50 @@ class RobustnessTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertIn(code, self.refusal_codes(change))
 
+    def test_trailing_newline_exact_shapes_refuse_lane1838(self):
+        # Lane1812 block: hash, commit, and timestamp patterns used
+        # the dollar anchor, which matches before a final newline,
+        # so each exact shape accepted a trailing newline at schema
+        # level. Exact means whole string, nothing after.
+        cases = [
+            (lambda b: b["record"]["header"].update(
+                {"slot_head_commit": HEAD + "\n"}),
+             "malformed_commit"),
+            (lambda b: b["record"]["header"]["shape_list"].update(
+                {"sha256": "0" * 64 + "\n"}),
+             "malformed_hash"),
+            (lambda b: b["record"]["timing"].update(
+                {"header_frozen_at":
+                 "2026-12-25T19:30:00+01:00\n"}),
+             "malformed_timestamp"),
+        ]
+        for change, code in cases:
+            with self.subTest(code=code):
+                self.assertIn(code, self.refusal_codes(change))
+
+    def test_parse_wat_trailing_newline_named_shape_lane1838(self):
+        with self.assertRaises(ValueError) as caught:
+            evaluator.parse_wat_timestamp(
+                "2026-12-25T19:30:00+01:00\n")
+        self.assertIn("is not a Nigerian timestamp",
+                      str(caught.exception))
+        self.assertNotIn("unconverted", str(caught.exception))
+        plain = evaluator.parse_wat_timestamp(
+            "2026-12-25T19:30:00+01:00")
+        self.assertEqual(plain.hour, 19)
+
+    def test_newline_control_key_no_raw_newline_lane1838(self):
+        bundle = build_bundle()
+        bundle["evidence"]["control_results"]["C-LAW-1\n"] = {
+            "register": "banned", "native": "banned"}
+        result = judged(bundle)
+        self.assertIn("control_id_unclassified", codes(result))
+        self.assertNotIn("lawful_control_banned", codes(result))
+        for finding in result["findings"]:
+            self.assertNotIn("\n", finding["field_path"])
+            self.assertNotIn("\n", finding["detail"])
+        self.assertNotIn("C-LAW-1\n", json.dumps(result))
+
     def test_empty_record_and_sections_refuse_by_name(self):
         def empty_record(bundle):
             bundle["record"] = {}

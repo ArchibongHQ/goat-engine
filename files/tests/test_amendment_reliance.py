@@ -61,6 +61,20 @@ class ControlPrefixTests(unittest.TestCase):
                     "C-XYZ-1", "law-1", "", None, 7):
             self.assertIsNone(reliance.classify_control_id(bad), bad)
 
+    def test_trailing_newline_is_unclassified_lane1838(self):
+        # Lane1812 block: the dollar anchor matched before a final
+        # newline, so an identifier with a trailing newline read as
+        # lawful or banned and echoed raw into findings. Exact means
+        # whole string, nothing before or after.
+        for bad in ("C-LAW-1\n", "C-BAN-2\n", "C-LAW-1\r\n",
+                    "C-LAW-1\nforged line", "\nC-LAW-1"):
+            self.assertIsNone(reliance.classify_control_id(bad),
+                              repr(bad))
+        self.assertEqual(reliance.classify_control_id("C-LAW-1"),
+                         "lawful")
+        self.assertEqual(reliance.classify_control_id("C-BAN-2"),
+                         "banned")
+
 
 class SingleSourceConstantsTests(unittest.TestCase):
     def test_validator_constants_are_the_shared_object(self):
