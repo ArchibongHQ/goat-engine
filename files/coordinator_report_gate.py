@@ -143,6 +143,9 @@ def run(argv=None):
                         "(path length only, value withheld)")
     except UnicodeDecodeError:
         return _invalid("input is not valid UTF-8 text")
+    except RecursionError:
+        return _invalid("facts JSON nesting is too deep, refused "
+                        "(detail withheld, lengths only)")
     except ValueError as error:
         # Caller JSON errors are built above with lengths only. The
         # JSON decoder message carries position only, never values.
@@ -151,6 +154,9 @@ def run(argv=None):
     try:
         result = lint_coordinator_draft(draft, facts=facts,
                                         expected_codes=codes)
+    except RecursionError:
+        return _invalid("facts JSON nesting is too deep, refused "
+                        "(detail withheld, lengths only)")
     except ValueError as error:
         # Checker detail can echo a mistyped fact value at full
         # length. Name the known field and its value length only.
@@ -178,6 +184,22 @@ def run(argv=None):
                 "An exact code does not appear byte for byte as a "
                 "whole token (code lengths only: " + lengths + "). "
                 "Codes are copied exactly, never retyped.")
+        if clean.get("code") == "DUPLICATE_STAGE_CONTRADICTION":
+            # Checker detail joins the draft stage entries, so a code
+            # in an entry would echo whole. Stage and length only.
+            raw_detail = clean.get("detail")
+            stage = "unknown"
+            if isinstance(raw_detail, str):
+                for name in ("recorded", "built", "merged", "live",
+                             "delivered", "proven"):
+                    if raw_detail.startswith("Stage '" + name + "'"):
+                        stage = name
+                        break
+            length = len(raw_detail) if isinstance(raw_detail, str) else 0
+            clean["detail"] = (
+                "Stage '" + stage + "' carries contradictory entries "
+                "(entry text withheld, detail length " + str(length)
+                + "). One stage, one value, with its own evidence.")
         detail = clean.get("detail")
         if isinstance(detail, str) and len(detail) > 300:
             clean["detail"] = ("Finding detail withheld at length "

@@ -151,6 +151,33 @@ class CoordinatorReportGateTest(unittest.TestCase):
                                       {"facts": {}})
         self.assertEqual(2, code)
 
+    def test_deeply_nested_facts_refused_not_crash(self):
+        raw = '{"facts": {"merged_scope": ' + "[" * 20000 + "]" * 20000 + "}}"
+        self.assertLess(len(raw.encode()), gate.MAX_FACTS_BYTES)
+        code, payload = self.run_gate(LAWFUL, raw)
+        self.assertEqual(2, code)
+        self.assertIn("INVALID_INPUT", [f["code"] for f in payload["findings"]])
+        self.assertIn("nesting", payload["findings"][0]["detail"])
+        self.assertEqual(GRANTS, payload["grants"])
+
+    def test_duplicate_stage_detail_never_echoes_draft_code(self):
+        draft = (
+            "Recorded: yes, in [record](sandbox://workspace/scratch/record.md). "
+            "Built: yes, branch fix/example at head 2337c32b. "
+            "Merged: yes, code ZZ99-SECRET1 at head 2337c32b. Merged: no. "
+            "Live: no. Delivered: no. Proven: no."
+        )
+        code, payload = self.run_gate(draft, {"facts": {}})
+        self.assertEqual(1, code)
+        self.assertIn("DUPLICATE_STAGE_CONTRADICTION",
+                      [f["code"] for f in payload["findings"]])
+        rendered = json.dumps(payload)
+        self.assertNotIn("ZZ99-SECRET1", rendered)
+        detail = [f["detail"] for f in payload["findings"]
+                  if f["code"] == "DUPLICATE_STAGE_CONTRADICTION"][0]
+        self.assertIn("merged", detail)
+        self.assertIn("length", detail)
+
 
 if __name__ == "__main__":
     unittest.main()
