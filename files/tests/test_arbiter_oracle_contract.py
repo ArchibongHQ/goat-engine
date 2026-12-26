@@ -326,6 +326,27 @@ class ProductionJudgeInjection(unittest.TestCase):
         self.assertFalse(stamp["judge_degraded"])
         self.assertTrue(stamp["judge_triggers"])
 
+    def test_dark_route_named_in_producer_judge_contract(self):
+        # Lane 308 Medium 1. Naming only: the checker is a fake
+        # that refuses as unconfigured, so no dark route is
+        # enabled or connected by this test.
+        for route, model in (
+                ("claude_connector", "claude-sonnet-4-5"),
+                ("vercel_gateway", "moonshotai/kimi-k2-thinking")):
+            def checker(packet, feedback=None, route=None):
+                raise arbiter_judge.JudgeUnavailable(
+                    "credential_route_not_configured")
+
+            checker.judge_route = route
+            checker.judge_provider = route
+            checker.intended_judge_model = model
+            result, _rows, _selected = build(
+                checker=checker, oracle_results=oracle_pick())
+            contract = result["judge_contract"]
+            self.assertEqual(contract["checker_route"], route, route)
+            self.assertEqual(
+                contract["checker_provider"], route, route)
+
 
 if __name__ == "__main__":
     unittest.main()

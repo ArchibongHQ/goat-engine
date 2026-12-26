@@ -464,5 +464,165 @@ class CauseMapperAndWordingTests(unittest.TestCase):
         self.assertNotIn("Gemini", note)
 
 
+class DarkRouteReaderNamingTests(unittest.TestCase):
+    """Lane 308: enabled dark routes must be named, not unknown.
+
+    Naming only. Neither route is enabled by these tests or by
+    the reader allowlists; connection stays Peter-held.
+    """
+
+    def _record(self, route):
+        if route == "claude_connector":
+            payload = {
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text",
+                             "text": json.dumps(VERDICT)}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            }
+            transport = judge.ClaudeConnectorTransport(
+                model="claude-sonnet-4-5",
+                credential_applier=lambda request: None,
+                opener=_opener(payload, []))
+            model = "claude-sonnet-4-5"
+        else:
+            payload = {
+                "model": "moonshotai/kimi-k2-thinking",
+                "choices": [{"finish_reason": "stop",
+                             "message": {
+                                 "content": json.dumps(VERDICT)}}],
+                "usage": {"prompt_tokens": 9,
+                          "completion_tokens": 3},
+            }
+            transport = judge.VercelGatewayTransport(
+                model="moonshotai/kimi-k2-thinking",
+                credential_applier=lambda request: None,
+                opener=_opener(payload, []))
+            model = "moonshotai/kimi-k2-thinking"
+        checker = judge.make_judge_checker(
+            sender=transport, provider=route, route_name=route,
+            intended_model=model)
+        return _arbitrate(checker), model
+
+    def test_dark_routes_named_in_report_disclosure(self):
+        import build_report
+        for route in ("claude_connector", "vercel_gateway"):
+            record, model = self._record(route)
+            self.assertEqual(
+                arb.coherent_judge_cohort(record), "judge", route)
+            line = build_report.arbiter_disclosure_line(
+                [{"arbiter": record}], [])
+            self.assertIn(route + " 1", line, route)
+            self.assertIn(route + "/" + model + " 1", line, route)
+            self.assertNotIn("unknown_route", line, route)
+            self.assertNotIn("provider not named", line, route)
+
+    def test_reader_allowlists_single_source_in_core(self):
+        for route in ("claude_connector", "vercel_gateway"):
+            self.assertIn(route, arb.JUDGE_READER_ROUTES)
+            self.assertIn(route, arb.JUDGE_READER_PROVIDERS)
+        self.assertNotIn("unknown_route", arb.JUDGE_READER_ROUTES)
+        self.assertNotIn(
+            "unknown_provider", arb.JUDGE_READER_PROVIDERS)
+
+
+class DynamicIdentityCacheTests(unittest.TestCase):
+    """Lane 308: dynamic identity probing cached per checker."""
+
+    def test_dynamic_checker_probed_once_verdict_unchanged(self):
+        class Dynamic:
+            def __getattr__(self, name):
+                object.__setattr__(
+                    self, "_probes",
+                    self.__dict__.get("_probes", 0) + 1)
+                values = {
+                    "judge_route": "claude_connector",
+                    "judge_provider": "claude_connector",
+                    "intended_judge_model": "claude-sonnet-4-5",
+                }
+                if name in values:
+                    return values[name]
+                raise AttributeError(name)
+
+        checker = Dynamic()
+        first = arb.identity_attributes(checker)
+        probes_after_first = checker.__dict__["_probes"]
+        self.assertGreater(probes_after_first, 100000)
+        second = arb.identity_attributes(checker)
+        self.assertEqual(
+            checker.__dict__["_probes"], probes_after_first)
+        self.assertEqual(first, second)
+        self.assertEqual(
+            arb.collect_declared_identity(first),
+            arb.collect_declared_identity(second))
+        second["judge_route"] = "tampered"
+        third = arb.identity_attributes(checker)
+        self.assertEqual(third["judge_route"], "claude_connector")
+        self.assertEqual(
+            checker.__dict__["_probes"], probes_after_first)
+
+    def test_equal_dynamic_checkers_never_share_snapshot(self):
+        class EqualDynamic:
+            def __init__(self, route):
+                object.__setattr__(self, "_route", route)
+
+            def __hash__(self):
+                return 1
+
+            def __eq__(self, other):
+                return True
+
+            def __getattr__(self, name):
+                if name == "judge_route":
+                    return self.__dict__["_route"]
+                raise AttributeError(name)
+
+        original = arb._dynamic_identity_names
+        arb._dynamic_identity_names = lambda: frozenset(
+            {"judge_route"})
+        try:
+            first = EqualDynamic("claude_connector")
+            second = EqualDynamic("vercel_gateway")
+            self.assertEqual(
+                arb.identity_attributes(first)["judge_route"],
+                "claude_connector")
+            self.assertEqual(
+                arb.identity_attributes(second)["judge_route"],
+                "vercel_gateway")
+        finally:
+            arb._dynamic_identity_names = original
+
+    def test_plain_checker_not_cached_mutation_seen(self):
+        def checker(packet, feedback=None, route=None):
+            raise judge.JudgeUnavailable("unavailable")
+
+        checker.judge_route = "claude_connector"
+        self.assertEqual(
+            arb.identity_attributes(checker)["judge_route"],
+            "claude_connector")
+        checker.judge_route = "vercel_gateway"
+        self.assertEqual(
+            arb.identity_attributes(checker)["judge_route"],
+            "vercel_gateway")
+
+
+class IntendedModelNamingTests(unittest.TestCase):
+    """Lane 308 Low 3: request model is the configured route
+    model. The record and stamp field of the old name means Kimi
+    launch intent only, so the request field is renamed."""
+
+    def test_request_names_configured_judge_model(self):
+        request = judge.judge_request(
+            _packet(),
+            route={"judge_route": "claude_connector",
+                   "model": "claude-sonnet-4-5"},
+            provider="claude_connector",
+            intended_model="claude-sonnet-4-5")
+        self.assertEqual(
+            request["configured_judge_model"],
+            "claude-sonnet-4-5")
+        self.assertNotIn("intended_judge_model", request)
+
+
 if __name__ == "__main__":
     unittest.main()
