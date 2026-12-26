@@ -653,9 +653,9 @@ test('second review regressions: FIFO failure, lock handles, email net retry', a
   assert.equal(second.data.users.some((row) => row.id === 'shared-user'), true);
   first.close();
   first.close();
-  assert.equal(existsSync(`${lockPath}.lock`), true);
+  assert.equal(existsSync(`${lockPath}.writer.lock`), true);
   second.close();
-  assert.equal(existsSync(`${lockPath}.lock`), false);
+  assert.equal(existsSync(`${lockPath}.writer.lock`), false);
 
   const emailDb = createLocalDb({});
   emailDb.data.users.push({ id: 'er', email: 'er@example.com' },
@@ -801,7 +801,7 @@ test('third review regressions: email hash, dead letter, lock shapes', async () 
 
   const foreignPath = join(dir, 'foreign-lock.json');
   writeFileSync(foreignPath, '{}');
-  writeFileSync(`${foreignPath}.lock`, JSON.stringify({ pid: process.pid,
+  writeFileSync(`${foreignPath}.writer.lock`, JSON.stringify({ pid: process.pid,
     hostname: hostname(), token: 'foreign-token',
     createdAt: new Date().toISOString() }));
   assert.throws(() => createLocalDb({ path: foreignPath }),

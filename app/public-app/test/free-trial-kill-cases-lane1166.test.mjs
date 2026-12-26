@@ -342,6 +342,9 @@ test('case 7 record failure plus two-stealer race: reveal once',
     const repaired = await w.run(boards);
     assert.equal(repaired.result.ok, true);
     assert.equal(w.state().recorded, 1);
+    // Single-writer law: release the writer lock before the claim
+    // processes race, as in the B8 two-process tests.
+    db.close();
     const dead = spawn(process.execPath, ['-e', '']);
     const deadPid = dead.pid;
     await new Promise((resolve) => dead.on('exit', resolve));
@@ -356,11 +359,11 @@ import { readFileSync } from 'node:fs';
 import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
 import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
 const board = JSON.parse(readFileSync(process.env.BOARD, 'utf8'));
+try {
 const db = createLocalDb({ path: process.env.DB, lockWaitMs: 5000 });
 const product = createProduct({ db, prices: {},
   now: () => Date.parse('${DATE}T10:00:00+01:00'),
   getBoard: () => board });
-try {
   const r = product.claimFreeTrialCode('u1', board);
   console.log(JSON.stringify({ state: r.state, reason: r.reason,
     slip: Boolean(r.slip) }));

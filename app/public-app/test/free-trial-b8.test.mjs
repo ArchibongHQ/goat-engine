@@ -276,12 +276,24 @@ test('B8 two processes claim once against one disposable store', async () => {
   const db = createLocalDb({ path });
   const r = rig(coded('2026-12-26', code), db);
   r.start();
+  // Single-writer law: the parent releases the writer lock before
+  // the claim processes race. One reveals; the other is refused at
+  // open while the winner holds the writer lock, or reads
+  // already-revealed if it opens after the winner exits. Never two
+  // reveals, never a second journal row.
+  db.close();
   const here = new URL('.', import.meta.url).pathname;
   const child = join(dir, 'claim.mjs');
   writeFileSync(child, `
 import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
 import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
-const db = createLocalDb({ path: process.env.B8_DB });
+let db;
+try { db = createLocalDb({ path: process.env.B8_DB }); }
+catch (e) {
+  console.log(JSON.stringify({ state: 'error', reason: e.code || 'error',
+    slipPresent: false }));
+  process.exit(0);
+}
 const board = { status: 'published', date: '2026-12-26', generationId: 'gen-2026-12-26',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
@@ -299,8 +311,11 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
       (err, stdout) => err ? reject(err) : resolve(JSON.parse(stdout)));
   });
   const results = await Promise.all([run(), run()]);
-  assert.deepEqual(results.map((x) => x.state).sort(),
-    ['already-revealed', 'revealed']);
+  assert.equal(results.filter((x) => x.state === 'revealed').length, 1);
+  for (const x of results.filter((y) => y.state !== 'revealed'))
+    assert.ok(x.state === 'already-revealed'
+      || (x.state === 'error' && x.reason === 'local_db_locked'),
+    JSON.stringify(x));
   assert.equal(results.filter((x) => x.slipPresent).length, 1);
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
@@ -512,11 +527,16 @@ export const closeSync = real.closeSync;
 export const existsSync = real.existsSync;
 export const fsyncSync = real.fsyncSync;
 export const fstatSync = real.fstatSync;
+export const linkSync = real.linkSync;
+export const lstatSync = real.lstatSync;
 export const mkdirSync = real.mkdirSync;
 export const openSync = real.openSync;
 export const readFileSync = real.readFileSync;
+export const readlinkSync = real.readlinkSync;
+export const realpathSync = real.realpathSync;
 export const renameSync = real.renameSync;
 export const statSync = real.statSync;
+export const utimesSync = real.utimesSync;
 export const writeSync = real.writeSync;
 export const unlinkSync = (p) => {
   if (String(p).endsWith('.lock')) {
@@ -583,6 +603,7 @@ test('B8 two stealers on a dead lock reveal once, never twice', async () => {
   const db = createLocalDb({ path });
   const r = rig(coded('2026-12-26', code), db);
   r.start();
+  db.close();
   // Both claim processes must first steal this dead-owner lock.
   writeFileSync(`${path}.lock`, JSON.stringify(
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
@@ -591,7 +612,13 @@ test('B8 two stealers on a dead lock reveal once, never twice', async () => {
   writeFileSync(child, `
 import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
 import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
-const db = createLocalDb({ path: process.env.B8_DB });
+let db;
+try { db = createLocalDb({ path: process.env.B8_DB }); }
+catch (e) {
+  console.log(JSON.stringify({ state: 'error', reason: e.code || 'error',
+    slipPresent: false }));
+  process.exit(0);
+}
 const board = { status: 'published', date: '2026-12-26', generationId: 'gen-2026-12-26',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
@@ -609,8 +636,11 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
       (err, stdout) => err ? reject(err) : resolve(JSON.parse(stdout)));
   });
   const results = await Promise.all([run(), run()]);
-  assert.deepEqual(results.map((x) => x.state).sort(),
-    ['already-revealed', 'revealed']);
+  assert.equal(results.filter((x) => x.state === 'revealed').length, 1);
+  for (const x of results.filter((y) => y.state !== 'revealed'))
+    assert.ok(x.state === 'already-revealed'
+      || (x.state === 'error' && x.reason === 'local_db_locked'),
+    JSON.stringify(x));
   assert.equal(results.filter((x) => x.slipPresent).length, 1);
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
