@@ -4212,10 +4212,22 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
                              if source_kind in ("priced_line", "priced_leg")
                              else "recorded_best_line"),
     }
-    for _k in ("p_push", "p_win", "p_draw", "raw_prob_unshrunk",
-               "corners_lambda", "evidence_verdict"):  # F-351: carry unshrunk claim so leg normalise is idempotent (no double halves shrink, R19)
-        if line.get(_k) is not None:
-            leg[_k] = line[_k]
+    # F-351: carry unshrunk claim so leg normalise is idempotent
+    # (no double halves shrink, R19). Six literal assignments, not
+    # a loop over field names, so each carry judges on its own
+    # spelling in the orphan rule audit (lane872).
+    if line.get("p_push") is not None:
+        leg["p_push"] = line["p_push"]
+    if line.get("p_win") is not None:
+        leg["p_win"] = line["p_win"]
+    if line.get("p_draw") is not None:
+        leg["p_draw"] = line["p_draw"]
+    if line.get("raw_prob_unshrunk") is not None:
+        leg["raw_prob_unshrunk"] = line["raw_prob_unshrunk"]
+    if line.get("corners_lambda") is not None:
+        leg["corners_lambda"] = line["corners_lambda"]
+    if line.get("evidence_verdict") is not None:
+        leg["evidence_verdict"] = line["evidence_verdict"]
     if leg.get("raw_edge") is None and leg.get("raw_prob") is not None:
         leg["raw_edge"] = round(leg["raw_prob"] - _implied, 2)
     leg["gate_labels"]=list(v.get("gate_labels") or [])

@@ -89,5 +89,52 @@ class LocalCiGateFailClosedTests(unittest.TestCase):
             self.assertNotIn("status=pass", proc.stdout)
 
 
+class OrphanRuleAuditCallerTests(unittest.TestCase):
+    """S4 caller seam: the merge gate runs the orphan rule audit
+    against the pinned S1 registry, beside weaken-scan, with neither
+    census allow flag on the caller line. The registry lands in the
+    S1 serial slot before S4, so an absent registry or a pin
+    mismatch fails the gate closed by name, never passes silently.
+    """
+
+    PIN = ("679dbd13e22ebcb2d2bc967744afefdd830563e512f6150c7aa"
+           "67db834de1127")
+
+    def caller_lines(self):
+        # rule-map: D23 effect=gate
+        script = read("scripts/local-ci-gate.sh")
+        lines = script.splitlines()
+        start = None
+        for index, line in enumerate(lines):
+            if "run orphan-rule-audit" in line:
+                start = index
+                break
+        # rule-map: D23 effect=gate
+        self.assertIsNotNone(
+            start, "gate script has no orphan-rule-audit step")
+        block = [lines[start]]
+        while block[-1].rstrip().endswith("\\"):
+            start += 1
+            block.append(lines[start])
+        return script, "\n".join(block)
+
+    def test_caller_beside_weaken_scan_with_pinned_registry(self):
+        script, block = self.caller_lines()
+        self.assertLess(script.index("run weaken-scan"),
+                        script.index("run orphan-rule-audit"))
+        self.assertIn("files/orphan_rule_audit.py", block)
+        self.assertIn("--registry docs/directive-registry.json",
+                      block)
+        self.assertIn("--registry-sha256 " + self.PIN, block)
+        self.assertIn('--base "$BASE"', block)
+        self.assertIn("--head HEAD", block)
+
+    def test_caller_line_carries_neither_allow_flag(self):
+        _, block = self.caller_lines()
+        self.assertNotIn("--allow-warn", block)
+        self.assertNotIn("--allow-empty-diff", block)
+        self.assertNotIn("--census", block)
+
+
 if __name__ == "__main__":
     unittest.main()
