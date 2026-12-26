@@ -70,6 +70,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1495,10 +1496,15 @@ def held_judge_census_consumer(result):
     """Consume the held present-class census before any claim.
 
     Unknown above zero refuses by name. Present classes, the
-    uncovered list, audit state, and the non-audit proof field
-    recompute from the class counts, so a stated empty uncovered
-    list beside a gap, or a stated proof beside degraded rows,
-    refuses instead of printing coverage. Degraded fallback is
+    uncovered list, audit state, decided carrier identities,
+    disjoint degraded and decided counts, audit due bounds,
+    uncovered names, gap class, ruling coverable, and the
+    non-audit proof field recompute from the class counts, so
+    a stated empty uncovered list beside a gap, a stated proof
+    beside degraded rows, or a forged ruling field refuses
+    instead of printing coverage. A fixtures key present
+    beside the census must be a list and recompute from its
+    records even when empty. Degraded fallback is
     never judge approval. Audit absence stays separate: this
     consumer records no ruling. A coherent census is stamp shape
     only and never proves a model ran.
@@ -1544,13 +1550,24 @@ def held_judge_census_consumer(result):
 
     counts = {field: count(field) for field in (
         "routed", "model_decided", "degraded", "unknown",
-        "producer_fault", "audit_due", "distinct_decided_fixtures")}
+        "producer_fault", "audit_due", "audit_denominator",
+        "duplicate_event_rows", "invalid_event_id_rows",
+        "distinct_decided_fixtures")}
     if counts["unknown"]:
         raise ValueError(
             "held judge census refused: unknown_rows_present, "
             "unknown %s, coverage claim blocked" % counts["unknown"])
-    fixtures = result.get("fixtures")
-    if isinstance(fixtures, list) and fixtures:
+    if counts["duplicate_event_rows"] \
+            or counts["invalid_event_id_rows"]:
+        raise ValueError(
+            "held judge census refused: duplicate or invalid "
+            "event rows beside unknown zero do not recompute")
+    if "fixtures" in result:
+        fixtures = result.get("fixtures")
+        if not isinstance(fixtures, list):
+            raise ValueError(
+                "held judge census refused: fixtures beside "
+                "census is not a list of fixture records")
         records = []
         for fixture in fixtures:
             record = fixture.get("record") \
@@ -1568,11 +1585,23 @@ def held_judge_census_consumer(result):
         raise ValueError(
             "held judge census refused: model_decided does not "
             "equal distinct_decided_fixtures")
-    if counts["degraded"] > counts["routed"] \
-            or counts["model_decided"] > counts["routed"]:
+    if counts["degraded"] + counts["model_decided"] \
+            > counts["routed"]:
         raise ValueError(
-            "held judge census refused: decided or degraded count "
-            "exceeds routed")
+            "held judge census refused: degraded plus "
+            "model_decided exceeds routed, the cohorts are "
+            "disjoint")
+    if counts["audit_due"] > counts["audit_denominator"]:
+        raise ValueError(
+            "held judge census refused: audit_due exceeds "
+            "audit_denominator")
+    audit_rate = (round(counts["audit_due"]
+                        / counts["audit_denominator"], 6)
+                  if counts["audit_denominator"] else None)
+    if census.get("audit_rate") != audit_rate:
+        raise ValueError(
+            "held judge census refused: audit_rate does not "
+            "recompute from audit_due and audit_denominator")
     fallbacks = summary.get("deterministic_fallbacks")
     if fallbacks is not None and fallbacks != counts["degraded"]:
         raise ValueError(
@@ -1609,9 +1638,38 @@ def held_judge_census_consumer(result):
             raise ValueError(
                 "held judge census refused: classes.%s uncovered "
                 "does not recompute" % name)
+        decided_ids = row.get("decided_event_ids")
+        if not isinstance(decided_ids, list) \
+                or len(decided_ids) != decided \
+                or any(not isinstance(event, str)
+                       for event in decided_ids) \
+                or len(set(decided_ids)) != len(decided_ids) \
+                or any(not event or event == "None"
+                       or event != "".join(
+                           char for char in event
+                           if char != "\u034f"
+                           and unicodedata.category(char)
+                           != "Cf").strip()
+                       for event in decided_ids):
+            raise ValueError(
+                "held judge census refused: classes.%s "
+                "decided_event_ids is not an exact list of "
+                "canonical unique identifiers matching decided"
+                % name)
         clean_classes[name] = {"present": present,
                                "decided": decided,
+                               "decided_event_ids":
+                                   list(decided_ids),
                                "uncovered": uncovered}
+    carrier_union = set()
+    for row in clean_classes.values():
+        carrier_union.update(row["decided_event_ids"])
+    if len(carrier_union) != counts["distinct_decided_fixtures"] \
+            or len(carrier_union) != counts["model_decided"]:
+        raise ValueError(
+            "held judge census refused: decided carrier union "
+            "does not equal distinct_decided_fixtures and "
+            "model_decided")
     present_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
                        if clean_classes[name]["present"]]
     absent_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
@@ -1639,17 +1697,51 @@ def held_judge_census_consumer(result):
         raise ValueError(
             "held judge census refused: audit state does not "
             "recompute from class counts")
+    if counts["audit_due"] and not audit_present:
+        raise ValueError(
+            "held judge census refused: audit_due beside audit "
+            "absence does not recompute")
     minimum_three_met = counts["distinct_decided_fixtures"] >= 3
     if census.get("minimum_three_met") is not minimum_three_met:
         raise ValueError(
             "held judge census refused: minimum_three_met does "
             "not recompute")
     proof_met = bool(present_classes) and not uncovered \
-        and minimum_three_met and counts["producer_fault"] == 0
+        and minimum_three_met and counts["producer_fault"] == 0 \
+        and counts["duplicate_event_rows"] == 0 \
+        and counts["invalid_event_id_rows"] == 0
     if census.get("non_audit_present_class_proof_met") is not proof_met:
         raise ValueError(
             "held judge census refused: "
             "non_audit_present_class_proof_met does not recompute")
+    uncovered_names = list(uncovered)
+    if audit_present and not audit_covered:
+        uncovered_names.append("agreement_audit_sample")
+    if present_classes and not minimum_three_met:
+        uncovered_names.append("minimum_three_distinct_decided")
+    if counts["producer_fault"]:
+        uncovered_names.append("producer_fault_rows_present")
+    if census.get("uncovered_names") != uncovered_names:
+        raise ValueError(
+            "held judge census refused: uncovered_names does "
+            "not recompute from class counts")
+    if proof_met and audit_present and audit_covered:
+        gap_class = "none_audit_covered"
+    elif proof_met and not audit_present:
+        gap_class = "audit_absence_only"
+    elif not present_classes and counts["producer_fault"] == 0:
+        gap_class = "no_present_classes"
+    else:
+        gap_class = "wider_uncovered"
+    if census.get("gap_class") != gap_class:
+        raise ValueError(
+            "held judge census refused: gap_class does not "
+            "recompute from class counts")
+    ruling_coverable = gap_class == "audit_absence_only"
+    if census.get("ruling_coverable") is not ruling_coverable:
+        raise ValueError(
+            "held judge census refused: ruling_coverable does "
+            "not recompute from gap_class")
     if census.get("degraded_wording") != (
             "Degraded deterministic fallback is not judge approval.") \
             or census.get("stamp_shape_only") is not True:
@@ -1696,6 +1788,9 @@ def held_judge_census_consumer(result):
         "audit_present": audit_present,
         "audit_covered": audit_covered,
         "audit_proof_state": audit_state,
+        "uncovered_names": uncovered_names,
+        "gap_class": gap_class,
+        "ruling_coverable": ruling_coverable,
         "audit_ruling_recorded": False,
         "coverage_claim": claim, "judge_approval": False,
         "degraded_is_judge_approval": False,
