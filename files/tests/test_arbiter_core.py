@@ -265,6 +265,21 @@ class Factcheck(unittest.TestCase):
         self.assertEqual(board["chosen"], 5)
         self.assertTrue(board["booking_allowed"])
         self.assertEqual(board["mode"], "live")
+        # Present-class census rides beside judge_census over
+        # every board record. These five synthetic fixtures
+        # share one event identity, so identity unknown blocks
+        # proof instead of counting five distinct fixtures.
+        present = board["judge_present_class_census"]
+        self.assertEqual(
+            present["schema"],
+            "arbiter-judge-present-class-census-v2")
+        self.assertEqual(present["records"], 5)
+        self.assertEqual(present["duplicate_event_rows"], 5)
+        self.assertEqual(present["unknown"], 5)
+        self.assertFalse(
+            present["non_audit_present_class_proof_met"])
+        self.assertEqual(present["caller_record_scope_required"],
+                         "every_board_record")
 
     def test_live_mode_enforced(self):
         cfg = dict(arb.DEFAULT_CONFIG, mode="shadow")

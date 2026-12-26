@@ -295,6 +295,11 @@ class ProductionJudgeInjection(unittest.TestCase):
         self.assertIn("default_judge_checker(", source)
         self.assertIn("--judge-gemini-connector", parser_source)
         self.assertIn("checker=", source)
+        self.assertIn('"judge_present_class_census":', source)
+        self.assertIn(
+            'result["summary"].get(\n'
+            '                              "judge_present_class_census")',
+            source)
 
     def test_default_judge_unavailable_until_live_wiring(self):
         checker = arbiter_judge.default_judge_checker()
@@ -317,6 +322,15 @@ class ProductionJudgeInjection(unittest.TestCase):
         self.assertEqual(
             result["summary"]["judge_census"]["decision_cohorts"]
             ["judge"], 1)
+        present = result["summary"]["judge_present_class_census"]
+        self.assertEqual(
+            present["schema"],
+            "arbiter-judge-present-class-census-v2")
+        self.assertEqual(present["records"], 1)
+        self.assertEqual(present["unknown"], 0)
+        self.assertEqual(
+            result["judge_contract"]["judge_present_class_census"],
+            present)
         self.assertEqual(result["scored_rows"][0]["decision_cohort"],
                          "judge")
         self.assertIn("calibration_fields", result["scored_rows"][0])
