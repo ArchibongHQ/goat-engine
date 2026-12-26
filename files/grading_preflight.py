@@ -511,6 +511,14 @@ def _verdict_rows(verdicts):
     return [], "the verdicts input is not a list of verdict records"
 
 
+# Source name for the one signal that the slip entry scan passed
+# the row bound. assess_board turns it into the row limit hard
+# incident. No lawful slip source can carry this name, because
+# lawful sources are "slip:" plus a category name, "malformed
+# slip entry", or "slips file".
+_ROW_LIMIT_SOURCE = "row limit"
+
+
 def _slip_leg_rows(slips):
     """Yield (source name, leg) for every slip leg instance.
 
@@ -521,60 +529,92 @@ def _slip_leg_rows(slips):
     skipped. A mixed legs list, a category record with no legs
     list, and any other malformed entry yield one malformed leg so
     the caller fails closed instead of silently dropping a slip.
+
+    Legs stream as entries are scanned, and the scan itself is
+    bounded: empty slips and free-text metadata yield no legs, so
+    the assessed row bound in assess_board would never see them.
+    Past MAX_ASSESSED_INSTANCES scanned entries the scan stops
+    and yields one row limit signal instead of reading forever.
     """
     if slips is None:
         return
-    categories = []
+    scanned = [0]
+
+    def over_bound():
+        scanned[0] += 1
+        return scanned[0] > MAX_ASSESSED_INSTANCES
+
+    def entry_rows(entry):
+        if isinstance(entry, dict) \
+                and isinstance(entry.get("legs"), list):
+            name = entry.get("name") or entry.get("category") \
+                or "unnamed slip"
+            for leg in entry["legs"]:
+                yield ("slip:%s" % _echo_plain(name), leg)
+        else:
+            yield ("malformed slip entry", entry)
+
     if isinstance(slips, dict) and "slips" in slips \
             and not isinstance(slips.get("slips"), list):
         yield ("slips file", slips["slips"])
         return
     if isinstance(slips, dict) and isinstance(slips.get("slips"), list):
         for entry in slips["slips"]:
-            if isinstance(entry, dict) \
-                    and isinstance(entry.get("legs"), list):
-                name = entry.get("name") or entry.get("category") \
-                    or "unnamed slip"
-                categories.append((name, entry["legs"]))
-            else:
-                categories.append(("malformed slip entry", [entry]))
+            if over_bound():
+                yield (_ROW_LIMIT_SOURCE, None)
+                return
+            yield from entry_rows(entry)
     elif isinstance(slips, dict):
         for name, slip in slips.items():
+            if over_bound():
+                yield (_ROW_LIMIT_SOURCE, None)
+                return
             if isinstance(slip, dict) \
                     and isinstance(slip.get("legs"), list):
-                categories.append((name, slip["legs"]))
+                for leg in slip["legs"]:
+                    yield ("slip:%s" % _echo_plain(name), leg)
             elif isinstance(slip, list):
-                leg_like = [
-                    item for item in slip
-                    if isinstance(item, dict)
-                    or (isinstance(item, str)
-                        and item.startswith("sr:match:"))]
-                if len(leg_like) == len(slip):
-                    categories.append((name, slip))
-                elif leg_like:
-                    categories.append(
-                        ("malformed slip entry %s" % _echo_plain(name), [slip]))
-                # No leg-like item at all means free-text run
-                # metadata, which is not a selected pick.
+                buffered = []
+                mixed = False
+                saw_metadata = False
+                for item in slip:
+                    if over_bound():
+                        yield (_ROW_LIMIT_SOURCE, None)
+                        return
+                    if isinstance(item, dict) or (
+                            isinstance(item, str)
+                            and item.startswith("sr:match:")):
+                        if saw_metadata:
+                            mixed = True
+                            break
+                        buffered.append(item)
+                    elif buffered:
+                        mixed = True
+                        break
+                    else:
+                        # No leg-like item yet means free-text
+                        # run metadata, not a selected pick. A
+                        # leg-like item after it makes the list
+                        # mixed, exactly as the old scan judged.
+                        saw_metadata = True
+                if mixed:
+                    yield ("malformed slip entry %s"
+                           % _echo_plain(name), slip)
+                else:
+                    for leg in buffered:
+                        yield ("slip:%s" % _echo_plain(name), leg)
             elif isinstance(slip, dict):
-                categories.append(
-                    ("malformed slip entry %s" % _echo_plain(name), [slip]))
+                yield ("malformed slip entry %s"
+                       % _echo_plain(name), slip)
             # Any other value is run metadata beside the slips.
     elif isinstance(slips, list):
         for entry in slips:
-            if isinstance(entry, dict) \
-                    and isinstance(entry.get("legs"), list):
-                name = entry.get("name") or entry.get("category") \
-                    or "unnamed slip"
-                categories.append((name, entry["legs"]))
-            else:
-                categories.append(("malformed slip entry", [entry]))
+            if over_bound():
+                yield (_ROW_LIMIT_SOURCE, None)
+                return
+            yield from entry_rows(entry)
     else:
         yield ("slips file", slips)
-        return
-    for name, legs in categories:
-        for leg in legs:
-            yield ("slip:%s" % _echo_plain(name), leg)
 
 
 def assess_board(verdicts=None, slips=None):
@@ -669,6 +709,9 @@ def assess_board(verdicts=None, slips=None):
         assessed.append(assess_cached(row, source="selection"))
     slip_instances = 0
     for source, leg in _slip_leg_rows(slips):
+        if source == _ROW_LIMIT_SOURCE:
+            row_limit_exceeded = True
+            break
         if (len(assessed) >= MAX_ASSESSED_INSTANCES
                 or slip_instances >= MAX_ASSESSED_INSTANCES):
             row_limit_exceeded = True
