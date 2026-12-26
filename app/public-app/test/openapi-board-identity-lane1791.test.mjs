@@ -121,3 +121,32 @@ test('lane1818 response wording names exact server answers', () => {
       '422 missing ' + reason);
   }
 });
+
+test('lane2519 schema bounds match server enforcement', () => {
+  const op = buildOpenApi().paths[PATH].post;
+  const header = op.parameters.find((p) => p.in === 'header');
+  assert.equal(header.schema.minLength, 1);
+  const schema = op.requestBody.content['application/json'].schema;
+  assert.equal(schema.properties.boardDate.pattern,
+    '^\\d{4}-\\d{2}-\\d{2}$');
+  assert.equal(schema.properties.boardDate.minLength, 10);
+  assert.equal(schema.properties.boardDate.maxLength, 10);
+  for (const code of ['200', '400', '401', '422']) {
+    const body = op.responses[code].content?.['application/json']?.schema;
+    assert.ok(body, code + ' response schema missing');
+    assert.equal(body.additionalProperties, false);
+  }
+  const ok = op.responses['200'].content['application/json'].schema;
+  assert.deepEqual(Object.keys(ok.properties).sort(),
+    ['boardDate', 'mismatch', 'ok', 'reason', 'recorded', 'status']);
+  assert.equal(ok.properties.boardDate.pattern, '^\\d{4}-\\d{2}-\\d{2}$');
+  assert.ok(ok.properties.reason.enum.includes(null));
+  assert.ok(ok.properties.reason.enum.includes('board_withheld'));
+  const refused = op.responses['422'].content['application/json'].schema;
+  assert.ok(refused.properties.reason.enum
+    .includes('board_identity_malformed'));
+  assert.equal(op.responses['401'].content['application/json']
+    .schema.properties.error.const, 'board_identity_auth_required');
+  assert.equal(op.responses['400'].content['application/json']
+    .schema.properties.error.const, 'invalid_json');
+});
