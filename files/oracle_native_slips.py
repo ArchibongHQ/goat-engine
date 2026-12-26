@@ -100,7 +100,9 @@ def _num(value):
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # A huge integer is corrupt data, not a crash: it reads
+        # as no number and the final is excluded by name.
         return None
     return number if math.isfinite(number) else None
 
@@ -247,7 +249,11 @@ def chosen_from_arbiter_finals(verdicts):
                 "reason": "missing eventId; fixture identity is "
                           "unproven and never collapsed to None"})
             continue
-        book = v.get("bookAs") or {}
+        book = v.get("bookAs")
+        if not isinstance(book, dict):
+            # A non-record bookAs is absent, never a crash: the
+            # verdict market and outcome fields stand instead.
+            book = {}
         market = book.get("market_name") or v.get("market")
         outcome = book.get("selection_desc") or v.get("outcome")
         specifier = book.get("specifier") or v.get("specifier") or ""
