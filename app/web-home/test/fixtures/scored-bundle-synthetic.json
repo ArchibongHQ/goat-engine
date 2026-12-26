@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "bundle_id": "synthetic-2026-12-26-001",
+  "generated_at": "2026-12-26T00:30:00+01:00",
+  "latest_scored_date": "2026-12-25",
+  "scored_days": 21,
+  "target_days": 30,
+  "wins": 12,
+  "losses": 8,
+  "pushes": 1,
+  "metrics": {
+    "hit_rate_pct": {
+      "status": "available",
+      "value": 60.0,
+      "denominator": 20
+    },
+    "claimed_confidence_pct": {
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
+    },
+    "mean_clv_pct": {
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
+    }
+  },
+  "signature": {
+    "alg": "HMAC-SHA256",
+    "value": "74ec1e49765e276531d2ee5f42d23137f69359ce52177b300e8d03e7ee50ed2a"
+  }
+}
