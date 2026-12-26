@@ -301,9 +301,8 @@ function boardIdentityOperation() {
       + 'body is over 65536 characters',
       content: { 'application/json': { schema: {
         type: 'object', additionalProperties: false,
-        required: ['ok', 'error'],
-        properties: { ok: { const: false },
-          error: { const: 'invalid_json' } } } } } },
+        required: ['error'],
+        properties: { error: { const: 'invalid_json' } } } } } },
     401: { description: 'board_identity_auth_required: secret '
       + 'header missing or wrong, or secret unset in deployed mode',
       content: { 'application/json': { schema: {
