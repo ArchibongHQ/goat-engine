@@ -174,6 +174,46 @@ class HeadHealthTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("reason=symlink_path", result.stdout)
 
+    def assert_symlink_stop(self, result):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=symlink_path", result.stdout)
+        self.assertEqual(len(result.stdout.strip().splitlines()), 1)
+        self.assertEqual(result.stderr, "")
+
+    def test_files_dir_through_root_link_sub_dotdot_stops(self):
+        link = self.root / "files_link"
+        os.symlink(self.files, link)
+        self.assert_symlink_stop(self.run_cli(files_dir=link / "engine" / ".."))
+
+    def test_checkout_through_link_sub_dotdot_stops(self):
+        self.write_git_head()
+        link = self.root / "checkout_link"
+        os.symlink(self.root, link)
+        result = self.run_cli(extra=("--checkout", str(link / "files" / "..")))
+        self.assert_symlink_stop(result)
+
+    def test_linked_parent_of_files_root_stops(self):
+        link = self.root / "parent_link"
+        os.symlink(self.root, link)
+        self.assert_symlink_stop(self.run_cli(files_dir=link / "files"))
+
+    def test_manifest_through_inner_link_dir_stops(self):
+        os.symlink(self.files, self.files / "inner_link")
+        manifest = self.files / "inner_link" / "gate_modules_manifest.json"
+        result = self.run_cli(extra=("--manifest", str(manifest)))
+        self.assert_symlink_stop(result)
+
+    def test_lawful_dotdot_spellings_pass(self):
+        self.write_git_head()
+        manifest = self.files / "engine" / ".." / "gate_modules_manifest.json"
+        result = self.run_cli(
+            files_dir=self.files / "engine" / "..",
+            extra=("--manifest", str(manifest),
+                   "--checkout", str(self.root / "files" / "..")),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("HEAD_HEALTH OK ", result.stdout)
+
     def test_trailing_newline_expected_values_stop(self):
         result = self.run_cli(head=HEAD + "\n")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

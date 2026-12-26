@@ -10,6 +10,7 @@ answer is the same on a halt day as on a board day.
 
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -146,6 +147,21 @@ def checkout_head(checkout):
     return None
 
 
+def canonical_path(value, key):
+    """Resolve an explicit path, refusing any linked component.
+
+    The lexical absolute spelling collapses dot and dotdot without
+    following links. When resolution lands anywhere else, some
+    component of the spelling was a link, so the path does not prove
+    the exact tree it names. Callers must bind canonical paths.
+    """
+    lexical = Path(os.path.abspath(value))
+    resolved = Path(value).resolve()
+    if resolved != lexical:
+        raise Stop("symlink_path", key)
+    return resolved
+
+
 def parse_args(argv):
     args = {"files_dir": None, "manifest": None, "checkout": None,
             "expected_head": None, "expected_content_hash": None}
@@ -171,21 +187,20 @@ def main(argv=None):
             raise Stop("bad_expected_head", args["expected_head"])
         if not HASH_RE.fullmatch(args["expected_content_hash"]):
             raise Stop("bad_expected_content_hash", args["expected_content_hash"])
-        for key in ("files_dir", "manifest", "checkout"):
-            if args[key] and Path(args[key]).is_symlink():
-                raise Stop("symlink_path", key)
-        files_dir = Path(args["files_dir"]).resolve() if args["files_dir"] \
-            else Path(__file__).resolve().parent
-        manifest_path = Path(args["manifest"]).resolve() if args["manifest"] \
-            else files_dir / MANIFEST_NAME
+        files_dir = canonical_path(args["files_dir"], "files_dir") \
+            if args["files_dir"] else Path(__file__).resolve().parent
+        manifest_path = canonical_path(args["manifest"], "manifest") \
+            if args["manifest"] else files_dir / MANIFEST_NAME
+        checkout = canonical_path(args["checkout"], "checkout") \
+            if args["checkout"] else None
         if manifest_path.parent != files_dir:
             raise Stop("manifest_outside_files_dir", manifest_path.name)
         names = manifest_names(manifest_path)
         actual_hash = content_hash(files_dir, names, manifest_path)
         if actual_hash != args["expected_content_hash"]:
             raise Stop("content_hash_mismatch", actual_hash)
-        if args["checkout"]:
-            head = checkout_head(Path(args["checkout"]).resolve())
+        if checkout is not None:
+            head = checkout_head(checkout)
             if head is None:
                 raise Stop("checkout_head_missing", args["checkout"])
         else:
