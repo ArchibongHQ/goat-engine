@@ -57,6 +57,30 @@ class ArbiterDefaultHeldTest(unittest.TestCase):
         for value in report["grants"].values():
             self.assertIs(value, False)
 
+    def test_huge_integer_confidence_missing_lawful_beside_lands(self):
+        huge = 10 ** 400
+        report = held.evaluate_rows([
+            {"eventId": "sr:match:8", "market": "M", "outcome": "O",
+             "odds": 2.0, "confidence": huge},
+            {"eventId": "sr:match:9", "market": "M", "outcome": "O",
+             "odds": 2.0, "confidence": 71},
+            {"eventId": "sr:match:10", "market": "M", "outcome": "O",
+             "odds": 2.0, "confidence": 60,
+             "story_pick": {"market": "M", "outcome": "O", "odds": 2.0,
+                            "confidence": -huge}},
+        ])
+        self.assertEqual(report["picks"], 4)
+        self.assertEqual(report["defaulted"], 2)
+        huge_row, lawful_row = report["rows"][0], report["rows"][1]
+        self.assertEqual(huge_row["confidence_state"], "missing")
+        self.assertIsNone(huge_row["probability"])
+        self.assertTrue(huge_row["would_default_to_half"])
+        self.assertEqual(lawful_row["probability"], 0.71)
+        story_row = report["rows"][3]
+        self.assertEqual(story_row["source"], "story_pick")
+        self.assertEqual(story_row["confidence_state"], "missing")
+        self.assertIsNone(story_row["probability"])
+
     def test_malformed_rows_do_not_crash(self):
         report = held.evaluate_rows([None, "junk", 7,
                                      {"story_pick": "junk"}])
