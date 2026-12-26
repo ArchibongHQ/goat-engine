@@ -31,15 +31,49 @@ def _recorded_probability(value):
 ECHO_LIMIT = 200
 
 
+def _digit_count(value):
+    number = abs(value)
+    if number == 0:
+        return 1
+    digits = int((number.bit_length() - 1) * 0.3010299956639812) + 1
+    while 10 ** digits <= number:
+        digits += 1
+    while 10 ** (digits - 1) > number:
+        digits -= 1
+    return digits
+
+
 def _bound_echo(row, field, value):
-    if isinstance(value, str) and len(value) > ECHO_LIMIT:
-        row[field] = value[:ECHO_LIMIT]
-        row[field + "_full_length"] = len(value)
-    elif isinstance(value, (list, dict, tuple)):
+    if isinstance(value, str):
+        if len(value) > ECHO_LIMIT:
+            row[field] = value[:ECHO_LIMIT]
+            row[field + "_full_length"] = len(value)
+        else:
+            row[field] = value
+    elif value is None or isinstance(value, bool):
+        row[field] = value
+    elif isinstance(value, int):
+        digits = _digit_count(value)
+        if digits > ECHO_LIMIT:
+            row[field] = None
+            row[field + "_full_length"] = digits
+            row[field + "_echo_refused"] = "oversized_integer"
+        else:
+            row[field] = value
+    elif isinstance(value, float):
+        if math.isfinite(value):
+            row[field] = value
+        else:
+            row[field] = None
+            row[field + "_echo_refused"] = "non_finite_number"
+    elif isinstance(value, (list, dict, tuple, set, frozenset,
+                            bytes, bytearray)):
         row[field] = None
         row[field + "_full_length"] = len(value)
+        row[field + "_echo_refused"] = "non_scalar_value"
     else:
-        row[field] = value
+        row[field] = None
+        row[field + "_echo_refused"] = "non_scalar_value"
 
 
 def _pick_row(event_id, source, pick):
@@ -58,7 +92,9 @@ def _pick_row(event_id, source, pick):
 
 def evaluate_rows(rows):
     out = []
-    for row in rows or []:
+    if not isinstance(rows, (list, tuple)):
+        rows = []
+    for row in rows:
         if not isinstance(row, dict):
             continue
         event_id = row.get("eventId")
@@ -84,13 +120,33 @@ def evaluate_rows(rows):
     }
 
 
+class _OversizedIntegerRefused(ValueError):
+    pass
+
+
+def _parse_integer(text):
+    digits = len(text.lstrip("-"))
+    if digits > ECHO_LIMIT:
+        raise _OversizedIntegerRefused(
+            "oversized_integer digits=%d" % digits)
+    return int(text)
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: arbiter_default_held.py ROWS.json")
         return 2
-    with open(argv[1], encoding="utf-8") as handle:
-        rows = json.load(handle)
-    print(json.dumps(evaluate_rows(rows), indent=2, sort_keys=True))
+    try:
+        with open(argv[1], encoding="utf-8") as handle:
+            rows = json.load(handle, parse_int=_parse_integer)
+    except _OversizedIntegerRefused as error:
+        print("refused: %s" % error)
+        return 2
+    except (OSError, UnicodeDecodeError, ValueError):
+        print("refused: rows_input_unreadable")
+        return 2
+    print(json.dumps(evaluate_rows(rows), indent=2, sort_keys=True,
+                     allow_nan=False))
     return 0
 
 

@@ -1,5 +1,8 @@
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -111,6 +114,76 @@ class ArbiterDefaultHeldTest(unittest.TestCase):
         self.assertEqual(nested["market_full_length"], 5000)
         self.assertIsNone(nested["outcome"])
         self.assertEqual(nested["outcome_full_length"], 1)
+
+    def test_huge_integer_echo_bounded_every_field(self):
+        for digits in (4000, 5000):
+            huge = 10 ** (digits - 1)
+            report = held.evaluate_rows([
+                {"eventId": huge, "market": huge, "outcome": -huge,
+                 "odds": 2.0},
+            ])
+            row = report["rows"][0]
+            for field in ("event_id", "market", "outcome"):
+                self.assertIsNone(row[field])
+                self.assertEqual(row[field + "_full_length"], digits)
+            text = json.dumps(report, sort_keys=True)
+            self.assertLess(len(text), 2000)
+            for value in report["grants"].values():
+                self.assertIs(value, False)
+
+    def test_other_echo_shapes_named_never_echoed(self):
+        report = held.evaluate_rows([
+            {"eventId": b"x" * 5000, "market": {"M"},
+             "outcome": float("inf"), "odds": 2.0},
+            {"eventId": object(), "market": float("nan"),
+             "outcome": bytearray(b"y" * 300), "odds": 2.0},
+        ])
+        first, second = report["rows"]
+        self.assertIsNone(first["event_id"])
+        self.assertEqual(first["event_id_full_length"], 5000)
+        self.assertIsNone(first["market"])
+        self.assertEqual(first["market_full_length"], 1)
+        self.assertIsNone(first["outcome"])
+        self.assertIn("outcome_echo_refused", first)
+        self.assertIsNone(second["event_id"])
+        self.assertIn("event_id_echo_refused", second)
+        self.assertIsNone(second["market"])
+        self.assertIn("market_echo_refused", second)
+        self.assertIsNone(second["outcome"])
+        self.assertEqual(second["outcome_full_length"], 300)
+        json.dumps(report, sort_keys=True, allow_nan=False)
+
+    def test_lawful_small_integer_identifier_unchanged(self):
+        report = held.evaluate_rows([
+            {"eventId": 12345, "market": "M", "outcome": "O",
+             "odds": 2.0, "confidence": 71},
+        ])
+        row = report["rows"][0]
+        self.assertEqual(row["event_id"], 12345)
+        self.assertNotIn("event_id_full_length", row)
+        self.assertNotIn("event_id_echo_refused", row)
+
+    def test_cli_oversized_integer_named_refusal_no_traceback(self):
+        module = os.path.join(os.path.dirname(__file__), "..",
+                              "arbiter_default_held.py")
+        for digits in (4000, 5000):
+            huge = "1" + "0" * (digits - 1)
+            payload = ('[{"eventId": %s, "market": "M", '
+                       '"outcome": "O", "odds": 2.0}]' % huge)
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as handle:
+                handle.write(payload)
+                path = handle.name
+            try:
+                run = subprocess.run(
+                    [sys.executable, module, path],
+                    capture_output=True, text=True, timeout=30)
+            finally:
+                os.unlink(path)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn("refused", run.stdout + run.stderr)
+            self.assertIn("oversized_integer", run.stdout + run.stderr)
+            self.assertNotIn("Traceback", run.stdout + run.stderr)
 
     def test_malformed_rows_do_not_crash(self):
         report = held.evaluate_rows([None, "junk", 7,
