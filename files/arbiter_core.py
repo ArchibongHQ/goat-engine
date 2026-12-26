@@ -3564,20 +3564,23 @@ def _coherent_judge_cohort(record):
     # Any other value refuses, so the exemption cannot launder
     # a model name or free text into a coherent stamp.
     _note_summary = record.get("model_fact_check_note_summary")
-    if _note_summary is not None and _note_summary not in (
-            "model_fact_check_ran_and_decided",
-            "model_fact_check_ran_but_did_not_decide",
-            "no_model_fact_check_decided_degraded_fallback",
-            "no_model_fact_check_ran"):
+    if _note_summary is not None and not (
+            type(_note_summary) is str
+            and _note_summary in (
+                "model_fact_check_ran_and_decided",
+                "model_fact_check_ran_but_did_not_decide",
+                "no_model_fact_check_decided_degraded_fallback",
+                "no_model_fact_check_ran")):
         return None
     _note_sha256 = record.get("model_fact_check_note_sha256")
     if _note_sha256 is not None and not (
-            isinstance(_note_sha256, str)
+            type(_note_sha256) is str
             and re.fullmatch(r"[0-9a-f]{64}", _note_sha256)):
         return None
     for _key, _value in _record_items:
-        if _key in ("model_fact_check_note_summary",
-                    "model_fact_check_note_sha256"):
+        if type(_key) is str and _key in (
+                "model_fact_check_note_summary",
+                "model_fact_check_note_sha256"):
             continue
         _normalised_key = _normalised_identity_key(_key)
         if _normalised_key in (
