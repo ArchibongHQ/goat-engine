@@ -174,6 +174,8 @@ ALIASES = {
 # e.g. fixtures carry "Inter" (Milan); "Inter Miami" is a different club.
 NEGATIVE_PHRASES = {
     "inter": ["inter miami"],
+    "ajax": ["ajax cape town"],
+    "sporting_cp": ["sporting kansas city"],
 }
 
 

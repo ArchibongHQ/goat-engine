@@ -254,6 +254,8 @@ _RSS_ALIASES = {
 # name, so the slug is never matched when one appears.
 _RSS_NEGATIVE_PHRASES = {
     "inter": ["inter miami"],
+    "ajax": ["ajax cape town"],
+    "sporting_cp": ["sporting kansas city"],
 }
 
 
