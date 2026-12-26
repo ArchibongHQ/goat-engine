@@ -1,0 +1,140 @@
+"""Reporting caller for the S6 report claim checker.
+
+The coordinator writes a draft report and a facts JSON file holding
+artefact truth read directly, then runs this gate before sending.
+The checker runs exactly once. A pass means the facts record matched
+the checker rules. It never proves the report true, and it grants
+nothing: merge, enablement, booking, delivery, and halt lift stay
+false in every answer. Exit 0 pass, 1 refuse, 2 invalid input.
+
+Facts JSON shape: {"facts": {...}, "expected_codes": [...],
+"grants": {...}}. A flat facts object with no wrapper keys is also
+accepted as the facts mapping itself. Exact codes may also come from
+repeatable --code arguments. Any true grant refuses.
+"""
+
+import argparse
+import json
+import sys
+
+from report_claim_linter import lint_coordinator_draft
+
+MAX_DRAFT_BYTES = 1024 * 1024
+MAX_FACTS_BYTES = 64 * 1024
+MAX_CODES = 50
+MAX_CODE_CHARS = 128
+
+GRANT_NAMES = ("merge", "enablement", "booking", "delivery", "halt_lift")
+FACT_KEYS = frozenset((
+    "three_odds_manifest", "merged_scope", "oracle_views",
+    "expected_goals_consumed", "merged", "live", "delivered", "proven",
+))
+
+
+def _grants():
+    return {name: False for name in GRANT_NAMES}
+
+
+def _payload(ok, findings):
+    return {"ok": ok, "findings": findings, "grants": _grants()}
+
+
+def _invalid(detail):
+    return 2, _payload(False, [{"code": "INVALID_INPUT", "detail": detail}])
+
+
+def _read_bounded(path, limit, label):
+    with open(path, "rb") as handle:
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(label + " is larger than " + str(limit) + " bytes")
+    return raw.decode("utf-8")
+
+
+def _parse_facts(raw):
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("facts JSON must be one object")
+    if any(key in data for key in ("facts", "expected_codes", "grants")):
+        unknown = set(data) - {"facts", "expected_codes", "grants"}
+        if unknown:
+            raise ValueError("unknown facts wrapper keys: "
+                             + ", ".join(sorted(unknown)))
+        facts = data.get("facts", {})
+        codes = data.get("expected_codes", [])
+        grants = data.get("grants", {})
+    else:
+        facts, codes, grants = data, [], {}
+    if not isinstance(facts, dict):
+        raise ValueError("facts must be one object")
+    unknown = set(facts) - FACT_KEYS
+    if unknown:
+        raise ValueError("unknown fact keys: " + ", ".join(sorted(unknown)))
+    if not isinstance(codes, list) or not all(
+            isinstance(code, str) for code in codes):
+        raise ValueError("expected_codes must be a list of strings")
+    if not isinstance(grants, dict):
+        raise ValueError("grants must be one object")
+    unknown = set(grants) - set(GRANT_NAMES)
+    if unknown:
+        raise ValueError("unknown grant names: " + ", ".join(sorted(unknown)))
+    for name, value in grants.items():
+        if not isinstance(value, bool):
+            raise ValueError("grant " + name + " must be true or false")
+    return facts, codes, grants
+
+
+def _check_codes(codes):
+    if len(codes) > MAX_CODES:
+        raise ValueError("at most " + str(MAX_CODES) + " exact codes")
+    for code in codes:
+        if not code or len(code) > MAX_CODE_CHARS or any(
+                ord(char) < 32 for char in code):
+            raise ValueError("exact code shape is invalid")
+
+
+def run(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Gate one coordinator draft through the S6 checker once.")
+    parser.add_argument("draft", help="Draft report file.")
+    parser.add_argument("--facts", required=True,
+                        help="Facts JSON file with verified artefact truth.")
+    parser.add_argument("--code", action="append", default=[],
+                        help="Exact code that must appear byte for byte. Repeatable.")
+    args = parser.parse_args(argv)
+    try:
+        draft = _read_bounded(args.draft, MAX_DRAFT_BYTES, "draft")
+        facts, codes, grants = _parse_facts(
+            _read_bounded(args.facts, MAX_FACTS_BYTES, "facts"))
+        codes = codes + list(args.code)
+        _check_codes(codes)
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return _invalid(str(error))
+    true_grants = [name for name in GRANT_NAMES if grants.get(name)]
+    try:
+        result = lint_coordinator_draft(draft, facts=facts,
+                                        expected_codes=codes)
+    except ValueError as error:
+        return _invalid(str(error))
+    # Draft sentences stay out of the answer, so an exact code in the
+    # draft never echoes into a log through a finding.
+    findings = [{key: value for key, value in finding.items()
+                 if key != "sentence"} for finding in result["findings"]]
+    for name in true_grants:
+        findings.append({
+            "code": "GRANT_TRUE",
+            "detail": "Grant " + name + " is true in the facts record. "
+                      "This gate grants nothing, so the draft refuses.",
+        })
+    ok = not findings
+    return (0 if ok else 1), _payload(ok, findings)
+
+
+def main(argv=None):
+    code, payload = run(argv)
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
