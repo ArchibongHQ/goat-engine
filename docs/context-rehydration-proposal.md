@@ -85,9 +85,15 @@ the owners recorded in the pack, bound by the recorded pack hash,
 rule alone. A placeholder owner never counts, whether it stands in
 the matrix row or in the recorded list: x, TBD with anything after
 it, unknown owner, pending, a lane number alone such as lane 999,
-or the bare words owner, lane or team all refuse. A person or a
-standing role such as catalogue owner passes. The dependency, gate,
-decision or proof waited on is named in a phrase with a review
+or the bare words owner, lane or team all refuse. Underscore,
+hyphen and repeated whitespace spellings judge the same as spaces,
+a digit after a listed token does not rescue it, and bounded
+assignment synonyms such as awaiting assignment, not yet assigned,
+to be named or vacant refuse too. Synonym coverage is a shape
+limit: the checker judges identity shape, never truth, and the
+coordinator still verifies that a recorded role is real. A person
+or a standing role such as catalogue owner passes. The dependency,
+gate, decision or proof waited on is named in a phrase with a review
 point date that parses in full. That reason check is shape only and
 never proves the dependency is real; the recorded owner and review
 point carry that accountability. Deferring every required row

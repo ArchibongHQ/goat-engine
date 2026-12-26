@@ -204,8 +204,10 @@ def _str_set(value):
 
 
 PLACEHOLDER_OWNER_TOKEN = re.compile(
-    r"\b(x+|tbd|tbc|unknown|none|n/?a|placeholder|unassigned|"
-    r"someone|anyone|pending|to confirm|to be decided)\b",
+    r"(?<![A-Za-z])(x+|tbd|tbc|unknown|none|n[./]?a|placeholder|"
+    r"unassigned|someone|anyone|pending|awaiting assignment|"
+    r"awaiting confirmation|not yet assigned|not assigned|"
+    r"to be named|vacant|to confirm|to be decided)(?![A-Za-z])",
     re.IGNORECASE)
 PLACEHOLDER_OWNER_WHOLE = re.compile(
     r"^(owner|lane|team)$", re.IGNORECASE)
@@ -220,17 +222,23 @@ def _answerable_owner(owner):
     A lane reference alone, such as lane 999, names nobody once the lane closes and refuses
     unless a person or standing role is also named, as in catalogue
     owner or a real name. Placeholder shapes refuse even when a
-    matrix row or a doctored pack records them."""
+    matrix row or a doctored pack records them. Underscore, hyphen
+    and repeated whitespace spellings judge the same as spaces, and
+    a digit after a listed token does not rescue it. Synonym
+    coverage is a bounded shape limit: this check judges identity
+    shape, never truth, and the coordinator still verifies that a
+    recorded role is real."""
     if not isinstance(owner, str):
         return False
     text = owner.strip()
     if len(text) < 3:
         return False
-    if PLACEHOLDER_OWNER_TOKEN.search(text):
+    normalized = re.sub(r"[\s_-]+", " ", text)
+    if PLACEHOLDER_OWNER_TOKEN.search(normalized):
         return False
-    if PLACEHOLDER_OWNER_WHOLE.match(text):
+    if PLACEHOLDER_OWNER_WHOLE.match(normalized):
         return False
-    if LANE_ONLY_OWNER.match(text):
+    if LANE_ONLY_OWNER.match(normalized):
         return False
     return True
 
