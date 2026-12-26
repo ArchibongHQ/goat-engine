@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 MANIFEST_NAME = "gate_modules_manifest.json"
-HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
-HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+HEAD_RE = re.compile(r"[0-9a-f]{40}")
+HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
 class Stop(Exception):
@@ -109,7 +109,7 @@ def checkout_head(checkout):
         head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
     except OSError:
         return None
-    if HEAD_RE.match(head):
+    if HEAD_RE.fullmatch(head):
         return head
     if not head.startswith("ref:"):
         return None
@@ -132,7 +132,7 @@ def checkout_head(checkout):
                 value = ref_file.read_text(encoding="utf-8").strip()
             except OSError:
                 return None
-            return value if HEAD_RE.match(value) else None
+            return value if HEAD_RE.fullmatch(value) else None
         packed = base / "packed-refs"
         if packed.is_file():
             try:
@@ -141,7 +141,7 @@ def checkout_head(checkout):
                 return None
             for line in lines:
                 parts = line.split()
-                if len(parts) == 2 and parts[1] == ref and HEAD_RE.match(parts[0]):
+                if len(parts) == 2 and parts[1] == ref and HEAD_RE.fullmatch(parts[0]):
                     return parts[0]
     return None
 
@@ -167,14 +167,19 @@ def parse_args(argv):
 def main(argv=None):
     try:
         args = parse_args(sys.argv[1:] if argv is None else argv)
-        if not HEAD_RE.match(args["expected_head"]):
+        if not HEAD_RE.fullmatch(args["expected_head"]):
             raise Stop("bad_expected_head", args["expected_head"])
-        if not HASH_RE.match(args["expected_content_hash"]):
+        if not HASH_RE.fullmatch(args["expected_content_hash"]):
             raise Stop("bad_expected_content_hash", args["expected_content_hash"])
+        for key in ("files_dir", "manifest", "checkout"):
+            if args[key] and Path(args[key]).is_symlink():
+                raise Stop("symlink_path", key)
         files_dir = Path(args["files_dir"]).resolve() if args["files_dir"] \
             else Path(__file__).resolve().parent
         manifest_path = Path(args["manifest"]).resolve() if args["manifest"] \
             else files_dir / MANIFEST_NAME
+        if manifest_path.parent != files_dir:
+            raise Stop("manifest_outside_files_dir", manifest_path.name)
         names = manifest_names(manifest_path)
         actual_hash = content_hash(files_dir, names, manifest_path)
         if actual_hash != args["expected_content_hash"]:

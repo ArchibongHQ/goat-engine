@@ -49,11 +49,11 @@ class HeadHealthTest(unittest.TestCase):
         (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         (git_dir / "refs" / "heads" / "main").write_text(head + "\n", encoding="utf-8")
 
-    def run_cli(self, head=HEAD, content_hash=None, extra=()):
+    def run_cli(self, head=HEAD, content_hash=None, extra=(), files_dir=None):
         cmd = [
             sys.executable,
             str(FILES_DIR / "head_health.py"),
-            "--files-dir", str(self.files),
+            "--files-dir", str(files_dir or self.files),
             "--expected-head", head,
             "--expected-content-hash", content_hash or self.content_hash,
             *extra,
@@ -143,6 +143,45 @@ class HeadHealthTest(unittest.TestCase):
         result = self.run_cli(extra=("--checkout", str(self.root)))
         self.assertEqual(result.returncode, 1)
         self.assertIn("reason=checkout_head_missing", result.stdout)
+
+    def test_symlink_files_dir_root_stops(self):
+        link = self.root / "files_link"
+        os.symlink(self.files, link)
+        result = self.run_cli(files_dir=link)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=symlink_path", result.stdout)
+        self.assertEqual(len(result.stdout.strip().splitlines()), 1)
+
+    def test_symlink_manifest_stops(self):
+        link = self.files / "manifest_link.json"
+        os.symlink(self.files / "gate_modules_manifest.json", link)
+        result = self.run_cli(extra=("--manifest", str(link)))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=symlink_path", result.stdout)
+
+    def test_manifest_outside_files_dir_stops(self):
+        outside = self.root / "outside_manifest.json"
+        outside.write_bytes((self.files / "gate_modules_manifest.json").read_bytes())
+        result = self.run_cli(extra=("--manifest", str(outside)))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=manifest_outside_files_dir", result.stdout)
+
+    def test_symlink_checkout_stops(self):
+        self.write_git_head()
+        link = self.root / "checkout_link"
+        os.symlink(self.root, link)
+        result = self.run_cli(extra=("--checkout", str(link)))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=symlink_path", result.stdout)
+
+    def test_trailing_newline_expected_values_stop(self):
+        result = self.run_cli(head=HEAD + "\n")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=bad_expected_head", result.stdout)
+        self.assertEqual(len(result.stdout.strip().splitlines()), 1)
+        result = self.run_cli(content_hash=self.content_hash + "\n")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=bad_expected_content_hash", result.stdout)
 
     def test_no_writes(self):
         before = {
