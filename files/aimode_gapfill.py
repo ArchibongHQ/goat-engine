@@ -1477,6 +1477,92 @@ def _clean_rate_value_reason(event, field, side, value,
             "basis": "measured"}, None
 
 
+def _clean_xg_value_reason(event, side, value, run_date=None):
+    """Writer defence for expected goals, lane 3452.
+
+    Status accepted alone never writes, the same rule rate
+    fields already carry. A proof-shaped value, one carrying
+    competition, season, as-of or source addresses, must pass
+    the full expected-goals validator against this fixture
+    side. A legacy parser or record shape without proof fields
+    must still name this side team when it names one, clear
+    the per-match and total bounds, and clear the sample
+    floor. Basis unavailable never writes, and a goals basis
+    never relabels as measured expected goals. Source
+    addresses are audit side only and are stripped from the
+    stored shape. Returns the clean record shape the xg
+    consumer reads, or None with the refusal reason.
+    """
+    if not isinstance(value, dict) or side not in ("home", "away"):
+        return None, "xg_value_not_object"
+    basis = str(value.get("xg_basis") or value.get("basis")
+                or value.get("metric_kind") or "").strip().lower()
+    if basis == "unavailable":
+        return None, "basis_unavailable"
+    if basis and basis not in ("measured", "measured_xg",
+                               "expected_goals", "expected_goal",
+                               "xg"):
+        return None, "basis_not_measured"
+    team = event.get(side)
+    if value.get("team") is not None and not _same_team(
+            team, value.get("team")):
+        return None, "team_mismatch"
+    xgf = _num(value.get("xgf", value.get(
+        "xg_for_per_match", value.get("xg_for"))))
+    xga = _num(value.get("xga", value.get(
+        "xg_against_per_match", value.get("xg_against"))))
+    n = _num(value.get("n", value.get(
+        "matches_sample", value.get("matches"))))
+    proof_shaped = any(value.get(k) is not None for k in
+                       ("competition", "season", "as_of",
+                        "source_urls", "sources", "source"))
+    import aimode_validation as _val
+    if proof_shaped:
+        kickoff = str(event.get("kickoff_wat")
+                      or event.get("kickoff") or "")[:10] \
+            or (str(run_date)[:10] if run_date else None)
+        verdict = _val.validate_xg_record(
+            {"team": value.get("team") or team,
+             "competition": value.get("competition"),
+             "season": value.get("season"),
+             "matches": int(n) if n is not None and int(n) == n
+             else n,
+             "xg_for": xgf, "xg_against": xga,
+             "xg_for_total": value.get("xg_for_total"),
+             "xg_against_total": value.get("xg_against_total"),
+             "source_urls": value.get("source_urls")
+             or value.get("sources") or [],
+             "source": value.get("source"),
+             "as_of": value.get("as_of"),
+             "metric_kind": "measured_xg"},
+            expected_team=team,
+            competition=event.get("league") or None,
+            season=event.get("season") or None, kickoff=kickoff)
+        if verdict["status"] != "accepted":
+            return None, (verdict["reasons"][0]
+                          if verdict.get("reasons")
+                          else "xg_validator_quarantined")
+        payload = verdict["payload"]
+        return {"team": team, "xgf": payload["xg_for"],
+                "xga": payload["xg_against"],
+                "n": payload["matches"],
+                "competition": payload["competition"],
+                "season": payload["season"],
+                "as_of": payload["as_of"]}, None
+    for rate in (xgf, xga):
+        if rate is None or not _val.MIN_XG_PER_MATCH <= rate \
+                <= _val.MAX_XG_PER_MATCH:
+            return None, "xg_out_of_bounds"
+    if not _val.MIN_XG_TOTAL_PER_MATCH <= xgf + xga \
+            <= _val.MAX_XG_TOTAL_PER_MATCH:
+        return None, "xg_total_out_of_bounds"
+    if n is None or int(n) != n \
+            or not _val.MIN_SAMPLE_MATCHES <= n <= 80:
+        return None, "sample_below_floor_or_not_whole"
+    return {"team": team, "xgf": xgf, "xga": xga,
+            "n": int(n)}, None
+
+
 def apply_gapfill(event, entries, run_date=None):
     """Write accepted gap-fill values where analysis already reads.
 
@@ -1520,6 +1606,20 @@ def apply_gapfill(event, entries, run_date=None):
                               "quarantine_reasons": [_reason],
                               "written_to": [], "consumed": False,
                               "joined": False, "source": SOURCE})
+                continue
+        if field == "xg":
+            # Lane 3452: expected goals carries the same writer
+            # defence as rate fields. Accepted status alone
+            # never writes an unvalidated figure.
+            value, _reason = _clean_xg_value_reason(
+                event, side, value, run_date=run_date)
+            if value is None:
+                trace.append({"field": field, "side": side,
+                              "status": "quarantined",
+                              "quarantine_reasons": [_reason],
+                              "written_to": [], "consumed": False,
+                              "joined": False,
+                              "source": BACKFILL_XG_LABEL})
                 continue
         _prior_gapfill = None
         _had_prior_gapfill = False

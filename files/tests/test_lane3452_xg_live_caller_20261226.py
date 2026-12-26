@@ -1,0 +1,100 @@
+"""Lane 3452: expected goals must land through the live caller.
+
+The lane 3241 limit: the parser-shape writer trusted accepted
+status, and the live caller excluded xg from its gap fields, so
+an accepted expected-goals gap entry landed nowhere and an
+unvalidated one would have written unchecked. These tests pin
+both halves: the writer revalidates before writing, and the
+live caller admits xg entries, counts consumption once, and
+names rejections instead of dropping them silently.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import aimode_gapfill as agf  # noqa: E402
+import google_ai_mode as gam  # noqa: E402
+
+
+def _event():
+    return {"eventId": "sr:match:3452001", "home": "Alpha FC",
+            "away": "Beta FC", "league": "Synthetic League",
+            "kickoff_wat": "2026-12-27T18:00:00+01:00", "stats": {}}
+
+
+def _xg_entry(side, team, xgf=1.62, xga=0.94, n=12):
+    return {"eventId": "sr:match:3452001", "field": "xg",
+            "side": side, "team": team, "status": "accepted",
+            "value": {"team": team, "xg_for_per_match": xgf,
+                      "xg_against_per_match": xga,
+                      "matches_sample": n}}
+
+
+class WriterDefenceTest(unittest.TestCase):
+    def test_out_of_bounds_accepted_value_never_writes(self):
+        ev = _event()
+        trace = agf.apply_gapfill(ev, [
+            _xg_entry("home", "Alpha FC", xgf=9.9)])
+        self.assertNotIn("xg", ev)
+        self.assertEqual(trace[0]["status"], "quarantined")
+        self.assertFalse(trace[0]["consumed"])
+        self.assertEqual(trace[0]["written_to"], [])
+
+    def test_wrong_team_accepted_value_never_writes(self):
+        ev = _event()
+        trace = agf.apply_gapfill(ev, [
+            _xg_entry("home", "Gamma FC")])
+        self.assertNotIn("xg", ev)
+        self.assertEqual(trace[0]["status"], "quarantined")
+
+    def test_thin_sample_accepted_value_never_writes(self):
+        ev = _event()
+        trace = agf.apply_gapfill(ev, [
+            _xg_entry("home", "Alpha FC", n=2)])
+        self.assertNotIn("xg", ev)
+        self.assertEqual(trace[0]["status"], "quarantined")
+
+    def test_valid_parser_shape_still_writes(self):
+        ev = _event()
+        agf.apply_gapfill(ev, [
+            _xg_entry("home", "Alpha FC"),
+            _xg_entry("away", "Beta FC", xgf=1.21, xga=1.35)])
+        self.assertEqual(ev["oracle_xg"]["home"]["xgf"], 1.62)
+        self.assertTrue(ev["statscoverage"]["xg_present"])
+
+
+class LiveCallerTest(unittest.TestCase):
+    def _run(self, entries):
+        tmp = tempfile.mkdtemp()
+        root = gam.cache_root(tmp)
+        root.mkdir(parents=True, exist_ok=True)
+        with open(root / "gapfill_answers.json", "w") as fh:
+            json.dump({"entries": entries}, fh)
+        return gam.apply_backfill_to_events(
+            [_event()], "2026-12-27", tmp)
+
+    def test_live_caller_lands_xg_and_counts_once(self):
+        result = self._run([
+            _xg_entry("home", "Alpha FC"),
+            _xg_entry("away", "Beta FC", xgf=1.21, xga=1.35)])
+        row = result["events"][0]
+        self.assertEqual(row["xg"]["home"]["xgf"], 1.62)
+        self.assertEqual(row["xg"]["home"]["src"], "backfill_xg")
+        self.assertIn("xg", row["backfill_fields"])
+        self.assertEqual(result["consumed"]["xg"], 1)
+
+    def test_live_caller_names_rejected_xg(self):
+        result = self._run([
+            _xg_entry("home", "Alpha FC", xgf=9.9)])
+        row = result["events"][0]
+        self.assertNotIn("xg", row.get("xg") or {})
+        self.assertIn("xg", row.get("gapfill_rejected_fields") or [])
+        self.assertEqual(result["consumed"]["xg"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
