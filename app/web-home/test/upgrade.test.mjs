@@ -50,8 +50,8 @@ const checks = [
   // honesty feed must ship in the same copy. Publishing either half alone
   // is a regression, so both are pinned together here.
   ['how to cancel hard wall in all three faq surfaces', (html.match(/How to Cancel/g) || []).length === 3 && (html.match(/Chat with support to cancel/g) || []).length === 3 && (html.match(/no self-serve cancel button/g) || []).length === 3],
-  ['confidence honesty feed beside cancel', html.includes('Confidence honesty') && html.includes("fetch('calibration.json')") && html.includes('No proven edge yet.')],
-  ['honesty fallback matches calibration snapshot', html.includes('id="calDays">' + cal.scored_days + ' of ' + cal.target_days) && html.includes('id="calDecisive">' + cal.decisive_picks.toLocaleString('en-US')) && html.includes('id="calDate">' + cal.latest_scored_date) && html.includes('calDecisive.textContent=c.decisive_picks')],
+  ['confidence honesty beside cancel, no unsigned fetch', html.includes('Confidence honesty') && !html.includes("fetch('calibration.json')") && !html.includes('calibration.json') && html.includes('No proven edge yet.')],
+  ['honesty snapshot is static and dated, not auto-updated', html.includes('id="calDays">' + cal.scored_days + ' of ' + cal.target_days) && html.includes('id="calDecisive">' + cal.decisive_picks.toLocaleString('en-US')) && html.includes('id="calDate">' + cal.latest_scored_date) && !html.includes('auto-updated')],
   ['compact faq on mobile', html.includes('@media(max-width:600px){.faq-item{margin-bottom:8px')],
   ['no banned dash', !html.includes('\u2014')],
   // Pattern built from parts so the literal never ships in this file and
