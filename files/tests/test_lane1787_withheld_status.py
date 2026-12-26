@@ -9,7 +9,10 @@ their record as unverifiable. The record already meant withheld;
 the fix names it. Temp dirs only; nothing live.
 """
 
+import importlib.machinery
+import importlib.util
 import json
+import subprocess
 import os
 import sys
 import tempfile
@@ -73,6 +76,37 @@ class WithheldStatusWriterTest(unittest.TestCase):
             else:
                 sys.modules["engine.goat_verifier_withheld"] = saved
         self.assert_withheld_readable(path)
+
+
+    def test_goat_verify_fallback_names_status_and_run_date(self):
+        loader = importlib.machinery.SourceFileLoader(
+            "goat_verify_lane1828", os.path.join(FILES, "goat_verify"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cli = mod.GoatVerify.__new__(mod.GoatVerify)
+        empty = os.path.join(self.dir, "empty")
+        os.makedirs(empty)
+        cli.args = {"verifier_dir": empty}
+        cli.effective_dir = self.dir
+        cli.date = DATE
+        cli.run_id = "run-3"
+        path = cli._write_withheld_event(["CHECK_Z"])
+        self.assert_withheld_readable(path)
+
+    def test_shell_crash_writer_names_status_and_run_date(self):
+        fake = os.path.join(self.dir, "agent")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "goat_verify"), "w") as fh:
+            fh.write("import sys\nsys.exit(3)\n")
+        proc = subprocess.run(
+            ["bash", os.path.join(FILES, "run_verifier_agent.sh"),
+             "--date", DATE, "--run-dir", self.dir,
+             "--verifier-dir", self.dir, "--agent-dir", fake],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assert_withheld_readable(
+            os.path.join(self.dir, "withheld_%s.json" % DATE))
 
 
 if __name__ == "__main__":
