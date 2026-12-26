@@ -34,8 +34,8 @@ consumption_trace reports per field where the value landed.
 from __future__ import annotations
 
 import hashlib
-import math
 import json
+import math
 import os
 import re
 import unicodedata
@@ -1664,8 +1664,20 @@ def apply_gapfill(event, entries, run_date=None):
             gapfill[field] = value
         written.append("event.gapfill." + field)
         if field == "xg" and side:
-            xg = event.setdefault("xg", {})
-            if side not in xg:
+            # Lane 3675 review: a corrupt existing xg block, or a
+            # present but unusable side, must not crash the
+            # writer or count consumption for a value that
+            # landed nowhere readable. The validated clean
+            # value replaces the unusable shape. A side already
+            # carrying an xgf figure is structured supply and
+            # is never overwritten.
+            xg = event.get("xg")
+            if not isinstance(xg, dict):
+                xg = {}
+                event["xg"] = xg
+            _existing_side = xg.get(side)
+            if not (isinstance(_existing_side, dict)
+                    and _existing_side.get("xgf") is not None):
                 # Record shape and parser answer shape both land.
                 xg[side] = {
                     "xgf": _num(value.get("xgf",
@@ -1682,7 +1694,11 @@ def apply_gapfill(event, entries, run_date=None):
                    for s in ("home", "away")):
                 event["oracle_xg"] = {s: dict(xg[s])
                                       for s in ("home", "away")}
-                event.setdefault("statscoverage", {})["xg_present"] = True
+                _coverage = event.get("statscoverage")
+                if not isinstance(_coverage, dict):
+                    _coverage = {}
+                    event["statscoverage"] = _coverage
+                _coverage["xg_present"] = True
                 written += ["event.oracle_xg",
                             "event.statscoverage.xg_present"]
         elif field in ("referee", "referee_card_avg"):

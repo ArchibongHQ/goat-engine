@@ -118,6 +118,8 @@ class WriterDefenceTest(unittest.TestCase):
                 trace = agf.apply_gapfill(ev, [entry])
                 self.assertNotIn("xg", ev)
                 self.assertEqual(trace[0]["status"], "quarantined")
+                self.assertEqual(trace[0]["quarantine_reasons"],
+                                 ["xg_value_not_measurement"])
                 self.assertFalse(trace[0]["consumed"])
 
     def test_valid_parser_shape_still_writes(self):
@@ -130,14 +132,32 @@ class WriterDefenceTest(unittest.TestCase):
 
 
 class LiveCallerTest(unittest.TestCase):
-    def _run(self, entries):
+    def _run(self, entries, event=None):
         tmp = tempfile.mkdtemp()
         root = gam.cache_root(tmp)
         root.mkdir(parents=True, exist_ok=True)
         with open(root / "gapfill_answers.json", "w") as fh:
             json.dump({"entries": entries}, fh)
         return gam.apply_backfill_to_events(
-            [_event()], "2026-12-27", tmp)
+            [event or _event()], "2026-12-27", tmp)
+
+    def test_corrupt_existing_xg_never_crashes_or_false_counts(self):
+        # Lane 3675 review: existing xg as a string or list
+        # crashed the writer, and a junk side counted
+        # consumption for a value that landed nowhere readable.
+        # The validated value replaces the unusable shape, so
+        # the count is honest and the figure is readable.
+        for existing in ("junk", 42, ["x"],
+                         {"home": "junk"},
+                         {"home": {"xgf": None}}):
+            with self.subTest(existing=repr(existing)):
+                ev = _event()
+                ev["xg"] = existing
+                result = self._run(
+                    [_xg_entry("home", "Alpha FC")], event=ev)
+                row = result["events"][0]
+                self.assertEqual(row["xg"]["home"]["xgf"], 1.62)
+                self.assertEqual(result["consumed"]["xg"], 1)
 
     def test_live_caller_lands_xg_and_counts_once(self):
         result = self._run([
