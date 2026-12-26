@@ -653,5 +653,201 @@ class TestSkySportsProducer(unittest.TestCase):
             len(records["espn_fixture_discovery"]), 1)
 
 
+class TestBbcRssProducer(unittest.TestCase):
+    """Lane 1220 restack: BBC Sport rows from lane 1168, converted
+    by the one shared rss conversion beside ESPN and Sky Sports.
+    Synthetic rows only, no network."""
+
+    RUN_DATE = "2026-12-26"
+    FETCHED = "2026-12-25T21:11:17+00:00"
+    RETRIEVED = "2026-12-26T00:30:00+00:00"
+
+    def _write(self, tmp, teams, date=None, fetched=None,
+               name=None):
+        import json
+        payload = {"date": date or self.RUN_DATE,
+                   "fetched_at_utc": fetched or self.FETCHED,
+                   "teams": teams}
+        path = os.path.join(
+            tmp, name or "rss_news_%s.json" % self.RUN_DATE)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        return tmp
+
+    def _row(self, summary, source="bbc_sport", guid="g1"):
+        return {"source": source, "summary": summary, "guid": guid,
+                "sourceDateUtc": "2026-12-25T20:00:00Z",
+                "raw": {"title": summary, "description": ""}}
+
+    def _produce(self, tmp, events):
+        return ref.records_from_rss_news(
+            tmp, events, self.RETRIEVED, run_date=self.RUN_DATE)
+
+    def test_bbc_row_naming_both_teams_attaches_weight_zero(self):
+        import tempfile
+        events = [event(), event(eventId="sr:match:87654321",
+                                 home="Gamma Rovers",
+                                 away="Delta Town")]
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [self._row(
+                "Alpha FC face Beta United in the cup")]})
+            records = self._produce(tmp, events)
+        rows = records["bbc_sport_fixture_discovery"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["retrieved_at"], self.FETCHED)
+        summary = ref.attach_restored_context(
+            events, records, retrieved_at=self.RETRIEVED)
+        block = events[0]["restored_endpoint_context"][
+            "bbc_sport_fixture_discovery"]
+        self.assertEqual(block["status"], "present")
+        self.assertEqual(block["weight"], 0.0)
+        self.assertFalse(block["affects_selections"])
+        coverage = summary["coverage"]["bbc_sport_fixture_discovery"]
+        self.assertEqual((coverage["present"], coverage["eligible"]),
+                         (1, 2))
+        self.assertEqual(
+            events[0]["restored_decision_signal"]["score"], 0.0)
+        self.assertFalse(events[0]["restored_decision_signal"]
+                         ["affects_selections"])
+
+    def test_wrong_family_rows_never_fill_bbc_family(self):
+        import tempfile
+        for source, family in (
+                ("espn", "espn_fixture_discovery"),
+                ("sky_sports", "sky_sports_fixture_discovery")):
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, {"alpha": [self._row(
+                    "Alpha FC face Beta United", source=source)]})
+                records = self._produce(tmp, [event()])
+            self.assertNotIn("bbc_sport_fixture_discovery", records)
+            self.assertEqual(len(records.get(family) or []), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [self._row(
+                "Alpha FC train today")]})
+            self.assertEqual(self._produce(tmp, [event()]), {})
+
+    def test_senior_row_never_marks_youth_or_reserve(self):
+        import tempfile
+        events = [event(),
+                  event(eventId="sr:match:22222222",
+                        home="Alpha U21", away="Beta United"),
+                  event(eventId="sr:match:33333333",
+                        home="Alpha B", away="Beta United")]
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [self._row(
+                "Alpha FC face Beta United in the cup")]})
+            records = self._produce(tmp, events)
+        rows = records["bbc_sport_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:12345678"])
+
+    def test_youth_row_marks_only_youth_fixture(self):
+        import tempfile
+        events = [event(),
+                  event(eventId="sr:match:22222222",
+                        home="Alpha U21", away="Beta United")]
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [self._row(
+                "Alpha U21 face Beta United in the cup")]})
+            records = self._produce(tmp, events)
+        rows = records["bbc_sport_fixture_discovery"]
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:22222222"])
+
+    def test_ambiguous_candidates_get_no_record(self):
+        import tempfile
+        events = [event(), event(eventId="sr:match:44444444")]
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [self._row(
+                "Alpha FC face Beta United in the cup")]})
+            self.assertEqual(self._produce(tmp, events), {})
+
+    def test_stale_future_misnamed_and_mismatched_files_refused(self):
+        import tempfile
+        teams = {"alpha": [self._row("Alpha FC face Beta United")]}
+        cases = [
+            {"name": "rss_news_2026-12-20.json",
+             "date": "2026-12-20"},
+            {"name": "rss_news_2027-01-01.json",
+             "date": "2027-01-01"},
+            {"name": "rss_news_zzz.json"},
+            {"name": "rss_news_2026-12-26_delta.json"},
+            {"date": "2026-12-25"},
+            {"fetched": "2026-12-27T00:00:00+00:00"},
+            {"fetched": "not a time"},
+        ]
+        for kwargs in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, teams, **kwargs)
+                self.assertEqual(self._produce(tmp, [event()]), {},
+                                 kwargs)
+
+    def test_guid_dedupe_and_duplicate_identifier_once(self):
+        import tempfile
+        row = self._row("Alpha FC face Beta United in the cup")
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, {"alpha": [row],
+                              "beta_united": [dict(row)]})
+            records = self._produce(tmp, [event(), event()])
+        rows = records["bbc_sport_fixture_discovery"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"]["news_count"], 1)
+        self.assertEqual(rows[0]["value"]["matched_sides"],
+                         ["home", "away"])
+
+    def test_conflicting_duplicate_identifier_and_missing_id(self):
+        import tempfile
+        teams = {"alpha": [self._row("Alpha FC face Beta United")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, teams)
+            conflict = [event(), event(away="Gamma Rovers")]
+            self.assertEqual(self._produce(tmp, conflict), {})
+            self.assertEqual(
+                self._produce(tmp, [event(eventId="")]), {})
+            self.assertEqual(
+                self._produce(tmp, [event(eventId=None)]), {})
+
+    def test_simulated_fixture_excluded(self):
+        import tempfile
+        teams = {"alpha": [self._row("Alpha FC face Beta United")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, teams)
+            simulated = event(league="Simulated Reality League")
+            self.assertEqual(self._produce(tmp, [simulated]), {})
+
+    def test_all_three_feeds_coexist_in_one_call(self):
+        import tempfile
+        summary = "Alpha FC face Beta United in the cup"
+        teams = {"alpha": [self._row(summary),
+                           self._row(summary, source="espn",
+                                     guid="g2"),
+                           self._row(summary, source="sky_sports",
+                                     guid="g3")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, teams)
+            records = self._produce(tmp, [event()])
+        for family in ("bbc_sport_fixture_discovery",
+                       "espn_fixture_discovery",
+                       "sky_sports_fixture_discovery"):
+            self.assertEqual(len(records.get(family) or []), 1,
+                             family)
+
+    def test_malformed_bbc_shapes_refuse_without_crash(self):
+        import tempfile
+        summary = "Alpha FC face Beta United in the cup"
+        for row in (self._row(summary, source=["bbc_sport"]),
+                    self._row(summary, source={"name": "bbc"})):
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, {"alpha": [row]})
+                self.assertEqual(self._produce(tmp, [event()]), {})
+        for guid in (["g1"], {"id": "g1"}):
+            row = self._row(summary, guid=guid)
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, {"alpha": [row, dict(row)]})
+                records = self._produce(tmp, [event()])
+            rows = records["bbc_sport_fixture_discovery"]
+            self.assertEqual(rows[0]["value"]["news_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

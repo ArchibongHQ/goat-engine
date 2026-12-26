@@ -328,6 +328,9 @@ _RSS_FEED_FAMILIES = (
     ("sky_sports", "sky_sports_fixture_discovery", "Sky Sports",
      "public Sky Sports football news feed already wired in the "
      "news route"),
+    ("bbc_sport", "bbc_sport_fixture_discovery", "BBC Sport",
+     "public BBC Sport football news feed already wired in the "
+     "news route"),
 )
 
 
@@ -336,8 +339,9 @@ def records_from_rss_news(work_dir, events, retrieved_at,
     """Fixture discovery records from news rows already held.
 
     The lawful route for these families is the public news feed
-    already wired in the news route, ESPN soccer and Sky Sports
-    football. That route writes rss_news_<run date>.json in the
+    already wired in the news route, ESPN soccer, Sky Sports
+    football, and BBC Sport football. That route writes
+    rss_news_<run date>.json in the
     run folder, keyed by team slug, with the feed name on every
     row. This reads only the file for the run date the caller
     passes, validates the payload date against it, and stamps
