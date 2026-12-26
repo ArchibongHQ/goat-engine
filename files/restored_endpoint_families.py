@@ -318,30 +318,46 @@ def _parse_instant(value):
         return None
 
 
+# News feed source name to restored family, feed label, and the
+# provenance wording stamped on every record. One conversion serves
+# every feed listed here, so the identity law cannot drift between
+# families. A row whose source is not listed fills no family.
+_RSS_FEED_FAMILIES = (
+    ("espn", "espn_fixture_discovery", "ESPN",
+     "public ESPN soccer news feed already wired in the news route"),
+    ("sky_sports", "sky_sports_fixture_discovery", "Sky Sports",
+     "public Sky Sports football news feed already wired in the "
+     "news route"),
+)
+
+
 def records_from_rss_news(work_dir, events, retrieved_at,
                           run_date=None):
-    """ESPN fixture discovery records from news rows already held.
+    """Fixture discovery records from news rows already held.
 
-    The lawful route for this family is the public ESPN soccer news
-    feed already wired in the news route. That route writes
-    rss_news_<run date>.json in the run folder, keyed by team slug,
-    with the feed name on every row. This reads only the file for
-    the run date the caller passes, validates the payload date
-    against it, and stamps records with the payload fetched time,
-    never with now. A stale, future, misnamed, or date-mismatched
-    file yields no records and the family reads missing.
+    The lawful route for these families is the public news feed
+    already wired in the news route, ESPN soccer and Sky Sports
+    football. That route writes rss_news_<run date>.json in the
+    run folder, keyed by team slug, with the feed name on every
+    row. This reads only the file for the run date the caller
+    passes, validates the payload date against it, and stamps
+    records with the payload fetched time, never with now. A
+    stale, future, misnamed, or date-mismatched file yields no
+    records and the families read missing.
 
     A row becomes an identity cross-check for a fixture only when
-    all of these hold: the row source is the ESPN feed, the row is
+    all of these hold: the row source is a listed feed, the row is
     keyed under one side slug of the fixture, the item text names
     that side team with its seniority markers intact, the item
     text also names the opponent, and exactly one fixture could
     own the row. Senior never becomes youth and youth never
     becomes senior. Duplicate rows dedupe by guid, falling back to
     summary and source date. Events with no Sportradar event
-    identifier are skipped, and a duplicate identifier emits once.
+    identifier are skipped, a duplicate identifier emits once, and
+    a duplicate identifier with conflicting teams emits nothing.
     Context only at weight zero: it adds no fixture and moves no
-    selection.
+    selection. Returns a mapping of family identifier to records,
+    carrying only families that earned at least one record.
     """
     import json
     import os
@@ -397,6 +413,7 @@ def records_from_rss_news(work_dir, events, retrieved_at,
     eligible = [e for e in eligible
                 if e.get("eventId") not in conflict_ids]
 
+    feed_by_source = {spec[0]: spec for spec in _RSS_FEED_FAMILIES}
     assigned = {}
     for slug, slug_rows in teams.items():
         if not isinstance(slug_rows, list):
@@ -404,7 +421,8 @@ def records_from_rss_news(work_dir, events, retrieved_at,
         for row in slug_rows:
             if not isinstance(row, dict):
                 continue
-            if row.get("source") != "espn":
+            spec = feed_by_source.get(row.get("source"))
+            if spec is None:
                 continue
             raw_text = _row_text(row)
             text_tokens = _norm(raw_text).split()
@@ -427,47 +445,52 @@ def records_from_rss_news(work_dir, events, retrieved_at,
             if len(candidate_ids) != 1:
                 continue
             event = candidates[0][0]
-            entry = assigned.setdefault(event.get("eventId"), {
-                "event": event, "sides": set(), "rows": {}})
+            entry = assigned.setdefault(
+                (spec[1], event.get("eventId")), {
+                    "event": event, "spec": spec,
+                    "sides": set(), "rows": {}})
             entry["sides"].update(side for _, side in candidates)
             dedupe_key = row.get("guid") or "%s|%s" % (
                 row.get("summary") or "",
                 row.get("sourceDateUtc") or "")
             entry["rows"].setdefault(dedupe_key, row)
 
-    rows = []
-    for event in eligible:
-        entry = assigned.get(event.get("eventId"))
-        if not entry:
-            continue
-        matched_rows = list(entry["rows"].values())
-        matched_sides = [s for s in ("home", "away")
-                         if s in entry["sides"]]
-        headlines = []
-        for row in matched_rows:
-            summary = str(row.get("summary") or "")[:300]
-            if summary and summary not in headlines:
-                headlines.append(summary)
-        rows.append({
-            "eventId": event.get("eventId"),
-            "home": event.get("home"), "away": event.get("away"),
-            "retrieved_at": fetched_at,
-            "source": ("public ESPN soccer news feed already wired "
-                       "in the news route"),
-            "value": {
-                "identity_cross_check": (
-                    "ESPN feed item named both teams in this "
-                    "fixture, matched on the %s side"
-                    % " and ".join(matched_sides)),
-                "matched_sides": matched_sides,
-                "news_count": len(matched_rows),
-                "headlines": headlines[:3],
-                "news_file_date": run_date,
-                "source_dates": sorted({
-                    str(r.get("sourceDateUtc"))
-                    for r in matched_rows
-                    if r.get("sourceDateUtc")})}})
-    return {"espn_fixture_discovery": rows} if rows else {}
+    records = {}
+    for _source, family_id, label, source_text in _RSS_FEED_FAMILIES:
+        rows = []
+        for event in eligible:
+            entry = assigned.get((family_id, event.get("eventId")))
+            if not entry:
+                continue
+            matched_rows = list(entry["rows"].values())
+            matched_sides = [s for s in ("home", "away")
+                             if s in entry["sides"]]
+            headlines = []
+            for row in matched_rows:
+                summary = str(row.get("summary") or "")[:300]
+                if summary and summary not in headlines:
+                    headlines.append(summary)
+            rows.append({
+                "eventId": event.get("eventId"),
+                "home": event.get("home"), "away": event.get("away"),
+                "retrieved_at": fetched_at,
+                "source": source_text,
+                "value": {
+                    "identity_cross_check": (
+                        "%s feed item named both teams in this "
+                        "fixture, matched on the %s side"
+                        % (label, " and ".join(matched_sides))),
+                    "matched_sides": matched_sides,
+                    "news_count": len(matched_rows),
+                    "headlines": headlines[:3],
+                    "news_file_date": run_date,
+                    "source_dates": sorted({
+                        str(r.get("sourceDateUtc"))
+                        for r in matched_rows
+                        if r.get("sourceDateUtc")})}})
+        if rows:
+            records[family_id] = rows
+    return records
 
 
 def attach_restored_context(events, records_by_family=None,

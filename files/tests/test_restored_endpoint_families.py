@@ -381,5 +381,181 @@ class TestEspnProducerIdentity(unittest.TestCase):
         self.assertEqual(records, {})
 
 
+def sky_row(summary, guid="synthetic-sky-1"):
+    return {"source": "sky_sports", "summary": summary,
+            "category": "team_news", "polarity": "neutral",
+            "sourceDateUtc": "2026-12-25T21:00:00Z", "guid": guid,
+            "raw": {"title": summary, "description": "",
+                    "source": "sky_sports"}}
+
+
+class TestSkySportsProducer(unittest.TestCase):
+    """Lane 1170: Sky Sports rows were written by the news route
+    but never converted into restored records. The conversion
+    reuses the ESPN identity law from lanes 1150 and 1163.
+    Synthetic rows only, no network."""
+
+    def _records(self, teams, events,
+                 filename="rss_news_2026-12-26.json",
+                 payload_date="2026-12-26",
+                 fetched="2026-12-25T22:00:00Z", extra_files=None):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            def write(name, date, teams_value):
+                with open(os.path.join(folder, name), "w",
+                          encoding="utf-8") as handle:
+                    json.dump({"fetched_at_utc": fetched,
+                               "date": date,
+                               "feeds": [{"name": "sky_sports",
+                                          "status": "ok"}],
+                               "teams": teams_value}, handle)
+            if filename:
+                write(filename, payload_date, teams)
+            for name, date, value in extra_files or []:
+                write(name, date, value)
+            return ref.records_from_rss_news(
+                folder, events, RUN_NOW, run_date="2026-12-26")
+
+    def _collision_events(self):
+        return [
+            event(eventId="sr:match:1", home="Alpha FC",
+                  away="Beta United"),
+            event(eventId="sr:match:2", home="Alpha U21",
+                  away="Gamma Rovers"),
+            event(eventId="sr:match:3", home="Alpha B",
+                  away="Delta City"),
+        ]
+
+    def test_sky_rows_become_present_context_weight_zero(self):
+        import selector_data_scoring as scoring
+        events = [event(), event(eventId="sr:match:87654321",
+                                 home="Gamma Rovers",
+                                 away="Delta City")]
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]}, events)
+        self.assertEqual(list(records),
+                         ["sky_sports_fixture_discovery"])
+        summary = ref.attach_restored_context(
+            events, records, retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "sky_sports_fixture_discovery"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["weight"], 0.0)
+        self.assertFalse(row["affects_selections"])
+        self.assertEqual(row["value"]["matched_sides"], ["home"])
+        self.assertEqual(row["value"]["news_count"], 1)
+        self.assertEqual(row["retrieved_at"], "2026-12-25T22:00:00Z")
+        coverage = summary["coverage"]["sky_sports_fixture_discovery"]
+        self.assertEqual((coverage["present"], coverage["eligible"]),
+                         (1, 2))
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["score"], 0.0)
+        self.assertEqual(signal["contributions"], [])
+        self.assertEqual(
+            scoring.news_score(
+                {"restored_decision_signal": signal}),
+            scoring.news_score({}))
+
+    def test_espn_and_bbc_rows_never_fill_sky_family(self):
+        records = self._records(
+            {"alpha": [espn_row(
+                "Alpha FC name squad for Beta United"),
+                {"source": "bbc_sport",
+                 "summary": "Alpha FC name squad for Beta United",
+                 "guid": "synthetic-bbc-1"}]}, [event()])
+        self.assertNotIn("sky_sports_fixture_discovery", records)
+        self.assertEqual(
+            len(records.get("espn_fixture_discovery") or []), 1)
+
+    def test_senior_row_never_marks_youth_or_reserve_present(self):
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]},
+            self._collision_events())
+        rows = records.get("sky_sports_fixture_discovery") or []
+        self.assertEqual([r["eventId"] for r in rows], ["sr:match:1"])
+
+    def test_youth_row_marks_only_the_youth_fixture(self):
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha U21 name squad for Gamma Rovers")]},
+            self._collision_events())
+        rows = records.get("sky_sports_fixture_discovery") or []
+        self.assertEqual([r["eventId"] for r in rows], ["sr:match:2"])
+
+    def test_row_naming_no_opponent_claims_no_cross_check(self):
+        records = self._records(
+            {"alpha": [sky_row("Alpha only, no opponent named")]},
+            [event()])
+        self.assertEqual(records, {})
+
+    def test_ambiguous_candidate_fixtures_get_no_record(self):
+        events = [event(eventId="sr:match:1"),
+                  event(eventId="sr:match:2")]
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]}, events)
+        self.assertEqual(records, {})
+
+    def test_stale_future_misnamed_and_mismatched_files_refuse(self):
+        teams = {"alpha": [sky_row(
+            "Alpha FC name squad for Beta United")]}
+        self.assertEqual(self._records(
+            teams, [event()], filename="rss_news_2026-12-20.json",
+            payload_date="2026-12-20"), {})
+        self.assertEqual(self._records(
+            teams, [event()], filename="rss_news_2027-01-01.json",
+            payload_date="2027-01-01"), {})
+        self.assertEqual(self._records(
+            teams, [event()], filename="rss_news_zzz.json"), {})
+        self.assertEqual(self._records(
+            teams, [event()], payload_date="2026-12-20"), {})
+        self.assertEqual(self._records(
+            teams, [event()], fetched="2026-12-27T22:00:00Z"), {})
+
+    def test_duplicate_rows_dedupe_by_guid(self):
+        row = sky_row("Alpha FC name squad for Beta United")
+        records = self._records(
+            {"alpha": [row, dict(row)], "beta_united": [dict(row)]},
+            [event()])
+        value = records["sky_sports_fixture_discovery"][0]["value"]
+        self.assertEqual(value["news_count"], 1)
+        self.assertEqual(len(value["headlines"]), 1)
+        self.assertEqual(value["matched_sides"], ["home", "away"])
+
+    def test_missing_and_duplicate_event_identifiers(self):
+        bad = event()
+        del bad["eventId"]
+        teams = {"alpha": [sky_row(
+            "Alpha FC name squad for Beta United")]}
+        self.assertEqual(self._records(teams, [bad]), {})
+        records = self._records(teams, [event(), event()])
+        self.assertEqual(
+            len(records["sky_sports_fixture_discovery"]), 1)
+        conflicting = [event(),
+                       event(home="Gamma Rovers", away="Delta City")]
+        self.assertEqual(self._records(teams, conflicting), {})
+
+    def test_simulated_fixture_still_excluded(self):
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United")]},
+            [event(league="SRL Simulated League")])
+        self.assertEqual(records, {})
+
+    def test_sky_and_espn_rows_coexist_in_one_call(self):
+        records = self._records(
+            {"alpha": [sky_row(
+                "Alpha FC name squad for Beta United"),
+                espn_row("Alpha FC name squad for Beta United")]},
+            [event()])
+        self.assertEqual(
+            len(records["sky_sports_fixture_discovery"]), 1)
+        self.assertEqual(
+            len(records["espn_fixture_discovery"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
