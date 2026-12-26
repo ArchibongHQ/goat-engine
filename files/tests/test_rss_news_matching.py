@@ -20,7 +20,7 @@ def hits_for(fixtures, title, description=""):
 
 
 class SkyMatchingTest(unittest.TestCase):
-    def test_alias_prefix_slug_matches_short_name(self):
+    def test_exact_besiktas_istanbul_alias_matches_short_name(self):
         fixtures = [{"home": "Besiktas Istanbul", "away": "Eskisehirspor"}]
         self.assertEqual(
             hits_for(fixtures, "Besiktas striker ruled out with hamstring injury"),
@@ -64,6 +64,22 @@ class SkyMatchingTest(unittest.TestCase):
         fixtures = [{"home": "Inter", "away": "Napoli"}]
         self.assertEqual(
             hits_for(fixtures, "Inter Miami sign veteran defender"), [])
+
+    def test_inter_miami_does_not_inherit_inter_aliases(self):
+        fixtures = [{"home": "Inter Miami", "away": "Orlando City"}]
+        self.assertEqual(
+            hits_for(fixtures, "Inter Milan sign veteran defender"), [])
+
+    def test_ajax_cape_town_does_not_inherit_ajax_alias(self):
+        fixtures = [{"home": "Ajax Cape Town", "away": "Kaizer Chiefs"}]
+        self.assertEqual(
+            hits_for(fixtures, "Ajax confirm squad for league clash"), [])
+
+    def test_reserves_side_does_not_inherit_senior_aliases(self):
+        fixtures = [{"home": "Manchester United Reserves",
+                     "away": "Liverpool Reserves"}]
+        self.assertEqual(
+            hits_for(fixtures, "Man Utd confirm squad for league clash"), [])
 
     def test_unrelated_headline_matches_nothing(self):
         fixtures = [{"home": "Besiktas Istanbul", "away": "AL Ahly SC (EGY)"}]
