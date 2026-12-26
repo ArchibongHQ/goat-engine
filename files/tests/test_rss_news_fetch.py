@@ -56,6 +56,35 @@ class EmptyBodyFetchTest(unittest.TestCase):
         self.assertEqual(get.call_count, 1)
         sleep.assert_not_called()
 
+    def test_utf8_bom_only_body_is_empty(self):
+        (status, body, error), get, _ = self.run_fetch([(202, b"\xef\xbb\xbf")] * 3)
+        self.assertEqual(status, 202)
+        self.assertIsNone(body)
+        self.assertIn("empty body", error)
+        self.assertEqual(get.call_count, rss_news.RETRIES)
+
+    def test_bom_plus_whitespace_body_is_empty(self):
+        (status, body, error), get, _ = self.run_fetch(
+            [(200, b"\xef\xbb\xbf \n\t")] * 3)
+        self.assertEqual(status, 200)
+        self.assertIsNone(body)
+        self.assertIn("empty body", error)
+        self.assertEqual(get.call_count, rss_news.RETRIES)
+
+    def test_utf16_bom_only_body_is_empty(self):
+        for bom in (b"\xff\xfe", b"\xfe\xff"):
+            (status, body, error), get, _ = self.run_fetch([(200, bom)] * 3)
+            self.assertIsNone(body)
+            self.assertIn("empty body", error)
+            self.assertEqual(get.call_count, rss_news.RETRIES)
+
+    def test_bom_prefixed_valid_body_unchanged_single_call(self):
+        bom_valid = b"\xef\xbb\xbf" + VALID
+        (status, body, error), get, sleep = self.run_fetch([(200, bom_valid)])
+        self.assertEqual((status, body, error), (200, bom_valid, None))
+        self.assertEqual(get.call_count, 1)
+        sleep.assert_not_called()
+
     def test_429_still_hard_stop_no_retry(self):
         err = urllib.error.HTTPError(FEED["url"], 429, "Too Many", None, None)
         (status, body, error), get, _ = self.run_fetch(err)
