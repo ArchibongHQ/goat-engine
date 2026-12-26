@@ -5,6 +5,7 @@ local gate script must run weaken-scan, writing-scan and the suites,
 recording proof bound to the exact head commit.
 """
 import glob
+import hashlib
 import os
 import re
 import subprocess
@@ -97,8 +98,8 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
     mismatch fails the gate closed by name, never passes silently.
     """
 
-    PIN = ("679dbd13e22ebcb2d2bc967744afefdd830563e512f6150c7aa"
-           "67db834de1127")
+    PIN = ("ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd"
+           "73868cada3b65f")
 
     def caller_lines(self):
         # rule-map: D23 effect=gate
@@ -128,6 +129,12 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
         self.assertIn("--registry-sha256 " + self.PIN, block)
         self.assertIn('--base "$BASE"', block)
         self.assertIn("--head HEAD", block)
+
+    def test_pin_matches_registry_file_in_tree(self):
+        with open(os.path.join(ROOT, "docs", "directive-registry.json"),
+                  "rb") as fh:
+            digest = hashlib.sha256(fh.read()).hexdigest()
+        self.assertEqual(self.PIN, digest)
 
     def test_caller_line_carries_neither_allow_flag(self):
         _, block = self.caller_lines()
