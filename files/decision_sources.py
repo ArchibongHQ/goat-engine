@@ -475,22 +475,45 @@ def records_from_run_files(work_dir, events, retrieved_at):
         rows = payload.get("records") if isinstance(
             payload, dict) else None
         for row in rows or []:
-            if isinstance(row, dict) and row.get("eventId"):
-                lean_rows[row["eventId"]] = row
+            # Judge the identity shape before keying: a hostile
+            # eventId is skipped, never echoed, and a lawful row
+            # beside it still lands. A title-only row never masks
+            # an earlier row that carries a lean.
+            if not isinstance(row, dict):
+                continue
+            event_id = row.get("eventId")
+            if type(event_id) is not str or not event_id:
+                continue
+            existing = lean_rows.get(event_id)
+            if existing and existing.get("preview_lean") and not (
+                    row.get("preview_lean")):
+                continue
+            lean_rows[event_id] = row
     enrichment = load("enrichment_v2.json") or {}
     if isinstance(enrichment, dict):
         for event_id, row in enrichment.items():
-            if isinstance(row, dict) and row.get("previews"):
-                lean_rows.setdefault(event_id, row)
+            if type(event_id) is not str or not isinstance(
+                    row, dict) or not row.get("previews"):
+                continue
+            existing = lean_rows.get(event_id)
+            if existing is None or (not existing.get(
+                    "preview_lean") and row.get("preview_lean")):
+                lean_rows[event_id] = row
     for event_id, row in lean_rows.items():
         event = by_id.get(event_id)
-        previews = row.get("previews") or []
+        previews = row.get("previews")
+        if not isinstance(previews, list):
+            # Malformed previews shape: skip the row by shape,
+            # with no crash and no hostile value echoed.
+            continue
         vetted = row.get("vetted_preview_count")
         if not isinstance(vetted, int) or isinstance(vetted, bool):
             vetted = len(previews)
         lean = str(row.get("preview_lean") or "").lower()
+        # Never Under: an under lean stays missing here and the
+        # pivot happens in selection, as BTTS no already does.
         if previews and vetted >= 2 and lean in (
-                "home", "away", "draw", "over", "under",
+                "home", "away", "draw", "over",
                 "yes", "btts_yes"):
                 # Preview rows are the fixture intel producer itself.
                 # They are not Perplexity, not Google AI Mode and not

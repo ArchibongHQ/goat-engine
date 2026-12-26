@@ -130,6 +130,55 @@ class TestFixtureIntelProducer(unittest.TestCase):
             "sr:match:1": {"previews": [{"title": "x"}]}}})
         self.assertFalse(records.get("fixture_intel_panel"))
 
+    def test_list_event_id_skipped_lawful_row_lands(self):
+        records = self._run({"preview_search_2026-12-26.json": {
+            "records": [
+                {"eventId": ["sr:match:1"],
+                 "vetted_preview_count": 3,
+                 "preview_lean": "home",
+                 "previews": [{"title": "x"}]},
+                {"eventId": "sr:match:1",
+                 "vetted_preview_count": 3,
+                 "preview_lean": "away",
+                 "previews": [{"title": "y"}]}]}})
+        rows = records.get("fixture_intel_panel") or []
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"]["lean"], "away")
+
+    def test_non_list_previews_never_land(self):
+        for previews, vetted in ((7, None), ("titles", 5), (7, 5)):
+            row = {"eventId": "sr:match:1",
+                   "preview_lean": "home", "previews": previews}
+            if vetted is not None:
+                row["vetted_preview_count"] = vetted
+            records = self._run({"preview_search_2026-12-26.json": {
+                "records": [row]}})
+            self.assertFalse(records.get("fixture_intel_panel"),
+                             previews)
+
+    def test_under_lean_stays_missing(self):
+        records = self._run({"preview_search_2026-12-26.json": {
+            "records": [{"eventId": "sr:match:1",
+                         "vetted_preview_count": 4,
+                         "preview_lean": "under",
+                         "previews": [{"title": "x"}]}]}})
+        self.assertFalse(records.get("fixture_intel_panel"))
+
+    def test_title_only_preview_does_not_mask_enrichment_lean(self):
+        records = self._run({
+            "preview_search_2026-12-26.json": {
+                "records": [{"eventId": "sr:match:1",
+                             "vetted_preview_count": 5,
+                             "previews": [{"title": "x"}]}]},
+            "enrichment_v2.json": {
+                "sr:match:1": {
+                    "vetted_preview_count": 3,
+                    "preview_lean": "home",
+                    "previews": [{"title": "y"}]}}})
+        rows = records.get("fixture_intel_panel") or []
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"]["lean"], "home")
+
 
 if __name__ == "__main__":
     unittest.main()
