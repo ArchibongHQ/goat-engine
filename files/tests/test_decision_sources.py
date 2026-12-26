@@ -81,6 +81,25 @@ class TestDecisionSources(unittest.TestCase):
         ds.apply_votes_to_candidates(candidates, votes)
         self.assertGreater(candidates[0]["confidence"], 55.0)
 
+    def test_bare_lean_without_probability_never_votes(self):
+        # A lean with no recorded probability has no magnitude.
+        # Inventing 0.62 would move legs on a number nobody stated.
+        for value in ({"lean": "home"},
+                      {"lean": "home", "lean_probability": None},
+                      {"lean": "home", "lean_probability": "junk"},
+                      {"direction": "over"}):
+            votes = ds.votes_from_context(context(
+                "fixture_intel_panel", value))
+            self.assertEqual(votes, [], value)
+
+    def test_lean_with_recorded_probability_still_votes(self):
+        votes = ds.votes_from_context(context(
+            "fixture_intel_panel",
+            {"lean": "home", "lean_probability": 0.71}))
+        self.assertEqual(len(votes), 1)
+        self.assertEqual(votes[0]["probability"], 0.71)
+        self.assertEqual(votes[0]["outcome"], "Home")
+
     def test_daily_scoring_fits_weight_on_settled_rows(self):
         rows = []
         for index in range(40):

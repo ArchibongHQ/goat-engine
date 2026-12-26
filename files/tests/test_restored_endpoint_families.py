@@ -137,7 +137,8 @@ class TestAttach(unittest.TestCase):
                        "perplexity_platform_predictions",
                        "fixture_intel_panel", "google_ai_mode",
                        "gemini_odds_gap_fill"):
-            records.update(record(family, value={"lean": "home"}))
+            records.update(record(
+                family, value={"lean": "home", "lean_score": 0.8}))
         ref.attach_restored_context(events, records,
                                     retrieved_at=NOW)
         signal = events[0]["restored_decision_signal"]
@@ -145,6 +146,21 @@ class TestAttach(unittest.TestCase):
         self.assertEqual(len(signal["contributions"]), 6)
         self.assertLessEqual(signal["score"], ref.DECISION_SIGNAL_CAP)
         self.assertGreater(signal["score"], 0.0)
+
+    def test_bare_lean_without_score_never_contributes(self):
+        # A lean with no recorded score has no magnitude. Mapping
+        # it to plus or minus 1.0 invents the strongest lean.
+        for value in ({"lean": "home"}, {"lean": "away"},
+                       {"direction": "over"}, {"lean": "yes"}):
+            events = [event()]
+            ref.attach_restored_context(
+                events,
+                record("fixture_intel_panel", value=value),
+                retrieved_at=NOW)
+            signal = events[0]["restored_decision_signal"]
+            self.assertEqual(signal["contributions"], [], value)
+            self.assertEqual(signal["score"], 0.0, value)
+            self.assertFalse(signal["affects_selections"], value)
 
 
 if __name__ == "__main__":

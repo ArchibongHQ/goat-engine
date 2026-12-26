@@ -314,17 +314,19 @@ def attach_restored_context(events, records_by_family=None,
             value = row.get("value") if isinstance(
                 row.get("value"), dict) else {}
             raw = value.get("score", value.get("lean_score"))
-            if raw is None:
-                lean = str(value.get("lean") or value.get(
-                    "direction") or "").lower()
-                raw = 1.0 if lean in ("home", "over", "yes",
-                                      "positive") else (
-                    -1.0 if lean in ("away", "under", "no",
-                                     "negative") else 0.0)
+            # A bare lean carries direction only, no magnitude.
+            # With no recorded score there is no contribution,
+            # because mapping a lean to plus or minus 1.0 would
+            # invent the strongest possible lean.
+            if raw is None or isinstance(raw, bool):
+                continue
             try:
-                raw = max(-1.0, min(1.0, float(raw)))
+                raw = float(raw)
             except (TypeError, ValueError):
-                raw = 0.0
+                continue
+            if raw != raw or raw in (float("inf"), float("-inf")):
+                continue
+            raw = max(-1.0, min(1.0, raw))
             contribution = round(spec["weight"] * raw, 4)
             total += contribution
             contributions.append({
