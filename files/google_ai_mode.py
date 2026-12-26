@@ -5447,12 +5447,14 @@ def apply_backfill_to_events(events, date: str, run_dir,
             # Lane 3452: an expected-goals gap entry revalidates
             # against this fixture side through the writer
             # defence, never on accepted status alone. A side
-            # already carrying usable expected goals keeps it:
-            # structured supply wins and the entry is named
-            # rejected, never counted as backfill consumption.
+            # already carrying an xgf figure keeps it: structured
+            # supply wins and the entry is named rejected, never
+            # counted as backfill consumption.
             event = _rows_by_id.get(entry_id) or {}
-            existing = (event.get("xg") or {}).get(
-                entry["side"]) or {}
+            _xg_block = event.get("xg")
+            existing = (_xg_block.get(entry["side"])
+                        if isinstance(_xg_block, dict) else None) \
+                or {}
             if isinstance(existing, dict) and \
                     existing.get("xgf") is not None:
                 return False

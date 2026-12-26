@@ -34,6 +34,7 @@ consumption_trace reports per field where the value landed.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 import os
 import re
@@ -1533,6 +1534,14 @@ def _clean_xg_value_reason(event, side, value, run_date=None):
     xgf = _num(raw_xgf)
     xga = _num(raw_xga)
     n = _num(raw_n)
+    # Lane 3675 review: NaN and infinity parse as floats, from
+    # JSON literals or strings, then int(n) crashes on them.
+    # A non-finite figure is not a measurement, so it refuses
+    # by the same name as a boolean, before any int() call in
+    # either the proof shape or the legacy shape below.
+    if any(v is not None and not math.isfinite(v)
+           for v in (xgf, xga, n)):
+        return None, "xg_value_not_measurement"
     proof_shaped = any(value.get(k) is not None for k in
                        ("competition", "season", "as_of",
                         "source_urls", "sources", "source"))

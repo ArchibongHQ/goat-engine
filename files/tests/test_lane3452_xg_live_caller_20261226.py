@@ -9,6 +9,7 @@ live caller admits xg entries, counts consumption once, and
 names rejections instead of dropping them silently.
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -83,6 +84,38 @@ class WriterDefenceTest(unittest.TestCase):
                 ev = _event()
                 trace = agf.apply_gapfill(ev, [
                     _xg_entry("home", "Alpha FC", **kwargs)])
+                self.assertNotIn("xg", ev)
+                self.assertEqual(trace[0]["status"], "quarantined")
+                self.assertFalse(trace[0]["consumed"])
+
+    def test_nonfinite_values_quarantine_not_crash(self):
+        # Lane 3675 review: json.loads accepts NaN and Infinity,
+        # and float("nan") parses too. A non-finite sample size
+        # crashed int(n) instead of quarantining by name, in
+        # both the legacy shape and the proof shape.
+        bad = [math.nan, math.inf, -math.inf, "nan", "inf"]
+        for value in bad:
+            for kwargs in ({"xgf": value}, {"xga": value},
+                           {"n": value}):
+                with self.subTest(**kwargs):
+                    ev = _event()
+                    trace = agf.apply_gapfill(ev, [
+                        _xg_entry("home", "Alpha FC", **kwargs)])
+                    self.assertNotIn("xg", ev)
+                    self.assertEqual(trace[0]["status"],
+                                     "quarantined")
+                    self.assertEqual(
+                        trace[0]["quarantine_reasons"],
+                        ["xg_value_not_measurement"])
+                    self.assertFalse(trace[0]["consumed"])
+        for value in bad:
+            with self.subTest(proof_n=value):
+                ev = _event()
+                entry = _xg_entry("home", "Alpha FC", n=value)
+                entry["value"]["competition"] = "Synthetic League"
+                entry["value"]["season"] = "2026"
+                entry["value"]["as_of"] = "2026-12-26"
+                trace = agf.apply_gapfill(ev, [entry])
                 self.assertNotIn("xg", ev)
                 self.assertEqual(trace[0]["status"], "quarantined")
                 self.assertFalse(trace[0]["consumed"])
