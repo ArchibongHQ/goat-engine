@@ -142,7 +142,7 @@ def main(argv):
     except _OversizedIntegerRefused as error:
         print("refused: %s" % error)
         return 2
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         print("refused: rows_input_unreadable")
         return 2
     print(json.dumps(evaluate_rows(rows), indent=2, sort_keys=True,

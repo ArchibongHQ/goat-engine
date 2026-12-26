@@ -185,6 +185,26 @@ class ArbiterDefaultHeldTest(unittest.TestCase):
             self.assertIn("oversized_integer", run.stdout + run.stderr)
             self.assertNotIn("Traceback", run.stdout + run.stderr)
 
+    def test_cli_deeply_nested_json_named_refusal_no_traceback(self):
+        module = os.path.join(os.path.dirname(__file__), "..",
+                              "arbiter_default_held.py")
+        payload = "[" * 20000 + "]" * 20000
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            handle.write(payload)
+            path = handle.name
+        try:
+            run = subprocess.run(
+                [sys.executable, module, path],
+                capture_output=True, text=True, timeout=30)
+        finally:
+            os.unlink(path)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("refused: rows_input_unreadable",
+                      run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.assertNotIn("RecursionError", run.stdout + run.stderr)
+
     def test_malformed_rows_do_not_crash(self):
         report = held.evaluate_rows([None, "junk", 7,
                                      {"story_pick": "junk"}])
