@@ -736,11 +736,11 @@ def ensure_livescore_diff(work_dir, run_date, producer=None):
         work_dir, "livescore_diff_%s.json" % run_date)
     if os.path.exists(path):
         return {"status": "present", "path": path}
-    if producer is None:
-        from livescore_daylist import run_crosscheck
-        producer = run_crosscheck
     fixtures_path = os.path.join(work_dir, "fixtures.json")
     try:
+        if producer is None:
+            from livescore_daylist import run_crosscheck
+            producer = run_crosscheck
         producer(run_date, work_dir, fixtures_path)
     except Exception as exc:
         return {"status": "producer_failed", "path": path,
