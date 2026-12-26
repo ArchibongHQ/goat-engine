@@ -63,8 +63,12 @@ def content_hash(files_dir, names, manifest_path):
     if manifest_path.parent == files_dir:
         entries = sorted(set(entries) | {manifest_path.name})
     for name in entries:
-        path = files_dir / name
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        path = files_dir
+        for part in name.split("/"):
+            path = path / part
+            if path.is_symlink():
+                raise Stop("not_regular_file", name)
+        if path.exists() and not path.is_file():
             raise Stop("not_regular_file", name)
         if not path.is_file():
             raise Stop("missing_file", name)
