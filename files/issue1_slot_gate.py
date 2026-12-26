@@ -80,6 +80,21 @@ def _is_zero(value):
     return type(value) is int and value == 0
 
 
+def _safe_key(key):
+    text = key if isinstance(key, str) else repr(key)
+    if text and all(ch.isalnum() or ch in "_.-" for ch in text):
+        return text
+    return json.dumps(text, ensure_ascii=True)
+
+
+def _safe_keys(keys):
+    return ", ".join(_safe_key(key) for key in keys)
+
+
+def _one_line(text):
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
 def _gate_failures(name, gate):
     """Return the list of reasons one gate record is red."""
     if not isinstance(gate, dict):
@@ -87,9 +102,9 @@ def _gate_failures(name, gate):
     if gate.get("status") != "pass":
         return ["status is not pass"]
     reasons = []
-    unknown = sorted(set(gate) - GATE_KEYS[name])
+    unknown = sorted(set(gate) - GATE_KEYS[name], key=repr)
     if unknown:
-        reasons.append("unknown keys " + ", ".join(unknown))
+        reasons.append("unknown keys " + _safe_keys(unknown))
     if name == "scanner":
         active = gate.get("active_findings")
         if not isinstance(active, dict) or set(active) != SEVERITIES:
@@ -156,9 +171,9 @@ def judge(evidence):
     """
     if not isinstance(evidence, dict):
         return "STOP", ["STOP evidence: record is not an object"]
-    unknown = sorted(set(evidence) - TOP_KEYS)
+    unknown = sorted(set(evidence) - TOP_KEYS, key=repr)
     if unknown:
-        return "STOP", ["STOP evidence: unknown keys " + ", ".join(unknown)]
+        return "STOP", ["STOP evidence: unknown keys " + _safe_keys(unknown)]
     if evidence.get("head") != EXPECTED_HEAD:
         return "STOP", ["STOP exact_head: head is not the exact Issue 1 head"]
     if evidence.get("base_tree") != EXPECTED_BASE_TREE:
@@ -168,9 +183,9 @@ def judge(evidence):
     gates = evidence.get("gates")
     if not isinstance(gates, dict):
         return "STOP", ["STOP evidence: gates record is missing"]
-    unknown_gates = sorted(set(gates) - set(GATE_ORDER[1:]))
+    unknown_gates = sorted(set(gates) - set(GATE_ORDER[1:]), key=repr)
     if unknown_gates:
-        return "STOP", ["STOP evidence: unknown gates " + ", ".join(unknown_gates)]
+        return "STOP", ["STOP evidence: unknown gates " + _safe_keys(unknown_gates)]
     lines = ["PASS exact_head"]
     for name in GATE_ORDER[1:]:
         if name not in gates:
@@ -189,7 +204,7 @@ def _no_duplicates(pairs):
     record = {}
     for key, value in pairs:
         if key in record:
-            raise ValueError("duplicate key " + key)
+            raise ValueError("duplicate key " + _safe_key(key))
         record[key] = value
     return record
 
@@ -203,8 +218,11 @@ def load_evidence(path):
         raw = handle.read(MAX_EVIDENCE_BYTES + 1)
     if len(raw) > MAX_EVIDENCE_BYTES:
         raise ValueError("evidence file is over one megabyte")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates,
-                      parse_constant=_refuse_constant)
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates,
+                          parse_constant=_refuse_constant)
+    except RecursionError:
+        raise ValueError("evidence nesting is too deep") from None
 
 
 def main(argv):
@@ -213,8 +231,8 @@ def main(argv):
         return 2
     try:
         evidence = load_evidence(argv[1])
-    except (OSError, ValueError, UnicodeDecodeError) as error:
-        print("STOP evidence: " + str(error))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError) as error:
+        print("STOP evidence: " + _one_line(str(error)))
         return 2
     verdict, lines = judge(evidence)
     for line in lines:

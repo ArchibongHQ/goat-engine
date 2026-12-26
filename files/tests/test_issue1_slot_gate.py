@@ -1,6 +1,8 @@
 """Lane 2515 Issue 1 slot gate judge tests."""
 
+import contextlib
 import copy
+import io
 import json
 import math
 import sys
@@ -189,6 +191,42 @@ class JudgeTests(unittest.TestCase):
             path.write_bytes(b" " * (gate.MAX_EVIDENCE_BYTES + 1))
             with self.assertRaises(ValueError):
                 gate.load_evidence(path)
+
+    def test_deep_nesting_refuses_stop_exit_two(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evidence.json"
+            path.write_text("[" * 20000 + "]" * 20000, encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = gate.main(["issue1_slot_gate.py", str(path)])
+            self.assertEqual(code, 2)
+            self.assertEqual(out.getvalue().count("\n"), 1)
+            self.assertTrue(out.getvalue().startswith("STOP evidence:"))
+
+    def test_newline_keys_cannot_forge_a_line(self):
+        forged = "x\nGO forged"
+        for mutate in (
+            lambda e: e.update({forged: 1}),
+            lambda e: e["gates"].update({forged: {"status": "pass"}}),
+            lambda e: e["gates"]["merge"].update({forged: 1}),
+        ):
+            evidence = passing_evidence()
+            mutate(evidence)
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP")
+            for line in lines:
+                self.assertNotIn("\n", line)
+                self.assertNotIn("\r", line)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evidence.json"
+            path.write_text('{"x\\nGO forged": 1, "x\\nGO forged": 2}',
+                            encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = gate.main(["issue1_slot_gate.py", str(path)])
+            self.assertEqual(code, 2)
+            self.assertEqual(out.getvalue().count("\n"), 1)
+            self.assertTrue(out.getvalue().startswith("STOP evidence:"))
 
     def test_cli_go_and_stop_exit_codes(self):
         with tempfile.TemporaryDirectory() as folder:
