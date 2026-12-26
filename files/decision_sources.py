@@ -459,14 +459,39 @@ def records_from_run_files(work_dir, events, retrieved_at):
                     add("live_odds_consensus", by_id.get(event_id),
                         {"market": "1X2", "fair_probs": fair},
                         "consensus file already built in run folder")
+    # Fixture intel reads the preview search record file the
+    # pipeline writes, plus enrichment rows when they carry the
+    # same fields. A row lands only with a named lean backed by
+    # at least two vetted previews: title-only preview rows are
+    # never evidence, so the family stays honestly missing until
+    # a lean producer writes one. Acquisition runs this producer
+    # before enrichment and preview complete on a first pass, so
+    # a same-day first pass reads missing and a later attach pass
+    # is what fills it; nothing here invents a lean.
+    lean_rows = {}
+    for path in sorted(glob.glob(os.path.join(
+            work_dir, "preview_search_*.json"))):
+        payload = load(os.path.basename(path)) or {}
+        rows = payload.get("records") if isinstance(
+            payload, dict) else None
+        for row in rows or []:
+            if isinstance(row, dict) and row.get("eventId"):
+                lean_rows[row["eventId"]] = row
     enrichment = load("enrichment_v2.json") or {}
     if isinstance(enrichment, dict):
         for event_id, row in enrichment.items():
-            if not isinstance(row, dict):
-                continue
-            event = by_id.get(event_id)
-            previews = row.get("previews") or []
-            if previews:
+            if isinstance(row, dict) and row.get("previews"):
+                lean_rows.setdefault(event_id, row)
+    for event_id, row in lean_rows.items():
+        event = by_id.get(event_id)
+        previews = row.get("previews") or []
+        vetted = row.get("vetted_preview_count")
+        if not isinstance(vetted, int) or isinstance(vetted, bool):
+            vetted = len(previews)
+        lean = str(row.get("preview_lean") or "").lower()
+        if previews and vetted >= 2 and lean in (
+                "home", "away", "draw", "over", "under",
+                "yes", "btts_yes"):
                 # Preview rows are the fixture intel producer itself.
                 # They are not Perplexity, not Google AI Mode and not
                 # Gemini. The deviation audit found those three
@@ -476,7 +501,7 @@ def records_from_run_files(work_dir, events, retrieved_at):
                 # their copied producers actually run. A substitute
                 # never takes a family name again.
                 add("fixture_intel_panel", event,
-                    {"preview_count": len(previews),
-                     "lean": row.get("preview_lean")},
+                    {"preview_count": vetted,
+                     "lean": lean},
                     "vetted preview route already in pipeline")
     return {family: rows for family, rows in records.items() if rows}

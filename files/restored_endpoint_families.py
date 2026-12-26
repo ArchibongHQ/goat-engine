@@ -146,7 +146,9 @@ REGISTRY = {
         "consensus_prediction", "panel prediction and stats context",
         "Preview search with two independent sources and the public "
         "news feed route already in the pipeline. Panel sites are "
-        "not scraped.",
+        "not scraped. Preview titles alone never fill this family: "
+        "no lean rows exist on disk yet, so it reads missing until "
+        "a lean producer writes one.",
         _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
         "decision_maker"),
     # Group C, two language model truth families. Unverified context

@@ -96,5 +96,40 @@ class TestDecisionSources(unittest.TestCase):
         self.assertEqual(report["google_ai_mode"]["n"], 0)
 
 
+class TestFixtureIntelProducer(unittest.TestCase):
+    def _run(self, files):
+        import json
+        import tempfile
+        events = [{"eventId": "sr:match:1", "home": "A", "away": "B"}]
+        with tempfile.TemporaryDirectory() as folder:
+            for name, payload in files.items():
+                with open(os.path.join(folder, name), "w") as handle:
+                    json.dump(payload, handle)
+            return ds.records_from_run_files(
+                folder, events, "2026-12-26T01:00:00Z")
+
+    def test_preview_file_lean_row_lands(self):
+        records = self._run({"preview_search_2026-12-26.json": {
+            "records": [{"eventId": "sr:match:1",
+                         "vetted_preview_count": 3,
+                         "preview_lean": "home",
+                         "previews": [{"title": "x"}]}]}})
+        rows = records.get("fixture_intel_panel") or []
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["value"]["lean"], "home")
+
+    def test_title_only_preview_rows_stay_missing(self):
+        records = self._run({"preview_search_2026-12-26.json": {
+            "records": [{"eventId": "sr:match:1",
+                         "vetted_preview_count": 5,
+                         "previews": [{"title": "x"}]}]}})
+        self.assertFalse(records.get("fixture_intel_panel"))
+
+    def test_enrichment_previews_without_lean_stay_missing(self):
+        records = self._run({"enrichment_v2.json": {
+            "sr:match:1": {"previews": [{"title": "x"}]}}})
+        self.assertFalse(records.get("fixture_intel_panel"))
+
+
 if __name__ == "__main__":
     unittest.main()
