@@ -81,6 +81,74 @@ class TestDecisionSources(unittest.TestCase):
         ds.apply_votes_to_candidates(candidates, votes)
         self.assertGreater(candidates[0]["confidence"], 55.0)
 
+    def test_one_family_moves_one_leg_once_ever(self):
+        # A family record can emit two votes matching one leg, here a
+        # priced probability plus an injury lean. The family moves
+        # the leg once, at its named weight, never twice.
+        votes = ds.votes_from_context(context(
+            "betfair_exchange",
+            {"market": "1X2", "outcome": "Home",
+             "probability": 0.90,
+             "home_injuries": 0, "away_injuries": 3}))
+        self.assertEqual(len(votes), 2)
+        legs = [leg(p_stats=0.50)]
+        records = ds.apply_votes_to_legs(legs, votes)
+        self.assertEqual(len(records), 1)
+        self.assertAlmostEqual(legs[0]["p_stats"], 0.50 + 0.12 * 0.40)
+        # A repeat call with the same votes moves nothing and keeps
+        # the original before stamp.
+        again = ds.apply_votes_to_legs(legs, votes)
+        self.assertEqual(again, [])
+        self.assertAlmostEqual(legs[0]["p_stats"], 0.50 + 0.12 * 0.40)
+        self.assertEqual(
+            legs[0]["decision_sources"]["p_stats_before"], 0.50)
+        self.assertEqual(
+            len(legs[0]["decision_sources"]["contributions"]), 1)
+
+    def test_one_family_moves_one_candidate_once_ever(self):
+        votes = ds.votes_from_context(context(
+            "betfair_exchange",
+            {"market": "1X2", "outcome": "Home",
+             "probability": 0.90,
+             "home_injuries": 0, "away_injuries": 3}))
+        candidates = [{"market": "1X2", "outcome": "Home",
+                       "specifier": "", "raw_prob": 0.50,
+                       "confidence": 50.0}]
+        records = ds.apply_votes_to_candidates(candidates, votes)
+        self.assertEqual(len(records), 1)
+        self.assertAlmostEqual(
+            candidates[0]["raw_prob"], 0.50 + 0.12 * 0.40)
+        again = ds.apply_votes_to_candidates(candidates, votes)
+        self.assertEqual(again, [])
+        self.assertAlmostEqual(
+            candidates[0]["raw_prob"], 0.50 + 0.12 * 0.40)
+        self.assertEqual(
+            candidates[0]["decision_sources"]["raw_prob_before"],
+            0.50)
+
+    def test_second_family_still_moves_after_first(self):
+        # The guard is per family. A different family in a later
+        # call still moves the leg, and both records are kept.
+        legs = [leg(p_stats=0.50)]
+        first = ds.votes_from_context(context(
+            "betfair_exchange",
+            {"market": "1X2", "outcome": "Home",
+             "probability": 0.90}))
+        ds.apply_votes_to_legs(legs, first)
+        second = ds.votes_from_context(context(
+            "live_odds_consensus",
+            {"market": "1X2", "outcome": "Home",
+             "probability": 0.90}))
+        records = ds.apply_votes_to_legs(legs, second)
+        self.assertEqual(len(records), 1)
+        self.assertGreater(legs[0]["p_stats"], 0.50 + 0.12 * 0.40)
+        families = [row["family"] for row in
+                    legs[0]["decision_sources"]["contributions"]]
+        self.assertEqual(
+            families, ["betfair_exchange", "live_odds_consensus"])
+        self.assertEqual(
+            legs[0]["decision_sources"]["p_stats_before"], 0.50)
+
     def test_daily_scoring_fits_weight_on_settled_rows(self):
         rows = []
         for index in range(40):

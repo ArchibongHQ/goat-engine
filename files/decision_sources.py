@@ -203,6 +203,62 @@ def _matches(vote, leg):
     return True
 
 
+def _once_per_family(matching, holder):
+    """Keep the first vote per family, skipping families that have
+    already moved this leg or candidate in an earlier call.
+
+    One family record can emit several votes matching one leg, for
+    example a priced probability plus an injury lean. Without this
+    guard the family moves the same leg two or three times and a
+    repeat call moves it again, so combined movement exceeds the
+    named weight with no record saying so. One family, one leg,
+    once ever. The first vote wins because votes_from_context
+    emits priced probabilities before derived leans.
+    """
+    prior = holder.get("decision_sources")
+    moved = set()
+    if isinstance(prior, dict):
+        for row in prior.get("contributions") or []:
+            if isinstance(row, dict) and row.get("family"):
+                moved.add(row["family"])
+    kept = []
+    for vote in matching:
+        family = vote.get("family")
+        if family in moved:
+            continue
+        moved.add(family)
+        kept.append(vote)
+    return kept
+
+
+def _cap_scale(matching, holder):
+    """Scale new votes so combined weight across every call stays
+    inside the total cap, counting families that already moved
+    this leg or candidate in an earlier call."""
+    prior = holder.get("decision_sources")
+    spent = 0.0
+    if isinstance(prior, dict):
+        for row in prior.get("contributions") or []:
+            if isinstance(row, dict):
+                try:
+                    spent += float(row.get("weight") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+    remaining = TOTAL_WEIGHT_CAP - spent
+    wanted = sum(vote["weight"] for vote in matching)
+    if remaining <= 0 or wanted <= 0:
+        return 0.0
+    return min(1.0, remaining / wanted)
+
+
+def _prior_stamp(holder, before_key, before):
+    prior = holder.get("decision_sources")
+    if isinstance(prior, dict) and prior.get(before_key) is not None:
+        return prior[before_key], list(
+            prior.get("contributions") or [])
+    return round(before, 6), []
+
+
 def apply_votes_to_legs(legs, votes, blend_arms=None):
     """Move matching leg model chances toward source probabilities.
 
@@ -219,15 +275,13 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
         p_stats = leg.get("p_stats")
         if p_stats is None:
             continue
-        matching = [vote for vote in votes if _matches(vote, leg)]
+        matching = _once_per_family(
+            [vote for vote in votes if _matches(vote, leg)], leg)
         if not matching:
             continue
-        total_weight = min(
-            TOTAL_WEIGHT_CAP,
-            sum(vote["weight"] for vote in matching))
-        scale = (total_weight / sum(vote["weight"]
-                                    for vote in matching)
-                 if matching else 0.0)
+        scale = _cap_scale(matching, leg)
+        if scale <= 0:
+            continue
         before = float(p_stats)
         adjusted = before
         records = []
@@ -262,9 +316,11 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             leg["p_win"] = p_win
             leg["p_win_outright"] = p_win
             leg["ev"] = float(odds) * p_win + float(p_push) - 1.0
+        stamp_before, prior_records = _prior_stamp(
+            leg, "p_stats_before", before)
         leg["decision_sources"] = {
-            "contributions": records,
-            "p_stats_before": round(before, 6),
+            "contributions": prior_records + records,
+            "p_stats_before": stamp_before,
             "p_stats_after": round(adjusted, 6),
             "final_p_after": leg.get("final_p"),
             "affects_selections": True}
@@ -292,8 +348,9 @@ def apply_votes_to_candidates(candidates, votes):
         leg_view = {"market": candidate.get("market"),
                     "outcome": candidate.get("outcome"),
                     "specifier": candidate.get("specifier", "")}
-        matching = [vote for vote in votes
-                    if _matches(vote, leg_view)]
+        matching = _once_per_family(
+            [vote for vote in votes if _matches(vote, leg_view)],
+            candidate)
         if not matching:
             continue
         before = float(raw)
@@ -301,11 +358,9 @@ def apply_votes_to_candidates(candidates, votes):
             before = before / 100.0
         adjusted = before
         records = []
-        total_weight = min(
-            TOTAL_WEIGHT_CAP,
-            sum(vote["weight"] for vote in matching))
-        scale = total_weight / sum(vote["weight"]
-                                   for vote in matching)
+        scale = _cap_scale(matching, candidate)
+        if scale <= 0:
+            continue
         for vote in matching:
             weight = vote["weight"] * scale
             adjusted = adjusted + weight * (
@@ -324,9 +379,11 @@ def apply_votes_to_candidates(candidates, votes):
             candidate["confidence"] = round(
                 float(candidate["confidence"])
                 + (adjusted - before) * 100.0, 4)
+        stamp_before, prior_records = _prior_stamp(
+            candidate, "raw_prob_before", before)
         candidate["decision_sources"] = {
-            "contributions": records,
-            "raw_prob_before": round(before, 6),
+            "contributions": prior_records + records,
+            "raw_prob_before": stamp_before,
             "raw_prob_after": round(adjusted, 6),
             "affects_selections": True}
         contributions.extend(records)
