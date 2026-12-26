@@ -1058,6 +1058,7 @@ _SURFACE_SPEC = {
                             "live_routes_proven_claimed": "int?",
                             "public_proven_routes": "int?"}),
     "claims_source": "str?", "claims_text": "str?",
+    "calibration_projection_same_hash": "bool?",
     "ticker": ("obj?", {"text": "str?", "aria_label": "str?",
                         "wins_and_losses_together": "bool?",
                         "rendered": "bool?"}),
