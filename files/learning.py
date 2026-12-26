@@ -200,6 +200,11 @@ def build_rows(verdicts, results_by_id, date, *, closing_prices=None,
                 "type_key": _type_key(v),
                 "market_type": f"{v.get('market_family')}_{str(v.get('outcome') or '').lower().replace(' ', '_')}",
                 "family": v.get("market_family"),
+                "market": v.get("market"),
+                "specifier": (v.get("specifier")
+                              if isinstance(v.get("specifier"), str)
+                              else None),
+                "outcome_name": v.get("outcome"),
                 "track": v.get("track"),
                 "is_pick": True, "tier": None,
                 "p_raw": (_num(v.get("raw_prob")) / 100.0) if v.get("raw_prob") is not None else None,

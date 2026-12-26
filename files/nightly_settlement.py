@@ -141,13 +141,19 @@ def _num(v):
     if isinstance(v, bool) or v is None:
         return None
     if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
         try:
-            return float(v.strip())
+            number = float(v)
+        except OverflowError:
+            return None
+    elif isinstance(v, str):
+        try:
+            number = float(v.strip())
         except ValueError:
             return None
-    return None
+    else:
+        return None
+    return number if number == number and abs(number) != float("inf") \
+        and abs(number) <= 1e12 else None
 
 
 def _load_json(path):
@@ -492,29 +498,190 @@ def _model_from_score_row(r):
     }
 
 
-def _verdict_for(verdicts, market=None, market_family=None, outcome=None):
-    """The verdict a pick row came from, matched by market/outcome.
+def _verdict_for(verdicts, market=None, market_family=None,
+                 outcome=None, specifier=None):
+    """The verdict a pick row came from, matched by exact leg.
 
-    Verdicts carry the fields the graded rows drop (value_edge, market_id
-    for the opening-odds lookup). A fixture usually has one verdict; the
-    match falls back to the first verdict for the event.
+    Market, specifier and outcome must all match when supplied.
+    There is no first verdict fallback, because that could attach
+    another selection Arbiter stamp and decision cohort to a
+    settled candidate. No exact match returns None and the cohort
+    is recorded as unknown.
     """
+    if not isinstance(market, str) or not market.strip():
+        return None
+    if not isinstance(outcome, str) or not outcome.strip():
+        return None
+    if not isinstance(specifier, str):
+        return None
     for v in verdicts or []:
-        if market is not None and v.get("market") != market:
+        if not isinstance(v, dict):
+            continue
+        if v.get("market") != market:
             continue
         if market_family is not None and v.get("market_family") != market_family:
             continue
-        if outcome is not None and v.get("outcome") != outcome:
+        if not isinstance(v.get("specifier"), str) \
+                or v["specifier"] != specifier:
+            continue
+        if v.get("outcome") != outcome:
             continue
         return v
-    return (verdicts or [None])[0]
+    return None
+
+
+def _arbiter_stamp_fields(verdict):
+    """One coherent sanitised judge group from an Arbiter stamp.
+
+    The shared Arbiter core validator decides coherence, so
+    settlement, census, report, and producer can never disagree
+    about which cohort a stamp belongs to. An incoherent group
+    carries no cohort and counts as unknown in metrics.
+    """
+    stamp = verdict.get("arbiter") if isinstance(verdict, dict) else None
+    if not isinstance(stamp, dict):
+        stamp = {}
+    try:
+        import arbiter_core
+    except ImportError:
+        from files import arbiter_core
+    safe = arbiter_core.sanitise_judge_labels(stamp)
+    cohort = arbiter_core.coherent_judge_cohort(stamp)
+    return {
+        "decision_cohort": cohort,
+        "judge_route": safe["judge_route"],
+        "judge_route_attempted": safe["judge_route_attempted"],
+        "judge_provider": safe["judge_provider"],
+        "judge_model": safe["judge_model"],
+        "intended_judge_model": safe["intended_judge_model"],
+        "judge_degraded": safe["judge_degraded"],
+        "judge_error_kind": safe["judge_error_kind"],
+        "judge_fallback_cause": safe["judge_fallback_cause"],
+        "judge_triggers": safe["judge_triggers"],
+        "model_fact_check_ran": safe["model_fact_check_ran"],
+        "judge_model_attempted": safe["judge_model_attempted"],
+        "judge_model_response_received":
+            safe["judge_model_response_received"],
+        "judge_model_decided": safe["judge_model_decided"],
+        "agreement_audit_due": safe["agreement_audit_due"],
+        "agreement": arbiter_core.agreement_fact(stamp),
+        "agreement_case": arbiter_core.agreement_fact(stamp),
+        "strong_agreement": stamp.get("strong_agreement") is True
+        if isinstance(stamp, dict) else False,
+    }
+
+def decision_cohort_metrics(fixtures):
+    try:
+        return _decision_cohort_metrics(fixtures)
+    except Exception:
+        return _decision_cohort_metrics([])
+
+
+def _decision_cohort_metrics(fixtures):
+    """Settled calibration, hit rate and closing-line value by cohort.
+
+    Only the selected market candidate carries an Arbiter decision
+    cohort. Wins and losses form the hit denominator. Pushes are
+    counted separately. Claimed probability comes from the settled
+    candidate model record. Closing-line value uses odds taken
+    divided by closing odds minus one, with coverage named.
+    """
+    cohorts = {}
+    for fixture in fixtures or []:
+        if not isinstance(fixture, dict):
+            continue
+        candidates = fixture.get("candidates")
+        if not isinstance(candidates, (list, tuple)):
+            continue
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            if candidate.get("candidate") != "selected_market":
+                continue
+            try:
+                import arbiter_core
+            except ImportError:
+                from files import arbiter_core
+            cohort = arbiter_core.coherent_judge_cohort(
+                candidate) or "unknown"
+            row = cohorts.setdefault(cohort, {
+                "fixtures": 0, "settled": 0, "wins": 0, "losses": 0,
+                "pushes": 0, "hit_rate": None,
+                "mean_claimed_probability": None,
+                "calibration_gap": None, "brier_score": None,
+                "closing_line_value": None,
+                "closing_odds_coverage": None,
+                "_claims": [], "_claimed_wins": 0,
+                "_brier": [], "_clv": []})
+            row["fixtures"] += 1
+            grade = candidate.get("grade")
+            if grade in SETTLED_GRADES:
+                row["settled"] += 1
+            if grade in ("W", "V"):
+                row["wins"] += 1
+            elif grade in ("L", "U"):
+                row["losses"] += 1
+            elif grade == "P":
+                row["pushes"] += 1
+            model = candidate.get("model")
+            if not isinstance(model, dict):
+                model = {}
+            claim = model.get("p_cal")
+            if claim is None and model.get("confidence") is not None:
+                claim = _num(model.get("confidence"))
+                claim = claim / 100.0 if claim is not None else None
+            if grade in ("W", "V", "L", "U") and isinstance(
+                    claim, (int, float)) and not isinstance(claim, bool) \
+                    and 0 <= claim <= 1:
+                outcome = 1.0 if grade in ("W", "V") else 0.0
+                row["_claims"].append(float(claim))
+                row["_claimed_wins"] += int(outcome)
+                row["_brier"].append((float(claim) - outcome) ** 2)
+            taken = _num(candidate.get("odds_taken"))
+            closing = _num(candidate.get("closing_odds"))
+            # Closing-line value belongs to settled fixtures
+            # only, pushes included. An unsettled candidate with
+            # closing odds is not a scored result yet.
+            if grade in SETTLED_GRADES and taken and closing \
+                    and taken > 1 and closing > 1:
+                row["_clv"].append(taken / closing - 1.0)
+    for row in cohorts.values():
+        decided = row["wins"] + row["losses"]
+        row["hit_rate"] = (round(row["wins"] / decided, 6)
+                           if decided else None)
+        if row["_claims"]:
+            mean_claim = sum(row["_claims"]) / len(row["_claims"])
+            row["mean_claimed_probability"] = round(mean_claim, 6)
+            claimed_hit_rate = (
+                row["_claimed_wins"] / len(row["_claims"]))
+            row["calibration_hit_rate"] = round(claimed_hit_rate, 6)
+            row["calibration_denominator"] = len(row["_claims"])
+            row["calibration_gap"] = round(
+                mean_claim - claimed_hit_rate, 6)
+            row["brier_score"] = round(
+                sum(row["_brier"]) / len(row["_brier"]), 6)
+        if row["_clv"]:
+            row["closing_line_value"] = round(
+                sum(row["_clv"]) / len(row["_clv"]), 6)
+        row["closing_odds_coverage"] = (
+            round(len(row["_clv"]) / row["settled"], 6)
+            if row["settled"] else None)
+        row["closing_odds_count"] = len(row["_clv"])
+        row["claimed_probability_count"] = len(row["_claims"])
+        row.setdefault("calibration_hit_rate", None)
+        row.setdefault("calibration_denominator", 0)
+        del row["_claims"], row["_claimed_wins"], row["_brier"], row["_clv"]
+    return dict(sorted(cohorts.items()))
 
 
 def _candidate_from_learn_row(r, verdicts=None):
     """One settlement candidate from a learning.build_rows pick row."""
     clv = r.get("clv")
     model = _model_from_learn_row(r)
-    verdict = _verdict_for(verdicts, market_family=r.get("family"))
+    verdict = _verdict_for(
+        verdicts, market=r.get("market"),
+        market_family=r.get("family"), outcome=r.get("outcome_name"),
+        specifier=r.get("specifier"))
     if verdict is not None:
         model["value_edge"] = _num(verdict.get("value_edge"))
     return {
@@ -539,6 +706,7 @@ def _candidate_from_learn_row(r, verdicts=None):
         "pivoted": bool(r.get("pivoted")),
         "thin_data": bool(r.get("thin_data")),
         "slip_kinds": list(r.get("slip_kinds") or []),
+        **_arbiter_stamp_fields(verdict),
     }
 
 
@@ -562,7 +730,8 @@ def _candidate_from_score_row(r, verdicts=None, events_by_id=None):
     model = _model_from_score_row(r)
     verdict = _verdict_for(verdicts, market=r.get("market"),
                            market_family=r.get("market_family"),
-                           outcome=r.get("outcome"))
+                           outcome=r.get("outcome"),
+                           specifier=r.get("specifier"))
     if verdict is not None:
         model["value_edge"] = _num(verdict.get("value_edge"))
         model["odds_open"] = learning._opening_odds(events_by_id or {}, verdict)
@@ -588,6 +757,7 @@ def _candidate_from_score_row(r, verdicts=None, events_by_id=None):
         "pivoted": bool(r.get("pivoted")),
         "thin_data": bool(r.get("thin_data")),
         "slip_kinds": [],
+        **_arbiter_stamp_fields(verdict),
     }
 
 
@@ -892,6 +1062,7 @@ def build_settlement(run_dir, date):
             1 for f in fixtures for c in f["candidates"]
             if c.get("closing_odds") is None
             and c.get("candidate") != "no_bet"),
+        "decision_cohort_metrics": decision_cohort_metrics(fixtures),
     }
     return {
         "date": date,
@@ -902,7 +1073,158 @@ def build_settlement(run_dir, date):
     }
 
 
+_JUDGE_GROUP = (
+    "decision_cohort", "judge_route", "judge_route_attempted",
+    "judge_provider", "judge_model", "intended_judge_model",
+    "judge_degraded",
+    "judge_error_kind", "judge_fallback_cause", "judge_triggers",
+    "model_fact_check_ran", "judge_model_attempted",
+    "judge_model_response_received", "judge_model_decided",
+    "agreement_audit_due", "agreement", "agreement_case",
+    "strong_agreement")
+
+
+def _sanitised_judge_group(row):
+    try:
+        return _sanitised_judge_group_inner(row)
+    except Exception:
+        return {}
+
+
+def _sanitised_judge_group_inner(row):
+    # Validate the whole row before extracting the group, so
+    # nested conflicting identity or a conflicting intended
+    # model outside the listed group keys cannot be stripped
+    # away and then claimed as a complete judge group.
+    try:
+        import arbiter_core
+    except ImportError:
+        from files import arbiter_core
+    stamp = {key: row.get(key) for key in _JUDGE_GROUP}
+    fields = _arbiter_stamp_fields({"arbiter": stamp})
+    if arbiter_core.coherent_judge_cohort(row) is None:
+        fields["decision_cohort"] = None
+    return fields
+
+
+def _judge_group_complete(fields):
+    """Complete means coherent under the shared validator.
+
+    The Kimi route names and the exact intended Kimi model are
+    accepted, a no trigger group must carry the full fast path
+    shape, and an incoherent group loses to a coherent group in
+    both merge orders.
+    """
+    try:
+        import arbiter_core
+    except ImportError:
+        from files import arbiter_core
+    return arbiter_core.coherent_judge_cohort(fields) is not None
+
+def _fill_judge_group(merged, other):
+    """Copy the judge stamp as one atomic sanitised group.
+
+    An invalid or incomplete kept group is treated as missing.
+    The other group moves whole only when it is valid and
+    complete, so no mixed or unknown judge group remains.
+    """
+    if not any(key in merged for key in _JUDGE_GROUP) \
+            and not any(key in other for key in _JUDGE_GROUP):
+        return merged
+    def strip_identity_evidence(value, top=True, depth=0,
+                                budget=None):
+        # Strip only identity declarations under the shared
+        # collector semantics. The bare nested probability
+        # model field and other legitimate candidate fields
+        # survive, so calibration data is never deleted. A
+        # retained string naming DeepSeek outside the judge
+        # group is conflicting identity evidence and goes too,
+        # so merge order cannot change whole row truth.
+        try:
+            import arbiter_core
+        except ImportError:
+            from files import arbiter_core
+        import re as _re
+        if budget is None:
+            budget = [1000]
+        budget[0] -= 1
+        if depth > 12 or budget[0] < 0:
+            return "[truncated]"
+        if isinstance(value, dict):
+            out = {}
+            try:
+                entries = list(value.items())
+            except Exception:
+                return "[truncated]"
+            for key, item in entries:
+                normalised = arbiter_core._normalised_identity_key(
+                    key)
+                if top and key in _JUDGE_GROUP:
+                    out[key] = item
+                    continue
+                if normalised in ("metadata", "meta", "identity",
+                                  "upstream"):
+                    continue
+                if arbiter_core.is_deepseek_text(key):
+                    continue
+                if isinstance(item, str) and \
+                        arbiter_core.is_deepseek_text(item):
+                    continue
+                if isinstance(item, (bytes, bytearray)) and \
+                        arbiter_core.is_deepseek_text(
+                            bytes(item).decode("utf-8", "ignore")):
+                    continue
+                if normalised in ("provider", "route", "model"):
+                    if isinstance(item, str):
+                        continue
+                elif arbiter_core.identity_key_kind(
+                        normalised, item) is not None:
+                    continue
+                out[key] = strip_identity_evidence(
+                    item, top=False, depth=depth + 1,
+                    budget=budget)
+            return out
+        if isinstance(value, (list, tuple, set, frozenset)):
+            try:
+                items = list(value)
+            except Exception:
+                return "[truncated]"
+            return [strip_identity_evidence(
+                        item, top=False, depth=depth + 1,
+                        budget=budget)
+                    for item in items
+                    if not (isinstance(item, str)
+                            and arbiter_core.is_deepseek_text(
+                                item))
+                    and not (isinstance(
+                        item, (bytes, bytearray))
+                        and arbiter_core.is_deepseek_text(
+                            bytes(item).decode(
+                                "utf-8", "ignore")))]
+        return value
+    kept = _sanitised_judge_group(merged)
+    if _judge_group_complete(kept):
+        merged = strip_identity_evidence(merged)
+        for key in _JUDGE_GROUP:
+            merged[key] = kept.get(key)
+        return merged
+    incoming = _sanitised_judge_group(other)
+    chosen = incoming if _judge_group_complete(incoming) else kept
+    if _judge_group_complete(chosen):
+        merged = strip_identity_evidence(merged)
+    for key in _JUDGE_GROUP:
+        merged[key] = chosen.get(key)
+    return merged
+
+
 def _merge_candidate(old, new):
+    try:
+        return _merge_candidate_inner(old, new)
+    except Exception:
+        return {"decision_cohort": None}
+
+
+def _merge_candidate_inner(old, new):
     """Merge one candidate across runs. Settled never downgrades.
 
     Prefer the row with a grade; prefer the row with closing odds;
@@ -922,7 +1244,7 @@ def _merge_candidate(old, new):
                       "clv", "clv_log"):
                 merged[k] = old.get(k)
             merged["closing_missing_reason"] = None
-        return merged
+        return _fill_judge_group(merged, old)
     if old_graded and not new_graded:
         merged = dict(old)
         if merged.get("closing_odds") is None and new.get("closing_odds") is not None:
@@ -930,7 +1252,7 @@ def _merge_candidate(old, new):
                       "clv", "clv_log"):
                 merged[k] = new.get(k)
             merged["closing_missing_reason"] = None
-        return merged
+        return _fill_judge_group(merged, new)
     # Both graded or both ungraded: keep the first-written row, merging
     # in closing odds the first row lacked.
     merged = dict(old)
@@ -939,6 +1261,7 @@ def _merge_candidate(old, new):
                   "clv", "clv_log"):
             merged[k] = new.get(k)
         merged["closing_missing_reason"] = None
+    merged = _fill_judge_group(merged, new)
     if merged.get("grade") is None and new.get("grade") in SETTLED_GRADES:
         merged["grade"] = new.get("grade")
         merged["profit_units"] = new.get("profit_units")
@@ -1022,6 +1345,7 @@ def _summarise(fixtures, date):
             1 for f in fixtures for c in f["candidates"]
             if c.get("closing_odds") is None
             and c.get("candidate") != "no_bet"),
+        "decision_cohort_metrics": decision_cohort_metrics(fixtures),
     }
 
 
