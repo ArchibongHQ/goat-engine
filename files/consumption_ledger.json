@@ -1125,6 +1125,7 @@
   "build_report.py",
   "corners_pricing.py",
   "learning.py",
+  "morning_scoring.py",
   "run_checklist.py",
   "slip_builder.py",
   "story_selector.py",

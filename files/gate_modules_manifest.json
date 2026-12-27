@@ -145,6 +145,7 @@
     "arbiter_producers.py",
     "arbiter_slips.py",
     "audit_live_wiring.py",
+    "claimed_probability.py",
     "claims_policy.py",
     "closing_sweep_summary.py",
     "worker_sequencer.py",

@@ -29,6 +29,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import claimed_probability as cp
 import grading
 import learning
 import learning_health_check as lhc
@@ -290,9 +291,30 @@ class TestHealthCheckNewBands(unittest.TestCase):
                                     "mean_clv_pct": mean_clv_pct}},
                 "picks": picks}
 
+    _pick_counter = [0]
+
     def _pick(self, outcome, profit, raw_prob=70, odds=1.5):
-        return {"grade": {"outcome": outcome, "profit_units": profit},
-                "raw_prob": raw_prob, "odds": odds}
+        # Test-change-reason: claimed probability is the only
+        # forecast source for Brier and log-loss; raw_prob never
+        # substitutes, so the fixture carries a signed claimed
+        # fraction on exact identity.
+        self._pick_counter[0] += 1
+        ident = {"event_id": "sr:match:%d" % self._pick_counter[0],
+                 "market": "Over/Under", "specifier": "2.5",
+                 "outcome": "Over"}
+        return {"eventId": ident["event_id"], "market": "Over/Under",
+                "specifier": "2.5", "outcome": "Over",
+                "chosen_engine": "goat",
+                "grade": {"outcome": outcome, "profit_units": profit},
+                "raw_prob": raw_prob, "odds": odds,
+                "claimed_probability": cp.build_claimed_probability(
+                    probability_fraction=raw_prob / 100.0,
+                    chosen_engine="goat", identity=ident,
+                    board_date="2026-12-01", generation_id="gen-1",
+                    generation_binding_limit=None,
+                    signed_at_wat="2026-12-01T01:00:00+01:00",
+                    source_card_field="clean.probability",
+                    probability_source="verdict")}
 
     def _run(self, doc):
         with tempfile.NamedTemporaryFile("w", suffix=".json",

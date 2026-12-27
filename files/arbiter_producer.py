@@ -79,6 +79,7 @@ import arbiter_core
 import board_generation
 import arbiter_judge
 import arbiter_live
+import claimed_probability
 import arbiter_producers
 from market_register import is_simulated_fixture
 
@@ -2636,6 +2637,36 @@ def apply_to_verdicts(result, rows, now=None):
                     _malformed = (
                         "the Arbiter final odds or probability "
                         "is not a real number")
+                elif _candidate_final.get("claimed_probability") \
+                        is not None:
+                    _claimed = _candidate_final["claimed_probability"]
+                    _status, _reason = (
+                        claimed_probability
+                        .validate_claimed_probability(
+                            _claimed,
+                            {"event_id": _candidate_final.get(
+                                "event_id"),
+                             "market": _candidate_final.get("market"),
+                             "specifier": _candidate_final.get(
+                                 "specifier"),
+                             "outcome": _candidate_final.get(
+                                 "outcome")},
+                            _candidate_final.get("chosen_engine")))
+                    fixture["_claimed_status_recomputed"] = _status
+                    fixture["_claimed_reason_recomputed"] = _reason
+                    # Audit-only invalid reasons are exactly the
+                    # named calibration reasons: market source and
+                    # unknown basis. Every other invalid reason
+                    # fails closed, including basis evidence, board
+                    # date, generation, signed time, source field,
+                    # push, snapshot, artefact, engine, specifier,
+                    # identity, schema, and hash faults.
+                    if _status == "invalid" and _reason not in (
+                            "probability_source_not_engine_claim",
+                            "claimed_probability_basis_unknown"):
+                        _malformed = (
+                            "the Arbiter final claimed probability "
+                            "is invalid: " + str(_reason))
             if _malformed:
                 # Fail closed by name. The board row stands
                 # as written, no final is applied, no cover
@@ -2731,7 +2762,31 @@ def apply_to_verdicts(result, rows, now=None):
                 "odds_retrieved_at": final.get("odds_retrieved_at"),
                 "odds_snapshot_id": final.get("odds_snapshot_id"),
                 "odds_source": final.get("odds_source"),
-                "final_pick": final,
+                "final_pick": dict(
+                    final,
+                    claimed_probability=copy.deepcopy(
+                        final.get("claimed_probability")),
+                    claimed_probability_status=fixture.get(
+                        "_claimed_status_recomputed",
+                        "missing" if final.get(
+                            "claimed_probability") is None
+                        else "invalid"),
+                    claimed_probability_reason=fixture.get(
+                        "_claimed_reason_recomputed",
+                        final.get("claimed_probability_reason")
+                        if final.get("claimed_probability") is None
+                        else "claimed_probability_not_recomputed")),
+                "claimed_probability": copy.deepcopy(
+                    final.get("claimed_probability")),
+                "claimed_probability_status": fixture.get(
+                    "_claimed_status_recomputed",
+                    "missing" if final.get("claimed_probability")
+                    is None else "invalid"),
+                "claimed_probability_reason": fixture.get(
+                    "_claimed_reason_recomputed",
+                    final.get("claimed_probability_reason")
+                    if final.get("claimed_probability") is None
+                    else "claimed_probability_not_recomputed"),
             }
             for _attempt_field in (
                     "judge_latency_ms", "judge_attempts",

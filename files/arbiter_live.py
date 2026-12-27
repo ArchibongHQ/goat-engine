@@ -34,9 +34,10 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import arbiter_booking
+import claimed_probability
 import arbiter_card
 import arbiter_core
 import arbiter_slips
@@ -127,8 +128,10 @@ def _core_card(clean, fixture, core):
     leg = clean.get("leg")
     core_leg = None
     if leg:
+        # A missing specifier key is a named claimed fault at
+        # signing, never a crash here and never empty string.
         core_leg = {"market": leg["market_name"],
-                    "specifier": leg["specifier"],
+                    "specifier": leg.get("specifier"),
                     "outcome": leg["outcome"]}
     # The audit leg is never invented here. An audit that does not
     # name the exact leg it judged stays unbound, and the core gate
@@ -272,7 +275,8 @@ def _bound_market_id(fixture, leg):
            leg.get("outcome")))
 
 
-def _final_pick(clean, core, record, fixture, bucket_hash=None):
+def _final_pick(clean, core, record, fixture, bucket_hash=None,
+                signing=None):
     if not record.get("chosen") or clean.get("decision") != "pick":
         return None
     leg = clean["leg"]
@@ -298,10 +302,49 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None):
         provenance["odds_snapshot_id"] = "bucket:%s" % bucket_hash
     provenance["odds_source"] = str(
         fixture.get("odds_source") or "frozen_bucket")
+    # Claimed probability v1 is created at signing from the chosen
+    # clean card probability only. Verdict confidence, fair price,
+    # and odds inverse never fill it. Without a signing context the
+    # claim is absent by name, never invented.
+    claimed = None
+    claimed_status = "missing"
+    claimed_reason = "claimed_probability_signing_context_absent"
+    if signing:
+        _identity = {"event_id": clean.get("event_id"),
+                     "market": leg.get("market_name"),
+                     "outcome": leg.get("outcome")}
+        if "specifier" in leg:
+            _identity["specifier"] = leg.get("specifier")
+        try:
+            claimed = claimed_probability.build_claimed_probability(
+                probability_fraction=clean.get("probability"),
+                chosen_engine=clean.get("engine"),
+                identity=_identity,
+                board_date=signing.get("board_date"),
+                generation_id=signing.get("generation_id"),
+                generation_binding_limit=signing.get(
+                    "generation_binding_limit"),
+                signed_at_wat=signing.get("signed_at_wat"),
+                source_card_field="clean.probability",
+                probability_source=core.get("probability_source"),
+                push_probability_fraction=core.get("p_push"),
+                odds_snapshot_id=provenance.get("odds_snapshot_id"))
+        except ValueError as exc:
+            # Signing fails closed by name. A malformed leg or
+            # signing context prints missing claim with the reason;
+            # it never crashes the run and never invents a value.
+            claimed = None
+            claimed_status = "missing"
+            claimed_reason = str(exc)
+        else:
+            claimed_status, claimed_reason = (
+                claimed_probability.validate_claimed_probability(
+                    claimed, _identity, clean.get("engine")))
     return dict({
         "source": "arbiter_final",
         "event_id": clean["event_id"],
-        "market": leg["market_name"], "specifier": leg["specifier"],
+        "market": leg["market_name"],
+        "specifier": leg.get("specifier"),
         "outcome": leg["outcome"], "odds": clean["odds"],
         "market_id": market_id,
         "booking_identity_fault": identity_fault,
@@ -322,6 +365,9 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None):
         "evidence_confidence": record.get("evidence_confidence"),
         "slip_eligible": bool(record.get("slip_eligible")),
         "booking_allowed": bool(record.get("booking_allowed")),
+        "claimed_probability": claimed,
+        "claimed_probability_status": claimed_status,
+        "claimed_probability_reason": claimed_reason,
     }, **provenance)
 
 
@@ -485,9 +531,19 @@ def run_live(bundle, checker=None, routes=None):
                 "tabs": {}, "agreement_badge": False})
         chosen_clean = goat_clean if chosen_engine == "goat" else oracle_clean
         chosen_core = goat_core if chosen_engine == "goat" else oracle_core
+        _signed = datetime.fromtimestamp(
+            now_ts, timezone(timedelta(hours=1)))
         final_pick = (_final_pick(
             chosen_clean, chosen_core, record, fixture,
-            bucket_hash=packet.get("bucket_hash"))
+            bucket_hash=packet.get("bucket_hash"),
+            signing={
+                "board_date": _signed.date().isoformat(),
+                "signed_at_wat": _signed.isoformat(),
+                "generation_id": bundle.get("generation_id"),
+                "generation_binding_limit": (
+                    None if bundle.get("generation_id")
+                    else "generation_not_minted_at_signing"),
+            })
             if chosen_engine else None)
         if final_pick and final_pick.get("thin_data"):
             note = ("Thin data: this fixture had no statistics enrichment "

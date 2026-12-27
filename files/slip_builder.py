@@ -224,6 +224,7 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 # Slice A merged second in the D, A, B, C sequence, so the
 # published-score ranking module is mandatory: absence is a
 # broken run folder and fails loud, never a silent unranked pool.
+import claimed_probability as _claimed_probability
 import one_engine  # Slice A: published score ranking
 import empty_majority_gate as _empty_gate
 
@@ -4066,6 +4067,74 @@ def _priced_evaluated_lines(v, fam):
     return out
 
 
+def _carry_claimed_probability(leg, v):
+    """Copy the signed claim onto a leg only on exact identity.
+
+    Exact means event, market, specifier, outcome, and chosen
+    engine where carried. Alternative, family, best-line,
+    evaluated, and synthetic legs with a different identity print
+    claimed status missing with the reason named. The copy is
+    deep, so leg mutation never reaches the signed verdict.
+    """
+    label = _claimed_probability.stale_reason_label(
+        (v or {}).get("claimed_probability_stale_reason"))
+    if label is None:
+        # A stale value carried on the leg itself, as a final copy
+        # dict(v) carries it, wins the same way.
+        label = _claimed_probability.stale_reason_label(
+            leg.get("claimed_probability_stale_reason"))
+    if label is not None:
+        # Stale wins over the verdict claim, the stamp copy, and a
+        # precarried exact leg claim alike, falsy corrupt shapes
+        # included. The producer clears verdict and final together,
+        # so any of them beside a stale value is contradictory.
+        leg.pop("claimed_probability", None)
+        leg["claimed_probability_status"] = "missing"
+        leg["claimed_probability_reason"] = label
+        return leg
+    source = (v or {}).get("claimed_probability")
+    if not isinstance(source, dict):
+        stamp = (v or {}).get("arbiter")
+        if isinstance(stamp, dict):
+            source = stamp.get("claimed_probability")
+    if not isinstance(source, dict):
+        # A leg may already carry the claim from a final copy.
+        source = leg.get("claimed_probability")
+    identity = {
+        "event_id": leg.get("eventId") or leg.get("event_id"),
+        "market": leg.get("market"),
+        "outcome": leg.get("outcome"),
+    }
+    if "specifier" in leg:
+        identity["specifier"] = leg.get("specifier")
+    engine = leg.get("chosen_engine") or (v or {}).get(
+        "chosen_engine")
+    if engine is None and isinstance((v or {}).get("arbiter"), dict):
+        engine = v["arbiter"].get("chosen_engine")
+    if not isinstance(source, dict):
+        leg.pop("claimed_probability", None)
+        leg["claimed_probability_status"] = "missing"
+        leg["claimed_probability_reason"] = \
+            "claimed_probability_absent"
+        return leg
+    copied, reason = _claimed_probability.copy_claimed_for_identity(
+        source, identity, engine)
+    if copied is None:
+        leg.pop("claimed_probability", None)
+        leg["claimed_probability_status"] = "missing"
+        leg["claimed_probability_reason"] = reason
+        return leg
+    status, status_reason = (
+        _claimed_probability.validate_claimed_probability(
+            copied, identity, engine))
+    leg["claimed_probability"] = copied
+    leg["claimed_probability_status"] = status
+    leg["claimed_probability_reason"] = status_reason
+    if engine is not None:
+        leg.setdefault("chosen_engine", engine)
+    return leg
+
+
 def _carry_exact_leg_gate_fields(leg, v):
     """Carry odds age and the exact-leg audit onto a synthetic leg.
 
@@ -4078,6 +4147,7 @@ def _carry_exact_leg_gate_fields(leg, v):
     recorded on the source verdict or line. Nothing is invented:
     a leg with no exact audit stays audit-missing and the gate
     drops it."""
+    _carry_claimed_probability(leg, v)
     if leg.get("odds_age_hours") is None and \
             (v or {}).get("odds_age_hours") is not None:
         leg["odds_age_hours"] = v["odds_age_hours"]
@@ -4489,6 +4559,10 @@ def _final_option(v):
             "market_name": v.get("market"),
             "specifier": v.get("specifier") or "",
             "selection_desc": v.get("outcome")}
+    # dict(v) shallow-copies the signed claim. Replace it with a
+    # deep exact-identity copy, or missing status where the final
+    # identity moved after signing.
+    _carry_claimed_probability(leg, v)
     return leg
 
 

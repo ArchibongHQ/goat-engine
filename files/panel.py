@@ -34,8 +34,11 @@ GOAT AI ADAPTATIONS:
     took". Beating it is the honest bar. (ORACLE's panel uses the
     de-vigged fair; the difference is documented here and in the
     evidence doc, and the calibration loop never mixes the two.)
-  * `p` is the board's raw_prob / 100 (the stated chance the selection
-    wins). Pushes and half results (P/V/U) are excluded from the
+  * `p` is the signed claimed probability fraction only, present,
+    valid, unconditional-win, engine-claimed, exact identity. Raw
+    probability, verdict confidence, band midpoint, fair price, and
+    p_ship never substitute. Pushes and half results (P/V/U) are
+    excluded from the
     probability scores exactly as in ORACLE (p is the NO-PUSH
     conditional win probability); ROI uses every settled row.
   * MIN_SHOW_N stays 20 (a per-family hit rate below n=20 shows "too
@@ -52,6 +55,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle_panel as op
+import claimed_probability as _claimed_probability
 
 # D15 gate-metric constants (Q1, Wheatcroft 2019, arXiv:1908.08980).
 PRIMARY_GATE_METRIC = "log_loss"
@@ -79,38 +83,349 @@ MIN_SHOW_N = 20
 MIN_REWEIGHT_N = 300
 
 
+def _pick_claimed_state(pick):
+    identity = {
+        "event_id": pick.get("eventId") or pick.get("event_id"),
+        "market": pick.get("market"),
+        "outcome": pick.get("outcome"),
+    }
+    if "specifier" in pick:
+        identity["specifier"] = pick.get("specifier")
+    engine = pick.get("chosen_engine")
+    if engine is None and isinstance(pick.get("arbiter"), dict):
+        engine = pick["arbiter"].get("chosen_engine")
+    label = _claimed_probability.stale_reason_label(
+        pick.get("claimed_probability_stale_reason"))
+    if label is not None:
+        # Stale wins over top and stamp claims alike, falsy corrupt
+        # shapes included. No claim object travels, so p and
+        # p_ship print null and no claim metadata echoes.
+        return None, identity, engine, "missing", label
+    obj = pick.get("claimed_probability")
+    if not isinstance(obj, dict):
+        stamp = pick.get("arbiter")
+        if isinstance(stamp, dict):
+            obj = stamp.get("claimed_probability")
+    status, reason = _claimed_probability.validate_claimed_probability(
+        obj if isinstance(obj, dict) else None, identity, engine)
+    return obj, identity, engine, status, reason
+
+
+def _market_odds_state(odds):
+    """Classify a taken price for the market denominator.
+
+    Only a finite int or float price strictly above 1, boolean
+    excluded, is a usable market price. None (absent or
+    explicit) is missing. Everything else stated, including
+    zero, 1.0, below 1, negative, boolean, string, Decimal,
+    Fraction, and non-finite shapes, is invalid and refused by
+    name. A huge integer beyond float range is invalid by the
+    same name. This never raises and never coerces a string
+    price into a number.
+    """
+    if odds is None:
+        return "missing"
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        return "invalid"
+    try:
+        finite = math.isfinite(odds)
+    except OverflowError:
+        # Huge integer price: converting it to float overflows.
+        # It is a corrupt stated price, invalid by name, and the
+        # fair conversion below never sees it.
+        return "invalid"
+    if not finite or odds <= 1.0:
+        return "invalid"
+    return "valid"
+
+
 def ledger_row_for_pick(pick):
-    """One oracle_panel ledger row from one scoring pick row."""
+    """One oracle_panel ledger row from one scoring pick row.
+
+    p comes only from a present, valid, unconditional-win,
+    engine-claimed signed fraction on exact identity. No p_ship
+    key is ever set, so imported arithmetic cannot fall back to
+    a substitute. fair stays raw implied 1/odds, labelled as
+    such in the block, never de-vigged and never the claim.
+    """
     grade = pick.get("grade") or {}
     letter = grade.get("outcome")
-    raw = pick.get("raw_prob")
     odds = pick.get("odds")
     clv = pick.get("clv") or {}
+    obj, identity, engine, status, reason = _pick_claimed_state(pick)
+    present = status == "present"
+    market_state = _market_odds_state(odds)
     return {
         "date": pick.get("date"),
         "eventId": pick.get("eventId"),
         "result": letter if letter in ("W", "L", "P", "V", "U") else None,
-        "p": (float(raw) / 100.0) if raw is not None else None,
-        "fair": (1.0 / float(odds)) if odds else None,
+        "p": float(obj["probability_fraction"]) if present else None,
+        # fair exists only for a valid taken price. A missing or
+        # invalid price prints fair None and its named state, so
+        # imported arithmetic can never score a nonsense market
+        # value and a string price can never raise here.
+        "fair": (1.0 / float(odds)) if market_state == "valid" else None,
         "odds": odds,
+        "market_odds_state": market_state,
         "pnl": grade.get("profit_units"),
         "closing_odds": clv.get("closing_odds") if clv.get("clv") == "available" else None,
         "clv": clv.get("clv_linear") if clv.get("clv") == "available" else None,
         "clv_suspect": (clv.get("clv") == "available" and not clv.get("usable", True)),
         "family": pick.get("market_family"),
+        "claimed_probability_status": status,
+        "claimed_probability_reason": reason,
+        "claimed_probability_scale": obj.get("scale")
+        if isinstance(obj, dict) else None,
+        "claimed_probability_basis": obj.get("basis")
+        if isinstance(obj, dict) else None,
+        "claimed_probability_source": obj.get("probability_source")
+        if isinstance(obj, dict) else None,
+        "claimed_probability_sha256": obj.get(
+            "claimed_probability_sha256")
+        if isinstance(obj, dict) else None,
+        "claimed_identity": identity,
+        "chosen_engine": engine,
+        "claimed_denominator_included": letter in ("W", "L"),
     }
 
 
-def calibration_block_for_picks(picks):
-    """Brier / log-loss of p vs the taken price, claimed vs realised edge.
+def _claimed_summary_for_picks(picks):
+    rows = []
+    for pick in picks or []:
+        letter = (pick.get("grade") or {}).get("outcome")
+        result = {"W": "won", "L": "lost"}.get(letter, "pending")
+        obj, identity, engine, status, reason = _pick_claimed_state(
+            pick)
+        row = dict(identity)
+        row["event_id"] = identity["event_id"] or ""
+        row.update({
+            "chosen_engine": engine,
+            "result": result,
+            "verdict_confidence_pct": pick.get(
+                "goat_coherence_confidence_pct",
+                pick.get("verdict_confidence_pct")),
+        })
+        if isinstance(obj, dict):
+            row["claimed_probability"] = obj
+        rows.append(row)
+    try:
+        return _claimed_probability.summarise_claimed(rows)
+    except ValueError as exc:
+        # Duplicate identity stops the headline. Counts say what
+        # was seen, recomputed row by row. No subset mean prints
+        # from an ambiguous join.
+        denominator = present = missing = invalid = conflicts = 0
+        for r in rows:
+            if r["result"] not in ("won", "lost"):
+                continue
+            denominator += 1
+            obj = r.get("claimed_probability")
+            status, _reason = (
+                _claimed_probability.validate_claimed_probability(
+                    obj if isinstance(obj, dict) else None, r,
+                    r.get("chosen_engine")))
+            if status == "present":
+                present += 1
+                verdict_pct = r.get("verdict_confidence_pct")
+                if isinstance(verdict_pct, (int, float)) and \
+                        _claimed_probability.conflict_disclosure(
+                            obj["confidence_pct"], verdict_pct)["conflict"]:
+                    conflicts += 1
+            elif status == "missing":
+                missing += 1
+            else:
+                invalid += 1
+        return {"denominator": denominator, "present": present,
+                "missing": missing, "invalid": invalid,
+                "excluded": len(rows) - denominator,
+                "conflict_count": conflicts,
+                "scale": "fraction_0_to_1" if present else None,
+                "substitutes_refused": [],
+                "mean_claimed_fraction": None,
+                "mean_claimed_present_subset_fraction": None,
+                "mean_claimed_present_subset_n": 0,
+                "mean_claimed_present_subset_label":
+                    "stopped duplicate identity, no subset mean",
+                "gap": None,
+                "brier": None, "brier_status": "stopped",
+                "log_loss": None, "log_loss_status": "stopped",
+                "stopped_reason": str(exc)}
 
-    Returns oracle_panel.calibration_block output over the pick rows,
-    plus GOAT AI threshold notes. `fair` here is 1/odds (see the module
-    docstring) -- the verdict text still reads "ORACLE" inside
-    oracle_panel; the wrapper rewrites it to "GOAT AI".
+
+def calibration_block_for_picks(picks):
+    """Brier / log-loss of signed claimed p vs the taken price.
+
+    The denominator is pre-counted before imported arithmetic
+    runs, because that arithmetic drops unusable rows silently.
+    Partial or stopped claimed state prints headline Brier and
+    log loss null, and so does a partial market denominator: a
+    decisive present-claim row whose taken price is missing or
+    not a finite number above 1 nulls the headline by name with
+    market valid, missing, and invalid counts. The present and
+    valid-price subset may print only in labelled diagnostic
+    fields beside its own count and the denominator. A complete
+    denominator names itself complete with no subset mean.
+    Empty denominator prints null, never zero. Imported Oracle
+    arithmetic in oracle_panel.py is untouched.
     """
+    picks = list(picks or [])
+    claimed = _claimed_summary_for_picks(picks)
+    # Card corroboration is wired, not shadow proof. A printed
+    # card pair must match the signed claim. No card pair prints
+    # the named card_absent limit beside the headline.
+    _card_checked = _card_absent = 0
+    _card_status, _card_reason = "absent", "card_absent"
+    for _pick in picks:
+        if (_pick.get("grade") or {}).get("outcome") not in ("W", "L"):
+            continue
+        _obj, _identity, _engine, _status, _reason = \
+            _pick_claimed_state(_pick)
+        if _status != "present":
+            continue
+        _card = None
+        if "confidence_pct" in _pick or "confidence_fraction" in _pick:
+            _card = {"confidence_pct": _pick.get("confidence_pct"),
+                     "confidence_fraction":
+                         _pick.get("confidence_fraction")}
+        _cstatus, _creason = _claimed_probability.card_corroboration(
+            _obj, _card)
+        if _cstatus == "present":
+            _card_checked += 1
+        elif _cstatus == "absent":
+            _card_absent += 1
+        else:
+            _card_status, _card_reason = "invalid", _creason
+            break
+    else:
+        if _card_checked and not _card_absent:
+            _card_status, _card_reason = "present", None
+    card_corroboration = {
+        "status": _card_status, "reason": _card_reason,
+        "checked": _card_checked, "absent": _card_absent,
+        "limit": "card_absent" if _card_status == "absent" else None}
+    if _card_status == "invalid" and \
+            claimed.get("brier_status") == "complete":
+        claimed = dict(claimed)
+        claimed["brier"] = None
+        claimed["log_loss"] = None
+        claimed["gap"] = None
+        claimed["brier_status"] = "stopped"
+        claimed["log_loss_status"] = "stopped"
+        claimed["stopped_reason"] = _card_reason
     rows = [ledger_row_for_pick(p) for p in picks]
-    block = op.calibration_block(rows)
+    present_rows = [r for r in rows
+                    if r["claimed_denominator_included"]
+                    and r["claimed_probability_status"] == "present"]
+    # The market price is part of the headline denominator, pre-
+    # counted over the decisive present-claim rows the headline
+    # would score. Imported arithmetic drops fair-None rows
+    # silently, so without this count one missing price in four
+    # printed a three-row subset as a complete headline over
+    # four. Equations: market valid + missing + invalid equals
+    # claimed present; claimed present + missing + invalid equals
+    # the claimed denominator, which is n. Excluded push, void,
+    # and half rows never enter either count.
+    market_valid = sum(1 for r in present_rows
+                       if r["market_odds_state"] == "valid")
+    market_missing = sum(1 for r in present_rows
+                         if r["market_odds_state"] == "missing")
+    market_invalid = sum(1 for r in present_rows
+                         if r["market_odds_state"] == "invalid")
+    if not present_rows:
+        market_status, market_reason = "not_applicable", None
+    elif market_valid == len(present_rows):
+        market_status, market_reason = "complete", None
+    else:
+        market_status = "partial"
+        market_reason = (
+            "market_odds_missing_or_invalid"
+            if market_missing and market_invalid
+            else "market_odds_missing" if market_missing
+            else "market_odds_invalid")
+    # The diagnostic subset is exactly the rows imported
+    # arithmetic can score: present claim and valid taken price.
+    # Its count is its own, never the claimed present count.
+    subset_rows = [r for r in present_rows
+                   if r["market_odds_state"] == "valid"]
+    subset = op.calibration_block(subset_rows) if subset_rows else {
+        "brier_oracle": None, "brier_market": None,
+        "brier_skill": None, "logloss_oracle": None,
+        "logloss_market": None, "logloss_skill": None,
+        "claimed_edge": None, "realised_edge": None,
+        "edge_gap": None, "verdict": "no settled rows"}
+    headline_complete = (
+        claimed["brier_status"] == "complete"
+        and market_status == "complete")
+    # Outer statuses are truthful about the headline, not only
+    # about the claim: claimed complete beside a partial market
+    # denominator is partial. The nested claimed summary keeps
+    # its own claimed-only status.
+    outer_status = (
+        claimed["brier_status"]
+        if claimed["brier_status"] != "complete"
+        else "complete" if headline_complete else "partial")
+    block = dict(subset)
+    if headline_complete:
+        block["brier_present_subset_mean"] = None
+        block["logloss_present_subset_mean"] = None
+        block["brier_market_present_subset_mean"] = None
+        block["present_subset_n"] = 0
+        block["present_subset_label"] = (
+            "complete denominator, no subset mean")
+    else:
+        for key in ("brier_oracle", "brier_market", "brier_skill",
+                    "logloss_oracle", "logloss_market",
+                    "logloss_skill", "claimed_edge", "realised_edge",
+                    "edge_gap"):
+            if key in block:
+                block[key] = None
+        if claimed.get("stopped_reason") == \
+                "claimed_probability_duplicate_identity":
+            block["brier_present_subset_mean"] = None
+            block["logloss_present_subset_mean"] = None
+            block["brier_market_present_subset_mean"] = None
+            block["present_subset_n"] = 0
+            block["present_subset_label"] = (
+                "stopped duplicate identity, no subset mean")
+        else:
+            block["brier_present_subset_mean"] = subset.get(
+                "brier_oracle")
+            block["logloss_present_subset_mean"] = subset.get(
+                "logloss_oracle")
+            block["brier_market_present_subset_mean"] = subset.get(
+                "brier_market")
+            block["present_subset_n"] = len(subset_rows)
+            # The diagnostic label names the state that nulled
+            # the headline, claimed state first, then the market
+            # denominator. An empty denominator is not a partial
+            # subset, and a stopped state is not partial.
+            block["present_subset_label"] = (
+                "empty denominator, no subset mean"
+                if claimed["brier_status"] == "not_applicable"
+                else "stopped claimed state, subset diagnostic "
+                     "only, not headline"
+                if claimed["brier_status"] == "stopped"
+                else "partial subset diagnostic only, not headline"
+                if claimed["brier_status"] == "partial"
+                else "market odds incomplete, subset diagnostic "
+                     "only, not headline")
+    block["n"] = claimed["denominator"]
+    block["card_corroboration"] = card_corroboration
+    block["claimed"] = claimed
+    block["claimed_denominator"] = claimed["denominator"]
+    block["claimed_present"] = claimed["present"]
+    block["claimed_missing"] = claimed["missing"]
+    block["claimed_invalid"] = claimed["invalid"]
+    block["claimed_excluded"] = claimed["excluded"]
+    block["claimed_conflict_count"] = claimed["conflict_count"]
+    block["market_denominator"] = len(present_rows)
+    block["market_valid"] = market_valid
+    block["market_missing"] = market_missing
+    block["market_invalid"] = market_invalid
+    block["market_status"] = market_status
+    block["market_reason"] = market_reason
+    block["brier_status"] = outer_status
+    block["log_loss_status"] = outer_status
     block["thresholds"] = {"min_show_n": MIN_SHOW_N,
                            "min_reweight_n": MIN_REWEIGHT_N,
                            "note": "display only - nothing is re-weighted automatically; "
@@ -120,6 +435,18 @@ def calibration_block_for_picks(picks):
                                 "carries only its own odds")
     if block.get("verdict"):
         block["verdict"] = block["verdict"].replace("ORACLE", "GOAT AI")
+    if outer_status != "complete":
+        block["verdict"] = (
+            "calibration %s: claimed present %s of denominator %s, "
+            "missing %s, invalid %s, excluded %s; market odds "
+            "valid %s of present %s, missing %s, invalid %s. "
+            "Headline Brier and log loss are null, never a "
+            "subset mean."
+            % (outer_status, claimed["present"],
+               claimed["denominator"], claimed["missing"],
+               claimed["invalid"], claimed["excluded"],
+               market_valid, len(present_rows), market_missing,
+               market_invalid))
     return block
 
 
