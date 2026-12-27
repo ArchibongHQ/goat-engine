@@ -741,9 +741,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // mode has no placeholder, so an unset secret refuses
         // every call. The app loads its own signed board and
         // validates the identity against it; the payload alone is
-        // never trusted. Failure blocks only the trial reveal
-        // through the publish result; the board stays readable
-        // and paid tiers are unaffected. Downside: a new
+        // never trusted. Failure blocks only the paid board
+        // identity path through the publish result; the board
+        // stays readable, paid tiers are unaffected, and the
+        // simple trial code is never gated here. Downside: a new
         // authenticated surface and app store availability coupled
         // to generation, named in the lane packet.
         const expected = env.GOAT_BOARD_IDENTITY_SECRET

@@ -748,9 +748,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // the stated leg hash and with any bound or recomputed proof is
   // proven leg identity even when the served slip strips legs to a
   // count, which ends null leg hash journalling for stamped days.
-  // Failure blocks only the trial reveal path through the existing
-  // publish result; the board stays readable and paid tiers are
-  // unaffected. Downside named plainly: a new authenticated
+  // Failure blocks only the paid board identity path through the
+  // publish result; the board stays readable, paid tiers are
+  // unaffected, and the simple trial code is never gated here. Downside named plainly: a new authenticated
   // surface, secret handling in the vault, and app store
   // availability coupled to generation. An intent file was
   // rejected because unviewed days would still wait for app
