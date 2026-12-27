@@ -44,7 +44,7 @@ test('sign, publish, pointer in date order, exact duplicate once',
       },
     });
     assert.equal(result.ok, true);
-    assert.equal(result.revealBlockedByRecordFailure, false);
+    assert.equal(result.generationRecordFailed, false);
     assert.deepEqual(events, [
       'sign:2026-12-25', 'publish:2026-12-25', 'pointer:2026-12-25',
       'sign:2026-12-26', 'publish:2026-12-26', 'pointer:2026-12-26',
@@ -61,7 +61,7 @@ test('sign, publish, pointer in date order, exact duplicate once',
       ['2026-12-25', '2026-12-26', '2026-12-27']);
   });
 
-test('record failure moves pointer, blocks reveal only, stops later',
+test('record failure moves pointer, alarms record failure, stops later',
   async () => {
     const events = [];
     const result = await completeGeneration({
@@ -82,7 +82,7 @@ test('record failure moves pointer, blocks reveal only, stops later',
       },
     });
     assert.equal(result.ok, false);
-    assert.equal(result.revealBlockedByRecordFailure, true);
+    assert.equal(result.generationRecordFailed, true);
     assert.deepEqual(events, ['sign:2026-12-26',
       'publish:2026-12-26', 'pointer:2026-12-26']);
     assert.equal(result.results[0].pointerMoved, true);
@@ -100,7 +100,7 @@ test('signing failure publishes nothing and moves no pointer',
       moveServingPointer: async () => { events.push('pointer'); },
     });
     assert.equal(result.ok, false);
-    assert.equal(result.revealBlockedByRecordFailure, true);
+    assert.equal(result.generationRecordFailed, true);
     assert.deepEqual(events, []);
     assert.equal(result.results[0].reason,
       'board_bundle_signing_failed');
