@@ -190,6 +190,10 @@ class HaltLiftWriterTests(unittest.TestCase):
             halt_lift_writer.os.replace = real_replace
         self.assertEqual(os.listdir(self.dir), [])
 
+    def test_falsy_wrongly_typed_clock_refused(self):
+        for bad_now in (0, False, ""):
+            self.assert_refused_clean(now=bad_now)
+
     def test_cli_duplicate_and_nested_form_refuse_exit_2(self):
         script = os.path.join(os.path.dirname(__file__), "..",
                               "halt_lift_writer.py")

@@ -1,9 +1,9 @@
 """Halt lift record writer: second fence behind the halt gate checker.
 
 Purpose: write the one lift scope record the checker reads, only from a
-complete lift form that matches fresh readings. Landing this module writes
-no record and lifts nothing; a record is written only when Peter has given
-the lift in exact words and the form fields are filled from that grant.
+complete lift form that matches the frozen head and generation identity
+the caller supplies. Landing this module writes no record and lifts
+nothing; who may call it, and on whose grant, is decided outside it.
 It fails closed. A blank, placeholder, wrongly typed, wider, narrower,
 stale, or mismatched form refuses by name, writes nothing, and leaves no
 temporary file. The writer never enables, disables, or edits a job, and
@@ -109,7 +109,7 @@ def _validate_form(form, now, expected_head, expected_generation_id):
     return record
 
 
-def _refuse_unexpired_existing(record_path, record, now):
+def _refuse_unexpired_existing(record_path, now):
     """Refuse when an unexpired record already holds this single slot.
 
     One job and one window per record: restore sequences writer calls per
@@ -147,11 +147,14 @@ def write_lift_record(form, record_dir=None, now=None,
     (default beside this file); aware now (default Lagos wall clock);
     frozen head and generation identity read fresh from the grant.
     Output: the written record. Failure behaviour: every doubt raises
-    WriterRefusal, writes nothing, and leaves no temporary file. The
+    WriterRefusal and writes nothing; a filesystem failure during the
+    atomic write propagates as OSError after the temporary file is
+    removed. Either way no temporary file is left behind. The
     readback recomputes the hash from bytes on disk, so a record that
     differs from what was validated never claims success.
     """
-    now = now or datetime.now(LAGOS)
+    if now is None:
+        now = datetime.now(LAGOS)
     record = _validate_form(form, now, expected_head, expected_generation_id)
     if record_dir is None:
         record_dir = os.path.dirname(os.path.abspath(__file__))
@@ -160,7 +163,7 @@ def write_lift_record(form, record_dir=None, now=None,
             or os.path.realpath(record_dir) != os.path.abspath(record_dir)):
         raise WriterRefusal("lift record directory is not a plain directory")
     record_path = os.path.join(record_dir, RECORD_NAME)
-    _refuse_unexpired_existing(record_path, record, now)
+    _refuse_unexpired_existing(record_path, now)
     payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
     fd, tmp_path = tempfile.mkstemp(dir=record_dir, prefix=".halt-lift-")
     try:
