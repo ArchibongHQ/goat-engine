@@ -64,7 +64,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_item3_acceptance.py:88 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:185 | missing register: {REGISTER} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item4_v6.py:41 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_item5_scoring.py:423 | live BetExplorer page not saved in /tmp/item5probe | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_item5_scoring.py:424 | live BetExplorer page not saved in /tmp/item5probe | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_lane123_release_review_20261225.py:663 | home repository checkout absent | UNKNOWN | UNKNOWN | The home repository checkout is present, so the suite directory resolution check runs instead of skipping |
 | files/tests/test_lane64_generation_servy_nested.py:239 | 24 December run folder is not present | UNKNOWN | UNKNOWN | The 24 December 2026 run folder is present, so the generation identity check runs on that board instead of skipping |
 | files/tests/test_ne16_merge_margin.py:266 | real run files not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
