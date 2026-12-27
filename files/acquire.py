@@ -1134,6 +1134,22 @@ try:
     for _family, _rows in _ref.records_from_rss_news(
             WORK, events, TS(), run_date=RUN_DATE).items():
         _ref_records.setdefault(_family, _rows)
+    # Livescore crosscheck rows become identity cross-check
+    # records. Context only at weight zero, no fixture added and
+    # no selection moved. Producer timing: the crosscheck diff
+    # for the run date is written first when absent, so a fresh
+    # run date does not read this family missing on every
+    # fixture. A producer failure is named and acquisition
+    # continues with the family honest missing.
+    _livescore_ensure = _ref.ensure_livescore_diff(WORK, RUN_DATE)
+    if _livescore_ensure.get("status") not in ("present",
+                                               "produced"):
+        note("livescore_producer",
+             "crosscheck diff not produced: %s"
+             % _livescore_ensure.get("reason"))
+    for _family, _rows in _ref.records_from_livescore_diff(
+            WORK, events, TS(), run_date=RUN_DATE).items():
+        _ref_records.setdefault(_family, _rows)
     restored_summary = _ref.attach_restored_context(
         events, _ref_records, retrieved_at=TS())
     atomic_write(os.path.join(
