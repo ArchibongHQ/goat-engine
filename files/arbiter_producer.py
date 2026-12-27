@@ -966,38 +966,73 @@ def candidates(row):
 
 
 def _exact(candidate, offered):
+    """Reprice a candidate at offered odds, or return None.
+
+    A missing-confidence pick prices at the implied chance of the
+    final signed odds, so repricing recomputes its probability.
+    A measured probability never recomputes: the market moving
+    does not change what the analysis measured.
+    """
     key = (candidate["market"], candidate["specifier"], candidate["outcome"])
     if key in offered:
-        candidate = dict(candidate, odds=offered[key])
-        return candidate
+        return _repriced(candidate, offered[key])
     # Story pick may omit specifier. Match exact market and outcome
     # only when one offered row carries that pair. Never guess a line.
     matches = [(spec, odds) for (market, spec, outcome), odds in offered.items()
                if market == candidate["market"] and outcome == candidate["outcome"]]
     if len(matches) == 1:
-        return dict(candidate, specifier=matches[0][0], odds=matches[0][1])
+        return _repriced(dict(candidate, specifier=matches[0][0]),
+                         matches[0][1])
     return None
+
+
+def _repriced(candidate, odds):
+    """Candidate at new odds with fallback probability repriced."""
+    out = dict(candidate, odds=odds,
+               implied_prob=min(0.99, 1 / float(odds)))
+    if out.get("probability_source") == "implied_fallback":
+        out["probability"] = out["implied_prob"]
+    return out
+
+
+def _confidence_or_implied(value, odds):
+    """Measured probability and source, or implied fallback.
+
+    Missing or unreadable confidence must never invent one half:
+    the pick prices at its own implied chance and stamps
+    implied_fallback so scoring can split it from measured picks.
+    """
+    measured = _prob(value)
+    if measured is None:
+        return min(0.99, 1 / float(odds)), "implied_fallback"
+    return measured, "verdict"
 
 
 def goat_pick(row, cands, offered):
     picks = []
     if row.get("market") and row.get("outcome") and row.get("odds"):
+        row_prob, row_source = _confidence_or_implied(
+            row.get("confidence"), row["odds"])
         picks.append({"family": row.get("market_family") or "goat",
                       "market": row["market"],
                       "specifier": str(row.get("specifier") or ""),
                       "outcome": str(row["outcome"]),
                       "odds": float(row["odds"]),
-                      "probability": _prob(row.get("confidence")) or 0.5,
+                      "probability": row_prob,
+                      "probability_source": row_source,
                       "combined_score": 100.0,
                       "implied_prob": _prob(row.get("implied_prob")) or min(0.99, 1 / float(row["odds"])),
                       "reason": row.get("decision_reason") or "GOAT final selection."})
     story = row.get("story_pick") or {}
     if story.get("market") and story.get("outcome") and story.get("odds"):
+        story_prob, story_source = _confidence_or_implied(
+            story.get("confidence"), story["odds"])
         picks.append({"family": story.get("family") or "story",
                       "market": story["market"], "specifier": "",
                       "outcome": str(story["outcome"]),
                       "odds": float(story["odds"]),
-                      "probability": _prob(story.get("confidence")) or 0.5,
+                      "probability": story_prob,
+                      "probability_source": story_source,
                       "combined_score": float(story.get("arbitration_score") or 0),
                       "implied_prob": min(0.99, 1 / float(story["odds"])),
                       "reason": "GOAT story pick %s." % (story.get("story") or "")})
@@ -1202,6 +1237,7 @@ def _bucket_verdict(row, pick, now_ts):
         "market": pick["market"], "specifier": pick["specifier"],
         "outcome": pick["outcome"], "odds": pick["odds"],
         "confidence": round(pick["probability"] * 100, 2),
+        "probability_source": pick.get("probability_source"),
         "family": pick.get("family"),
         "pivot_from": pick.get("pivot_from"),
     }
