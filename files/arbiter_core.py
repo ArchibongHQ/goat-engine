@@ -4597,10 +4597,23 @@ def token_pass_purchase_state(records):
 
 
 def _clamp01(v):
+    """Clamp a finite measurement into zero to one, else None.
+
+    A boolean, not-a-number, infinity, or an integer too large to
+    convert is not a measurement, so it earns nothing: callers treat
+    None as missing and score it zero. Before this guard those
+    values clamped to a perfect 1.0, or crashed, so a corrupted
+    card scored as fully supported.
+    """
+    if isinstance(v, bool):
+        return None
     try:
-        return max(0.0, min(1.0, float(v)))
+        number = float(v)
     except (TypeError, ValueError, OverflowError):
         return None
+    if not math.isfinite(number):
+        return None
+    return max(0.0, min(1.0, number))
 
 
 def leg_key(leg):
@@ -5871,11 +5884,13 @@ def _coverage_fraction(coverage, keys=None):
     for name in names:
         value = coverage[name]
         if isinstance(value, bool):
-            total += 1.0 if value else 0.0
+            # A boolean is not a coverage measurement; it earns
+            # nothing, matching _clamp01, instead of full cover.
+            total += 0.0
         elif isinstance(value, (int, float)):
-            number = _num(value)
-            total += max(0.0, min(1.0, number)) if number is not None \
-                else 0.0
+            # Both guards survive: _num bounds magnitude, _clamp01
+            # refuses meaningless values, neither scores perfect.
+            total += _clamp01(_num(value)) or 0.0
         else:
             total += vals.get(str(value).lower(), 0.0)
     return total / len(names)
