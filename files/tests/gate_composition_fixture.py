@@ -32,6 +32,7 @@ if FILES not in sys.path:
 import board_generation  # noqa: E402
 import release_gate_composition as composition  # noqa: E402
 import run_manifest  # noqa: E402
+import suite_gate  # noqa: E402
 
 GENERATION_ID = "fixture-board-gen-20261225-1"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -199,6 +200,18 @@ def write_passing_gate_composition(run_dir):
     if not _HEAD_RE.match(str(suite.get("repo_head") or "")):
         suite["repo_head"] = "d" * 40
     _write(run_dir, "suite_result.json", suite)
+    # Executing head binding (27 Dec 2026): bookers read the
+    # release record beside suite_gate.py, or the run folder
+    # copy synced from live, and accept its sha only when the
+    # digest binds the executing files. A repo checkout has no
+    # beside record, so the fixture writes the run folder copy
+    # a real sync would carry, bound to the suite record head.
+    _write(run_dir, "release_sha.json", {
+        "sha": suite["repo_head"],
+        "manifest_digest": suite_gate.suite_provenance(
+            FILES)["manifest_digest"],
+        "recorded_at": now,
+    })
     # Lane 269: manifest.json is a governing record. Write the
     # real manifest bound to the exact slips object on disk, so
     # composition judges freshness exactly as in production. A

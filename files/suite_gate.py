@@ -147,7 +147,7 @@ def suite_provenance(suite_dir):
             "manifest_digest": _manifest_digest(suite_dir)}
 
 
-def executing_head(executing_dir=None):
+def executing_head(executing_dir=None, fallback_dir=None):
     """(head, detail): the head of the code actually executing.
 
     Reads release_sha.json beside the executing suite_gate.py
@@ -167,6 +167,15 @@ def executing_head(executing_dir=None):
     directory = os.path.abspath(os.path.expanduser(
         executing_dir or os.path.dirname(os.path.abspath(__file__))))
     path = os.path.join(directory, RELEASE_RECORD_NAME)
+    if fallback_dir and not os.path.isfile(path):
+        # Run folder copy synced from the live dir: accepted
+        # only when its digest binds the executing files below,
+        # exactly as the beside record must.
+        fallback = os.path.join(
+            os.path.abspath(os.path.expanduser(fallback_dir)),
+            RELEASE_RECORD_NAME)
+        if os.path.isfile(fallback):
+            path = fallback
     try:
         with open(path, encoding="utf-8") as fh:
             record = json.load(fh)

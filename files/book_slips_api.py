@@ -4277,7 +4277,7 @@ def main():
             # cannot lose entries to a last-writer-wins replace.
             _journal_lock = booking_journal.acquire_journal_lock(
                 journal_path)
-            _executing_head, _executing_detail = executing_head()
+            _executing_head, _executing_detail = executing_head(fallback_dir=run_dir)
             print(_executing_detail)
             refuse_if_withheld(run_dir,
                                expected_head=_executing_head)

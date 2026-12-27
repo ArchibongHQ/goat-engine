@@ -495,7 +495,7 @@ def main():
     # content fingerprint. No main record substitutes, and no
     # exemption is invented for this path. Dry run above mints
     # nothing and stays ungated.
-    _executing_head, _executing_detail = executing_head()
+    _executing_head, _executing_detail = executing_head(fallback_dir=RUN)
     print(_executing_detail)
     _composition = assess_release_composition(
         RUN, early=True, expected_head=_executing_head)

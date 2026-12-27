@@ -327,6 +327,14 @@ class TestBookingPath(SuiteGateCase):
             board_content_fingerprint=fingerprint,
             log_completed_at_utc=fresh,
             recorded_at_utc=fresh))
+        # Executing head binding: run folder copy of the
+        # release record, digest bound to executing files.
+        prov = suite_gate.suite_provenance(REPO_SUITE)
+        with open(os.path.join(self.run, "release_sha.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"sha": prov["repo_head"],
+                       "manifest_digest": prov["manifest_digest"],
+                       "recorded_at": fresh}, f)
         proc = self.run_booker("--book")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("suite gate: PASS", proc.stdout)

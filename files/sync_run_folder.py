@@ -68,7 +68,8 @@ def load_manifest(path):
     return names
 
 
-def sync(live_dir, run_dir, manifest_path, check_only=False):
+def sync(live_dir, run_dir, manifest_path, check_only=False,
+         require_release_record=True):
     """Copy (unless check_only) and verify the manifest set.
 
     Returns (ok, failures, copied): failures is a list of human-readable
@@ -93,8 +94,8 @@ def sync(live_dir, run_dir, manifest_path, check_only=False):
             % (live_dir, ", ".join(missing_sources)))
         # Still check/copy the rest so one report names every fault.
         names = [n for n in names if n not in missing_sources]
-    if not os.path.isfile(os.path.join(live_dir,
-                                       RELEASE_RECORD_NAME)):
+    if require_release_record and not os.path.isfile(
+            os.path.join(live_dir, RELEASE_RECORD_NAME)):
         # Before any write: a run folder synced without the
         # release record would refuse at booking anyway, and a
         # partial sync beside that refusal only muddies which
@@ -105,7 +106,9 @@ def sync(live_dir, run_dir, manifest_path, check_only=False):
             "release first" % (RELEASE_RECORD_NAME, live_dir))
         return False, failures, []
     copied = []
-    for name in names + [RELEASE_RECORD_NAME]:
+    extra = [RELEASE_RECORD_NAME] if os.path.isfile(
+        os.path.join(live_dir, RELEASE_RECORD_NAME)) else []
+    for name in names + extra:
         src = os.path.join(live_dir, name)
         dst = os.path.join(run_dir, name)
         try:

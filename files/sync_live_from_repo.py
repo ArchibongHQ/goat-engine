@@ -168,9 +168,12 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
         report["backed_up"] = drifted
 
     import sync_run_folder
+    # Repo to live: the release record is written into live
+    # after this copy, so it cannot be required in repo.
     ok, failures, copied = sync_run_folder.sync(
         repo_dir, live_dir,
-        os.path.join(repo_dir, "gate_modules_manifest.json"))
+        os.path.join(repo_dir, "gate_modules_manifest.json"),
+        require_release_record=False)
     report["copied"] = copied
     if not ok:
         return False, failures, report

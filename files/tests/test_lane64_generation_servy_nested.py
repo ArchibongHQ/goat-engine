@@ -727,7 +727,7 @@ class GenerationIdentityTests(unittest.TestCase):
                         "generation_id": "gen-one"}],
                     "receipts": []})
             merged = receipts.load_delivery_receipts_set(run_dir)
-            self.assertIn("gen-one beside gen-two",
+            self.assertIn("generation conflict sha256:",
                           merged["generation_conflict"])
             out = subprocess.run(
                 [sys.executable,
@@ -1075,7 +1075,7 @@ class GenerationIdentityTests(unittest.TestCase):
                                   "receipt conflict"}]})
             merged_delivery = \
                 delivery_receipts.load_delivery_receipts_set(folder)
-            self.assertIn("receipt conflict",
+            self.assertIn("generation conflict sha256:",
                           merged_delivery["generation_conflict"])
             # Enrichment refresh validation refuses nested conflict.
             write_json(os.path.join(

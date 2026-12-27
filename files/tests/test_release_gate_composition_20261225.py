@@ -670,7 +670,7 @@ class TestFourBookersWrongHead(unittest.TestCase):
         return head_a, code, buf.getvalue(), before, after
 
     def test_four_bookers_wrong_head_refuse(self):
-        helper = lambda: (  # noqa: E731
+        helper = lambda *a, **k: (  # noqa: E731
             WRONG_HEAD,
             "executing head %s from release record "
             "release_sha.json; manifest digest matches"
@@ -694,7 +694,7 @@ class TestFourBookersWrongHead(unittest.TestCase):
                   "aaaaaaaaaaaa != recomputed bbbbbbbbbbbb; "
                   "the executing files drifted from the "
                   "recorded release, so its sha is not accepted")
-        helper = lambda: (None, reason)  # noqa: E731
+        helper = lambda *a, **k: (None, reason)  # noqa: E731
         for booker in ("early", "feeling", "main", "pipeline"):
             with self.subTest(booker=booker):
                 _head, code, out, before, after = \

@@ -317,7 +317,7 @@ def main():
     if not args.dry_run:
         if not suite_gate_or_stop(run_dir):
             return 2
-        _executing_head, _executing_detail = executing_head()
+        _executing_head, _executing_detail = executing_head(fallback_dir=run_dir)
         print(_executing_detail)
         composition = assess_release_composition(
             run_dir, expected_head=_executing_head)

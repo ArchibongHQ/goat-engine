@@ -711,7 +711,7 @@ class TombstoneCase(unittest.TestCase):
                    "authoritative_withheld_block",
                    lambda *a, **k: None)
         self.patch(early, "executing_head",
-                   lambda: ("a" * 40, "executing head aaaa"))
+                   lambda *a, **k: ("a" * 40, "executing head aaaa"))
         self.patch(early, "assess_release_composition",
                    lambda *a, **k: {"booking_allowed": True,
                                     "failures": []})
@@ -754,7 +754,7 @@ class TombstoneCase(unittest.TestCase):
         feeling = self.feeling
         self.patch(feeling, "suite_gate_or_stop", lambda run: True)
         self.patch(feeling, "executing_head",
-                   lambda: ("a" * 40, "executing head aaaa"))
+                   lambda *a, **k: ("a" * 40, "executing head aaaa"))
         self.patch(feeling, "assess_release_composition",
                    lambda *a, **k: {"booking_allowed": True,
                                     "failures": []})
@@ -790,7 +790,7 @@ class TombstoneCase(unittest.TestCase):
                    "authoritative_withheld_block",
                    lambda *a, **k: None)
         self.patch(bms, "executing_head",
-                   lambda: ("a" * 40, "executing head aaaa"))
+                   lambda *a, **k: ("a" * 40, "executing head aaaa"))
         self.patch(bms, "assess_release_composition",
                    lambda *a, **k: {"booking_allowed": True,
                                     "failures": []})
@@ -867,7 +867,7 @@ class TombstoneCase(unittest.TestCase):
                    lambda paths: None)
         self.patch(BSA, "require_slip_gate", lambda: None)
         self.patch(BSA, "executing_head",
-                   lambda: ("a" * 40, "executing head aaaa"))
+                   lambda *a, **k: ("a" * 40, "executing head aaaa"))
         self.patch(BSA, "refuse_if_withheld",
                    lambda *a, **k: None)
         self.patch(BSA, "load_slips",
@@ -990,15 +990,16 @@ class TombstoneCase(unittest.TestCase):
                 {"slips": {}, "cancelled_tombstones": "nope"})
         self.assertIn("cancelled_tombstones", str(ctx.exception))
         # Gate order: a corrupt tombstone beside a red suite
-        # names the suite stop first and touches nothing.
+        # aborts named before any mint and touches nothing.
+        # Journal validation now runs before the suite gate,
+        # so the abort names the tombstone, raw absent.
         bad = dict(base, code_hash="xyz")
         code, out, before, after = self.run_early(
             suite_ok=False,
             journal_doc={"slips": {},
                          "cancelled_tombstones": [bad]})
         self.assertEqual(code, 2, out)
-        self.assertIn("suite", out.lower())
-        self.assertNotIn("tombstone", out.lower())
+        self.assertIn("tombstone", out.lower())
         self.assertEqual(self.mints["n"], 0)
         self.assert_inventory_unchanged(before, after)
 

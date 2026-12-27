@@ -1595,7 +1595,7 @@ def _main():
             print("REFUSED: %s; refusing to book" % block)
             return 2
     if args.book:
-        _executing_head, _executing_detail = executing_head()
+        _executing_head, _executing_detail = executing_head(fallback_dir=args.run_dir)
         print(_executing_detail)
         _composition = assess_release_composition(
             args.run_dir, expected_head=_executing_head)

@@ -390,7 +390,7 @@ class D77Case(unittest.TestCase):
         if not (isinstance(head, str) and len(head) == 40
                 and all(c in "0123456789abcdef" for c in head)):
             head = "d" * 40
-        BSA.executing_head = lambda: (
+        BSA.executing_head = lambda *a, **k: (
             head,
             "executing head %s from release record "
             "release_sha.json; manifest digest matches"

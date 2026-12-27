@@ -285,7 +285,7 @@ class FeelingSuiteGateCase(unittest.TestCase):
         book.bms.get_json = self._fake_network_call
         book.bms.post_json = self._fake_network_call
         book.assess_release_composition = self._fake_composition
-        book.executing_head = lambda: (
+        book.executing_head = lambda *a, **k: (
             "a" * 40, "executing head aaaaaaaaaaaa (test fake)")
         book.RATE_LIMIT_WAIT_S = 0
         book.bms.create_code = self._fake_create
