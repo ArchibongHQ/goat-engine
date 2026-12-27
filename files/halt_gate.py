@@ -56,7 +56,8 @@ def scope_hash(record):
             if (not isinstance(value, list) or not value
                     or any(not isinstance(a, str) or not a for a in value)):
                 raise HaltRefusal("lift scope field actions is not a plain list")
-        elif not isinstance(value, str) or not value:
+        elif (not isinstance(value, str) or not value.strip()
+                or any(c.isspace() for c in value)):
             raise HaltRefusal(f"lift scope field {field} is missing or not text")
         elif "<" in value or ">" in value:
             raise HaltRefusal(f"lift scope field {field} is an unbound placeholder")
@@ -74,12 +75,12 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
     reason; nothing here books, sends, writes, or enables anything.
     """
     env = os.environ if env is None else env
-    if env.get("GOAT_SHA_GATE") != "refuse":
+    if not hasattr(env, "get") or env.get("GOAT_SHA_GATE") != "refuse":
         raise HaltRefusal("GOAT_SHA_GATE is not exactly refuse")
     for name in FORBIDDEN_ENV:
         if name in env:
             raise HaltRefusal(f"{name} is present; overrides never pass this gate")
-    if job not in JOB_ACTIONS:
+    if not isinstance(job, str) or job not in JOB_ACTIONS:
         raise HaltRefusal(f"unknown job {job!r}")
     if record_path is None:
         record_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -106,6 +107,8 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
         raise HaltRefusal("lift scope expiry is unparseable") from exc
     if expires.tzinfo is None or expires <= now:
         raise HaltRefusal("lift scope is expired or timezone naive")
+    if expires.astimezone(LAGOS).date().isoformat() != record.get("board_date"):
+        raise HaltRefusal("lift scope expiry is not on the board date")
     head = record.get("frozen_head")
     if (not isinstance(head, str) or len(head) != 40
             or any(c not in "0123456789abcdef" for c in head)):
