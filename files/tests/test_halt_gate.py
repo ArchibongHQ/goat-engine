@@ -122,8 +122,9 @@ class HaltGateTests(unittest.TestCase):
             self.check(record)
 
     def test_blank_generation_and_far_expiry_refuse(self):
-        for record in (make_record(generation_id=" "),
-                       make_record(generation_id="g\nx"),
+        bad = {"rehash": False, "lift_scope_hash": "0" * 64}
+        for record in (make_record(generation_id=" ", **bad),
+                       make_record(generation_id="g\nx", **bad),
                        make_record(expires_at="2999-01-01T00:00:00+01:00")):
             with self.assertRaises(halt_gate.HaltRefusal):
                 self.check(record)
