@@ -133,6 +133,35 @@ class HaltGateTests(unittest.TestCase):
         with self.assertRaises(halt_gate.HaltRefusal):
             self.check(make_record(), job=[])
 
+    def test_invisible_generation_and_overflow_expiry_refuse(self):
+        bad = {"rehash": False, "lift_scope_hash": "0" * 64}
+        for record in (make_record(generation_id="\u200b", **bad),
+                       make_record(generation_id="\ufeff", **bad),
+                       make_record(generation_id="\x00", **bad),
+                       make_record(
+                           expires_at="9999-12-31T23:59:59-12:00")):
+            with self.assertRaises(halt_gate.HaltRefusal):
+                self.check(record)
+
+    def test_nested_and_duplicate_key_records_refuse(self):
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp.write("[" * 50000 + "]" * 50000)
+        tmp.close()
+        self.addCleanup(os.unlink, tmp.name)
+        with self.assertRaises(halt_gate.HaltRefusal):
+            halt_gate.require_job_allowed(
+                "daily-oracle-midday-refresh", record_path=tmp.name,
+                now=NOW, env=ENV)
+        valid = json.dumps(make_record())
+        tmp2 = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp2.write('{"job":"goat-feeling-lucky",' + valid[1:])
+        tmp2.close()
+        self.addCleanup(os.unlink, tmp2.name)
+        with self.assertRaises(halt_gate.HaltRefusal):
+            halt_gate.require_job_allowed(
+                "daily-oracle-midday-refresh", record_path=tmp2.name,
+                now=NOW, env=ENV)
+
     def test_cli_refuses_without_record_exit_2(self):
         script = os.path.join(os.path.dirname(__file__), "..", "halt_gate.py")
         proc = subprocess.run(

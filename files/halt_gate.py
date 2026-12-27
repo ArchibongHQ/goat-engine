@@ -1,12 +1,14 @@
 """Halt gate checker: refuse every shipping job unless a valid lift scope allows it.
 
-Purpose: the job bodies run this first. It fails closed. No record, a stale
-record, another job, another date, an expired scope, a hash mismatch, an
-override environment name present, or GOAT_SHA_GATE not exactly "refuse" all
-refuse with exit 2 and codes zero. Only a lift scope record beside this file
-(halt_lift_scope.json in the live files directory) naming this literal job,
-today's Lagos board date, every action the job needs, a full frozen head, and
-an unexpired scope whose hash recomputes allows the job to proceed.
+Purpose: shipping job bodies will run this first once body application lands;
+this module alone wires no job and enforces nothing until then. It fails
+closed. No record, a stale record, another job, another date, an expired
+scope, a hash mismatch, an override environment name present, or
+GOAT_SHA_GATE not exactly "refuse" all refuse with exit 2 and codes zero.
+Only a lift scope record beside this file (halt_lift_scope.json in the live
+files directory) naming this literal job, today's Lagos board date, exactly
+the actions the job needs, a full frozen head, and an unexpired scope whose
+hash recomputes allows the job to proceed.
 """
 import argparse
 import hashlib
@@ -41,6 +43,16 @@ class HaltRefusal(Exception):
     """Raised with a named reason whenever the gate refuses a job."""
 
 
+def _no_duplicate_keys(pairs):
+    """Build a JSON object, refusing any duplicate key by name."""
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise HaltRefusal(f"lift scope record repeats field {key!r}")
+        record[key] = value
+    return record
+
+
 def scope_hash(record):
     """Return the sha256 of the canonical scope fields, excluding the hash itself.
 
@@ -57,6 +69,7 @@ def scope_hash(record):
                     or any(not isinstance(a, str) or not a for a in value)):
                 raise HaltRefusal("lift scope field actions is not a plain list")
         elif (not isinstance(value, str) or not value.strip()
+                or not value.isprintable()
                 or any(c.isspace() for c in value)):
             raise HaltRefusal(f"lift scope field {field} is missing or not text")
         elif "<" in value or ">" in value:
@@ -87,8 +100,10 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
                                    RECORD_NAME)
     try:
         with open(record_path, "r", encoding="utf-8") as handle:
-            record = json.load(handle)
-    except (OSError, ValueError) as exc:
+            record = json.load(handle, object_pairs_hook=_no_duplicate_keys)
+    except HaltRefusal:
+        raise
+    except (OSError, ValueError, RecursionError) as exc:
         raise HaltRefusal(f"lift scope record unreadable: {exc}") from exc
     if not isinstance(record, dict):
         raise HaltRefusal("lift scope record is not an object")
@@ -97,7 +112,8 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
     if record.get("job") != job:
         raise HaltRefusal("lift scope names another job")
     now = now or datetime.now(LAGOS)
-    if not isinstance(now, datetime) or now.tzinfo is None:
+    if (not isinstance(now, datetime) or now.tzinfo is None
+            or now.utcoffset() is None):
         raise HaltRefusal("checker clock is not timezone aware")
     if record.get("board_date") != now.astimezone(LAGOS).date().isoformat():
         raise HaltRefusal("lift scope board date is not today in Lagos")
@@ -107,7 +123,11 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
         raise HaltRefusal("lift scope expiry is unparseable") from exc
     if expires.tzinfo is None or expires <= now:
         raise HaltRefusal("lift scope is expired or timezone naive")
-    if expires.astimezone(LAGOS).date().isoformat() != record.get("board_date"):
+    try:
+        expiry_date = expires.astimezone(LAGOS).date().isoformat()
+    except (OverflowError, ValueError) as exc:
+        raise HaltRefusal("lift scope expiry is out of range") from exc
+    if expiry_date != record.get("board_date"):
         raise HaltRefusal("lift scope expiry is not on the board date")
     head = record.get("frozen_head")
     if (not isinstance(head, str) or len(head) != 40
