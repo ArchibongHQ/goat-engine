@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -91,6 +92,19 @@ class WrapperTests(unittest.TestCase):
             "--workers", str(workers),
             "--load-ceiling", str(load_ceiling),
             "--runner", str(runner),
+        ]
+
+    def default_wrapper_args(self, expected_head=None, workers="2",
+                             load_ceiling="8", checkout=None):
+        return [
+            BASH, str(WRAPPER),
+            "--checkout", str(checkout or self.checkout),
+            "--log", str(self.log),
+            "--heartbeat", str(self.heartbeat),
+            "--status", str(self.status),
+            "--expected-head", expected_head or self.head,
+            "--workers", str(workers),
+            "--load-ceiling", str(load_ceiling),
         ]
 
     def wrapper_env(self, extra_env=None):
@@ -180,6 +194,45 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(fields["expected_head"], self.head)
         self.assertTrue(fields["started_at"].endswith("+01:00"))
         self.assertTrue(fields["ended_at"].endswith("+01:00"))
+
+    def test_default_runner_path_runs_without_override(self):
+        target = self.checkout / "files" / "tests" / "run_tests.py"
+        target.parent.mkdir(parents=True)
+        target.write_text(
+            "from pathlib import Path\n"
+            "print('default runner ok')\n"
+            "Path('default_ran.txt').write_text('yes', encoding='utf-8')\n",
+            encoding="utf-8")
+        proc = subprocess.run(
+            self.default_wrapper_args(), capture_output=True, text=True,
+            env=self.wrapper_env(), timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.checkout / "default_ran.txt").exists())
+        self.assertIn("default runner ok",
+                      self.log.read_text(encoding="utf-8"))
+        fields = self.read_status()
+        self.assertEqual(fields["runner_exit"], "0")
+        self.assertEqual(fields["wrapper_exit"], "0")
+
+    def test_nigerian_times_ignore_non_nigerian_host_timezone(self):
+        runner = self.fake_runner("echo ok")
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        proc = self.run_wrapper(
+            runner, extra_env={"TZ": "Pacific/Honolulu"})
+        after = datetime.now(timezone.utc) + timedelta(seconds=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        fields = self.read_status()
+        stamps = [fields["started_at"], fields["ended_at"]]
+        stamps += [line for line in self.heartbeat.read_text(
+            encoding="utf-8").splitlines() if line.strip()]
+        for text in stamps:
+            stamp = datetime.fromisoformat(text)
+            self.assertEqual(stamp.utcoffset(), timedelta(hours=1))
+            self.assertTrue(
+                before - timedelta(seconds=1)
+                <= stamp.astimezone(timezone.utc)
+                <= after + timedelta(seconds=1),
+                "stamp %s is not WAT for the known instant" % text)
 
     def test_runner_receives_bound_environment_in_checkout(self):
         # pwd -W is a Git Bash/MSYS flag; fall back to portable pwd so

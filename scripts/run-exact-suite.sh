@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Exact suite wrapper: one checkout, one log, one heartbeat file, one
 # status file, bound to an expected full commit head, worker count and
-# load ceiling. It starts the tracked suite runner, records Nigerian
-# time (+01:00) start and end stamps, writes a heartbeat on a fixed
+# load ceiling. It resolves one usable Python interpreter to a full path,
+# starts the tracked suite runner with it, records Africa/Lagos time
+# (+01:00) start and end stamps, writes a heartbeat on a fixed
 # interval, and exits with the runner exit code exactly. Setup faults
 # exit 125 with the reason written into the status file. A signalled
 # runner never exits zero.
@@ -34,13 +35,19 @@ expected_head=""
 workers=""
 load_ceiling=""
 runner_override=""
-if command -v python3 >/dev/null 2>&1; then
-  python_bin="python3"
-elif command -v python >/dev/null 2>&1; then
-  python_bin="python"
-else
-  python_bin=""
-fi
+resolve_usable_python() {
+  local name path
+  for name in python3 python; do
+    path="$(type -P "$name" 2>/dev/null || true)"
+    if [ -n "$path" ] && [ -x "$path" ] \
+        && "$path" -c 'pass' >/dev/null 2>&1; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done
+  return 1
+}
+python_bin="$(resolve_usable_python || true)"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -58,13 +65,18 @@ while [ "$#" -gt 0 ]; do
 done
 
 now_wat() {
-  if [ "${BASH_VERSINFO[0]}" -gt 4 ] || \
-     { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; then
-    printf '%(%Y-%m-%dT%H:%M:%S+01:00)T\n' -1
+  if [ -n "$python_bin" ] && "$python_bin" -c '
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+try:
+    tz = ZoneInfo("Africa/Lagos")
+except Exception:
+    tz = timezone(timedelta(hours=1))
+print(datetime.now(tz).isoformat(timespec="seconds"))
+' 2>/dev/null; then
     return
   fi
-  "$python_bin" -c 'from datetime import datetime, timedelta, timezone; print(datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=1))).isoformat(timespec="seconds"))' 2>/dev/null \
-    || date +%Y-%m-%dT%H:%M:%S+01:00
+  TZ=Africa/Lagos date +%Y-%m-%dT%H:%M:%S+01:00
 }
 
 load_one() {
