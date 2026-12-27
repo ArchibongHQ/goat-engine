@@ -1424,7 +1424,7 @@ class TombstoneCase(unittest.TestCase):
         # merged with top level truthy but the row falsy.
         # Carry the label into the existing row so row
         # truthiness stays honest, raw absent.
-        secret = "ZXQSIBLING99"
+        marker = "ZXQSIBLING99"
         run = self.run_dir()
 
         def doc(conflict):
@@ -1449,13 +1449,13 @@ class TombstoneCase(unittest.TestCase):
             run, "delivery_receipts.json"), doc(None))
         self.write_json(os.path.join(
             run, "delivery_receipts_correction2.json"),
-            doc("sibling conflict %s" % secret))
+            doc("sibling conflict %s" % marker))
         merged = delivery_receipts.load_delivery_receipts_set(run)
         self.assertTrue(merged["generation_conflict"])
         row = merged["corrections"][0]
         self.assertTrue(row["generation_conflict"])
         self.assertTrue("sha256:" in row["generation_conflict"])
-        self.assertFalse(secret in json.dumps(merged))
+        self.assertFalse(marker in json.dumps(merged))
 
     def test_merged_deep_conflict_beyond_recursion_limit(self):
         # Lane867 residual: the recursive sanitise helper raised
