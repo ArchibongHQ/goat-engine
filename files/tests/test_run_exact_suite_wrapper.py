@@ -26,11 +26,26 @@ def git(cwd, *args):
                    capture_output=True, text=True)
 
 
+def make_link(target, link):
+    """Create a symlink, or a hard link where symlink privilege is absent.
+
+    Windows without symlink privilege refuses os.symlink with WinError
+    1314. A hard link exercises the same truncate-through-link path in
+    the old wrapper and is available to an ordinary Windows user.
+    """
+    try:
+        os.symlink(target, link)
+        return "symlink"
+    except (OSError, NotImplementedError):
+        os.link(target, link)
+        return "hardlink"
+
+
 class WrapperTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.checkout = root / "checkout"
+        self.root = Path(self.tmp.name)
+        self.checkout = self.root / "checkout"
         self.checkout.mkdir()
         git(self.checkout, "init", "-q")
         git(self.checkout, "config", "user.email", "synthetic@example.test")
@@ -42,24 +57,31 @@ class WrapperTests(unittest.TestCase):
         self.head = subprocess.run(
             ["git", "-C", str(self.checkout), "rev-parse", "HEAD"],
             check=True, capture_output=True, text=True).stdout.strip()
-        self.log = root / "suite.log"
-        self.heartbeat = root / "heartbeat.txt"
-        self.status = root / "status.txt"
+        self.log = self.root / "suite.log"
+        self.heartbeat = self.root / "heartbeat.txt"
+        self.status = self.root / "status.txt"
+        # Tests run the wrapper with a low recorded load so the load
+        # ceiling is enforced identically on Linux and Windows. The
+        # production wrapper reads /proc/loadavg and fails closed if it
+        # cannot read a load value while a ceiling is bound.
+        self.load_file = self.root / "load.txt"
+        self.load_file.write_text("0.50\n", encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def fake_runner(self, body, name="fake_runner.sh"):
         path = Path(self.tmp.name) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/usr/bin/env bash\n" + body + "\n",
                         encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP
                    | stat.S_IXOTH)
         return path
 
-    def run_wrapper(self, runner, expected_head=None, workers="2",
-                    load_ceiling="8", checkout=None, extra_env=None):
-        args = [
+    def wrapper_args(self, runner, expected_head=None, workers="2",
+                     load_ceiling="8", checkout=None):
+        return [
             BASH, str(WRAPPER),
             "--checkout", str(checkout or self.checkout),
             "--log", str(self.log),
@@ -70,12 +92,22 @@ class WrapperTests(unittest.TestCase):
             "--load-ceiling", str(load_ceiling),
             "--runner", str(runner),
         ]
+
+    def wrapper_env(self, extra_env=None):
         env = dict(os.environ)
         env["GOAT_WRAPPER_HEARTBEAT_SECONDS"] = "0.05"
+        env["GOAT_WRAPPER_LOAD_FILE"] = str(self.load_file)
         if extra_env:
             env.update(extra_env)
+        return env
+
+    def run_wrapper(self, runner, expected_head=None, workers="2",
+                    load_ceiling="8", checkout=None, extra_env=None):
+        args = self.wrapper_args(runner, expected_head=expected_head,
+                                 workers=workers, load_ceiling=load_ceiling,
+                                 checkout=checkout)
         return subprocess.run(args, capture_output=True, text=True,
-                              env=env, timeout=30)
+                              env=self.wrapper_env(extra_env), timeout=30)
 
     def read_status(self):
         fields = {}
@@ -134,7 +166,7 @@ class WrapperTests(unittest.TestCase):
 
     def test_status_fields_bound_and_nigerian_times(self):
         runner = self.fake_runner("echo ok")
-        proc = self.run_wrapper(runner, workers="4", load_ceiling="5.5")
+        proc = self.run_wrapper(runner, workers="2", load_ceiling="5.5")
         self.assertEqual(proc.returncode, 0)
         fields = self.read_status()
         for name in ("checkout", "log", "heartbeat", "status",
@@ -142,7 +174,7 @@ class WrapperTests(unittest.TestCase):
                      "load", "started_at", "ended_at", "runner_exit",
                      "wrapper_exit"):
             self.assertIn(name, fields)
-        self.assertEqual(fields["workers"], "4")
+        self.assertEqual(fields["workers"], "2")
         self.assertEqual(fields["load_ceiling"], "5.5")
         self.assertEqual(fields["head"], self.head)
         self.assertEqual(fields["expected_head"], self.head)
@@ -150,19 +182,32 @@ class WrapperTests(unittest.TestCase):
         self.assertTrue(fields["ended_at"].endswith("+01:00"))
 
     def test_runner_receives_bound_environment_in_checkout(self):
+        # pwd -W is a Git Bash/MSYS flag; fall back to portable pwd so
+        # the same test proves the working directory on Linux too.
         runner = self.fake_runner(
             'printf "%s|%s|%s|%s\\n" "$GOAT_SUITE_JOBS" '
             '"$GOAT_EXPECTED_HEAD" "$GOAT_SUITE_LOAD_CEILING" '
-            '"$(pwd -W)" > runner_env.txt')
-        proc = self.run_wrapper(runner, workers="3", load_ceiling="7.25")
+            '"$(pwd -W 2>/dev/null || pwd)" > runner_env.txt')
+        proc = self.run_wrapper(runner, workers="2", load_ceiling="7.25")
         self.assertEqual(proc.returncode, 0)
         text = (self.checkout / "runner_env.txt").read_text(
             encoding="utf-8").strip()
         jobs, expected, ceiling, cwd = text.split("|", 3)
-        self.assertEqual(jobs, "3")
+        self.assertEqual(jobs, "2")
         self.assertEqual(expected, self.head)
         self.assertEqual(ceiling, "7.25")
         self.assertEqual(Path(cwd).resolve(), self.checkout.resolve())
+
+    def test_runner_path_with_spaces_is_not_word_split(self):
+        runner = self.fake_runner("echo spaced > ran.txt",
+                                  name="runner dir/fake runner.sh")
+        proc = self.run_wrapper(runner)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.checkout / "ran.txt").read_text(
+            encoding="utf-8").strip(), "spaced")
+        text = WRAPPER.read_text(encoding="utf-8")
+        self.assertIn('exec "${runner_cmd[@]}"', text)
+        self.assertNotIn("exec $runner", text)
 
     def test_heartbeat_written_while_runner_runs(self):
         runner = self.fake_runner("sleep 5")
@@ -172,6 +217,92 @@ class WrapperTests(unittest.TestCase):
             encoding="utf-8").splitlines() if x.strip()]
         self.assertGreaterEqual(len(lines), 2)
         self.assertTrue(all(x.endswith("+01:00") for x in lines))
+
+    def test_load_ceiling_above_limit_refuses_before_runner(self):
+        self.load_file.write_text("9.50\n", encoding="utf-8")
+        runner = self.fake_runner("touch ran.txt; exit 0")
+        proc = self.run_wrapper(runner, load_ceiling="8")
+        self.assertEqual(proc.returncode, 125)
+        self.assertEqual(self.read_status()["wrapper_exit"], "125")
+        self.assertIn("above ceiling", self.read_status()["reason"])
+        self.assertFalse((self.checkout / "ran.txt").exists())
+
+    def test_unreadable_load_refuses_when_ceiling_bound(self):
+        runner = self.fake_runner("touch ran.txt; exit 0")
+        proc = self.run_wrapper(
+            runner, load_ceiling="8",
+            extra_env={"GOAT_WRAPPER_LOAD_FILE":
+                       str(self.root / "absent_load")})
+        self.assertEqual(proc.returncode, 125)
+        self.assertIn("not readable", self.read_status()["reason"])
+        self.assertFalse((self.checkout / "ran.txt").exists())
+
+    def test_heartbeat_interval_zero_is_refused(self):
+        for value in ("0", "0.0", "0.000"):
+            with self.subTest(value=value):
+                runner = self.fake_runner("touch ran.txt; exit 0")
+                proc = self.run_wrapper(
+                    runner, extra_env={"GOAT_WRAPPER_HEARTBEAT_SECONDS":
+                                       value})
+                self.assertEqual(proc.returncode, 125)
+                self.assertIn("greater than zero",
+                              self.read_status()["reason"])
+                self.assertFalse((self.checkout / "ran.txt").exists())
+
+    def test_workers_above_suite_cap_are_refused(self):
+        for value in ("3", "4", "8"):
+            with self.subTest(value=value):
+                runner = self.fake_runner("touch ran.txt; exit 0")
+                proc = self.run_wrapper(runner, workers=value)
+                self.assertEqual(proc.returncode, 125)
+                self.assertIn("workers must be 1 or 2",
+                              self.read_status()["reason"])
+                self.assertFalse((self.checkout / "ran.txt").exists())
+
+    def test_log_link_is_replaced_not_followed(self):
+        victim = self.root / "victim.txt"
+        victim.write_text("keep\n", encoding="utf-8")
+        make_link(victim, self.log)
+        runner = self.fake_runner("echo ok")
+        proc = self.run_wrapper(runner)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertIn("ok", self.log.read_text(encoding="utf-8"))
+        self.assertFalse(os.path.samefile(self.log, victim))
+
+    def test_predictable_status_temp_is_not_used(self):
+        text = WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("mktemp", text)
+        self.assertNotIn(".tmp.$$", text)
+
+    def test_status_temp_attack_links_are_not_followed(self):
+        victim = self.root / "status_victim.txt"
+        victim.write_text("keep\n", encoding="utf-8")
+        runner = self.fake_runner("echo ok")
+        pidfile = self.root / "wrapper.pid"
+        script = (
+            'pidfile="$1"; shift\n'
+            'printf "%s\\n" "$$" > "$pidfile"\n'
+            'sleep 0.5\n'
+            'exec "$@"\n')
+        args = [
+            BASH, "-c", script, "_", str(pidfile),
+            *self.wrapper_args(runner),
+        ]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True,
+                                env=self.wrapper_env())
+        deadline = time.time() + 10
+        while not pidfile.exists() and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(pidfile.exists(), "wrapper pid was not recorded")
+        pid = pidfile.read_text(encoding="utf-8").strip()
+        attack = Path(str(self.status) + ".tmp." + pid)
+        make_link(victim, attack)
+        stdout, stderr = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 0, stdout + stderr)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(self.read_status()["wrapper_exit"], "0")
 
     def test_no_unconditional_exit_zero_line_by_name(self):
         text = WRAPPER.read_text(encoding="utf-8")
