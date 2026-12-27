@@ -223,17 +223,60 @@ def _lawful_votes(votes):
     copies carrying the parsed fraction, so a refused vote leaves
     no contribution record behind.
     """
-    lawful = []
+    lawful, _refusals = _split_lawful_votes(votes)
+    return lawful
+
+
+def _split_lawful_votes(votes):
+    """Split matching votes into lawful votes and named refusals.
+
+    The split happens before any weight sum. Lawful producers
+    never write a negative weight, and scaling by a signed sum let
+    near-zero cancelling weights saturate a chance while exactly
+    cancelling weights divided by zero. Below zero is refused by
+    name, zero earns nothing, and a weight that is not a finite
+    measurement earns nothing. Refusals name the family and the
+    reason only; they never become contributions.
+    """
+    lawful, refusals = [], []
     for vote in votes:
         if not isinstance(vote, dict):
             continue
         probability = _prob(vote.get("probability"))
         if probability is None:
+            refusals.append({
+                "family": vote.get("family"),
+                "reason": "probability_not_lawful_fraction"})
+            continue
+        raw_weight = vote.get("weight")
+        if isinstance(raw_weight, bool):
+            weight = None
+        else:
+            try:
+                weight = float(raw_weight)
+            except (TypeError, ValueError, OverflowError):
+                weight = None
+        if weight is None or weight != weight or weight in (
+                float("inf"), float("-inf")):
+            refusals.append({
+                "family": vote.get("family"),
+                "reason": "weight_not_measurement"})
+            continue
+        if weight < 0.0:
+            refusals.append({
+                "family": vote.get("family"),
+                "reason": "negative_weight_refused"})
+            continue
+        if weight == 0.0:
+            refusals.append({
+                "family": vote.get("family"),
+                "reason": "zero_weight_earns_nothing"})
             continue
         kept = dict(vote)
         kept["probability"] = probability
+        kept["weight"] = weight
         lawful.append(kept)
-    return lawful
+    return lawful, refusals
 
 
 def apply_votes_to_legs(legs, votes, blend_arms=None):
@@ -252,17 +295,24 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
         p_stats = leg.get("p_stats")
         if p_stats is None:
             continue
-        matching = _lawful_votes(
+        matching, refusals = _split_lawful_votes(
             [vote for vote in votes if _matches(vote, leg)])
+        before = float(p_stats)
         if not matching:
+            if refusals:
+                leg["decision_sources"] = {
+                    "contributions": [],
+                    "refusals": refusals,
+                    "p_stats_before": round(before, 6),
+                    "p_stats_after": round(before, 6),
+                    "final_p_after": leg.get("final_p"),
+                    "affects_selections": False}
             continue
         total_weight = min(
             TOTAL_WEIGHT_CAP,
             sum(vote["weight"] for vote in matching))
-        scale = (total_weight / sum(vote["weight"]
-                                    for vote in matching)
-                 if matching else 0.0)
-        before = float(p_stats)
+        scale = total_weight / sum(
+            vote["weight"] for vote in matching)
         adjusted = before
         records = []
         for vote in matching:
@@ -298,6 +348,7 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             leg["ev"] = float(odds) * p_win + float(p_push) - 1.0
         leg["decision_sources"] = {
             "contributions": records,
+            "refusals": refusals,
             "p_stats_before": round(before, 6),
             "p_stats_after": round(adjusted, 6),
             "final_p_after": leg.get("final_p"),
@@ -326,13 +377,20 @@ def apply_votes_to_candidates(candidates, votes):
         leg_view = {"market": candidate.get("market"),
                     "outcome": candidate.get("outcome"),
                     "specifier": candidate.get("specifier", "")}
-        matching = _lawful_votes(
+        matching, refusals = _split_lawful_votes(
             [vote for vote in votes if _matches(vote, leg_view)])
-        if not matching:
-            continue
         before = float(raw)
         if before > 1.0:
             before = before / 100.0
+        if not matching:
+            if refusals:
+                candidate["decision_sources"] = {
+                    "contributions": [],
+                    "refusals": refusals,
+                    "raw_prob_before": round(before, 6),
+                    "raw_prob_after": round(before, 6),
+                    "affects_selections": False}
+            continue
         adjusted = before
         records = []
         total_weight = min(
@@ -360,6 +418,7 @@ def apply_votes_to_candidates(candidates, votes):
                 + (adjusted - before) * 100.0, 4)
         candidate["decision_sources"] = {
             "contributions": records,
+            "refusals": refusals,
             "raw_prob_before": round(before, 6),
             "raw_prob_after": round(adjusted, 6),
             "affects_selections": True}

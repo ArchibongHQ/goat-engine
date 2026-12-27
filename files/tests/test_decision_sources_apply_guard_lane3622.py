@@ -49,7 +49,7 @@ class LegApplyRefusesUnlawfulVotes(unittest.TestCase):
                     [row], [vote(probability)])
                 self.assertEqual(records, [])
                 self.assertEqual(row["p_stats"], 0.5)
-                self.assertNotIn("decision_sources", row)
+                self.assertFalse(row["decision_sources"]["affects_selections"])
 
     def test_lawful_vote_still_moves_leg(self):
         row = leg()
@@ -76,7 +76,7 @@ class CandidateApplyRefusesUnlawfulVotes(unittest.TestCase):
                     [row], [vote(probability)])
                 self.assertEqual(records, [])
                 self.assertEqual(row["raw_prob"], 0.5)
-                self.assertNotIn("decision_sources", row)
+                self.assertFalse(row["decision_sources"]["affects_selections"])
 
     def test_lawful_vote_still_moves_candidate(self):
         row = candidate()
