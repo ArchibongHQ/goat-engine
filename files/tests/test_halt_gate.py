@@ -105,6 +105,22 @@ class HaltGateTests(unittest.TestCase):
         with self.assertRaises(halt_gate.HaltRefusal):
             self.check(dup)
 
+    def test_wrongly_typed_binding_fields_refuse(self):
+        bad = {"rehash": False, "lift_scope_hash": "0" * 64}
+        for record in (make_record(frozen_head=["a"] * 40, **bad),
+                       make_record(frozen_head=123, **bad),
+                       make_record(generation_id={}, **bad),
+                       make_record(generation_id=0, **bad),
+                       make_record(generation_id=["<GEN>"], **bad)):
+            with self.assertRaises(halt_gate.HaltRefusal):
+                self.check(record)
+
+    def test_unsigned_extra_field_refuses(self):
+        record = make_record()
+        record["book"] = True
+        with self.assertRaises(halt_gate.HaltRefusal):
+            self.check(record)
+
     def test_cli_refuses_without_record_exit_2(self):
         script = os.path.join(os.path.dirname(__file__), "..", "halt_gate.py")
         proc = subprocess.run(

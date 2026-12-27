@@ -47,12 +47,18 @@ def scope_hash(record):
     Inputs: a record mapping. Output: 64 character hex digest. Missing or
     placeholder fields raise HaltRefusal so a hash never blesses a blank scope.
     """
+    if not isinstance(record, dict):
+        raise HaltRefusal("lift scope record is not an object")
     scope = {}
     for field in SCOPE_FIELDS:
         value = record.get(field)
-        if value in (None, "", []):
-            raise HaltRefusal(f"lift scope field {field} is missing")
-        if isinstance(value, str) and ("<" in value or ">" in value):
+        if field == "actions":
+            if (not isinstance(value, list) or not value
+                    or any(not isinstance(a, str) or not a for a in value)):
+                raise HaltRefusal("lift scope field actions is not a plain list")
+        elif not isinstance(value, str) or not value:
+            raise HaltRefusal(f"lift scope field {field} is missing or not text")
+        elif "<" in value or ">" in value:
             raise HaltRefusal(f"lift scope field {field} is an unbound placeholder")
         scope[field] = value
     canonical = json.dumps(scope, sort_keys=True, separators=(",", ":"))
@@ -85,9 +91,13 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
         raise HaltRefusal(f"lift scope record unreadable: {exc}") from exc
     if not isinstance(record, dict):
         raise HaltRefusal("lift scope record is not an object")
+    if set(record) != set(SCOPE_FIELDS) | {"lift_scope_hash"}:
+        raise HaltRefusal("lift scope record fields are not exactly the scope")
     if record.get("job") != job:
         raise HaltRefusal("lift scope names another job")
     now = now or datetime.now(LAGOS)
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise HaltRefusal("checker clock is not timezone aware")
     if record.get("board_date") != now.astimezone(LAGOS).date().isoformat():
         raise HaltRefusal("lift scope board date is not today in Lagos")
     try:
@@ -96,8 +106,9 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
         raise HaltRefusal("lift scope expiry is unparseable") from exc
     if expires.tzinfo is None or expires <= now:
         raise HaltRefusal("lift scope is expired or timezone naive")
-    head = record.get("frozen_head") or ""
-    if len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
+    head = record.get("frozen_head")
+    if (not isinstance(head, str) or len(head) != 40
+            or any(c not in "0123456789abcdef" for c in head)):
         raise HaltRefusal("lift scope frozen head is not a full hash")
     actions = record.get("actions") or []
     if (not isinstance(actions, list)
@@ -123,9 +134,9 @@ def main(argv=None):
     try:
         record = require_job_allowed(args.job)
     except HaltRefusal as exc:
-        print(f"HALT_GATE: REFUSE job={args.job} reason={exc} codes=0")
+        print(f"HALT_GATE: REFUSE job={args.job!r} reason={exc} codes=0")
         return 2
-    print(f"HALT_GATE: ALLOW job={args.job} "
+    print(f"HALT_GATE: ALLOW job={args.job!r} "
           f"board_date={record['board_date']} scope={record['lift_scope_hash']}")
     return 0
 
