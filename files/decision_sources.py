@@ -382,6 +382,29 @@ def _prior_stamp(holder, before_key, before):
     return round(before, 6), rows, ignored
 
 
+def _apply_order_free(before, matching, scale):
+    """Adjusted chance from lawful votes, free of arrival order.
+
+    One sum from the before value: before plus each scaled
+    weight times its source probability minus before. The scale
+    comes from the cap judge, so prior spent weight and the
+    total cap both hold. The sequential loop it replaces landed
+    the same votes about 0.013 apart by arrival order. Returns
+    the unclipped adjusted chance and the votes with scaled
+    weights in canonical family, market, specifier, outcome,
+    probability order, which is the record order too.
+    """
+    ordered = sorted(matching, key=lambda vote: (
+        str(vote.get("family")), str(vote.get("market")),
+        str(vote.get("specifier", "")), str(vote.get("outcome")),
+        vote["probability"]))
+    weighted = [(vote, vote["weight"] * scale) for vote in ordered]
+    adjusted = before + sum(
+        weight * (vote["probability"] - before)
+        for vote, weight in weighted)
+    return adjusted, weighted
+
+
 def apply_votes_to_legs(legs, votes, blend_arms=None):
     """Move matching leg model chances toward source probabilities.
 
@@ -419,12 +442,10 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
         scale = _cap_scale(matching, leg)
         if scale <= 0:
             continue
-        adjusted = before
+        adjusted, weighted = _apply_order_free(
+            before, matching, scale)
         records = []
-        for vote in matching:
-            weight = vote["weight"] * scale
-            adjusted = adjusted + weight * (
-                vote["probability"] - adjusted)
+        for vote, weight in weighted:
             records.append({
                 "family": vote["family"], "weight": round(weight, 4),
                 "named_weight": vote["weight"],
@@ -507,15 +528,13 @@ def apply_votes_to_candidates(candidates, votes):
                     stamp["ignored_prior_contributions"] = ignored
                 candidate["decision_sources"] = stamp
             continue
-        adjusted = before
         records = []
         scale = _cap_scale(matching, candidate)
         if scale <= 0:
             continue
-        for vote in matching:
-            weight = vote["weight"] * scale
-            adjusted = adjusted + weight * (
-                vote["probability"] - adjusted)
+        adjusted, weighted = _apply_order_free(
+            before, matching, scale)
+        for vote, weight in weighted:
             records.append({
                 "family": vote["family"], "weight": round(weight, 4),
                 "named_weight": vote["weight"],
