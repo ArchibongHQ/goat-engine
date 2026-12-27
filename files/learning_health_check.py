@@ -261,7 +261,7 @@ def run_health(scores_path):
     brier = brier_and_logloss(picks)
     skill = brier.get("brier_skill")
     if brier["brier"] is None:
-        checks.append(("brier_skill", "warn", "no scored probabilities to compute Brier from"))
+        checks.append(("brier_skill", "warn", "skill unavailable -- no scored probabilities to compute Brier from"))
     elif skill is not None and abs(skill) > BRIER_SKILL_SUSPICIOUS:
         checks.append(("brier_skill", "warn",
                        f"Brier {brier['brier']} vs market {brier['brier_ref']} "

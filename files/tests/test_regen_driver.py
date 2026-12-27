@@ -134,7 +134,8 @@ class TestRegenDriverWiring(unittest.TestCase):
             # import dies before the fallback path is proven.
             for mod in ("market_register.py", "one_engine.py",
                         "empty_majority_gate.py", "run_date.py",
-                        "board_generation.py"):
+                        "board_generation.py",
+                        "claimed_probability.py"):
                 shutil.copy(os.path.join(STAGE, mod),
                             os.path.join(live, mod))
             # NE25: slip_builder imports goal_verifier_story, which

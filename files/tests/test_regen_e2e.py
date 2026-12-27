@@ -189,7 +189,8 @@ class TestRegenEndToEnd(unittest.TestCase):
                      # Stage the closure or the staged report dies
                      # on import before the story stage.
                      "gate_measurement_registry.py",
-                     "promotion_bars.py", "promotion_bars.json"):
+                     "promotion_bars.py", "promotion_bars.json",
+                     "claimed_probability.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
@@ -415,7 +416,8 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      # Test-change-reason: same gate measurement
                      # registry closure as the end to end test.
                      "gate_measurement_registry.py",
-                     "promotion_bars.py", "promotion_bars.json"):
+                     "promotion_bars.py", "promotion_bars.json",
+                     "claimed_probability.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
