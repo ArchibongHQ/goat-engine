@@ -344,15 +344,13 @@ class TestWiring(unittest.TestCase):
         # the fixture uses a gate-clean claim. Assertion
         # strength unchanged.
         one = leg(0, conf=70.0, odds=1.60)
-        # Adverse drift above 25 percent drops through reprice.
-        self.assertEqual(
-            BSA._reprice_reason("single_pick", one, 1.15),
-            "bind_drift")
+        # Peter 24 Dec 2026: adverse drift kept through reprice.
+        self.assertIsNone(
+            BSA._reprice_reason("single_pick", one, 1.15))
         self.assertIsNone(
             BSA._reprice_reason("single_pick", one, 1.55))
-        self.assertEqual(
-            BMS._reprice_reason("single_pick", one, 1.15),
-            "bind_drift")
+        self.assertIsNone(
+            BMS._reprice_reason("single_pick", one, 1.15))
         with mock.patch.object(BSA, "_contract_mod", None):
             self.assertEqual(
                 BSA._reprice_reason("single_pick", one, 1.55),

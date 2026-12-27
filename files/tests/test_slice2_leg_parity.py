@@ -436,12 +436,10 @@ class TestBackfillRefill(unittest.TestCase):
         binder = lambda c: ({"odds": 1.40}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="top_5")
-        # Bound 1.40 from analysed 2.25 is 38% drift and the
-        # bound-price re-evaluation fails the clean gate: the
-        # bind drift fence drops it (Option A, 17 Dec 2026).
-        self.assertEqual(out["legs"], [])
-        self.assertTrue(any(d["reason"] == "bind_drift"
-                            for d in out["drops"]), out["drops"])
+        # Peter 24 Dec 2026: 38% drift is flagged and kept.
+        self.assertEqual(len(out["legs"]), 1)
+        self.assertFalse(any(d["reason"] == "bind_drift"
+                             for d in out["drops"]), out["drops"])
 
 
 class TestCleanLbFloor(unittest.TestCase):

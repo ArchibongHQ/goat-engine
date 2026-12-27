@@ -84,10 +84,13 @@ def leg(seconds=3600, chance=None, odds=1.8, bound=None):
 
 def test_verifier_pass_and_seeded_faults_zero_codes():
     assert verifier.verify_run(*leg())["verdict"] == "pass"
-    for args in (leg(chance=0.70), leg(seconds=600), leg(seconds=599),
-                 leg(bound=1.20)):
+    for args in (leg(chance=0.70), leg(seconds=600), leg(seconds=599)):
         got = verifier.verify_run(*args)
         assert got["verdict"] == "withheld" and got["codes"] == []
+    # Test-change-reason, lane 3373 on 26 Dec 2026: Peter ruled on
+    # 24 Dec 2026 that drift magnitude never withholds; the booking
+    # paths record and flag it. 33 percent drift must pass here.
+    assert verifier.verify_run(*leg(bound=1.20))["verdict"] == "pass"
     assert verifier.verify_run(*leg(seconds=601))["verdict"] == "pass"
     frozen, card, slip, manifest, now = leg()
     manifest["slip_id"] = "tampered"

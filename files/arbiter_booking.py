@@ -1,7 +1,8 @@
 """Arbiter booking guard, live.
 
 Arbiter books final picks only. Engine picks print unbooked.
-Every leg rebinds and reprices at booking. Drift drops the leg.
+Every leg rebinds and reprices at booking. Drift is recorded
+and flagged, never a drop (Peter, 24 Dec 2026).
 The loser leg is never substituted. Withheld or stale boards
 refuse with zero codes. The manifest hash is a fingerprint for
 idempotency, never a signature. Codes load slips only. No stakes.
@@ -97,11 +98,8 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             analysed = float(leg["odds"])
             bound_odds = float(live["odds"])
             drift = (bound_odds - analysed) / analysed
-            if drift < -float(booking_cfg["bind_drift_max_fraction"]):
-                dropped.append({"slip_key": slip["slip_key"],
-                                "leg": identity, "reason": "drift_drop",
-                                "drift_fraction": drift})
-                continue
+            # Drift magnitude never drops an open market; the
+            # threshold below only sets drift_flagged.
             bound_leg = dict(leg)
             bound_leg["odds"] = bound_odds
             bound_leg["analysed_odds"] = analysed

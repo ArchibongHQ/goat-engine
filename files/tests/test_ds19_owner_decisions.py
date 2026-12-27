@@ -155,15 +155,16 @@ class TestOwnerDecisionsBehaviour(unittest.TestCase):
         self.assertEqual(parity.drift_flag(one, 2.6),
                          "favourable_bind_drift")
 
-    def test_d5_adverse_drift_over_25_drops_no_backfill(self):
-        one = leg(0, conf=80.0, odds=2.0)
-        self.assertFalse(parity.drift_admission_ok(
+    def test_adverse_drift_over_25_kept_flagged(self):
+        # Peter 24 Dec 2026 supersedes D5 drop.
+        one = leg(0, conf=65.0, odds=2.0)
+        self.assertTrue(parity.drift_admission_ok(
             "top_3_slip_score", one, 1.4))
         out = sc.reprice_slip(
             "top_3_slip_score", [one],
             {one["eventId"]: 1.4}, booking_time=BOOKING)
-        self.assertEqual(out["legs"], [])
-        self.assertEqual(len(out["dropped"]), 1)
+        self.assertEqual(len(out["legs"]), 1)
+        self.assertEqual(out["dropped"], [])
 
     def test_d12_cap_drops_lowest_ranked_p3_to_p6(self):
         # Test-change-reason: Peter retired P3 to P6 on

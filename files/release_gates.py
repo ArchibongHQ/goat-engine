@@ -208,8 +208,8 @@ def _cfg(cfg):
 
 
 def bind_drift_flag(leg, cfg=None):
-    """Flag record when bind drift reaches the fence. Exactly
-    25.0 percent passes and is flagged here."""
+    """Flag record when bind drift reaches the flagging threshold.
+    Flag only: drift never violates or drops (Peter, 24 Dec 2026)."""
     t = _cfg(cfg)["thresholds"]
     bound, odds = _num(leg.get("bound_odds")), _num(leg.get("odds"))
     if bound is None or not odds:
@@ -811,23 +811,8 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
     if conf is not None and implied is not None and abs(
             conf - implied) * 100.0 > t["coherence_max_points"]:
         out.append("coherence_gap")
-    bound = _num(leg.get("bound_odds"))
-    odds = _num(leg.get("odds"))
-    if bound is not None and odds:
-        drift = abs(bound - odds) / odds
-        # Exactly 25.0 percent passes flagged. Above drops,
-        # unless drift is favourable (bound odds higher) and
-        # the category band still passes at the bound price.
-        if drift > t["bind_drift_max_fraction"] + 1e-12:
-            band_ok = False
-            if bound > odds:
-                lb = _lb_ev(leg)
-                lb_bound = None if lb is None else \
-                    (1.0 + lb) * bound / odds - 1.0
-                band_ok = not _band_violations(
-                    category, leg, t, lb=lb_bound, odds=bound)
-            if not band_ok:
-                out.append("bind_drift")
+    # Drift is flag-only (Peter, 24 Dec 2026): bind_drift_flag
+    # records it, no violation is raised for its magnitude.
     out.extend(_band_violations(category, leg, t))
     return list(dict.fromkeys(out))
 
