@@ -5,9 +5,21 @@ The grading arithmetic is ORACLE's `tools/settlement/grading.py`, copied
 VERBATIM into oracle_grading.py in this directory (HEAD 184ce80d, fetched
 via the GitHub MCP read tool; the `ref` parameter accepts branches/tags
 only, so the copy is from the default branch at that HEAD). This module is
-the GOAT AI ADAPTER: it maps GOAT AI's 17 canonical market families onto
+the GOAT AI ADAPTER: it maps GOAT AI's canonical market families onto
 ORACLE's market-type vocabulary and converts ORACLE's Grade into the
-(letter, profit_fraction, pnl) rows scoring.py needs.
+(letter, profit_fraction, pnl) rows scoring.py needs. Every family in
+the market register has an adapter disposition here: grade from the
+result data where the semantics and data are proven, or return
+not_gradeable with the named missing basis. The census test pins one
+representative offered shape per register family, and the offered
+shape audit beside it pins the neighbouring shapes found in the
+book. A genuinely unmapped market, and a new shape inside a known
+family that matches no audited rule, still raise NoGradingRuleError
+under D-12, because a new market meaning must be proven and added
+before it can be scored and must never be guessed. That loud
+boundary is why board preflight should resolve every selected pick
+through this adapter before booking or delivery. Multiscores uses
+ORACLE's grade_multiscore rule directly.
 
 ORACLE outcome vocabulary (kept verbatim, do not rename):
   outcome words: win / half-win / push / half-loss / loss
@@ -108,29 +120,112 @@ _EXACT_NAME_FAMILY = {
     "Excluded Goals": "excluded_number_of_goals",
     "Excluded Number of Goals": "excluded_number_of_goals",
     "Over/Under": "totals",
+    "Multiscores": "correct_score",
+    "Correct Score": "correct_score",
+    "1st Half - Correct Score": "correct_score",
+    "2nd Half - Correct Score": "correct_score",
+    "Halftime/fulltime correct score": "correct_score",
+    "Exact Goals": "exact_goals",
+    "Multigoals": "exact_goals",
+    "Winning Margin": "winning_margin",
+    "Odd/Even": "odd_even",
+    "Which Team To Score": "which_team_to_score",
+    "Halftime/Fulltime": "ht_ft",
+    "Smart Combo": "combos",
 }
+
+def _name_family(market):
+    """Family proved by the market name itself, else None.
+
+    Catalogue stamps disagree with settlement identity for known
+    shapes: half correct score, half Multigoals and half Odd/Even
+    are stamped halves, win-both-halves is stamped both halves,
+    half draw no bet is stamped draw no bet, early goals is stamped
+    totals, early-payout double chance is stamped double chance,
+    and bookings are stamped as a plain count. The name wins for
+    these shapes so a stamp can neither mis-grade nor stop scoring
+    for a market the adapter already understands.
+    """
+    low = str(market or "").lower()
+    if "player" in low:
+        return "player_props"
+    if "booking" in low:
+        return "bookings"
+    if "early goals" in low:
+        return "timing"
+    if "lead by" in low or "1up" in low or "2up" in low \
+            or "never down" in low:
+        return "early_up"
+    if "corner" in low:
+        return "corners"
+    if "multiscore" in low or "correct score" in low:
+        return "correct_score"
+    if ("ht/ft" in low or "halftime/fulltime" in low) \
+            and "exact goals" in low:
+        return "combos"
+    if "win both halves" in low or "win either half" in low \
+            or "highest scoring half" in low \
+            or ("draw no bet" in low and (
+                "1st half" in low or "2nd half" in low
+                or "1st h " in low or "2nd h " in low)):
+        return "halves"
+    if "score in both halves" in low:
+        return "both_halves"
+    if "smart combo" in low:
+        return "combos"
+    if "winning margin" in low:
+        return "winning_margin"
+    if "which team to score" in low:
+        return "which_team_to_score"
+    if low in ("halftime/fulltime", "ht/ft"):
+        return "ht_ft"
+    if "exact goals" in low or "multigoals" in low \
+            or "goal range" in low:
+        return "exact_goals"
+    if "goals in a row" in low:
+        return "consecutive_goals"
+    if "winning method" in low:
+        return "winning_method"
+    if market in ("Home No Bet", "Away No Bet"):
+        return "double_chance"
+    if re.match(r"(home|away)( team)? or "
+                r"(gg/ng|over|under)\b", low) \
+            or re.match(r"draw or (over|under)\b", low):
+        # Draw Or GG/NG keeps its established draw_or_btts family
+        # and key. Only the home and away union shapes, which the
+        # catalogue stamps as plain both-teams-to-score, resolve
+        # here.
+        return "result_and_totals"
+    if "clean sheet" in low or "win to nil" in low:
+        return "clean_sheet"
+    if "excluded" in low and "goal" in low:
+        return "excluded_number_of_goals"
+    if any(word in low for word in (
+            "goal kick", "throw-in", "throw in", "saves",
+            "substitution", "crossbar", "tackle")) \
+            or "hit the post" in low or "posts" in low:
+        return "cards_shots_fouls_offsides"
+    if "odd/even" in low:
+        return "odd_even"
+    return None
+
 
 def _resolve_family(pick):
     fam = pick.get("market_family")
+    market = str(pick.get("market") or "")
+    named = _name_family(market)
+    if named:
+        return named
     if fam == "excluded_goals":
         return "excluded_number_of_goals"
     if fam == "win_to_nil":
-        # Win to nil is one clean-sheet shape (D-27); the register
-        # family and the story name differ, the grading rule is the
-        # clean-sheet branch below. Without this map a win-to-nil pick
-        # resolved no grade key and raised instead of grading.
         return "clean_sheet"
     if fam in ("halves_double_chance", "half_double_chance"):
         return "halves"
-    if fam and fam != "unknown":
+    if fam in ("multiscore", "multiscores"):
+        return "correct_score"
+    if fam and fam not in ("unknown", "unmapped"):
         return fam
-    # "unknown" is a missing family, not a family (13 Dec 2026: the
-    # Overnight slip's legs were written market_family="unknown" while
-    # their verdicts carried the real family, and scoring exited 2 on
-    # a Goal Bounds leg whose rule exists). Resolve from the market
-    # name below, exactly as for a null family; a name with no rule
-    # still resolves None and fails loudly (D-12).
-    market = str(pick.get("market") or "")
     if market.startswith("Both Halves Under"):
         return "both_halves"
     if market.startswith("Both Halves Over"):
@@ -152,6 +247,27 @@ def market_grade_key(pick):
     fam = _resolve_family(pick)
     market = str(pick.get("market") or "")
     outcome = str(pick.get("outcome") or "").strip()
+    low_market = market.lower()
+    # Settlement identity rides in these market names even when a
+    # classifier stamps another family. Home No Bet and Away No Bet
+    # are stamped double chance in one classifier and draw no bet in
+    # another; corner shapes are stamped halves or Asian handicap in
+    # places. The name wins so neither stamp can mis-grade.
+    if market in ("Home No Bet", "Away No Bet"):
+        return "double_chance:no_bet"
+    if "corner" in low_market:
+        return "corners"
+    if fam in ("halves", "asian_handicap", "handicap_3way") and any(
+            word in low_market for word in (
+                "booking", "card", "foul", "offside", "shot")):
+        if "card" in low_market or "booking" in low_market:
+            return "count:cards"
+        if "shot" in low_market:
+            return ("count:sot" if "on target" in low_market
+                    else "count:shots")
+        if "foul" in low_market:
+            return "count:fouls"
+        return "count:offsides"
     if not fam and market == "1X2":
         return "1x2"
     if not fam and market in ("1st Half - Total", "2nd Half - Total"):
@@ -191,6 +307,17 @@ def market_grade_key(pick):
         return "btts:variant"
     if "GG in Both Halves" in market:
         return "both_halves:gg"
+    if fam == "correct_score":
+        low = market.lower()
+        if "multiscore" in low:
+            return "correct_score:multiscores"
+        if "halftime/fulltime" in low or "ht/ft" in low:
+            return "correct_score:ht_ft"
+        if "1st half" in low:
+            return "correct_score:fh"
+        if "2nd half" in low:
+            return "correct_score:sh"
+        return "correct_score:exact"
     if fam in ("1x2", "double_chance", "draw_no_bet", "asian_handicap",
                "totals", "asian_totals", "btts",
                "second_half_goals", "goal_bounds", "handicap_3way",
@@ -199,7 +326,16 @@ def market_grade_key(pick):
                # rules land in grade_goat_pick below, in this same
                # change — a family must never land rule-less (D-12:
                # scoring exits 2 on a market with no rule).
-               "shots_on_target", "draw_or_btts", "anytime_goalscorer"):
+               "shots_on_target", "draw_or_btts", "anytime_goalscorer",
+               # Lane 104 (25 Dec 2026): every remaining register
+               # family gets a key and a branch below. Scoreline
+               # families grade; families whose result basis is not
+               # in the feed refuse by name instead of stopping the
+               # whole scoring chain.
+               "exact_goals", "winning_margin", "odd_even",
+               "which_team_to_score", "combos", "ht_ft",
+               "player_props", "bookings", "timing", "specials",
+               "winning_method", "consecutive_goals", "early_up"):
         return fam
     if fam == "halves":
         if market in ("1st H Res Or Match Res",
@@ -209,6 +345,14 @@ def market_grade_key(pick):
             return "halves:wbh"
         if "Win Either Half" in market:
             return "halves:weh"
+        if "Highest Scoring Half" in market:
+            return "halves:highest"
+        if "Draw No Bet" in market:
+            if "1st Half" in market:
+                return "halves:dnb:fh"
+            if "2nd Half" in market:
+                return "halves:dnb:sh"
+            return None
         if "Double Chance" in market:
             if "1st Half" in market:
                 return "halves:dc:fh"
@@ -223,12 +367,16 @@ def market_grade_key(pick):
             if "2nd Half" in market:
                 return "halves:1x2:sh"
             return None
-        if "1st Half" in market:
-            return "halves:totals:fh"
-        if "2nd Half" in market:
-            return "halves:totals:sh"
+        if any(word in market for word in (
+                "Total", "Over/Under", "O/U", "Goals")):
+            if "1st Half" in market:
+                return "halves:totals:fh"
+            if "2nd Half" in market:
+                return "halves:totals:sh"
         return None
     if fam == "both_halves":
+        if "Score In Both Halves" in market:
+            return "both_halves:team_score"
         if "Under" in market:
             return "both_halves:under"
         if "Over" in market:
@@ -247,7 +395,11 @@ def market_grade_key(pick):
             return "count:fouls"
         if "offside" in low:
             return "count:offsides"
-        return None
+        # A known count family whose stat is not in the result feed
+        # (throw-ins, goal kicks, tackles and similar) refuses by
+        # name in the branch below. It must not stop scoring for
+        # every other pick on the board.
+        return "count:unavailable"
     if fam == "excluded_number_of_goals":
         low = market.lower()
         if "1st half" in low or "first half" in low:
@@ -264,6 +416,19 @@ def market_grade_key(pick):
     if fam == "result_and_totals":
         if _R_AND_TOTALS_OR.match(market) and outcome in ("Yes", "No"):
             return "result_and_totals:or"
+        if re.match(r"(Home|Away|Draw)(?: Team)? Or "
+                    r"(GG/NG|Any Clean Sheet)$", market) \
+                and outcome in ("Yes", "No"):
+            return "result_and_totals:or_union"
+        if re.fullmatch(r"(Over|Under)\s+[\d.]+\s*&\s*(Yes|No)",
+                        outcome):
+            return "result_and_totals:total_and_gg"
+        if re.fullmatch(
+                r"(Home|Draw|Away)/(Home|Draw|Away)\s*&\s*"
+                r"(Over|Under)\s+[\d.]+", outcome) and (
+                "halftime/fulltime" in market.lower()
+                or "ht/ft" in market.lower()):
+            return "result_and_totals:ht_ft_and_total"
         if _R_AND_TOTALS_DC.match(outcome):
             return "result_and_totals:dc_and"
         if _R_AND_TOTALS_AND.match(outcome):
@@ -364,13 +529,45 @@ def _spec_value(specifier, key):
     return float(m.group(1)) if m else None
 
 
-def _side_from_outcome(outcome):
+def _bare_side_from_outcome(outcome):
+    # Draw-no-bet and half draw-no-bet producers record only the
+    # bare side word ("Home", "Away") with no suffix at all. Any
+    # word or line after the side word, such as "Home Win" or
+    # "Home (-0.5)" on those markets, is not a proven producer
+    # shape, and grading it as the side proposition would guess
+    # the booked proposition, so it refuses.
     text = (outcome or "").strip()
-    if text.startswith("Home"):
+    if text == "Home":
         return "home"
-    if text.startswith("Away"):
+    if text == "Away":
         return "away"
     return None
+
+
+_AH_OUTCOME_RE = re.compile(
+    r"^(Home|Away)(?: \(([+-]?\d+(?:\.\d+)?)\)"
+    r"| ([+-]\d+(?:\.\d+)?))?$")
+
+
+def _asian_handicap_side_and_line(outcome):
+    # Asian handicap producers record the bare side word with the
+    # line in the hcp specifier, or the side word, one plain
+    # space, and the side's own signed line: parenthesised in the
+    # real book spelling ("Home (-0.5)", "Away (+0.5)", the zero
+    # line as "Home (0)"), or bare signed in older packets
+    # ("Home -0.5", "Away +0.5"). Anything else after the side
+    # word, including extra words, a double space, spaces inside
+    # the parentheses, or an unsigned bare line, is not a proven
+    # producer shape and refuses. Returns (side, written line) or
+    # (side, None) for the bare word, and (None, None) when the
+    # outcome names no proven shape. The caller compares a
+    # written line against the home handicap specifier.
+    m = _AH_OUTCOME_RE.match((outcome or "").strip())
+    if not m:
+        return None, None
+    side = "home" if m.group(1) == "Home" else "away"
+    written = m.group(2) if m.group(2) is not None else m.group(3)
+    return side, (float(written) if written is not None else None)
 
 
 def _digits_line(value):
@@ -385,6 +582,41 @@ def _digits_line(value):
     # Zero-pad to 3 digits as well: 0.25 -> '025' parses as 0.25 in the
     # oracle (len 3 -> n/100); '25' would parse as 2.5.
     return str(int(round(value * 100))).zfill(3)
+
+
+_KNOWN_MISSING_BASIS_PHRASES = (
+    "result feed does not carry",
+    "result feed did not carry",
+    "semantics not proven",
+    "meaning is not proven",
+    "needs a sound half-time score",
+    "needs the half-time score",
+    "need the half-time score",
+    "needs the tie outcome",
+    "half-time score absent",
+    "count absent",
+    "never supplied",
+    "no match_details",
+    "colour-blind card total cannot be used",
+)
+
+
+def refusal_kind(reason):
+    """Structured refusal kind for one not gradeable reason.
+
+    Known missing basis means the market meaning is proven and the
+    result feed simply carries no basis to settle it, so a selected
+    pick stays selected with that basis named. Every other refusal
+    is a malformed record: an unparseable outcome, a missing or
+    invalid specifier or line, an outcome that is not offered, or
+    an internal grading failure. Malformed is the default, so a
+    new refusal reason can never silently read as a missing basis
+    until its basis wording is proven and added above.
+    """
+    text = str(reason or "").lower()
+    if any(phrase in text for phrase in _KNOWN_MISSING_BASIS_PHRASES):
+        return "known_missing_basis"
+    return "malformed_record"
 
 
 def _grade_via_leg(market_type, mr, odds, line=None):
@@ -405,7 +637,8 @@ def _grade_via_leg(market_type, mr, odds, line=None):
                 % (market_type, reason))
         return {"outcome": "not_gradeable", "outcome_word": None,
                 "profit_fraction": None, "profit_units": None,
-                "reason": reason}
+                "reason": reason,
+                "refusal_kind": refusal_kind(reason)}
     letter = og.RESULT_LETTER[grade.outcome]
     frac = STAKE_FRACTION[grade.outcome]
     pnl = grade.pnl
@@ -418,7 +651,8 @@ def _grade_via_leg(market_type, mr, odds, line=None):
 
 def _not_gradeable(reason):
     return {"outcome": "not_gradeable", "outcome_word": None,
-            "profit_fraction": None, "profit_units": None, "reason": reason}
+            "profit_fraction": None, "profit_units": None,
+            "reason": reason, "refusal_kind": refusal_kind(reason)}
 
 
 def _half_score(mr, market):
@@ -450,6 +684,304 @@ def _win_loss(won, odds):
             "profit_units": profit_units(frac, odds)
             if odds is not None else None,
             "reason": None}
+
+
+def _is_first_half(market):
+    low = str(market or "").lower()
+    return ("1st half" in low or "first half" in low
+            or low.startswith(("ht ", "1st h "))
+            or " 1st h " in low or " - 1st h " in low)
+
+
+def _is_second_half(market):
+    low = str(market or "").lower()
+    return ("2nd half" in low or "second half" in low
+            or low.startswith("2nd h ")
+            or " 2nd h " in low or " - 2nd h " in low)
+
+
+def _period_score(mr, market):
+    """(home, away) for the market period, or None for a bad half.
+
+    Full time is the default. First-half and HT markets use the
+    half-time score. Second-half markets use full time minus half
+    time. A missing or corrupt half-time score returns None so the
+    caller refuses instead of grading a half market on full time.
+    """
+    if _is_first_half(market):
+        return _half_score(mr, "1st Half")
+    if _is_second_half(market):
+        return _half_score(mr, "2nd Half")
+    return mr.home_goals, mr.away_goals
+
+
+def _count_pair(mr, stat, market):
+    """(home, away) count pair for the market period, else None.
+
+    The result feed carries first-half pairs only for corners and
+    cards. A second-half pair is full time minus first half when
+    both pairs exist and are sound. Any other half count returns
+    None so the caller refuses by name instead of grading a half
+    market on the full-time count.
+    """
+    full = {
+        "corners": mr.corners,
+        "cards": mr.cards,
+        "shots": mr.shots,
+        "sot": mr.sot if mr.sot is not None else mr.shots_on_target,
+        "fouls": mr.fouls,
+        "offsides": mr.offsides,
+    }.get(stat)
+    if _is_first_half(market):
+        return {"corners": mr.corners_1h,
+                "cards": mr.cards_1h}.get(stat)
+    if _is_second_half(market):
+        first = {"corners": mr.corners_1h,
+                 "cards": mr.cards_1h}.get(stat)
+        if full is None or first is None:
+            return None
+        second = (full[0] - first[0], full[1] - first[1])
+        if second[0] < 0 or second[1] < 0:
+            return None
+        return second
+    return full
+
+
+def _count_total_grade(mr, stat, market, outcome, spec, odds):
+    """Grade an Over or Under count total in its named period."""
+    total = _spec_value(spec, "total")
+    if total is None:
+        match = re.search(r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
+        total = float(match.group(1) or match.group(2)) \
+            if match else None
+    if total is None:
+        return _not_gradeable(
+            "count pick without a line: %r %r" % (market, outcome))
+    side = ("over" if "Over" in outcome
+            else "under" if "Under" in outcome else None)
+    if side is None:
+        return _not_gradeable(
+            "unparseable count outcome: %r" % (outcome,))
+    if not og.is_settleable_line(total):
+        return _not_gradeable(
+            "count line %s is not a whole, half or quarter line, "
+            "refusing to guess" % (total,))
+    pair = _count_pair(mr, stat, market)
+    if pair is None:
+        stat_label = {
+            "corners": "corner", "cards": "card",
+            "shots": "shots", "sot": "shots-on-target",
+            "fouls": "foul", "offsides": "offside",
+        }.get(stat, stat)
+        return _not_gradeable(
+            "count market %r needs the %s count for its period, "
+            "which the result feed did not carry"
+            % (market, stat_label))
+    value = _goal_quantity(market, pair[0], pair[1])
+    word = og.grade_asian_total(value, total, side)
+    if word is None:
+        return _not_gradeable(
+            "count line %s could not be graded" % (total,))
+    frac = STAKE_FRACTION[word]
+    return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+            "profit_fraction": frac,
+            "profit_units": profit_units(frac, odds)
+            if odds is not None else None,
+            "reason": None}
+
+
+def _goal_quantity(market, home, away):
+    """Home, away or total goals named by an exact or odd/even market."""
+    low = str(market or "").lower()
+    if "home" in low and "away" not in low:
+        return home
+    if "away" in low and "home" not in low:
+        return away
+    return home + away
+
+
+def _range_wins(outcome, value):
+    """Exact, range or top-band goal-count outcome, else None."""
+    label = str(outcome or "").strip().lower()
+    if label == "no goal":
+        return value == 0
+    match = re.fullmatch(r"(\d+)-(\d+)\+", label)
+    if match:
+        # Goal Bounds top bands are written 1-3+ and 2-3+: the lower
+        # bound is the settlement test and the top is open.
+        return value >= int(match.group(1))
+    match = re.fullmatch(r"(\d+)-(\d+)", label)
+    if match:
+        return int(match.group(1)) <= value <= int(match.group(2))
+    match = re.fullmatch(r"(\d+)\+", label)
+    if match:
+        return value >= int(match.group(1))
+    if re.fullmatch(r"\d+", label):
+        return value == int(label)
+    return None
+
+
+def _result_token_wins(token, home, away):
+    token = str(token or "").strip().lower()
+    return {
+        "home": home > away,
+        "draw": home == away,
+        "away": home < away,
+        "home/draw": home >= away,
+        "1x": home >= away,
+        "draw/away": home <= away,
+        "x2": home <= away,
+        "home/away": home != away,
+        "12": home != away,
+    }.get(token)
+
+
+def _gg_token_wins(token, home, away):
+    token = str(token or "").strip().lower()
+    if token in ("yes", "gg"):
+        return home > 0 and away > 0
+    if token in ("no", "ng"):
+        return home == 0 or away == 0
+    return None
+
+
+def _smart_combo_wins(outcome, home, away):
+    """Pre-canned joint outcome such as Home / Over 1.5 / GG.
+
+    Every token must parse under a proven meaning. One unknown token
+    returns None, so the caller refuses by name and never guesses.
+    """
+    tokens = [part.strip() for part in str(outcome or "").split("/")]
+    if not tokens or any(not part for part in tokens):
+        return None
+    wins = True
+    for token in tokens:
+        result = _result_token_wins(token, home, away)
+        if result is not None:
+            wins = wins and result
+            continue
+        gg = _gg_token_wins(token, home, away)
+        if gg is not None:
+            wins = wins and gg
+            continue
+        match = re.fullmatch(r"(over|under)\s+(\d+(?:\.\d+)?)",
+                             token.lower())
+        if match:
+            line = float(match.group(2))
+            total = home + away
+            wins = wins and (
+                total > line if match.group(1) == "over"
+                else total < line)
+            continue
+        return None
+    return wins
+
+
+# Offered Correct Score ladders, from the offered-outcome census in
+# files/golden_master/corpus/inputs/events.json: market 45 Correct
+# Score names every score in the 0:0 to 4:4 square plus Other, and
+# markets 81 and 98, first-half and second-half Correct Score, each
+# name the nine scores below plus Other. Other therefore means a
+# realised score outside the named ladder for that period, never a
+# guessed scoreline. If a future census shows a wider ladder, this
+# table and its boundary test must move in the same change.
+_CORRECT_SCORE_NAMED = {
+    "ft": frozenset((home, away) for home in range(5)
+                    for away in range(5)),
+    "half": frozenset({
+        (0, 0), (1, 1), (2, 2), (1, 0), (2, 0), (2, 1),
+        (0, 1), (0, 2), (1, 2)}),
+}
+
+
+def _correct_score_grade(key, market, outcome, mr, odds):
+    """Grade Multiscores and Correct Score shapes from the scoreline."""
+    if key == "correct_score:multiscores":
+        score = _period_score(mr, market)
+        if score is None:
+            return _not_gradeable(
+                "half Multiscores market needs a sound half-time "
+                "score")
+        word = og.grade_multiscore(score[0], score[1], outcome)
+        if word is None:
+            return _not_gradeable(
+                "unreadable Multiscores outcome: %r" % (outcome,))
+        return _win_loss(word == "win", odds)
+    if key == "correct_score:ht_ft":
+        if "4+" in outcome:
+            return _not_gradeable(
+                "half-time/full-time correct score outcome %r carries "
+                "a 4+ band whose exact settlement meaning is not "
+                "proven in the result feed, refusing to guess"
+                % (outcome,))
+        match = re.fullmatch(
+            r"(\d+)\s*[:\-]\s*(\d+)\s+(\d+)\s*[:\-]\s*(\d+)",
+            outcome.strip())
+        if not match:
+            return _not_gradeable(
+                "unparseable half-time/full-time correct score "
+                "outcome: %r" % (outcome,))
+        half = _half_score(mr, "1st Half")
+        if half is None:
+            return _not_gradeable(
+                "half-time/full-time correct score needs a sound "
+                "half-time score")
+        wanted_half = (int(match.group(1)), int(match.group(2)))
+        wanted_full = (int(match.group(3)), int(match.group(4)))
+        return _win_loss(
+            half == wanted_half
+            and (mr.home_goals, mr.away_goals) == wanted_full,
+            odds)
+    score = _period_score(mr, market)
+    if score is None:
+        return _not_gradeable(
+            "half correct score needs a sound half-time score")
+    label = outcome.strip()
+    if label.lower() == "other":
+        named = _CORRECT_SCORE_NAMED[
+            "half" if key in ("correct_score:fh",
+                              "correct_score:sh") else "ft"]
+        return _win_loss(score not in named, odds)
+    match = re.fullmatch(r"(\d+)\s*[:\-]\s*(\d+)", label)
+    if not match:
+        # A list-shaped Multiscores label can arrive under the wider
+        # correct-score family with a shortened market name. The
+        # imported Oracle rule is still the exact settlement meaning
+        # for that label. Plain Draw and Other stay correct-score
+        # outcomes and never widen into Multiscores groups here.
+        if "," in outcome or outcome in (
+                "Other Homewin", "Other Awaywin"):
+            word = og.grade_multiscore(
+                mr.home_goals, mr.away_goals, outcome)
+            if word is not None and key == "correct_score:exact":
+                return _win_loss(word == "win", odds)
+        return _not_gradeable(
+            "unparseable correct score outcome: %r" % (outcome,))
+    return _win_loss(
+        score == (int(match.group(1)), int(match.group(2))), odds)
+
+
+# Known families whose settlement basis is absent from the result
+# feed. The rule exists and refuses by name, like to_qualify, so one
+# such pick cannot stop scoring, learning, settlement and health for
+# the whole board. None of these reasons invents a result.
+_UNAVAILABLE_FAMILY_REASONS = {
+    "player_props": (
+        "player prop needs player-level result data, which the "
+        "result feed does not carry"),
+    "timing": (
+        "timing market needs goal timing or goal order data, which "
+        "the result feed does not carry"),
+    "specials": (
+        "specials market needs its named event result, which the "
+        "result feed does not carry"),
+    "consecutive_goals": (
+        "consecutive-goals market needs the goal sequence, which "
+        "the result feed does not carry"),
+    "early_up": (
+        "early-up market is path dependent and needs the in-play "
+        "lead history, which the result feed does not carry"),
+}
 
 
 def grade_goat_pick(pick, result_row):
@@ -526,6 +1058,35 @@ def grade_goat_pick(pick, result_row):
         key = market_grade_key({**pick, "market_family": fam})
         if key is None:
             _no_rule(pick, key, "market shape matches no grading rule")
+        # Name-first settlement identity, matching market_grade_key:
+        # a corner or count market stamped halves or handicap still
+        # settles on its count, never on goals.
+        low_market = market.lower()
+        if "corner" in low_market:
+            fam = "corners"
+        elif key.startswith("count:"):
+            fam = "cards_shots_fouls_offsides"
+        if market in ("Home No Bet", "Away No Bet"):
+            # The named side is the refund side, whatever family
+            # stamp the pick carries. Home No Bet offers Draw and
+            # Away and pushes on a home win. Away No Bet offers
+            # Home and Draw and pushes on an away win. An outcome
+            # the market does not offer refuses before any push.
+            offered = (("Draw", "Away") if market == "Home No Bet"
+                       else ("Home", "Draw"))
+            if outcome not in offered:
+                return _not_gradeable(
+                    "outcome %r is not offered on %r, refusing to "
+                    "guess" % (outcome, market))
+            refund_side = "home" if market == "Home No Bet" else "away"
+            if _result_token_wins(
+                    refund_side, mr.home_goals, mr.away_goals):
+                return {"outcome": "P", "outcome_word": "push",
+                        "profit_fraction": 0.0,
+                        "profit_units": 0.0, "reason": None}
+            return _win_loss(
+                _result_token_wins(
+                    outcome, mr.home_goals, mr.away_goals), odds)
         if fam == "1x2":
             mt = {"Home": "home", "Draw": "draw", "Away": "away"}.get(outcome)
             if mt is None:
@@ -538,7 +1099,7 @@ def grade_goat_pick(pick, result_row):
                 return _not_gradeable(f"unparseable DC outcome: {outcome!r}")
             return _grade_via_leg(mt, mr, odds)
         if fam == "draw_no_bet":
-            side = _side_from_outcome(outcome)
+            side = _bare_side_from_outcome(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable DNB outcome: {outcome!r}")
             return _grade_via_leg(f"dnb_{side}", mr, odds)
@@ -546,11 +1107,21 @@ def grade_goat_pick(pick, result_row):
             hcp = _spec_value(spec, "hcp")
             if hcp is None:
                 return _not_gradeable(f"AH pick without hcp specifier: {spec!r}")
-            side = _side_from_outcome(outcome)
+            side, written_line = _asian_handicap_side_and_line(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable AH outcome: {outcome!r}")
             # Bookie hcp is the HOME handicap: Away line is -hcp.
             line = hcp if side == "home" else -hcp
+            if written_line is not None and abs(written_line - line) > 1e-9:
+                # The outcome writes the side's own line and the
+                # specifier writes the home line, so the two name
+                # the same proposition only when they agree on
+                # these terms. A disagreement means one record is
+                # wrong, and grading either guesses which.
+                return _not_gradeable(
+                    f"unparseable AH outcome: {outcome!r} written "
+                    f"line {written_line} disagrees with hcp "
+                    f"specifier {spec!r}, refusing to guess")
             if not og.is_settleable_line(line):
                 return _not_gradeable(
                     f"AH line {line} is not a whole/half/quarter line -- feed bug, refusing to guess")
@@ -628,6 +1199,17 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "btts":
+            if "&" in market or "&" in outcome:
+                # A combination market stamped as plain both teams
+                # to score is mapped and evaluated, never priced as
+                # a candidate source. Its combined settlement
+                # meaning is not proven in this adapter, so refuse
+                # as a known missing basis instead of calling the
+                # signed record malformed or guessing one leg.
+                return _not_gradeable(
+                    "combo outcome semantics not proven for market "
+                    "%r and outcome %r, refusing to guess"
+                    % (market, outcome))
             if market in ("1st Half - GG/NG", "2nd Half - GG/NG"):
                 _score = _half_score(mr, market)
                 if _score is None:
@@ -696,6 +1278,51 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "halves":
+            if key == "halves:highest":
+                first = _half_score(mr, "1st Half")
+                second = _half_score(mr, "2nd Half")
+                if first is None or second is None:
+                    return _not_gradeable(
+                        "highest-scoring-half market needs a sound "
+                        "half-time score")
+                if market.startswith("Home "):
+                    first_value, second_value = first[0], second[0]
+                elif market.startswith("Away "):
+                    first_value, second_value = first[1], second[1]
+                else:
+                    first_value = first[0] + first[1]
+                    second_value = second[0] + second[1]
+                realised = (
+                    "1st half" if first_value > second_value
+                    else "2nd half" if second_value > first_value
+                    else "equal")
+                if outcome.strip().lower() not in (
+                        "1st half", "2nd half", "equal"):
+                    return _not_gradeable(
+                        "unparseable highest-scoring-half outcome: %r"
+                        % (outcome,))
+                return _win_loss(
+                    outcome.strip().lower() == realised, odds)
+            if key in ("halves:dnb:fh", "halves:dnb:sh"):
+                score = _half_score(
+                    mr,
+                    "1st Half" if key.endswith(":fh") else "2nd Half")
+                if score is None:
+                    return _not_gradeable(
+                        "half draw-no-bet market needs a sound "
+                        "half-time score")
+                side = _bare_side_from_outcome(outcome)
+                if side is None:
+                    return _not_gradeable(
+                        "unparseable half draw-no-bet outcome: %r"
+                        % (outcome,))
+                if score[0] == score[1]:
+                    return {"outcome": "P", "outcome_word": "push",
+                            "profit_fraction": 0.0,
+                            "profit_units": 0.0, "reason": None}
+                won = (score[0] > score[1] if side == "home"
+                       else score[1] > score[0])
+                return _win_loss(won, odds)
             if market in ("1st H Res Or Match Res",
                           "1st Half Result or Match Result"):
                 # Sportradar market 1179. Payload marketGuide:
@@ -738,23 +1365,50 @@ def grade_goat_pick(pick, result_row):
                         "profit_units": profit_units(frac, odds)
                         if odds is not None else None,
                         "reason": None}
-            if "Win Both Halves" in market:
-                side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
-                if side is None or outcome not in ("Yes", "No"):
-                    return _not_gradeable(f"unparseable Win Both Halves market: {market!r}")
-                graded = _grade_via_leg(f"wbh_{side}", mr, odds)
-                if outcome == "No" and graded.get("outcome") in ("W", "L"):
-                    won = graded["outcome"] == "L"
-                    graded = {**graded, "outcome": "W" if won else "L",
-                              "profit_fraction": (odds - 1) if won and odds else (-1 if not won else None),
-                              "profit_units": (odds - 1) if won and odds else (-1 if not won else None)}
-                return graded
-            if "Win Either Half" in market:
-                side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
-                if side is None:
-                    return _not_gradeable(f"unparseable Win Either Half market: {market!r}")
-                # ORACLE weh_*: outscore in EITHER half (not "led at HT or FT").
-                return _grade_via_leg(f"weh_{side}", mr, odds)
+            if "Win Both Halves" in market \
+                    or "Win Either Half" in market:
+                # The Oracle leg settles the Yes proposition: win
+                # both halves, or outscore in either half. A No
+                # outcome is the exact complement through the same
+                # win and loss helper, so letter, word, profit
+                # fraction and profit units can never disagree.
+                # Two outcome spellings name that Yes proposition:
+                # the word Yes itself, and the side word when it
+                # names the same side the market names, as in the
+                # recorded pick market "Home Win Either Half" with
+                # outcome "Home". The opposite side word, a market
+                # with no side, and every other outcome word refuse
+                # below, because their proposition is not proven.
+                # The side word must be a separate word, with a
+                # space after it, as in every proven producer shape
+                # ("Home Win Either Half", "Home To Win Either
+                # Half", "Home Team to Win Either Half"). A bare
+                # prefix would read a name that merely starts with
+                # the letters Home or Away, such as "Homestead Win
+                # Either Half", as naming that side and guess the
+                # booked proposition.
+                side = ("home" if market.startswith("Home ")
+                        else "away" if market.startswith("Away ")
+                        else None)
+                if outcome in ("Yes", "No"):
+                    yes = outcome == "Yes"
+                elif side is not None and outcome == side.capitalize():
+                    yes = True
+                else:
+                    yes = None
+                if side is None or yes is None:
+                    return _not_gradeable(
+                        "unparseable win-halves market %r outcome "
+                        "%r" % (market, outcome))
+                leg = ("wbh_%s" if "Win Both Halves" in market
+                       else "weh_%s") % side
+                graded = _grade_via_leg(leg, mr, odds)
+                if graded.get("outcome") not in ("W", "L"):
+                    return graded
+                yes_won = graded["outcome"] == "W"
+                return _win_loss(
+                    yes_won if yes else not yes_won,
+                    odds)
             if "Double Chance" in market:
                 # 2nd Half Double Chance (14 legs on 8 Dec 2026): a DC pick
                 # has no total specifier, so it must be graded BEFORE the
@@ -805,11 +1459,15 @@ def grade_goat_pick(pick, result_row):
             # through the oracle's cs_/wtn_ legs, whose fh_/sh_
             # prefixes grade the half score (a missing HT score is
             # not_gradeable, never graded from the FT score).
-            if outcome != "Yes":
+            if outcome != "Yes" and key != "clean_sheet:or_any":
                 return _not_gradeable(
                     f"Clean Sheet No is not priced (Yes only): {market!r}")
             side = "home" if "Home" in market else ("away" if "Away" in market else None)
             if key == "clean_sheet:or_any":
+                if outcome not in ("Yes", "No"):
+                    return _not_gradeable(
+                        "unparseable Or-Any-Clean-Sheet outcome: %r"
+                        % (outcome,))
                 if "Draw Or" in market:
                     won = (mr.home_goals == mr.away_goals
                            or mr.home_goals == 0 or mr.away_goals == 0)
@@ -822,6 +1480,8 @@ def grade_goat_pick(pick, result_row):
                 else:
                     won = (mr.away_goals > mr.home_goals
                            or mr.home_goals == 0 or mr.away_goals == 0)
+                if outcome == "No":
+                    won = not won
                 word = "win" if won else "loss"
                 frac = STAKE_FRACTION[word]
                 return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
@@ -886,6 +1546,29 @@ def grade_goat_pick(pick, result_row):
             return _win_loss(_yes if outcome == "Yes" else not _yes,
                              odds)
         if fam == "both_halves":
+            if key == "both_halves:team_score":
+                first = _half_score(mr, "1st Half")
+                second = _half_score(mr, "2nd Half")
+                if first is None or second is None:
+                    return _not_gradeable(
+                        "score-in-both-halves market needs a sound "
+                        "half-time score")
+                if outcome not in ("Yes", "No"):
+                    return _not_gradeable(
+                        "unparseable score-in-both-halves outcome: %r"
+                        % (outcome,))
+                if market.startswith("Home "):
+                    index = 0
+                elif market.startswith("Away "):
+                    index = 1
+                else:
+                    return _not_gradeable(
+                        "score-in-both-halves market does not name "
+                        "a side: %r" % (market,))
+                scored_both = first[index] > 0 and second[index] > 0
+                return _win_loss(
+                    scored_both if outcome == "Yes"
+                    else not scored_both, odds)
             total = _spec_value(spec, "total")
             if total is None:
                 return _not_gradeable(f"both-halves pick without total specifier: {spec!r}")
@@ -897,74 +1580,146 @@ def grade_goat_pick(pick, result_row):
                 return _not_gradeable(f"unparseable Both Halves outcome: {outcome!r}")
             return _grade_via_leg(f"bh_{direction}{_digits_line(total)}_{selected}", mr, odds)
         if fam == "corners":
-            total = _spec_value(spec, "total")
-            if total is None:
-                m = re.search(r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
-                total = float(m.group(1) or m.group(2)) if m else None
-            if total is None:
-                return _not_gradeable(f"corners pick without a line: {market!r} {outcome!r}")
-            side = "over" if "Over" in outcome else ("under" if "Under" in outcome else None)
-            if side is None:
-                return _not_gradeable(f"unparseable corners outcome: {outcome!r}")
-            scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
-            return _grade_via_leg(f"corners{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
-                                  mr, odds, line=total)
+            low = market.lower()
+            if "odd/even" in low:
+                pair = _count_pair(mr, "corners", market)
+                if pair is None:
+                    return _not_gradeable(
+                        "odd/even corners market needs the corner "
+                        "count for its period, which the result "
+                        "feed did not carry")
+                value = _goal_quantity(market, pair[0], pair[1])
+                label = outcome.strip().lower()
+                if label not in ("odd", "even"):
+                    return _not_gradeable(
+                        "unparseable odd/even corners outcome: %r"
+                        % (outcome,))
+                return _win_loss(
+                    value % 2 == (1 if label == "odd" else 0), odds)
+            if "handicap" in low:
+                handicap = re.fullmatch(
+                    r"(Home|Away)\s*\(([+-][\d.]+)\)",
+                    outcome.strip())
+                if not handicap:
+                    return _not_gradeable(
+                        "corner handicap outcome %r does not carry "
+                        "a signed line, refusing to guess"
+                        % (outcome,))
+                pair = _count_pair(mr, "corners", market)
+                if pair is None:
+                    return _not_gradeable(
+                        "corner handicap market needs the corner "
+                        "count for its period, which the result "
+                        "feed did not carry")
+                line = float(handicap.group(2))
+                if not og.is_settleable_line(line):
+                    return _not_gradeable(
+                        "corner handicap line %s is not a whole, "
+                        "half or quarter line, refusing to guess"
+                        % (line,))
+                goals_for, goals_against = (
+                    (pair[0], pair[1])
+                    if handicap.group(1) == "Home"
+                    else (pair[1], pair[0]))
+                word = og.grade_asian_handicap(
+                    goals_for, goals_against, line)
+                if word is None:
+                    return _not_gradeable(
+                        "corner handicap line %s could not be "
+                        "graded" % (line,))
+                frac = STAKE_FRACTION[word]
+                return {"outcome": og.RESULT_LETTER[word],
+                        "outcome_word": word,
+                        "profit_fraction": frac,
+                        "profit_units": profit_units(frac, odds)
+                        if odds is not None else None,
+                        "reason": None}
+            if "last corner" in low or "xth corner" in low \
+                    or "first corner" in low:
+                return _not_gradeable(
+                    "corner order market %r needs the corner "
+                    "sequence, which the result feed does not "
+                    "carry" % (market,))
+            if "1x2" in low or "range" in low:
+                pair = _count_pair(mr, "corners", market)
+                if pair is None:
+                    return _not_gradeable(
+                        "corner market %r needs the corner count "
+                        "for its period, which the result feed "
+                        "did not carry" % (market,))
+                if "1x2" in low:
+                    won = _result_token_wins(
+                        outcome, pair[0], pair[1])
+                    if won is None:
+                        return _not_gradeable(
+                            "unparseable corner 1X2 outcome: %r"
+                            % (outcome,))
+                    return _win_loss(won, odds)
+                value = _goal_quantity(market, pair[0], pair[1])
+                won = _range_wins(outcome, value)
+                if won is None:
+                    return _not_gradeable(
+                        "unparseable corner range outcome: %r"
+                        % (outcome,))
+                return _win_loss(won, odds)
+            return _count_total_grade(
+                mr, "corners", market, outcome, spec, odds)
         if fam == "cards_shots_fouls_offsides":
-            total = _spec_value(spec, "total")
-            if total is None:
-                m = re.search(r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
-                total = float(m.group(1) or m.group(2)) if m else None
-            if total is None:
-                return _not_gradeable(f"count pick without a line: {market!r} {outcome!r}")
-            side = "over" if "Over" in outcome else ("under" if "Under" in outcome else None)
-            if side is None:
-                return _not_gradeable(f"unparseable count outcome: {outcome!r}")
+            if "player" in market.lower():
+                return _not_gradeable(
+                    "player count market %r needs player-level "
+                    "result data, which the result feed does not "
+                    "carry" % (market,))
             stat = None
             low = market.lower()
             if "card" in low or "booking" in low:
                 stat = "cards"
             elif "shot" in low:
-                stat = "sot" if ("on target" in low or "sot" in low) else "shots"
+                stat = ("sot" if ("on target" in low or "sot" in low)
+                        else "shots")
             elif "foul" in low:
                 stat = "fouls"
             elif "offside" in low:
                 stat = "offsides"
             if stat is None:
-                _no_rule(pick, key,
-                         f"count market has no recognised stat: {market!r}")
-            scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
-            return _grade_via_leg(f"{stat}{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
-                                  mr, odds, line=total)
+                return _not_gradeable(
+                    "count market %r needs a stat count that the "
+                    "result feed does not carry" % (market,))
+            return _count_total_grade(
+                mr, stat, market, outcome, spec, odds)
         if fam == "shots_on_target":
-            # Phase 1 (10 Dec 2026): SoT Over/Under, match total or
-            # team scope, graded on the result feed's counts.sot pair
-            # via the oracle's sot count legs — the same construction
-            # as the count branch above (verified: sot_home_over_35,
-            # sot_over_85 settle). A fixture whose feed carries no SoT
-            # count stays not_gradeable, never graded on a made-up 0.
-            # Whole lines push through the oracle, like totals.
-            total = _spec_value(spec, "total")
-            if total is None:
-                m = re.search(r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
-                total = float(m.group(1) or m.group(2)) if m else None
-            if total is None:
-                return _not_gradeable(
-                    f"shots-on-target pick without a line: {market!r} {outcome!r}")
-            side = "over" if "Over" in outcome else ("under" if "Under" in outcome else None)
-            if side is None:
-                return _not_gradeable(
-                    f"unparseable shots-on-target outcome: {outcome!r}")
-            scope = "_home" if "Home" in market else ("_away" if "Away" in market else "")
-            return _grade_via_leg(f"sot{scope}_{side}_{_digits_line(total)}".replace(".", "_"),
-                                  mr, odds, line=total)
+            # Match total or team scope, graded on the result feed
+            # shots-on-target pair in the named period. A half market
+            # refuses because the feed carries no half pair, and a
+            # missing count never becomes a made-up zero.
+            return _count_total_grade(
+                mr, "sot", market, outcome, spec, odds)
         if fam == "goal_bounds":
-            m = re.search(r"(Home|Away)?\s*(\d+)\s*-\s*(\d+)\+?", outcome)
-            if not m:
+            # Scope rides in the market name for half and team
+            # variants, and sometimes in an outcome prefix. Grading
+            # a first-half or team bound on the full-time total is a
+            # silent mis-grade, so the period and side are resolved
+            # before the range test.
+            score = _period_score(mr, market)
+            if score is None:
                 return _not_gradeable(
-                    f"goal-bounds range is ambiguous from the recorded outcome text {outcome!r} -- never guessed")
-            scope = {"Home": "home", "Away": "away"}.get(m.group(1), "match")
-            lo, hi = int(m.group(2)), int(m.group(3))
-            return _grade_via_leg(f"gb_{scope}_{lo}_{hi}", mr, odds)
+                    "half goal-bounds market needs a sound "
+                    "half-time score")
+            label = outcome.strip()
+            prefix = re.match(r"(Home|Away)\s+(.+)$", label)
+            if prefix:
+                value = score[0] if prefix.group(1) == "Home" \
+                    else score[1]
+                label = prefix.group(2)
+            else:
+                value = _goal_quantity(market, score[0], score[1])
+            won = _range_wins(label, value)
+            if won is None:
+                return _not_gradeable(
+                    "goal-bounds range is ambiguous from the "
+                    "recorded outcome text %r, never guessed"
+                    % (outcome,))
+            return _win_loss(won, odds)
         if fam == "result_and_totals":
             # Bookie "Result & Total Goals" is an AND: side wins AND total.
             # The side is a plain result (Home/Draw/Away) or a double
@@ -977,8 +1732,95 @@ def grade_goat_pick(pick, result_row):
             # Graded mechanically here; whether such picks may be SELECTED
             # at all is the open rule-17 decision (F-241) -- this branch
             # does not decide it.
+            m_union = re.match(
+                r"(Home|Away|Draw)(?: Team)? Or "
+                r"(GG/NG|Any Clean Sheet)$", market)
+            if m_union and outcome in ("Yes", "No"):
+                side_won = _result_token_wins(
+                    m_union.group(1), mr.home_goals, mr.away_goals)
+                other = (
+                    mr.home_goals > 0 and mr.away_goals > 0
+                    if m_union.group(2) == "GG/NG"
+                    else mr.home_goals == 0 or mr.away_goals == 0)
+                union = side_won or other
+                return _win_loss(
+                    union if outcome == "Yes" else not union, odds)
+            m_total_gg = re.fullmatch(
+                r"(Over|Under)\s+([\d.]+)\s*&\s*(Yes|No)", outcome)
+            if m_total_gg:
+                line = float(m_total_gg.group(2))
+                total = mr.home_goals + mr.away_goals
+                total_won = (
+                    total > line if m_total_gg.group(1) == "Over"
+                    else total < line)
+                gg = mr.home_goals > 0 and mr.away_goals > 0
+                gg_won = gg if m_total_gg.group(3) == "Yes" else not gg
+                return _win_loss(total_won and gg_won, odds)
+            m_ht_ft_total = re.fullmatch(
+                r"(Home|Draw|Away)/(Home|Draw|Away)\s*&\s*"
+                r"(Over|Under)\s+([\d.]+)", outcome)
+            if m_ht_ft_total and (
+                    "halftime/fulltime" in market.lower()
+                    or "ht/ft" in market.lower()):
+                # The same outcome text is a double chance joined
+                # with a total on a double-chance market. The market
+                # name decides which settlement meaning applies.
+                half = _half_score(mr, "1st Half")
+                if half is None:
+                    return _not_gradeable(
+                        "half-time/full-time and total market needs "
+                        "a sound half-time score")
+                half_won = _result_token_wins(
+                    m_ht_ft_total.group(1), half[0], half[1])
+                full_won = _result_token_wins(
+                    m_ht_ft_total.group(2),
+                    mr.home_goals, mr.away_goals)
+                total_score = (
+                    half if "1st half total" in market.lower()
+                    else (mr.home_goals, mr.away_goals))
+                line = float(m_ht_ft_total.group(4))
+                total = total_score[0] + total_score[1]
+                total_won = (
+                    total > line
+                    if m_ht_ft_total.group(3) == "Over"
+                    else total < line)
+                return _win_loss(
+                    half_won and full_won and total_won, odds)
+            # Half result and total shapes settle both legs in the
+            # named half. HT DC and Over/Under is the half-time
+            # double chance joined with the half-time total.
+            period_market = market
+            if market.lower().startswith("ht dc"):
+                period_market = "1st Half"
+            period_score = _period_score(mr, period_market)
+            if period_score is None:
+                return _not_gradeable(
+                    "half result-and-total market needs a sound "
+                    "half-time score")
             m_or = _R_AND_TOTALS_OR.match(market)
             if m_or and outcome in ("Yes", "No"):
+                if period_score != (mr.home_goals, mr.away_goals):
+                    side_won = _result_token_wins(
+                        m_or.group(1),
+                        period_score[0], period_score[1])
+                    total = _spec_value(spec, "total")
+                    if total is None:
+                        return _not_gradeable(
+                            "half OR market without total specifier: "
+                            "%r" % (spec,))
+                    if not og.is_half(total):
+                        return _not_gradeable(
+                            "half OR market needs a half line: %r"
+                            % (spec,))
+                    period_total = period_score[0] + period_score[1]
+                    total_won = (
+                        period_total > total
+                        if m_or.group(2) == "Over"
+                        else period_total < total)
+                    union = side_won or total_won
+                    return _win_loss(
+                        union if outcome == "Yes" else not union,
+                        odds)
                 total = _spec_value(spec, "total")
                 if total is None:
                     return _not_gradeable(
@@ -1012,13 +1854,10 @@ def grade_goat_pick(pick, result_row):
                         "reason": None}
             m_dc = _R_AND_TOTALS_DC.match(outcome)
             if m_dc:
-                won_side = {
-                    "Home/Draw": mr.home_goals >= mr.away_goals,
-                    "Home/Away": mr.home_goals != mr.away_goals,
-                    "Draw/Away": mr.home_goals <= mr.away_goals,
-                }[m_dc.group(1)]
+                won_side = _result_token_wins(
+                    m_dc.group(1), period_score[0], period_score[1])
                 line = float(m_dc.group(3))
-                total = mr.home_goals + mr.away_goals
+                total = period_score[0] + period_score[1]
                 won_total = total > line if m_dc.group(2) == "Over" else total < line
                 word = "win" if (won_side and won_total) else "loss"
                 frac = STAKE_FRACTION[word]
@@ -1030,12 +1869,10 @@ def grade_goat_pick(pick, result_row):
             if not m:
                 _no_rule(pick, key,
                          f"result-and-totals outcome not parseable as side AND total: {outcome!r}")
-            side = m.group(1).lower()
-            won_side = {"home": mr.home_goals > mr.away_goals,
-                        "away": mr.away_goals > mr.home_goals,
-                        "draw": mr.home_goals == mr.away_goals}[side]
+            won_side = _result_token_wins(
+                m.group(1), period_score[0], period_score[1])
             line = float(m.group(3))
-            total = mr.home_goals + mr.away_goals
+            total = period_score[0] + period_score[1]
             won_total = total > line if m.group(2) == "Over" else total < line
             word = "win" if (won_side and won_total) else "loss"
             frac = STAKE_FRACTION[word]
@@ -1154,6 +1991,210 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
+        if fam in ("exact_goals", "odd_even"):
+            score = _period_score(mr, market)
+            if score is None:
+                return _not_gradeable(
+                    "half exact-goals or odd/even market needs a "
+                    "sound half-time score")
+            value = _goal_quantity(market, score[0], score[1])
+            if fam == "exact_goals":
+                won = _range_wins(outcome, value)
+                if won is None:
+                    return _not_gradeable(
+                        "unparseable exact-goals outcome: %r"
+                        % (outcome,))
+                return _win_loss(won, odds)
+            label = outcome.strip().lower()
+            if label not in ("odd", "even"):
+                return _not_gradeable(
+                    "unparseable odd/even outcome: %r" % (outcome,))
+            return _win_loss(
+                value % 2 == (1 if label == "odd" else 0), odds)
+        if fam == "winning_margin":
+            score = _period_score(mr, market)
+            if score is None:
+                return _not_gradeable(
+                    "half winning-margin market needs a sound "
+                    "half-time score")
+            label = outcome.strip().lower()
+            if label == "draw":
+                return _win_loss(score[0] == score[1], odds)
+            match = re.fullmatch(r"(home|away) by (\d+)(\+)?", label)
+            if not match:
+                return _not_gradeable(
+                    "unparseable winning-margin outcome: %r"
+                    % (outcome,))
+            margin = (score[0] - score[1]
+                      if match.group(1) == "home"
+                      else score[1] - score[0])
+            wanted = int(match.group(2))
+            return _win_loss(
+                margin >= wanted if match.group(3)
+                else margin == wanted, odds)
+        if fam == "which_team_to_score":
+            score = _period_score(mr, market)
+            if score is None:
+                return _not_gradeable(
+                    "half which-team-to-score market needs a sound "
+                    "half-time score")
+            won = {
+                "none": score[0] == 0 and score[1] == 0,
+                "only home": score[0] > 0 and score[1] == 0,
+                "only away": score[1] > 0 and score[0] == 0,
+                "both teams": score[0] > 0 and score[1] > 0,
+            }.get(outcome.strip().lower())
+            if won is None:
+                return _not_gradeable(
+                    "unparseable which-team-to-score outcome: %r"
+                    % (outcome,))
+            return _win_loss(won, odds)
+        if fam == "combos":
+            low = market.lower()
+            if "ht/ft" in low or "halftime/fulltime" in low:
+                return _not_gradeable(
+                    "combo outcome semantics not proven for market "
+                    "%r and outcome %r, refusing to guess"
+                    % (market, outcome))
+            if "smart combo" in low:
+                score = _period_score(mr, market)
+                if score is None:
+                    return _not_gradeable(
+                        "half Smart Combo market needs a sound "
+                        "half-time score")
+                won = _smart_combo_wins(outcome, score[0], score[1])
+                if won is None:
+                    return _not_gradeable(
+                        "combo outcome semantics not proven for %r, "
+                        "refusing to guess" % (outcome,))
+                return _win_loss(won, odds)
+            parts = [part.strip() for part in outcome.split("&")]
+            if len(parts) != 2:
+                return _not_gradeable(
+                    "combo outcome semantics not proven for %r, "
+                    "refusing to guess" % (outcome,))
+            if "both teams score" in low:
+                # A named half both-teams-score leg settles in that
+                # half beside the full-time result. A market naming
+                # no half settles both legs at full time, never in
+                # an assumed second half.
+                if "1st half" in low or "2nd half" in low:
+                    half_market = (
+                        "1st Half" if "1st half" in low
+                        else "2nd Half")
+                    half = _half_score(mr, half_market)
+                    if half is None:
+                        return _not_gradeable(
+                            "combo with half both-teams-score "
+                            "needs a sound half-time score")
+                    gg_score = half
+                else:
+                    gg_score = (mr.home_goals, mr.away_goals)
+                result = _result_token_wins(
+                    parts[0], mr.home_goals, mr.away_goals)
+                gg = _gg_token_wins(
+                    parts[1], gg_score[0], gg_score[1])
+            else:
+                score = _period_score(mr, market)
+                if score is None:
+                    return _not_gradeable(
+                        "half combo needs a sound half-time score")
+                result = _result_token_wins(
+                    parts[0], score[0], score[1])
+                gg = _gg_token_wins(parts[1], score[0], score[1])
+            if result is None or gg is None:
+                return _not_gradeable(
+                    "combo outcome semantics not proven for %r, "
+                    "refusing to guess" % (outcome,))
+            return _win_loss(result and gg, odds)
+        if fam == "correct_score":
+            return _correct_score_grade(
+                key, market, outcome, mr, odds)
+        if fam == "ht_ft":
+            half = _half_score(mr, "1st Half")
+            if half is None:
+                return _not_gradeable(
+                    "half-time/full-time market needs a sound "
+                    "half-time score")
+            parts = [part.strip() for part in outcome.split("/")]
+            if len(parts) != 2:
+                return _not_gradeable(
+                    "unparseable half-time/full-time outcome: %r"
+                    % (outcome,))
+            half_result = _result_token_wins(
+                parts[0], half[0], half[1])
+            full_result = _result_token_wins(
+                parts[1], mr.home_goals, mr.away_goals)
+            if half_result is None or full_result is None:
+                return _not_gradeable(
+                    "unparseable half-time/full-time outcome: %r"
+                    % (outcome,))
+            return _win_loss(half_result and full_result, odds)
+        if fam == "bookings":
+            # Oracle bookings arithmetic: a yellow card counts one
+            # booking and a red card counts two. Booking points
+            # count ten for a yellow card and twenty-five for a red
+            # card. Plain card count is a different market and must
+            # never settle either shape. The feed carries no half
+            # yellow and red split, so half bookings refuse by name.
+            if _is_first_half(market) or _is_second_half(market):
+                return _not_gradeable(
+                    "half bookings market %r needs the half yellow "
+                    "and red card split, which the result feed "
+                    "does not carry" % (market,))
+            if mr.yellow is None or mr.red is None:
+                return _not_gradeable(
+                    "bookings market %r needs the yellow and red "
+                    "card split, which the result feed did not "
+                    "carry" % (market,))
+            total = _spec_value(spec, "total")
+            if total is None:
+                match = re.search(
+                    r"Over\s+([\d.]+)|Under\s+([\d.]+)", outcome)
+                total = float(match.group(1) or match.group(2)) \
+                    if match else None
+            side = ("over" if "Over" in outcome
+                    else "under" if "Under" in outcome else None)
+            if total is None or side is None:
+                return _not_gradeable(
+                    "unparseable bookings outcome: %r" % (outcome,))
+            if not og.is_settleable_line(total):
+                return _not_gradeable(
+                    "bookings line %s is not a whole, half or "
+                    "quarter line, refusing to guess" % (total,))
+            if "point" in market.lower():
+                pair = (10 * mr.yellow[0] + 25 * mr.red[0],
+                        10 * mr.yellow[1] + 25 * mr.red[1])
+            else:
+                pair = (mr.yellow[0] + 2 * mr.red[0],
+                        mr.yellow[1] + 2 * mr.red[1])
+            value = _goal_quantity(market, pair[0], pair[1])
+            word = og.grade_asian_total(value, total, side)
+            if word is None:
+                return _not_gradeable(
+                    "bookings line %s could not be graded" % (total,))
+            frac = STAKE_FRACTION[word]
+            return {"outcome": og.RESULT_LETTER[word],
+                    "outcome_word": word,
+                    "profit_fraction": frac,
+                    "profit_units": profit_units(frac, odds)
+                    if odds is not None else None,
+                    "reason": None}
+        if fam == "winning_method":
+            label = outcome.strip().lower()
+            regular = {
+                "home in regular time": mr.home_goals > mr.away_goals,
+                "away in regular time": mr.away_goals > mr.home_goals,
+                "draw in regular time": mr.home_goals == mr.away_goals,
+            }.get(label)
+            if regular is not None:
+                return _win_loss(regular, odds)
+            return _not_gradeable(
+                "winning-method outcome %r needs the overtime, "
+                "penalties or whole-round result, which the result "
+                "feed does not carry" % (outcome,))
+        if fam in _UNAVAILABLE_FAMILY_REASONS:
+            return _not_gradeable(_UNAVAILABLE_FAMILY_REASONS[fam])
         if fam == "anytime_goalscorer":
             # Phase 1 (10 Dec 2026): registered + mapped but never
             # priced (no player-level pricing model) and never

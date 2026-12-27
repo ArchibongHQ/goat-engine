@@ -263,10 +263,19 @@ def _spec_value(specifier, key):
 
 
 def _side_from_outcome(outcome):
+    # The side word must stand alone or be followed by a plain
+    # space, the same boundary grading applies. Lawful outcomes
+    # here are the bare word ("Home", "Away"), an Asian handicap
+    # line suffix ("Home (-0.5)", "Away +0.5"), and a
+    # result-and-totals suffix ("Home & Over 2.5"). A bare prefix
+    # read would price an outcome that merely starts with the
+    # letters Home or Away, such as "Homestead", as naming that
+    # side, which guesses the booked proposition, so those refuse
+    # and the leg is not rescored.
     text = (outcome or "").strip()
-    if text.startswith("Home"):
+    if text == "Home" or text.startswith("Home "):
         return "home"
-    if text.startswith("Away"):
+    if text == "Away" or text.startswith("Away "):
         return "away"
     return None
 
@@ -468,7 +477,11 @@ def probability_for_leg(lam_h, lam_a, leg):
             return None, {"reason": "result_and_totals pick without total specifier: %r" % (spec,)}
         text = outcome.strip()
         side = _side_from_outcome(text)
-        if side is None and text.lower().startswith("draw"):
+        if side is None and (text.lower() == "draw"
+                             or text.lower().startswith("draw ")):
+            # The draw side must also stand as its own word, as
+            # in "Draw & Over 2.5"; a boundaryless word beginning
+            # with the same letters names no proven side.
             side = "draw"
         if side is None:
             return None, {"reason": "unparseable result_and_totals outcome: %r" % (outcome,)}

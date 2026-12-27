@@ -121,6 +121,12 @@ Checks:
   R28  corners line-exact (F-328): a shipped corners Over leg carrying
        model_mu recomputes at its exact line within 1.5 pts -- a
        probability carried from another line hard-fails.
+  R34  grading preflight (lane 115, 25 Dec 2026): every selected pick
+       and every slip leg resolves through the grading adapter before
+       booking or delivery. An unmapped shape or malformed pick record
+       is a hard incident FAIL and the signed pick is never dropped or
+       changed to pass. A known shape with no result-feed basis stays
+       selected and WARNs with the missing basis named in full words.
 Exit 0 = PASS (board may be booked). Exit 1 = FAIL (do not book).
 
 F-348 consolidation (12 Dec 2026, Peter approved A): every analysed
@@ -805,6 +811,34 @@ def main():
                 eid = leg_event_id(leg)
                 if eid:
                     slip_ids.add(eid)
+
+    # R34 grading preflight (lane 115, 25 Dec 2026): resolve every
+    # selected pick and every slip leg through the grading adapter
+    # before booking or delivery, so a market with no grading rule
+    # stops the board here instead of stopping scoring after the
+    # match. Unmapped and malformed shapes FAIL as hard incidents
+    # and the signed pick is never dropped, swapped or rewritten
+    # to pass. Known shapes with no result-feed basis stay selected
+    # and WARN with the missing basis named. A missing preflight
+    # module fails closed for the same reason.
+    try:
+        import grading_preflight as _grading_preflight
+        _preflight = _grading_preflight.assess_board(
+            verdicts=vs, slips=sl)
+        for _line in _grading_preflight.format_lines(_preflight):
+            if _line.startswith(
+                    "Grading preflight known not gradeable:"):
+                warns.append("R34 " + _line)
+            elif _line.startswith(
+                    "Grading preflight hard incident"):
+                fail("R34 " + _line)
+            else:
+                print("R34 " + _line)
+    except Exception as _preflight_error:  # fail closed, named
+        fail("R34 grading preflight could not resolve selected "
+             "picks through the grading adapter before booking "
+             "(%s: %s), so the board must not book"
+             % (type(_preflight_error).__name__, _preflight_error))
 
     # Slice 2 parity gate (15 Dec audit; clean floor set 16 Dec
     # 09:15 WAT, Peter): no shipped leg absent from the verdicts

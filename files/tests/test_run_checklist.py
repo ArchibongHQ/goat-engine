@@ -24,7 +24,7 @@ def verdict(**kw):
          "league": "Premier League", "level": "Senior",
          "kickoff_wat": "2026-12-02 18:00:00+01:00",
          "verdict": "SELECTION", "market": "Over/Under", "market_family": "totals",
-         "market_id": "5", "specifier": "", "outcome": "Over 1.5", "odds": 1.30,
+         "market_id": "18", "specifier": "total=1.5", "outcome": "Over 1.5", "odds": 1.30,
          "raw_prob": 88, "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          "combined_score": 70.0, "previews_found": 10, "thin_data": False,
          "preview_status": "searched",
