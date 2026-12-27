@@ -50,6 +50,10 @@ def split(**b_over):
 class MockedKimiTransport:
     """Mocked transport that records every judge call it receives."""
 
+    judge_route = "kimi_judge"
+    judge_provider = "kimi_token_pass"
+    intended_judge_model = "Kimi K3.1 Pro"
+
     def __init__(self, verdict="A_stands"):
         self.verdict = verdict
         self.calls = []
@@ -60,6 +64,8 @@ class MockedKimiTransport:
                 "unsupported_claims": [], "checker_confidence": 0.85,
                 "reason": "The bucket evidence supports one premise set.",
                 "_meta": {"model": "Kimi K3.1 Pro", "cost": 0.0,
+                          "provider": "kimi_token_pass",
+                          "route": "kimi_judge",
                           "tokens_in": 10, "tokens_out": 5}}
 
 
@@ -115,7 +121,21 @@ class JudgeTriggers(unittest.TestCase):
         no_bet = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
         transport = MockedKimiTransport(verdict="B_stands")
         record = run(card(), no_bet, checker=transport)
-        self.assert_judge_ran(record, transport, "no_bet_vs_pick")
+        # The judge ran and stood for the No bet card. That verdict
+        # names no usable exact pick, so the stamp is the coherent
+        # degraded fallback shape with the attempted Kimi route
+        # kept, never a judge decision.
+        self.assertTrue(transport.calls)
+        self.assertIn("no_bet_vs_pick", record["judge_triggers"])
+        self.assertTrue(record["model_fact_check_ran"])
+        self.assertEqual(record["decision_cohort"],
+                         "deterministic_fallback_degraded")
+        self.assertEqual(record["judge_route"],
+                         "deterministic_fallback")
+        self.assertEqual(record["judge_route_attempted"],
+                         "kimi_judge")
+        self.assertEqual(record["judge_error_kind"],
+                         "judge_verdict_unusable")
         self.assertEqual(record["chosen_leg"], LEG_A)
 
     def test_conflicting_or_unverifiable_evidence_routes(self):

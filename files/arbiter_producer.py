@@ -70,10 +70,12 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
+import arbiter_core
 import board_generation
 import arbiter_judge
 import arbiter_live
@@ -1490,24 +1492,318 @@ def _source_envelope(run_dir, early=False):
         return json.load(fh), True
 
 
-def held_judge_line(result):
-    """Plain held judge line. Checker absence is degraded.
+def held_judge_census_consumer(result):
+    """Consume the held present-class census before any claim.
 
-    Held mode injects no judge checker, so deterministic
-    fallback decides. That is degraded behaviour named in
-    full, never judge approval, whatever the fallback chose.
+    Unknown above zero refuses by name. Present classes, the
+    uncovered list, audit state, decided carrier identities,
+    disjoint degraded and decided counts, audit due bounds,
+    uncovered names, gap class, ruling coverable, and the
+    non-audit proof field recompute from the class counts, so
+    a stated empty uncovered list beside a gap, a stated proof
+    beside degraded rows, or a forged ruling field refuses
+    instead of printing coverage. A fixtures key present
+    beside the census must be a list and recompute from its
+    records even when empty. Degraded fallback is
+    never judge approval. Audit absence stays separate: this
+    consumer records no ruling. A coherent census is stamp shape
+    only and never proves a model ran.
     """
-    summary = (result or {}).get("summary") or {}
-    ran = summary.get("model_fact_checks_ran") or 0
-    fallbacks = summary.get("deterministic_fallbacks") or 0
-    if ran:
-        return ("judge: model fact checks ran %s in held "
-                "input, deterministic fallbacks %s, held "
-                "envelope still books and delivers nothing"
-                % (ran, fallbacks))
-    return ("judge: degraded deterministic fallback, "
-            "checker absent in held mode, deterministic "
-            "fallbacks %s, not judge approval" % fallbacks)
+    result = result if isinstance(result, dict) else {}
+    summary = result.get("summary")
+    summary = summary if isinstance(summary, dict) else {}
+    contract = result.get("judge_contract")
+    contract = contract if isinstance(contract, dict) else {}
+    census = summary.get("judge_present_class_census")
+    contract_census = contract.get("judge_present_class_census")
+    if census is not None and contract_census is not None \
+            and census != contract_census:
+        raise ValueError(
+            "held judge census refused: "
+            "judge_present_class_census summary and contract differ")
+    if census is None:
+        census = contract_census
+    if census is None:
+        line = ("judge: degraded deterministic fallback, checker "
+                "absent in held mode, census absent, present-class "
+                "coverage unproven, not judge approval")
+        return {
+            "schema": "held-judge-census-consumer-v1",
+            "state": "absent", "coverage_claim": "unproven",
+            "judge_approval": False,
+            "degraded_is_judge_approval": False,
+            "audit_ruling_recorded": False, "judge_line": line}
+    if not isinstance(census, dict) or census.get("schema") != \
+            "arbiter-judge-present-class-census-v2":
+        raise ValueError(
+            "held judge census refused: judge_present_class_census "
+            "schema is not arbiter-judge-present-class-census-v2")
+
+    def count(field):
+        value = census.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or value < 0:
+            raise ValueError(
+                "held judge census refused: %s is not an exact "
+                "non-negative count" % field)
+        return value
+
+    counts = {field: count(field) for field in (
+        "routed", "model_decided", "degraded", "unknown",
+        "producer_fault", "audit_due", "audit_denominator",
+        "duplicate_event_rows", "invalid_event_id_rows",
+        "distinct_decided_fixtures")}
+    if counts["unknown"]:
+        raise ValueError(
+            "held judge census refused: unknown_rows_present, "
+            "unknown %s, coverage claim blocked" % counts["unknown"])
+    if counts["duplicate_event_rows"] \
+            or counts["invalid_event_id_rows"]:
+        raise ValueError(
+            "held judge census refused: duplicate or invalid "
+            "event rows beside unknown zero do not recompute")
+    if "fixtures" in result:
+        fixtures = result.get("fixtures")
+        if not isinstance(fixtures, list):
+            raise ValueError(
+                "held judge census refused: fixtures beside "
+                "census is not a list of fixture records")
+        records = []
+        for fixture in fixtures:
+            record = fixture.get("record") \
+                if isinstance(fixture, dict) else None
+            if not isinstance(record, dict):
+                raise ValueError(
+                    "held judge census refused: fixture record "
+                    "missing beside census")
+            records.append(record)
+        if arbiter_core.present_class_census(records) != census:
+            raise ValueError(
+                "held judge census refused: census does not "
+                "recompute from fixture records")
+    if counts["model_decided"] != counts["distinct_decided_fixtures"]:
+        raise ValueError(
+            "held judge census refused: model_decided does not "
+            "equal distinct_decided_fixtures")
+    if counts["degraded"] + counts["model_decided"] \
+            > counts["routed"]:
+        raise ValueError(
+            "held judge census refused: degraded plus "
+            "model_decided exceeds routed, the cohorts are "
+            "disjoint")
+    if counts["audit_due"] > counts["audit_denominator"]:
+        raise ValueError(
+            "held judge census refused: audit_due exceeds "
+            "audit_denominator")
+    audit_rate = (round(counts["audit_due"]
+                        / counts["audit_denominator"], 6)
+                  if counts["audit_denominator"] else None)
+    if census.get("audit_rate") != audit_rate:
+        raise ValueError(
+            "held judge census refused: audit_rate does not "
+            "recompute from audit_due and audit_denominator")
+    fallbacks = summary.get("deterministic_fallbacks")
+    if fallbacks is not None and fallbacks != counts["degraded"]:
+        raise ValueError(
+            "held judge census refused: deterministic_fallbacks "
+            "does not equal census degraded")
+    classes = census.get("classes")
+    if not isinstance(classes, dict) \
+            or set(classes) != set(arbiter_core.JUDGE_TRIGGERS):
+        raise ValueError(
+            "held judge census refused: classes do not name every "
+            "judge trigger class exactly once")
+    clean_classes = {}
+    for name in arbiter_core.JUDGE_TRIGGERS:
+        row = classes.get(name)
+        if not isinstance(row, dict):
+            raise ValueError(
+                "held judge census refused: classes.%s is not a "
+                "record" % name)
+        present = row.get("present")
+        decided = row.get("decided")
+        for field, value in (("present", present),
+                             ("decided", decided)):
+            if isinstance(value, bool) \
+                    or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    "held judge census refused: classes.%s.%s is "
+                    "not an exact non-negative count" % (name, field))
+        if decided > present:
+            raise ValueError(
+                "held judge census refused: classes.%s decided "
+                "exceeds present" % name)
+        uncovered = bool(present) and not decided
+        if row.get("uncovered") is not uncovered:
+            raise ValueError(
+                "held judge census refused: classes.%s uncovered "
+                "does not recompute" % name)
+        decided_ids = row.get("decided_event_ids")
+        if not isinstance(decided_ids, list) \
+                or len(decided_ids) != decided \
+                or any(not isinstance(event, str)
+                       for event in decided_ids) \
+                or len(set(decided_ids)) != len(decided_ids) \
+                or any(not event or event == "None"
+                       or event != "".join(
+                           char for char in event
+                           if char != "\u034f"
+                           and unicodedata.category(char)
+                           != "Cf").strip()
+                       for event in decided_ids):
+            raise ValueError(
+                "held judge census refused: classes.%s "
+                "decided_event_ids is not an exact list of "
+                "canonical unique identifiers matching decided"
+                % name)
+        clean_classes[name] = {"present": present,
+                               "decided": decided,
+                               "decided_event_ids":
+                                   list(decided_ids),
+                               "uncovered": uncovered}
+    carrier_union = set()
+    for row in clean_classes.values():
+        carrier_union.update(row["decided_event_ids"])
+    if len(carrier_union) != counts["distinct_decided_fixtures"] \
+            or len(carrier_union) != counts["model_decided"]:
+        raise ValueError(
+            "held judge census refused: decided carrier union "
+            "does not equal distinct_decided_fixtures and "
+            "model_decided")
+    present_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
+                       if clean_classes[name]["present"]]
+    absent_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
+                      if not clean_classes[name]["present"]]
+    uncovered = [name for name in present_classes
+                 if name != "agreement_audit_sample"
+                 and clean_classes[name]["uncovered"]]
+    for field, recomputed in (
+            ("present_classes", present_classes),
+            ("absent_classes", absent_classes),
+            ("uncovered_present_classes", uncovered)):
+        if census.get(field) != recomputed:
+            raise ValueError(
+                "held judge census refused: %s does not recompute "
+                "from class counts" % field)
+    audit = clean_classes["agreement_audit_sample"]
+    audit_present = audit["present"] > 0
+    audit_covered = audit["decided"] > 0
+    audit_state = ("present_covered" if audit_present and audit_covered
+                   else "present_uncovered" if audit_present
+                   else "absent")
+    if census.get("audit_present") is not audit_present \
+            or census.get("audit_covered") is not audit_covered \
+            or census.get("audit_proof_state") != audit_state:
+        raise ValueError(
+            "held judge census refused: audit state does not "
+            "recompute from class counts")
+    if counts["audit_due"] and not audit_present:
+        raise ValueError(
+            "held judge census refused: audit_due beside audit "
+            "absence does not recompute")
+    minimum_three_met = counts["distinct_decided_fixtures"] >= 3
+    if census.get("minimum_three_met") is not minimum_three_met:
+        raise ValueError(
+            "held judge census refused: minimum_three_met does "
+            "not recompute")
+    proof_met = bool(present_classes) and not uncovered \
+        and minimum_three_met and counts["producer_fault"] == 0 \
+        and counts["duplicate_event_rows"] == 0 \
+        and counts["invalid_event_id_rows"] == 0
+    if census.get("non_audit_present_class_proof_met") is not proof_met:
+        raise ValueError(
+            "held judge census refused: "
+            "non_audit_present_class_proof_met does not recompute")
+    uncovered_names = list(uncovered)
+    if audit_present and not audit_covered:
+        uncovered_names.append("agreement_audit_sample")
+    if present_classes and not minimum_three_met:
+        uncovered_names.append("minimum_three_distinct_decided")
+    if counts["producer_fault"]:
+        uncovered_names.append("producer_fault_rows_present")
+    if census.get("uncovered_names") != uncovered_names:
+        raise ValueError(
+            "held judge census refused: uncovered_names does "
+            "not recompute from class counts")
+    if proof_met and audit_present and audit_covered:
+        gap_class = "none_audit_covered"
+    elif proof_met and not audit_present:
+        gap_class = "audit_absence_only"
+    elif not present_classes and counts["producer_fault"] == 0:
+        gap_class = "no_present_classes"
+    else:
+        gap_class = "wider_uncovered"
+    if census.get("gap_class") != gap_class:
+        raise ValueError(
+            "held judge census refused: gap_class does not "
+            "recompute from class counts")
+    ruling_coverable = gap_class == "audit_absence_only"
+    if census.get("ruling_coverable") is not ruling_coverable:
+        raise ValueError(
+            "held judge census refused: ruling_coverable does "
+            "not recompute from gap_class")
+    if census.get("degraded_wording") != (
+            "Degraded deterministic fallback is not judge approval.") \
+            or census.get("stamp_shape_only") is not True:
+        raise ValueError(
+            "held judge census refused: degraded wording or "
+            "stamp_shape_only does not match the census contract")
+    non_audit_present = [name for name in present_classes
+                         if name != "agreement_audit_sample"]
+    if not proof_met:
+        claim = "unproven"
+    elif not non_audit_present:
+        claim = "audit_only_non_audit_vacuous"
+    elif audit_present and audit_covered:
+        claim = "present_classes_including_audit"
+    else:
+        claim = "non_audit_present_classes_only"
+    audit_words = ("audit absent" if not audit_present else
+                   "audit covered" if audit_covered else
+                   "audit present uncovered")
+    line = (
+        "judge census held: routed %s, model decided %s, degraded "
+        "%s, unknown 0, audit due %s, present classes %s, "
+        "uncovered present classes %s, %s, coverage claim %s, "
+        "degraded deterministic fallback is not judge approval"
+        % (counts["routed"], counts["model_decided"],
+           counts["degraded"], counts["audit_due"],
+           ", ".join(present_classes) or "none",
+           ", ".join(uncovered) or "none", audit_words, claim))
+    return {
+        "schema": "held-judge-census-consumer-v1",
+        "state": "consumed", "routed": counts["routed"],
+        "model_decided": counts["model_decided"],
+        "degraded": counts["degraded"], "unknown": 0,
+        "producer_fault": counts["producer_fault"],
+        "audit_due": counts["audit_due"],
+        "present_classes": present_classes,
+        "absent_classes": absent_classes,
+        "uncovered_present_classes": uncovered,
+        "classes": clean_classes,
+        "distinct_decided_fixtures":
+            counts["distinct_decided_fixtures"],
+        "minimum_three_met": minimum_three_met,
+        "non_audit_present_class_proof_met": proof_met,
+        "audit_present": audit_present,
+        "audit_covered": audit_covered,
+        "audit_proof_state": audit_state,
+        "uncovered_names": uncovered_names,
+        "gap_class": gap_class,
+        "ruling_coverable": ruling_coverable,
+        "audit_ruling_recorded": False,
+        "coverage_claim": claim, "judge_approval": False,
+        "degraded_is_judge_approval": False,
+        "stamp_shape_only": True, "judge_line": line}
+
+
+def held_judge_line(result):
+    """Plain held judge line from the consumed census.
+
+    Checker absence is degraded. Unknown census rows refuse
+    through the consumer instead of printing a coverage claim.
+    """
+    return held_judge_census_consumer(result)["judge_line"]
 
 
 def held_envelope(result):
@@ -1516,19 +1812,139 @@ def held_envelope(result):
     Codes empty, code count zero, booking false, withheld
     truthful: a held board is withheld from shipping even
     when verification passes, because no Peter lift has
-    authorised booking or delivery from held proof.
+    authorised booking or delivery from held proof. The judge
+    census consumer runs first, so unknown rows refuse before
+    any held envelope or coverage claim is stamped.
     """
+    census_held = held_judge_census_consumer(result)
     envelope = dict(result or {})
     envelope.update({
         "held": True, "codes": [], "code_count": 0,
         "booking_allowed": False, "withheld": True,
-        "judge_line": held_judge_line(result),
+        "judge_line": census_held["judge_line"],
+        "judge_census_held": census_held,
     })
     contract = dict(envelope.get("judge_contract") or {})
     contract["held_checker_absent"] = True
     contract["judge_line"] = envelope["judge_line"]
+    contract["judge_census_held"] = census_held
     envelope["judge_contract"] = contract
     return envelope
+
+
+def _fact_check_note_stamp(record, safe):
+    """Stamp summary and hash only, never the raw note text.
+
+    The core writes fixed plain note strings, but a forged or
+    future record could carry arbitrary text, including a
+    secret shaped path, and the stamp persists into verdicts.
+    The summary derives from the sanitised model flags, so it
+    can only ever name a known shape. The hash binds the exact
+    note the record carried without copying it, and no reader
+    surface needs the raw words.
+    """
+    record = record if isinstance(record, dict) else {}
+    safe = safe if isinstance(safe, dict) else {}
+    if safe.get("judge_model_decided") is True:
+        summary = "model_fact_check_ran_and_decided"
+    elif safe.get("model_fact_check_ran") is True:
+        summary = "model_fact_check_ran_but_did_not_decide"
+    elif safe.get("judge_degraded") is True:
+        summary = ("no_model_fact_check_decided_"
+                   "degraded_fallback")
+    else:
+        summary = "no_model_fact_check_ran"
+    note = record.get("model_fact_check_note")
+    return {
+        "model_fact_check_note_summary": summary,
+        "model_fact_check_note_sha256": (
+            hashlib.sha256(note.encode()).hexdigest()
+            if isinstance(note, str) and note else None),
+    }
+
+
+def _agreement_audit_seed_stamp(record):
+    """Validated audit seed provenance for the nested stamp.
+
+    Future records carry the full provenance block from the
+    core. The stamp copies only validated known shapes, drops
+    the event identifier itself because the verdict row already
+    binds the event, and records that the provenance was event
+    bound. A frozen record without provenance, or one whose
+    block does not validate, stamps missing named and is never
+    backfilled from the bucket hash or any later data. Invalid
+    values are never echoed into the stamp.
+    """
+    missing = {"state": "missing_frozen_record_not_backfilled"}
+    record = record if isinstance(record, dict) else {}
+    block = record.get("agreement_audit_seed")
+    if not isinstance(block, dict):
+        return missing
+    if block.get("state") in (
+            "missing_frozen_record_not_backfilled",
+            "missing_malformed_fixture_not_backfilled"):
+        return {"state": block["state"]}
+    rate = block.get("rate")
+    bucket = block.get("bucket")
+    digest = block.get("seed_sha256")
+    sampled = block.get("sampled")
+    strong = block.get("strong_agreement")
+    audit_due = block.get("audit_due")
+    source = block.get("source")
+    valid = (
+        block.get("formula")
+        == arbiter_core.AGREEMENT_AUDIT_SEED_FORMULA
+        and block.get("sampler")
+        == arbiter_core.AGREEMENT_AUDIT_SAMPLER
+        and block.get("mod") == arbiter_core.AGREEMENT_AUDIT_MOD
+        and block.get("denominator")
+        == arbiter_core.AGREEMENT_AUDIT_DENOMINATOR
+        and source in ("explicit_seed", "bucket_hash", "missing")
+        and (bucket is None or (isinstance(bucket, int)
+                                and not isinstance(bucket, bool)
+                                and 0 <= bucket < 10000))
+        and (digest is None or (isinstance(digest, str)
+                                and re.fullmatch(
+                                    r"[0-9a-f]{64}", digest)))
+        and (rate is None or (isinstance(rate, (int, float))
+                              and not isinstance(rate, bool)
+                              and rate == rate
+                              and abs(float(rate)) != float("inf")
+                              and 0.0 <= float(rate) <= 1.0))
+        and isinstance(sampled, bool)
+        and isinstance(strong, bool)
+        and isinstance(audit_due, bool)
+        and audit_due == bool(strong and sampled))
+    if not valid:
+        return missing
+    if source == "missing":
+        if bucket is not None or digest is not None \
+                or sampled or audit_due \
+                or block.get("missing_reason") != \
+                "seed_and_bucket_hash_missing":
+            return missing
+    else:
+        if bucket is None or digest is None or rate is None:
+            return missing
+        if int(digest, 16) % 10000 != bucket:
+            return missing
+        if sampled != bool(bucket < float(rate) * 10000):
+            return missing
+    stamp = {
+        "formula": block["formula"], "sampler": block["sampler"],
+        "bucket": bucket, "source": source,
+        "event_bound": bool(
+            isinstance(block.get("event_id"), str)
+            and block["event_id"].strip()),
+        "seed_sha256": digest,
+        "rate": float(rate) if rate is not None else None,
+        "mod": block["mod"], "sampled": sampled,
+        "strong_agreement": strong, "audit_due": audit_due,
+        "denominator": block["denominator"],
+    }
+    if source == "missing":
+        stamp["missing_reason"] = block["missing_reason"]
+    return stamp
 
 
 def build(run_dir, now=None, future_only=True, checker=None,
@@ -1647,14 +2063,72 @@ def build(run_dir, now=None, future_only=True, checker=None,
         "oracle_picks": result["summary"]["oracle_picks"],
         "oracle_no_picks": result["summary"]["oracle_no_picks"],
     }
+    _checker_attrs = arbiter_core.identity_attributes(checker)
+    _checker_declared = arbiter_core.collect_declared_identity(
+        _checker_attrs)
+    _checker_identity_bad = _checker_declared["overflow"] or any(
+        arbiter_core.is_deepseek_text(value)
+        for values in (_checker_declared["provider"],
+                       _checker_declared["route"],
+                       _checker_declared["model"])
+        for value in values) or any(
+        len({str(value) for value in values}) > 1
+        for values in (_checker_declared["provider"],
+                       _checker_declared["route"],
+                       _checker_declared["model"]))
+    def _single(values):
+        distinct = {str(value) for value in values}
+        return next(iter(distinct)) if len(distinct) == 1 else None
+    _checker_route = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["route"]))
+    _checker_provider = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["provider"]))
+    _checker_model = (
+        None if _checker_identity_bad
+        else _single(_checker_declared["model"]))
+    _records = [
+        fixture.get("record") or {}
+        for fixture in result.get("fixtures") or []
+        if isinstance(fixture, dict)]
+    _token_pass_purchased = \
+        arbiter_core.token_pass_purchase_state(_records)
     result["judge_contract"] = {
         "checker_injected": checker is not None,
+        # Reader allowlists live in arbiter_core beside the
+        # route and provider whitelists, so a dark route added
+        # there is named here and in the report disclosure
+        # without a second list to drift. Naming is not
+        # enabling: Claude and Vercel stay dark until Peter
+        # approves connection and exact cost.
+        "checker_route": _checker_route if _checker_route in
+        arbiter_core.JUDGE_READER_ROUTES else None,
+        "checker_provider": _checker_provider
+        if _checker_provider in
+        arbiter_core.JUDGE_READER_PROVIDERS else None,
+        "checker_intended_model": _checker_model
+        if _checker_model == "Kimi K3.1 Pro" or (
+            isinstance(_checker_model, str)
+            and arbiter_core._safe_judge_model(_checker_model)
+            is not None
+            and all(ch.isalnum() or ch in "._-"
+                    for ch in _checker_model)) else None,
+        "intended_launch_judge": "Kimi K3.1 Pro through Token Pass Plus",
+        # True only on an exact Kimi decision. False only on the
+        # exact not-purchased gate. None means the stamps do not
+        # prove the purchase state either way.
+        "token_pass_purchased": _token_pass_purchased,
+        "deepseek_fallback": False,
         "model_fact_checks_ran":
             result["summary"]["model_fact_checks_ran"],
         "deterministic_fallbacks":
             result["summary"]["deterministic_fallbacks"],
         "fallback_causes":
             result["summary"]["judge_fallback_causes"],
+        "judge_census": result["summary"].get("judge_census"),
+        "judge_present_class_census":
+            result["summary"].get("judge_present_class_census"),
     }
     applied = apply_to_verdicts(result, rows, now=now)
     slips_document = {}
@@ -2186,12 +2660,24 @@ def apply_to_verdicts(result, rows, now=None):
             # Oracle pick. The record eligibility keeps its
             # own name so it can never be read as board slip
             # eligibility.
+            _safe = arbiter_core.sanitise_judge_labels(record)
+            # Cohort comes from the shared coherent validator on
+            # the original record, never from the label
+            # sanitiser alone, so a conflicting identity field
+            # dropped by the stamp cannot manufacture a judge
+            # decision or purchase proof.
+            _safe["decision_cohort"] = \
+                arbiter_core.coherent_judge_cohort(record)
+            _agreement = arbiter_core.agreement_fact(record)
             new["arbiter"] = {
                 "mode": "live",
                 "chosen_engine": final["chosen_engine"],
                 "path": record.get("path"),
                 "reason": record.get("reason"),
-                "agreement": final.get("agreement"),
+                "agreement": _agreement,
+                "agreement_case": _agreement,
+                "strong_agreement":
+                    record.get("strong_agreement") is True,
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
                 "goat_decision": fixture["goat_card"].get("decision"),
@@ -2202,14 +2688,42 @@ def apply_to_verdicts(result, rows, now=None):
                 "oracle_engine_version": (
                     fixture["oracle_card"].get("core") or {}).get(
                         "engine_version"),
-                "judge_route": record.get("judge_route"),
-                "judge_model": record.get("judge_model"),
+                "judge_route": _safe["judge_route"],
+                "judge_route_attempted":
+                    _safe["judge_route_attempted"],
+                "judge_provider": _safe["judge_provider"],
+                "judge_model": _safe["judge_model"],
+                "intended_judge_model":
+                    _safe["intended_judge_model"],
+                "decision_cohort": _safe["decision_cohort"],
+                "judge_degraded": _safe["judge_degraded"],
+                "judge_triggers": _safe["judge_triggers"],
+                "judge_margin": record.get("margin"),
+                "judge_error_kind": _safe["judge_error_kind"],
+                "judge_latency_ms": record.get("judge_latency_ms"),
+                "judge_attempts": record.get("judge_attempts"),
+                "judge_transport_attempts": record.get(
+                    "judge_transport_attempts"),
+                "judge_verdict_engine": record.get(
+                    "judge_verdict_engine"),
+                "deterministic_winner_engine": record.get(
+                    "deterministic_winner_engine"),
+                "judge_overrode_deterministic":
+                    _safe["judge_overrode_deterministic"],
+                "agreement_audit_due": _safe["agreement_audit_due"],
                 "judge_fallback_cause":
-                    record.get("judge_fallback_cause"),
-                "model_fact_check_ran": bool(
-                    record.get("model_fact_check_ran")),
-                "model_fact_check_note":
-                    record.get("model_fact_check_note"),
+                    _safe["judge_fallback_cause"],
+                "model_fact_check_ran":
+                    _safe["model_fact_check_ran"],
+                "judge_model_attempted":
+                    _safe["judge_model_attempted"],
+                "judge_model_response_received":
+                    _safe["judge_model_response_received"],
+                "judge_model_decided":
+                    _safe["judge_model_decided"],
+                **_fact_check_note_stamp(record, _safe),
+                "agreement_audit_seed":
+                    _agreement_audit_seed_stamp(record),
                 "presentation": fixture.get("presentation"),
                 "record_slip_eligible": bool(
                     record.get("slip_eligible")),
@@ -2219,6 +2733,11 @@ def apply_to_verdicts(result, rows, now=None):
                 "odds_source": final.get("odds_source"),
                 "final_pick": final,
             }
+            for _attempt_field in (
+                    "judge_latency_ms", "judge_attempts",
+                    "judge_transport_attempts"):
+                if new["arbiter"][_attempt_field] is None:
+                    del new["arbiter"][_attempt_field]
             new["arbiter_agreement"] = bool(final.get("agreement"))
             _headline_odds = final.get("odds")
             _headline_odds = (
@@ -3190,7 +3709,7 @@ def repository_slips(result, applied, now, run_dir=None,
     return built_record
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
@@ -3199,6 +3718,33 @@ def main(argv=None):
                                   "early"), default=None,
         help="declare the board type before slips are built; "
              "remaining-fixtures is never inferred after empties")
+    # Judge configuration is accepted as strings on purpose. The
+    # checker factory names misconfiguration and the Arbiter uses
+    # degraded deterministic fallback. Argument parsing must never
+    # crash the board for a lowercase thinking level, an invalid
+    # route, or an invalid timeout forwarded by a caller.
+    parser.add_argument(
+        "--judge-route", default=None,
+        help="judge route; Gemini is testing until launch and Kimi "
+             "through Token Pass Plus is the intended launch route")
+    parser.add_argument(
+        "--judge-gemini-connector", default=None,
+        help="registered connector name for Gemini testing; this is "
+             "configuration, never a credential value")
+    parser.add_argument("--judge-gemini-model", default=None)
+    parser.add_argument(
+        "--judge-gemini-thinking-level", default=None)
+    parser.add_argument(
+        "--judge-claude-connector", default=None,
+        help="registered connector name for the Claude route; "
+             "configuration, never a credential value")
+    parser.add_argument("--judge-claude-model", default=None)
+    parser.add_argument(
+        "--judge-gateway-connector", default=None,
+        help="registered connector name for the Vercel gateway "
+             "route; configuration, never a credential value")
+    parser.add_argument("--judge-gateway-model", default=None)
+    parser.add_argument("--judge-timeout-seconds", default=None)
     parser.add_argument(
         "--held", action="store_true",
         help="held proof only: build in memory with no judge "
@@ -3208,6 +3754,55 @@ def main(argv=None):
         "--early", action="store_true",
         help="promote the early pass files (early_verdicts.json "
              "and early_slips.json) instead of the main pair")
+    return parser
+
+
+def _judge_environ_from_args(args, environ=None):
+    """Judge environment writes in lane500 exact pair order.
+
+    Route, Gemini connector, Gemini model, Gemini thinking
+    level, Claude connector, Claude model, gateway connector,
+    gateway model, timeout. The same order as the parser flags
+    and both forwarding callers, so the four places read as one
+    checklist. Values are configuration names only, never a
+    credential value.
+    """
+    judge_environ = dict(environ or {})
+    # Lane 747: never forward an inherited dark-slot flag to
+    # the checker. The producer main passes the full process
+    # environment here, so without this strip a stray parent
+    # value, padded or exact, would arm a dark Claude or
+    # Vercel route beside the forwarded route, connector, and
+    # model names. The fence in arbiter_judge is unchanged:
+    # arming still works only when the flag is deliberately
+    # placed in the immediate checker environment, the explicit
+    # test harness path, never by inheritance through here.
+    judge_environ.pop("GOAT_JUDGE_DARK_SLOT", None)
+    pairs = (
+        ("judge_route", "GOAT_JUDGE_ROUTE"),
+        ("judge_gemini_connector", "GOAT_JUDGE_GEMINI_CONNECTOR"),
+        ("judge_gemini_model", "GOAT_JUDGE_GEMINI_MODEL"),
+        ("judge_gemini_thinking_level",
+         "GOAT_JUDGE_GEMINI_THINKING_LEVEL"),
+        ("judge_claude_connector", "GOAT_JUDGE_CLAUDE_CONNECTOR"),
+        ("judge_claude_model", "GOAT_JUDGE_CLAUDE_MODEL"),
+        ("judge_gateway_connector",
+         "GOAT_JUDGE_GATEWAY_CONNECTOR"),
+        ("judge_gateway_model", "GOAT_JUDGE_GATEWAY_MODEL"),
+        ("judge_timeout_seconds", "GOAT_JUDGE_TIMEOUT_S"),
+    )
+    for attr, env_name in pairs:
+        value = getattr(args, attr, None)
+        if attr == "judge_timeout_seconds":
+            if value is not None:
+                judge_environ[env_name] = str(value)
+        elif value:
+            judge_environ[env_name] = value
+    return judge_environ
+
+
+def main(argv=None):
+    parser = _build_parser()
     args = parser.parse_args(argv)
     # A regeneration states its board time through the same
     # environment value the report builder reads for the release
@@ -3257,10 +3852,13 @@ def main(argv=None):
         return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
+    judge_environ = _judge_environ_from_args(
+        args, dict(os.environ))
     result, rows, selected = build(
         args.run_dir, now=now,
         future_only=not args.all_fixtures,
-        checker=arbiter_judge.default_judge_checker(),
+        checker=arbiter_judge.default_judge_checker(
+            environ=judge_environ),
         early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
@@ -3476,6 +4074,11 @@ def main(argv=None):
                           result["summary"]["deterministic_fallbacks"],
                       "judge_fallback_causes":
                           result["summary"]["judge_fallback_causes"],
+                      "judge_census":
+                          result["summary"].get("judge_census"),
+                      "judge_present_class_census":
+                          result["summary"].get(
+                              "judge_present_class_census"),
                       "factcheck_failed":
                           result["summary"]["factcheck_failed"],
                       "producer_faults": result["summary"]["producer_faults"],

@@ -339,7 +339,19 @@ def _arm(clean, core, fixture):
 def _reason(record):
     path = record.get("path")
     factcheck = record.get("factcheck") or {}
-    ran = int(factcheck.get("attempts") or 0) > 0
+    attempts = factcheck.get("attempts")
+    ran = isinstance(attempts, int) and attempts > 0
+    safe = arbiter_core.sanitise_judge_labels(record)
+    if safe["decision_cohort"] == \
+            "deterministic_fallback_degraded" or \
+            path == "deterministic_fallback":
+        return ("The degraded deterministic fallback decided this "
+                "fixture because %s. That fallback is not judge "
+                "approval. No model fact check ran to decide this "
+                "fixture."
+                % (safe["judge_error_kind"]
+                   or safe["judge_fallback_cause"]
+                   or "the judge did not decide"))
     if path == "agreement":
         if ran:
             return ("Both engines chose the same exact leg from the same "
@@ -351,15 +363,11 @@ def _reason(record):
         if record.get("reason") == "only_exact_pick_stands":
             return "Only one exact offered pick stood, so that pick stands."
         return "The deterministic scorecard separated the two cards past the margin."
-    if path == "factcheck" and ran:
-        return ("The injected judge checker verified the premises "
-                "against the bucket evidence, and the card that "
-                "aligns best with the data stands.")
-    if path == "deterministic_fallback":
-        return ("No model fact check ran for this fixture, so the "
-                "deterministic evidence checker and scorecard "
-                "decided instead. That fallback is named here and "
-                "no model fact check is claimed.")
+    if safe["decision_cohort"] == "judge" and ran:
+        return ("The model judge fact checked the premises against "
+                "the bucket evidence through the %s route, and the "
+                "card that aligns best with the data stands."
+                % (safe["judge_route"] or "judge"))
     return "Producer fault, no exact pick to choose: %s." % (
         record.get("reason") or "producer_contract_fault")
 
@@ -518,14 +526,82 @@ def run_live(bundle, checker=None, routes=None):
                 "odds": fair_source["odds"], "closing_odds": None,
                 "result": None,
             }
+        _safe = arbiter_core.sanitise_judge_labels(record)
+        _safe["decision_cohort"] = \
+            arbiter_core.coherent_judge_cohort(record)
+        # Agreement counts only where a usable exact pick stood
+        # under a coherent judge, degraded fallback, or
+        # no-trigger cohort. A producer fault or an incoherent
+        # stamp can never inflate the agreement rate here while
+        # the census and report count none.
+        _agreement = bool(
+            arbiter_core.agreement_fact(record)
+            and _safe["decision_cohort"] in (
+                "judge", "deterministic_fallback_degraded",
+                "no_trigger"))
         scored_rows.append({
             "event_id": str(fixture["event_id"]),
             "taxonomy": record.get("taxonomy"),
             "market_family": (final_pick or {}).get("market"),
-            "cost": (record.get("factcheck") or {}).get("cost", 0.0),
+            "cost": (record.get("judge_attempt_log") or {}).get(
+                "cost", (record.get("factcheck") or {}).get("cost", 0.0)),
+            "decision_cohort": _safe["decision_cohort"],
+            "judge_route": _safe["judge_route"],
+            "judge_provider": _safe["judge_provider"],
+            "judge_model": _safe["judge_model"],
+            "intended_judge_model": _safe["intended_judge_model"],
+            "judge_triggers": _safe["judge_triggers"],
+            "judge_margin": record.get("margin"),
+            "judge_verdict_engine": record.get("judge_verdict_engine"),
+            "deterministic_winner_engine": record.get(
+                "deterministic_winner_engine"),
+            "judge_overrode_deterministic":
+                _safe["judge_overrode_deterministic"],
+            "judge_degraded": _safe["judge_degraded"],
+            "judge_route_attempted": _safe["judge_route_attempted"],
+            "judge_fallback_cause": _safe["judge_fallback_cause"],
+            "model_fact_check_ran": _safe["model_fact_check_ran"],
+            "agreement_audit_due": _safe["agreement_audit_due"],
+            "agreement": _agreement,
+            "agreement_case": _agreement,
+            "strong_agreement": bool(
+                _agreement
+                and record.get("strong_agreement") is True),
+            "judge_model_attempted": _safe["judge_model_attempted"],
+            "judge_model_response_received":
+                _safe["judge_model_response_received"],
+            "judge_model_decided": _safe["judge_model_decided"],
+            "judge_error_kind": _safe["judge_error_kind"],
+            "judge_latency_ms": record.get("judge_latency_ms"),
+            "judge_attempts": record.get("judge_attempts"),
+            "judge_transport_attempts": record.get(
+                "judge_transport_attempts"),
+            "claimed_probability": (
+                arbiter_arm.get("probability") if arbiter_arm else None),
+            "fair_probability": (
+                fair_arm.get("probability") if fair_arm else None),
+            "odds": arbiter_arm.get("odds") if arbiter_arm else None,
+            "closing_odds": None,
+            "result": None,
+            "calibration_fields": {
+                "claimed_probability": (
+                    arbiter_arm.get("probability")
+                    if arbiter_arm else None),
+                "fair_probability": (
+                    fair_arm.get("probability") if fair_arm else None),
+                "odds": arbiter_arm.get("odds") if arbiter_arm else None,
+                "closing_odds": None,
+                "result": None,
+                "decision_cohort": _safe["decision_cohort"],
+            },
             "goat": goat_arm, "oracle": oracle_arm,
             "arbiter": arbiter_arm, "fair": fair_arm,
         })
+        for _attempt_field in (
+                "judge_latency_ms", "judge_attempts",
+                "judge_transport_attempts"):
+            if scored_rows[-1][_attempt_field] is None:
+                del scored_rows[-1][_attempt_field]
         fixtures.append({
             "event_id": str(fixture["event_id"]),
             "home": fixture.get("home"), "away": fixture.get("away"),
@@ -543,8 +619,12 @@ def run_live(bundle, checker=None, routes=None):
     summary = {
         "fixtures": len(fixtures),
         "chosen": sum(1 for f in fixtures if f["final_pick"]),
-        "agreements": sum(1 for f in fixtures
-                          if f["record"].get("badge") == "agreement"),
+        "agreements": sum(
+            1 for f in fixtures
+            if arbiter_core.agreement_fact(f["record"])
+            and arbiter_core.coherent_judge_cohort(f["record"]) in (
+                "judge", "deterministic_fallback_degraded",
+                "no_trigger")),
         "disagreements": sum(1 for f in fixtures
                              if f["record"].get("taxonomy") not in (
                                  "agreement", "both_no_bet")),
@@ -564,19 +644,43 @@ def run_live(bundle, checker=None, routes=None):
         "deterministic_fallbacks": board.get(
             "deterministic_fallbacks", 0),
         "judge_routes": {
-            route: sum(1 for f in fixtures
-                       if f["record"].get("judge_route") == route)
+            route: sum(
+                1 for f in fixtures
+                if arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_route"] == route)
             for route in sorted({
-                f["record"].get("judge_route") for f in fixtures
-                if f["record"].get("judge_route")})},
+                arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_route"] for f in fixtures
+                if arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_route"]})},
+        "judge_census": board.get("judge_census"),
+        "judge_present_class_census": board.get(
+            "judge_present_class_census"),
+        "judge_trigger_counts": (
+            board.get("judge_census") or {}).get("trigger_counts", {}),
+        "judge_error_counts": (
+            board.get("judge_census") or {}).get("error_counts", {}),
+        "judge_fallback_rate": (
+            board.get("judge_census") or {}).get("fallback_rate"),
+        "judge_agreement_rate": (
+            board.get("judge_census") or {}).get("agreement_rate"),
+        "judge_override_rate": (
+            board.get("judge_census") or {}).get("override_rate"),
+        "judge_latency_ms": (
+            board.get("judge_census") or {}).get("latency_ms"),
+        "decision_cohorts": (
+            board.get("judge_census") or {}).get("decision_cohorts", {}),
         "judge_fallback_causes": {
-            cause: sum(1 for f in fixtures
-                       if f["record"].get(
-                           "judge_fallback_cause") == cause)
+            cause: sum(
+                1 for f in fixtures
+                if arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_fallback_cause"] == cause)
             for cause in sorted({
-                f["record"].get("judge_fallback_cause")
+                arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_fallback_cause"]
                 for f in fixtures
-                if f["record"].get("judge_fallback_cause")})},
+                if arbiter_core.sanitise_judge_labels(
+                    f["record"])["judge_fallback_cause"]})},
         "oracle_picks": sum(1 for f in fixtures
                             if f["oracle_card"].get(
                                 "decision") == "pick"),

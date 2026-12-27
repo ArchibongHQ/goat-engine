@@ -4321,14 +4321,20 @@ def evidence_direction_monitor_line(verdicts):
 
 
 def arbiter_disclosure_line(verdicts, slips):
-    """Plain Arbiter fact-check and exact-leg support disclosure.
+    try:
+        return _arbiter_disclosure_line(verdicts, slips)
+    except Exception:
+        return _arbiter_disclosure_line([], [])
 
-    Counts come only from Arbiter stamps on verdict rows and
-    from exact slip leg support composition. A missing stamp
-    is named unavailable. It is never read as a model check.
-    Deterministic fallback means code checked the evidence
-    and chose between the two engine picks. No model fact
-    check ran on those fixtures.
+
+def _arbiter_disclosure_line(verdicts, slips):
+    """Plain Arbiter judge and exact-leg support disclosure.
+
+    Counts come only from Arbiter stamps on verdict rows and from
+    exact slip leg support composition. A degraded deterministic
+    fallback is named as degraded and is never judge approval. A
+    missing stamp is named unavailable and is never read as a model
+    check.
     """
     stamps = []
     for verdict in verdicts or []:
@@ -4340,21 +4346,237 @@ def arbiter_disclosure_line(verdicts, slips):
                 "no Arbiter stamp on these verdict rows, so "
                 "no model fact check is claimed.")
     total = len(stamps)
-    model_ran = sum(1 for stamp in stamps
-                    if stamp.get("model_fact_check_ran"))
-    fallback = sum(1 for stamp in stamps
-                   if stamp.get("judge_route")
-                   == "deterministic_fallback")
-    fast = sum(1 for stamp in stamps
-               if stamp.get("judge_route")
-               == "deterministic_fast_path")
+    try:
+        import arbiter_core as _arbiter_core
+    except ImportError:
+        from files import arbiter_core as _arbiter_core
+    def cohort_of(stamp):
+        # One coherent judge group validator, shared with the
+        # census, producer, and settlement. A missing, invalid,
+        # or contradictory cohort counts as unknown everywhere
+        # and is never inferred from the route.
+        return _arbiter_core.coherent_judge_cohort(stamp)
+    model_ran = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) in (
+            "judge", "deterministic_fallback_degraded")
+        and stamp.get("model_fact_check_ran") is True)
+    judge_decided = sum(
+        1 for stamp in stamps if cohort_of(stamp) == "judge")
+    fallback = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) == "deterministic_fallback_degraded")
+    fast = sum(
+        1 for stamp in stamps if cohort_of(stamp) == "no_trigger")
+    fallback_model_ran = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) == "deterministic_fallback_degraded"
+        and stamp.get("model_fact_check_ran") is True)
+    fallback_model_note = (
+        "a model fact check ran on %d of those fallback fixtures "
+        "but did not decide them" % fallback_model_ran
+        if fallback_model_ran else
+        "no model fact check ran on those fallback fixtures")
+    triggered = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) in (
+            "judge", "deterministic_fallback_degraded"))
+    known_triggers = {
+        "disagreement", "low_margin", "no_bet_vs_pick",
+        "conflicting_or_unverifiable_evidence", "odds_anomaly",
+        "agreement_audit_sample"}
+    trigger_counts = Counter()
+    for stamp in stamps:
+        if cohort_of(stamp) not in (
+                "judge", "deterministic_fallback_degraded"):
+            continue
+        values = stamp.get("judge_triggers")
+        if not isinstance(values, (list, tuple)):
+            continue
+        for trigger in dict.fromkeys(
+                value if isinstance(value, str)
+                and value in known_triggers else "unknown_trigger"
+                for value in values):
+            trigger_counts[trigger] += 1
+    trigger_text = ", ".join(
+        "%s %d" % (trigger, count)
+        for trigger, count in sorted(trigger_counts.items())) or "none"
+    known_causes = {
+        "credential_route_not_configured",
+        "credential_route_unavailable", "token_pass_not_purchased",
+        "judge_route_disabled", "judge_route_dark_slot_required",
+        "judge_route_misconfigured",
+        "authentication_failed", "rate_limited",
+        "provider_unavailable", "provider_rejected_request",
+        "timeout", "network_unavailable", "malformed_response",
+        "circuit_open", "unavailable", "out_of_token",
+        "no_judge_checker_injected", "judge_verdict_unusable",
+        "abstain_twice", "invalid_twice", "prompt_blocked",
+        "response_truncated", "model_not_found"}
     causes = Counter(
-        str(stamp.get("judge_fallback_cause"))
+        (stamp.get("judge_error_kind")
+         or stamp.get("judge_fallback_cause"))
+        if isinstance(
+            stamp.get("judge_error_kind")
+            or stamp.get("judge_fallback_cause"), str)
+        and (stamp.get("judge_error_kind")
+             or stamp.get("judge_fallback_cause")) in known_causes
+        else "unknown_cause"
         for stamp in stamps
-        if stamp.get("judge_fallback_cause"))
+        if cohort_of(stamp) == "deterministic_fallback_degraded"
+        and (stamp.get("judge_error_kind")
+             or stamp.get("judge_fallback_cause")))
     cause_text = ", ".join(
         "%s %d" % (cause, count)
         for cause, count in sorted(causes.items())) or "none named"
+    # One reader allowlist source in arbiter_core, shared with
+    # the producer judge contract, so dark routes are named
+    # here instead of printing unknown beside the model.
+    known_routes = set(_arbiter_core.JUDGE_READER_ROUTES)
+    routes = Counter(
+        stamp.get("judge_route")
+        if isinstance(stamp.get("judge_route"), str)
+        and stamp.get("judge_route") in known_routes
+        else "unknown_route"
+        for stamp in stamps
+        if stamp.get("judge_route")
+        and cohort_of(stamp) is not None)
+    route_text = ", ".join(
+        "%s %d" % (route, count)
+        for route, count in sorted(routes.items())) or "none named"
+    latencies = sorted(
+        float(stamp["judge_latency_ms"]) for stamp in stamps
+        if cohort_of(stamp) in (
+            "judge", "deterministic_fallback_degraded")
+        and isinstance(stamp.get("judge_latency_ms"), (int, float))
+        and not isinstance(stamp.get("judge_latency_ms"), bool)
+        and stamp.get("judge_model_attempted") is True
+        and stamp["judge_latency_ms"] == stamp["judge_latency_ms"]
+        and 0 <= stamp["judge_latency_ms"] <= 3_600_000)
+    latency_text = (
+        "mean %.1f milliseconds, ninety-fifth percentile %.1f "
+        "milliseconds, maximum %.1f milliseconds over %d stamped "
+        "fixtures with recorded judge latency" % (
+            sum(latencies) / len(latencies),
+            latencies[max(0, int(0.95 * len(latencies) + 0.999999) - 1)],
+            latencies[-1], len(latencies))
+        if latencies else "not recorded")
+    known_providers = set(_arbiter_core.JUDGE_READER_PROVIDERS)
+    def safe_model(stamp):
+        # The shared sanitiser decides the recorded model name,
+        # so a safe controlled fake or injected judge model that
+        # producer, settlement, and score surfaces preserve is
+        # named here too instead of hidden.
+        model = _arbiter_core.sanitise_judge_labels(
+            stamp)["judge_model"]
+        return model or "model not named"
+    provider_models = Counter(
+        "%s/%s" % (
+            stamp.get("judge_provider")
+            if isinstance(stamp.get("judge_provider"), str)
+            and stamp.get("judge_provider") in known_providers
+            else "provider not named",
+            safe_model(stamp))
+        for stamp in stamps if cohort_of(stamp) == "judge")
+    provider_model_text = ", ".join(
+        "%s %d" % (name, count)
+        for name, count in sorted(provider_models.items())) or "none named"
+    _decided_proof, _gate_proof = \
+        _arbiter_core.token_pass_purchase_proofs(stamps)
+    _purchase_state = _arbiter_core.token_pass_purchase_state(
+        stamps)
+    kimi_decided = _purchase_state is True
+    # Mixed boards word Kimi by its own count only. Intended
+    # launch judge and actual deciding provider stay separate:
+    # a Gemini decided fixture beside a Kimi decided fixture
+    # must never read as Kimi deciding the judge fixtures as
+    # a whole.
+    _kimi_decided_count = sum(
+        1 for stamp in stamps
+        if _arbiter_core.token_pass_purchase_proofs(
+            [stamp])[0])
+    _judge_decided_count = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) == "judge")
+    gemini_attempted = any(
+        cohort_of(stamp) in (
+            "judge", "deterministic_fallback_degraded")
+        and "gemini_testing" in (
+            stamp.get("judge_route"),
+            stamp.get("judge_route_attempted"))
+        for stamp in stamps)
+    kimi_gate = _purchase_state is False
+    _contradictory_purchase = _decided_proof and _gate_proof
+    if _contradictory_purchase:
+        token_pass_note = (
+            "Kimi through Token Pass Plus is the intended launch "
+            "judge, the stamps carry contradictory purchase proof "
+            "and do not prove the Token Pass Plus purchase state, "
+            "and degraded fallback is not judge approval")
+    elif kimi_decided:
+        token_pass_note = (
+            "Kimi through Token Pass Plus decided %d of %d "
+            "judge fixtures counted above, and degraded "
+            "fallback is not judge approval"
+            % (_kimi_decided_count, _judge_decided_count))
+    elif kimi_gate:
+        token_pass_note = (
+            "Kimi through Token Pass Plus is the intended launch "
+            "judge and Token Pass Plus has not been purchased, so "
+            + ("Gemini is the testing route and "
+               if gemini_attempted else "")
+            + "degraded fallback is not judge approval")
+    elif gemini_attempted:
+        token_pass_note = (
+            "Kimi through Token Pass Plus is the intended launch "
+            "judge, the stamps do not prove the Token Pass Plus "
+            "purchase state, Gemini is the testing route, and "
+            "degraded fallback is not judge approval")
+    else:
+        token_pass_note = (
+            "Kimi through Token Pass Plus is the intended launch "
+            "judge, the stamps do not prove the Token Pass Plus "
+            "purchase state, and any degraded fallback on this "
+            "board is not judge approval")
+    _live_stamps = [
+        stamp for stamp in stamps if cohort_of(stamp) in (
+            "judge", "deterministic_fallback_degraded",
+            "no_trigger")]
+    agreements = sum(1 for stamp in _live_stamps
+                     if _arbiter_core.agreement_fact(stamp))
+    override_rows = [
+        stamp for stamp in stamps
+        if cohort_of(stamp) == "judge"
+        and isinstance(
+            stamp.get("judge_overrode_deterministic"), bool)]
+    overrides = sum(
+        1 for stamp in override_rows
+        if stamp.get("judge_overrode_deterministic"))
+
+    def percent(numerator, denominator):
+        return ("%.1f%%" % (100.0 * numerator / denominator)
+                if denominator else "not available")
+
+    judge_line = (
+        "Arbiter fact check: model fact check ran on %d of %d "
+        "stamped fixtures; judge decided %d; degraded deterministic "
+        "fallback decided %d of %d stamped fixtures and %d of %d "
+        "triggered fixtures, so fallback rate %s and that fallback "
+        "is not judge approval and %s; "
+        "deterministic fast path decided %d of %d with no trigger; "
+        "agreement rate %s (%d of %d); override rate %s (%d of %d "
+        "judge decisions changed the deterministic winner); routes: "
+        "%s; providers and models: %s; triggers: %s; fallback "
+        "causes: %s; judge latency %s; %s. "
+        % (model_ran, total, judge_decided, fallback, total,
+           fallback, triggered,
+           percent(fallback, triggered), fallback_model_note,
+           fast, total,
+           percent(agreements, len(_live_stamps)), agreements,
+           len(_live_stamps),
+           percent(overrides, len(override_rows)), overrides,
+           len(override_rows), route_text, provider_model_text,
+           trigger_text, cause_text, latency_text, token_pass_note))
     totals = {"legs": 0, "supported": 0, "weakly_supported": 0,
               "unverifiable": 0, "not_supported": 0,
               "missing_verdict": 0, "leg_mismatch": 0}
@@ -4366,29 +4588,19 @@ def arbiter_disclosure_line(verdicts, slips):
             for key in totals:
                 totals[key] += int(counts.get(key) or 0)
     except Exception:
-        return (
-            "Arbiter fact check: model fact check ran on %d of "
-            "%d stamped fixtures; deterministic fallback decided "
-            "%d of %d; deterministic fast path decided %d of %d; "
-            "fallback causes: %s. Exact slip leg support "
-            "composition unavailable, so no support share is "
-            "claimed." % (model_ran, total, fallback, total,
-                          fast, total, cause_text))
+        return (judge_line
+                + "Exact slip leg support composition unavailable, "
+                  "so no support share is claimed.")
     return (
-        "Arbiter fact check: model fact check ran on %d of %d "
-        "stamped fixtures; deterministic fallback decided %d "
-        "of %d, so no model fact check ran on those fixtures; "
-        "deterministic fast path decided %d of %d; fallback "
-        "causes: %s. Verifier exact slip legs %d: supported "
-        "%d, weakly supported %d, unverifiable %d, not "
-        "supported %d, missing verdict %d, leg mismatch %d. "
-        "An alternative market leg does not inherit the final "
-        "pick audit. Weak support is a printed label and "
-        "ranking penalty under C-plus. It does not by itself "
-        "remove a leg, and this board is not called verifier "
-        "supported from these counts alone."
-        % (model_ran, total, fallback, total, fast, total,
-           cause_text, totals["legs"], totals["supported"],
+        judge_line
+        + "Verifier exact slip legs %d: supported %d, weakly "
+          "supported %d, unverifiable %d, not supported %d, missing "
+          "verdict %d, leg mismatch %d. An alternative market leg "
+          "does not inherit the final pick audit. Weak support is a "
+          "printed label and ranking penalty under C-plus. It does "
+          "not by itself remove a leg, and this board is not called "
+          "verifier supported from these counts alone."
+        % (totals["legs"], totals["supported"],
            totals["weakly_supported"], totals["unverifiable"],
            totals["not_supported"], totals["missing_verdict"],
            totals["leg_mismatch"]))

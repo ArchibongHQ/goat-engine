@@ -11,13 +11,25 @@
  "exposure_cap_codes_per_leg": 3,
  "judge": {
   "agreement_audit_sample_rate": 0.1,
+  "control_path_note": "Descriptive record only. Environment and command line values named by route_env, testing_connector_env and timeout_env are the only judge route controls. Token Pass Plus purchase state is proven by the live route gate and producer contract, not by editing this file.",
+  "deepseek_fallback": false,
   "deterministic_fallback": "deterministic-evidence-checker-v1",
+  "fallback_decision_cohort": "deterministic_fallback_degraded",
+  "fallback_is_judge_approval": false,
+  "intended_launch_model": "Kimi K3.1 Pro",
+  "intended_launch_route": "kimi_token_pass",
+  "intended_launch_route_note": "Kimi K3.1 Pro through Token Pass Plus is intended at launch. Gemini is the authorised testing route until then. No DeepSeek fallback.",
   "judge_model": "Kimi K3.1 Pro",
   "low_margin_threshold_points": 10,
   "owner_options": [
    "low_margin_threshold_points",
    "agreement_audit_sample_rate"
   ],
+  "request_schema": "arbiter-judge-request-v1",
+  "response_schema": "arbiter-judge-response-v1",
+  "route_env": "GOAT_JUDGE_ROUTE",
+  "testing_connector_env": "GOAT_JUDGE_GEMINI_CONNECTOR",
+  "timeout_env": "GOAT_JUDGE_TIMEOUT_S",
   "triggers": [
    "disagreement",
    "low_margin",

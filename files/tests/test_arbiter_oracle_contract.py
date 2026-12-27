@@ -229,7 +229,12 @@ class JudgeInjection(unittest.TestCase):
                     "unsupported_claims": [],
                     "checker_confidence": 0.9,
                     "reason": "Candidate A premises stand.",
-                    "_meta": {"model": "Kimi K3.1 Pro", "cost": 0.0}}
+                    "_meta": {"model": "Kimi K3.1 Pro", "cost": 0.0,
+                              "provider": "kimi_token_pass",
+                              "route": "kimi_judge"}}
+        judge.judge_route = "kimi_judge"
+        judge.judge_provider = "kimi_token_pass"
+        judge.intended_judge_model = "Kimi K3.1 Pro"
 
         result, _rows, _selected = build(
             checker=judge, oracle_results=oracle_pick())
@@ -273,14 +278,28 @@ class JudgeInjection(unittest.TestCase):
         self.assertEqual(stamp["judge_model"],
                          arbiter_core.DETERMINISTIC_CHECKER_MODEL)
         self.assertFalse(stamp["model_fact_check_ran"])
+        self.assertEqual(stamp["decision_cohort"],
+                         "deterministic_fallback_degraded")
+        self.assertTrue(stamp["judge_degraded"])
+        self.assertEqual(stamp["judge_error_kind"],
+                         "no_judge_checker_injected")
+        self.assertEqual(result["scored_rows"][0]["decision_cohort"],
+                         "deterministic_fallback_degraded")
 
 
 class ProductionJudgeInjection(unittest.TestCase):
     def test_entrypoint_injects_judge_checker(self):
         import inspect
         source = inspect.getsource(producer.main)
-        self.assertIn("default_judge_checker()", source)
+        parser_source = inspect.getsource(producer._build_parser)
+        self.assertIn("default_judge_checker(", source)
+        self.assertIn("--judge-gemini-connector", parser_source)
         self.assertIn("checker=", source)
+        self.assertIn('"judge_present_class_census":', source)
+        self.assertIn(
+            'result["summary"].get(\n'
+            '                              "judge_present_class_census")',
+            source)
 
     def test_default_judge_unavailable_until_live_wiring(self):
         checker = arbiter_judge.default_judge_checker()
@@ -298,6 +317,49 @@ class ProductionJudgeInjection(unittest.TestCase):
             checker=checker, oracle_results=oracle_pick())
         self.assertEqual(result["summary"]["model_fact_checks_ran"], 1)
         self.assertTrue(result["judge_contract"]["checker_injected"])
+        self.assertEqual(result["judge_contract"]["checker_route"],
+                         "kimi_judge")
+        self.assertEqual(
+            result["summary"]["judge_census"]["decision_cohorts"]
+            ["judge"], 1)
+        present = result["summary"]["judge_present_class_census"]
+        self.assertEqual(
+            present["schema"],
+            "arbiter-judge-present-class-census-v2")
+        self.assertEqual(present["records"], 1)
+        self.assertEqual(present["unknown"], 0)
+        self.assertEqual(
+            result["judge_contract"]["judge_present_class_census"],
+            present)
+        self.assertEqual(result["scored_rows"][0]["decision_cohort"],
+                         "judge")
+        self.assertIn("calibration_fields", result["scored_rows"][0])
+        applied = producer.apply_to_verdicts(result, _rows)
+        stamp = applied[0]["arbiter"]
+        self.assertEqual(stamp["decision_cohort"], "judge")
+        self.assertFalse(stamp["judge_degraded"])
+        self.assertTrue(stamp["judge_triggers"])
+
+    def test_dark_route_named_in_producer_judge_contract(self):
+        # Lane 308 Medium 1. Naming only: the checker is a fake
+        # that refuses as unconfigured, so no dark route is
+        # enabled or connected by this test.
+        for route, model in (
+                ("claude_connector", "claude-sonnet-4-5"),
+                ("vercel_gateway", "moonshotai/kimi-k2-thinking")):
+            def checker(packet, feedback=None, route=None):
+                raise arbiter_judge.JudgeUnavailable(
+                    "credential_route_not_configured")
+
+            checker.judge_route = route
+            checker.judge_provider = route
+            checker.intended_judge_model = model
+            result, _rows, _selected = build(
+                checker=checker, oracle_results=oracle_pick())
+            contract = result["judge_contract"]
+            self.assertEqual(contract["checker_route"], route, route)
+            self.assertEqual(
+                contract["checker_provider"], route, route)
 
 
 if __name__ == "__main__":
