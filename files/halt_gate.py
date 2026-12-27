@@ -19,8 +19,8 @@ LAGOS = timezone(timedelta(hours=1))
 RECORD_NAME = "halt_lift_scope.json"
 FORBIDDEN_ENV = ("GOAT_SHA_GATE_OVERRIDE", "GOAT_SHA_GATE_OVERRIDE_LOG",
                  "GOAT_RELEASE_SHA", "GOAT_RELEASE_DIGEST")
-# Actions each known job needs; a scope must grant every one, wider grants
-# are refused by the hash and review, narrower grants refuse here.
+# Actions each known job needs; a scope must grant exactly these, no wider
+# and no narrower, or the checker refuses here before the hash is checked.
 JOB_ACTIONS = {
     "daily-oracle-prep": ("acquire", "prepare"),
     "daily-oracle-early-pass": ("analyse", "report_coordinator"),
@@ -100,9 +100,16 @@ def require_job_allowed(job, record_path=None, now=None, env=None):
     if len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
         raise HaltRefusal("lift scope frozen head is not a full hash")
     actions = record.get("actions") or []
+    if (not isinstance(actions, list)
+            or any(not isinstance(a, str) for a in actions)
+            or len(actions) != len(set(actions))):
+        raise HaltRefusal("lift scope actions are not a plain unique list")
     missing = [a for a in JOB_ACTIONS[job] if a not in actions]
     if missing:
         raise HaltRefusal(f"lift scope does not grant {missing}")
+    wider = [a for a in actions if a not in JOB_ACTIONS[job]]
+    if wider:
+        raise HaltRefusal(f"lift scope grants wider than the job table {wider}")
     if record.get("lift_scope_hash") != scope_hash(record):
         raise HaltRefusal("lift scope hash mismatch")
     return record

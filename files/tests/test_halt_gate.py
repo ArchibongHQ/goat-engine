@@ -92,6 +92,19 @@ class HaltGateTests(unittest.TestCase):
         with self.assertRaises(halt_gate.HaltRefusal):
             self.check(make_record(actions=["refresh_board"]))
 
+    def test_wider_grant_with_recomputed_hash_refuses(self):
+        wider = make_record(
+            actions=["refresh_board", "report_coordinator", "book"])
+        with self.assertRaises(halt_gate.HaltRefusal) as ctx:
+            self.check(wider)
+        self.assertIn("wider", str(ctx.exception))
+
+    def test_duplicate_action_refuses(self):
+        dup = make_record(
+            actions=["refresh_board", "refresh_board", "report_coordinator"])
+        with self.assertRaises(halt_gate.HaltRefusal):
+            self.check(dup)
+
     def test_cli_refuses_without_record_exit_2(self):
         script = os.path.join(os.path.dirname(__file__), "..", "halt_gate.py")
         proc = subprocess.run(
