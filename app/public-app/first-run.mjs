@@ -16,7 +16,7 @@ import { createTrialPreview } from '../trial-lifecycle/src/index.mjs';
 const STEP_META = Object.freeze({
   'sign-in': { label: 'Create your account or sign in', href: '#account' },
   'age-consent': { label: 'Confirm you are 18 or older and accept the Terms', href: '#account' },
-  'trial-pick': { label: 'See your coded 3 odds code. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.', href: '#board' },
+  'trial-pick': { label: 'See your coded 3 odds code. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.', href: '#board' },
   upgrade: { label: 'Compare plans with exact prices', href: '#home' },
   'how-billing-works': { label: 'Read how billing works (under a minute)', href: '#help' },
   payment: { label: 'Pay for a pass', href: '#account' },

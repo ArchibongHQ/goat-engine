@@ -207,22 +207,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // expired read sees no code at all.
   const boardViewFor = (tier, userId = null) => {
     const board = loadCurrentBoard();
-    // Lane752 publication wiring in the serving entry that exists:
-    // record the board day, in date order, before serving, so no
-    // trial reveal is ever served for an unrecorded day. Exact
-    // republication is idempotent, so repeat views write no new
-    // row. Record failure, mismatch, or out-of-order publication
-    // blocks the trial reveal fail closed by name while the board
-    // stays readable without the trial code; paid tiers are
-    // unaffected. The producer publication step after generation
-    // remains the owed entry for days nobody views.
-    const published = product.publishBoardDay(board);
+    // Simple trial, Peter 26 Dec 2026: signup, next day 3 odds
+    // code once on the signed-in dashboard, gone after 24 hours.
+    // No board day recording or board identity secret gates the
+    // trial code. Paid tiers see the full board as before.
     if (tier !== 'free-trial') return boardForTier(board, tier);
     if (!userId) return boardForTier(board, 'free-trial');
-    if (!published.ok) {
-      return boardForTier(board, 'free-trial',
-        { freeTrialSlip: null, freeTrialRevealState: published.reason });
-    }
     const reveal = product.revealFreeTrialCode(userId, board);
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
@@ -548,7 +538,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         || path === '/api/trial/preview/confirm'
         || path === '/api/trial/conversion-preview') && req.method === 'POST') {
         return json(res, 410, { ok: false, error: 'trial_preview_removed',
-          note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. There is no trial preview. Paid plans convert codes for real.' });
+          note: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. There is no trial preview. Paid plans convert codes for real.' });
       }
       // B53 lifecycle alerts: own consent, pending reminders and
       // mock outbox only. Identity from the session; expiry from
@@ -690,7 +680,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // sign-in. Password and email code sign-in stay off. The JWT is
       // verified against Clerk JWKS (vendors.auth.clerkVerifyJwt),
       // first sight provisions the app user plus the Free Trial
-      // (one coded 3 odds opportunity total, no chat), and the reply carries
+      // (next day 3 odds code once, visible 24 hours, no chat), and the reply carries
       // token every other route already accepts. Paid entitlement is
       // never granted here, whatever tier the claim carries.
       if (path === '/api/auth/clerk-config' && req.method === 'GET')
@@ -714,7 +704,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
-          note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat. Paid tiers come from checkout and the signed payment webhook only.' });
+          note: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. No chat. Paid tiers come from checkout and the signed payment webhook only.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
       if (path === '/api/auth/legal-accept' && req.method === 'POST') {
@@ -751,9 +741,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // mode has no placeholder, so an unset secret refuses
         // every call. The app loads its own signed board and
         // validates the identity against it; the payload alone is
-        // never trusted. Failure blocks only the trial reveal
-        // through the publish result; the board stays readable
-        // and paid tiers are unaffected. Downside: a new
+        // never trusted. Failure blocks only the paid board
+        // identity path through the publish result; the board
+        // stays readable, paid tiers are unaffected, and the
+        // simple trial code is never gated here. Downside: a new
         // authenticated surface and app store availability coupled
         // to generation, named in the lane packet.
         const expected = env.GOAT_BOARD_IDENTITY_SECRET
@@ -972,7 +963,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const entitlement = payments.entitlementFor(user.id);
         if (!entitlement) return json(res, 403, { error: 'paid_plan_required',
-          label: 'Ticket tools need a paid plan. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.' });
+          label: 'Ticket tools need a paid plan. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' });
         if (path === '/api/ticket/fixtures' && req.method === 'GET')
           return json(res, 200, ticketTools.fixtures(url.searchParams.get('q') || '', entitlement.tier));
         if (path === '/api/ticket/bundle-contract' && req.method === 'GET')

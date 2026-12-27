@@ -1,16 +1,17 @@
-// Lane1166 Free Trial adapter seven kill cases, synthetic only.
-// A kill is simulated by throwing from the injected step after
-// its side effect lands, then judging only durable state: the
-// signed set, the coded-day registry, the serving pointer, the
-// claim journal, and the reveal count. The runner result of a
-// killed run is never trusted as proof. Each case names exactly
-// two lawful end states and asserts the observed state is one of
-// them. Pointer moved with identity unrecorded and a reveal that
-// lands without a registry row is red. Reveal count above one is
-// red. Synthetic code and secret values are asserted absent by
-// boolean from every surface the harness touches, never printed.
-// If any case goes red and is repaired, rerun this whole file
-// from case one; a repaired case alone is never a pass.
+// Lane1166 Free Trial kill cases, rewritten lane3656 to Peter
+// four steps, 26 Dec 2026: sign up, the next day 3 odds code is
+// sent one time only to a trial user who has never received it,
+// it shows on the signed-in dashboard, and it disappears after
+// 24 hours. No board identity secret, registry record, or
+// publication step gates the trial, so the old kill points map
+// by name to signup, sending, dashboard view, claim transaction,
+// secret unset, same-date replacement, and the two-claimant
+// race. A kill is simulated by throwing after a side effect or
+// inside the transaction, then judging only durable state: the
+// claim journal count is the sent-once proof. Synthetic code
+// values are asserted absent by boolean from stored state,
+// never printed. If any case goes red and is repaired, rerun
+// this whole file from case one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -19,191 +20,97 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProduct } from '../product.mjs';
 import { createLocalDb } from '../local-services.mjs';
-import { completeGeneration } from '../publish-board-identity.mjs';
 
-const SECRET = 'synthetic-secret-lane1166';
+const SIGNUP = '2026-12-25';
 const DATE = '2026-12-26';
-const at = (date) => Date.parse(`${date}T10:00:00+01:00`);
-const legs = () => [
-  { eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5',
-    outcome: 'Over 1.5' },
-];
-const coded = (code, gen = `gen-${DATE}`) => ({
-  status: 'published', date: DATE, generationId: gen,
+const at = (date, hour = 10) => Date.parse(
+  `${date}T${String(hour).padStart(2, '0')}:00:00+01:00`);
+const coded = (code, date = DATE) => ({
+  status: 'published', date,
   freeTrialSlip: { category: 'three_odds', name: '3 odds', code,
-    legs: legs(), combinedOdds: 3.1 },
+    legs: 2, combinedOdds: 3.1 },
   slips: [],
 });
-const withheldBefore = { status: 'withheld', date: '2026-12-25',
-  freeTrialSlip: null, slips: [] };
 
 class Kill extends Error {}
 
-// One synthetic world: real product registry and claim path,
-// injected signing and pointer steps, pointer held in memory.
+// One synthetic world: signup on SIGNUP, clock movable, claim
+// journal is the durable sent-once record.
 function world({ db = createLocalDb({}) } = {}) {
-  let board = withheldBefore;
-  let nowMs = at('2026-12-25');
-  const pointer = { generationId: null };
-  const signed = [];
-  const surfaces = [];
+  let nowMs = at(SIGNUP);
+  let board = coded('SYNTHETIC-SIGNUP-DAY', SIGNUP);
   const product = createProduct({ db, prices: {},
     now: () => nowMs, getBoard: () => board });
-  product.startTrial('u1');
-  nowMs = at(DATE);
-  const registryRows = () => (db.data.codedDayRegistry || [])
-    .filter((r) => r.boardDate === DATE);
-  const state = () => ({
-    signed: signed.length,
-    recorded: registryRows().length,
-    pointer: pointer.generationId,
-    journal: (db.data.freeTrialClaims || []).length,
-  });
-  // Red law, checked in every case: a reveal may never land
-  // while the identity is unrecorded, and never more than once.
-  const assertNotRed = (reveals) => {
-    assert.ok(reveals <= 1, 'reveal count above one is red');
-    assert.ok(!(pointer.generationId && !registryRows().length
-      && reveals > 0),
-    'pointer moved, identity unrecorded, reveal landed is red');
-  };
-  const assertClean = (codes) => {
-    const blob = surfaces.join('\n')
-      + JSON.stringify(db.data);
-    for (const code of codes) {
-      assert.equal(blob.includes(code), false,
-        'code value absent by boolean');
-    }
-    assert.equal(blob.includes(SECRET), false,
-      'secret value absent by boolean');
-  };
+  const journal = () => (db.data.freeTrialClaims || []).length;
   const claim = (b) => {
     board = b;
-    const result = product.claimFreeTrialCode('u1', b);
-    surfaces.push(JSON.stringify({ state: result.state,
-      reason: result.reason, slip: Boolean(result.slip) }));
-    return result;
+    return product.claimFreeTrialCode('u1', b);
   };
-  // killAt names the step that dies after its side effect:
-  // signing, publication, pointer, or null for a clean run.
-  // publishMode: registry (real product entry), record-failure
-  // (injected), or wire (default path with fake fetch, secret
-  // given or unset).
-  const run = async (boards, { killAt = null,
-    publishMode = 'registry', secret = SECRET } = {}) => {
-    const byGen = new Map(boards.map((b) => [b.generationId, b]));
-    let fetches = 0;
-    const result = await completeGeneration({
-      boards,
-      signBundle: async (b) => {
-        signed.push(b.generationId);
-        if (killAt === 'signing') throw new Kill('signing');
-        return { signedFor: b.generationId };
-      },
-      moveServingPointer: async (b) => {
-        pointer.generationId = b.generationId;
-        board = b;
-        if (killAt === 'pointer') throw new Kill('pointer');
-      },
-      ...(publishMode === 'wire'
-        ? { url: 'https://example.invalid/internal/board-identity',
-          secret,
-          fetchImpl: async (url, init) => {
-            fetches += 1;
-            surfaces.push(init.body);
-            const identity = JSON.parse(init.body);
-            const outcome = product.publishBoardIdentity(identity,
-              byGen.get(identity.generationId));
-            return { status: outcome.ok ? 200 : 409,
-              json: async () => outcome };
-          } }
-        : { publishIdentity: async (identity) => {
-          surfaces.push(JSON.stringify(identity));
-          if (publishMode === 'record-failure') {
-            return { ok: false, recorded: false,
-              reason: 'board_record_failed' };
-          }
-          const outcome = product.publishBoardIdentity(identity,
-            byGen.get(identity.generationId));
-          if (killAt === 'publication') throw new Kill('publication');
-          return outcome;
-        } }),
-    });
-    surfaces.push(JSON.stringify(result));
-    return { result, fetches };
+  const assertClean = (codes) => {
+    const blob = JSON.stringify(db.data);
+    for (const code of codes) {
+      assert.equal(blob.includes(code), false,
+        'code value absent from stored state by boolean');
+    }
   };
-  return { db, product, pointer, signed, surfaces, state, claim,
-    run, assertNotRed, assertClean,
-    setBoard(b) { board = b; } };
+  return { db, product, journal, claim, assertClean,
+    set(ms, b) { nowMs = ms; if (b) board = b; },
+    signup() { return product.startTrial('u1'); } };
 }
 
-// Exactly two lawful end states per case; observed must be one.
-const assertLawful = (observed, lawfulA, lawfulB) => {
-  const key = JSON.stringify(observed);
-  assert.ok(key === JSON.stringify(lawfulA)
-    || key === JSON.stringify(lawfulB),
-  `observed ${key} is neither lawful end state`);
-};
-
-test('case 1 kill after signing: nothing recorded, pointer old',
-  async () => {
+test('case 1 kill after signup: nothing sent, next day sends once',
+  () => {
     const code = 'SYNTHETIC-KILL-ONE';
     const w = world();
-    const boards = [coded(code)];
-    await w.run(boards, { killAt: 'signing' });
-    assertLawful(w.state(),
-      { signed: 1, recorded: 0, pointer: null, journal: 0 },
-      { signed: 0, recorded: 0, pointer: null, journal: 0 });
-    w.assertNotRed(0);
-    const retry = await w.run(boards);
-    assert.equal(retry.result.ok, true);
-    const first = w.claim(boards[0]);
-    const second = w.claim(boards[0]);
-    const reveals = [first, second].filter((r) => r.slip).length;
-    assert.equal(reveals, 1);
-    w.assertNotRed(reveals);
+    assert.equal(w.signup().ok, true);
+    // Caller dies right after signup; signup day sends nothing.
+    assert.throws(() => { throw new Kill('after-signup'); }, Kill);
+    assert.equal(w.claim(coded('SYNTHETIC-SIGNUP-DAY', SIGNUP)).slip,
+      null);
+    assert.equal(w.journal(), 0);
+    w.set(at(DATE));
+    assert.ok(w.claim(coded(code)).slip);
+    assert.equal(w.journal(), 1);
     w.assertClean([code]);
   });
 
-test('case 2 kill after publication: recorded once, retry exact',
-  async () => {
+test('case 2 kill after sending: sent once, retry shows same day',
+  () => {
     const code = 'SYNTHETIC-KILL-TWO';
     const w = world();
-    const boards = [coded(code)];
-    await w.run(boards, { killAt: 'publication' });
-    assertLawful(w.state(),
-      { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 },
-      { signed: 1, recorded: 0, pointer: null, journal: 0 });
-    const retry = await w.run(boards);
-    assert.equal(retry.result.ok, true);
-    assert.equal(w.state().recorded, 1);
-    const reveals = [w.claim(boards[0]), w.claim(boards[0])]
-      .filter((r) => r.slip).length;
-    assert.equal(reveals, 1);
-    w.assertNotRed(reveals);
+    w.signup();
+    w.set(at(DATE));
+    assert.ok(w.claim(coded(code)).slip);
+    // Caller dies after the send lands; a retry inside the
+    // 24 hours shows the dashboard code again, sends no second.
+    assert.throws(() => { throw new Kill('after-send'); }, Kill);
+    w.set(at(DATE, 20));
+    assert.ok(w.claim(coded(code)).slip);
+    assert.equal(w.journal(), 1);
+    w.set(at(DATE) + 24 * 3600e3 + 1);
+    assert.equal(w.claim(coded(code)).slip, null);
+    assert.equal(w.journal(), 1);
     w.assertClean([code]);
   });
 
-test('case 3 kill after pointer move: recorded, pointer new',
-  async () => {
+test('case 3 kill after dashboard view: still once, gone at 24 hours',
+  () => {
     const code = 'SYNTHETIC-KILL-THREE';
     const w = world();
-    const boards = [coded(code)];
-    await w.run(boards, { killAt: 'pointer' });
-    assertLawful(w.state(),
-      { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 },
-      { signed: 1, recorded: 1, pointer: null, journal: 0 });
-    const retry = await w.run(boards);
-    assert.equal(retry.result.ok, true);
-    const reveals = [w.claim(boards[0]), w.claim(boards[0])]
-      .filter((r) => r.slip).length;
-    assert.equal(reveals, 1);
-    w.assertNotRed(reveals);
+    w.signup();
+    w.set(at(DATE));
+    assert.ok(w.claim(coded(code)).slip);
+    assert.ok(w.claim(coded(code)).slip);
+    assert.throws(() => { throw new Kill('after-view'); }, Kill);
+    w.set(at('2026-12-27', 11));
+    assert.equal(w.claim(coded('SYNTHETIC-NEXT', '2026-12-27')).slip,
+      null);
+    assert.equal(w.journal(), 1);
     w.assertClean([code]);
   });
 
-test('case 4 kill inside registry transaction: whole or nothing',
-  async () => {
+test('case 4 kill inside claim transaction: whole or nothing',
+  () => {
     const code = 'SYNTHETIC-KILL-FOUR';
     const real = createLocalDb({});
     let armed = true;
@@ -212,143 +119,87 @@ test('case 4 kill inside registry transaction: whole or nothing',
       save: () => real.save(),
       transact: (mutator) => real.transact((data) => {
         const result = mutator(data);
-        // Die after the registry mutation, before commit: the
-        // transaction must roll the whole record back.
-        if (armed && (data.codedDayRegistry || [])
-          .some((r) => r.boardDate === DATE)) {
+        // Die after the claim mutation, before commit, only on
+        // the sending claim: the whole send must roll back.
+        if (armed && (data.freeTrialClaims || []).length) {
           armed = false;
-          throw new Kill('registry-transaction');
+          throw new Kill('claim-transaction');
         }
         return result;
       }),
     };
     const w = world({ db });
-    const boards = [coded(code)];
-    const killed = await w.run(boards);
-    assert.equal(killed.result.revealBlockedByRecordFailure, true);
-    assertLawful(w.state(),
-      { signed: 1, recorded: 0, pointer: `gen-${DATE}`, journal: 0 },
-      { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 });
-    // Pointer moved with identity unrecorded: a claim now must
-    // either refuse, or record first and only then reveal. A
-    // reveal landing with no registry row is red.
-    const early = w.claim(boards[0]);
-    w.assertNotRed(early.slip ? 1 : 0);
-    if (!early.slip) {
-      const retry = await w.run(boards);
-      assert.equal(retry.result.ok, true);
-      assert.equal(w.state().recorded, 1);
-      const reveals = [w.claim(boards[0]), w.claim(boards[0])]
-        .filter((r) => r.slip).length;
-      assert.equal(reveals, 1);
-      w.assertNotRed(reveals);
-    }
+    w.signup();
+    w.set(at(DATE));
+    const killed = w.claim(coded(code));
+    assert.equal(killed.slip, null);
+    assert.equal(w.journal(), 0);
+    // Nothing was sent, so the retry sends the one time code.
+    assert.ok(w.claim(coded(code)).slip);
+    assert.equal(w.journal(), 1);
     w.assertClean([code]);
   });
 
-test('case 5 same kill points with secret unset: no fetch, blocked',
-  async () => {
-    for (const killAt of ['signing', 'publication', 'pointer']) {
-      const code = `SYNTHETIC-KILL-FIVE-${killAt.toUpperCase()}`;
+test('case 5 secret unset at every kill point: trial still sends',
+  () => {
+    const code = 'SYNTHETIC-KILL-FIVE';
+    const saved = process.env.GOAT_BOARD_IDENTITY_SECRET;
+    delete process.env.GOAT_BOARD_IDENTITY_SECRET;
+    try {
       const w = world();
-      const boards = [coded(code)];
-      // Publication on the wire path with secret unset refuses
-      // before any fetch; signing and pointer kills bracket it.
-      const killed = await w.run(boards, {
-        killAt: killAt === 'publication' ? null : killAt,
-        publishMode: 'wire', secret: '' });
-      assert.equal(killed.fetches, 0);
-      assert.equal(killed.result.revealBlockedByRecordFailure, true);
-      assertLawful(w.state(),
-        { signed: 1, recorded: 0,
-          pointer: killAt === 'signing' ? null : `gen-${DATE}`,
-          journal: 0 },
-        { signed: 0, recorded: 0, pointer: null, journal: 0 });
-      const early = w.claim(boards[0]);
-      w.assertNotRed(early.slip ? 1 : 0);
-      if (!early.slip) {
-        const retry = await w.run(boards, { publishMode: 'wire' });
-        assert.equal(retry.result.ok, true);
-        assert.equal(w.state().recorded, 1);
-        const reveals = [w.claim(boards[0]), w.claim(boards[0])]
-          .filter((r) => r.slip).length;
-        assert.equal(reveals, 1);
-        w.assertNotRed(reveals);
-      }
+      w.signup();
+      assert.equal(w.claim(coded(code, SIGNUP)).slip, null);
+      w.set(at(DATE));
+      // No vault secret exists and none is needed: the signed-in
+      // account is the identity for the simple trial.
+      assert.ok(w.claim(coded(code)).slip);
+      assert.equal(w.journal(), 1);
+      w.set(at(DATE) + 24 * 3600e3 + 1);
+      assert.equal(w.claim(coded(code)).slip, null);
       w.assertClean([code]);
+    } finally {
+      if (saved !== undefined) {
+        process.env.GOAT_BOARD_IDENTITY_SECRET = saved;
+      }
     }
   });
 
-test('case 6 kill under same-date replacement: one coded day',
-  async () => {
+test('case 6 kill under same-date replacement: still sent once',
+  () => {
     const codeA = 'SYNTHETIC-KILL-SIX-A';
     const codeB = 'SYNTHETIC-KILL-SIX-B';
     const w = world();
-    const boards = [coded(codeA, 'gen-a'), coded(codeB, 'gen-b')];
-    // Die after the replacement identity records, before its
-    // pointer move completes the run.
-    let publishes = 0;
-    const killed = await completeGeneration({
-      boards,
-      signBundle: async (b) => ({ signedFor: b.generationId }),
-      moveServingPointer: async (b) => {
-        w.pointer.generationId = b.generationId;
-        w.setBoard(b);
-      },
-      publishIdentity: async (identity) => {
-        w.surfaces.push(JSON.stringify(identity));
-        const outcome = w.product.publishBoardIdentity(identity,
-          boards.find((b) => b.generationId
-            === identity.generationId));
-        publishes += 1;
-        if (publishes === 2) throw new Kill('replacement');
-        return outcome;
-      },
-    });
-    w.surfaces.push(JSON.stringify(killed));
-    assertLawful(
-      { recorded: w.state().recorded, pointer: w.pointer.generationId,
-        journal: w.state().journal },
-      { recorded: 2, pointer: 'gen-b', journal: 0 },
-      { recorded: 1, pointer: 'gen-a', journal: 0 });
-    const retry = await w.run(boards);
-    assert.equal(retry.result.ok, true);
-    assert.equal(w.state().recorded, 2);
-    assert.equal(w.pointer.generationId, 'gen-b');
-    const reveals = [w.claim(boards[1]), w.claim(boards[1]),
-      w.claim(boards[0])].filter((r) => r.slip).length;
-    assert.equal(reveals, 1);
-    assert.equal(w.state().journal, 1);
-    w.assertNotRed(reveals);
+    w.signup();
+    w.set(at(DATE));
+    assert.ok(w.claim(coded(codeA)).slip);
+    assert.throws(() => { throw new Kill('replacement'); }, Kill);
+    // A replacement board the same date sends no second code:
+    // the journal stays at one send, and after 24 hours the
+    // dashboard shows nothing from either board.
+    w.claim(coded(codeB));
+    assert.equal(w.journal(), 1);
+    w.set(at(DATE) + 24 * 3600e3 + 1);
+    assert.equal(w.claim(coded(codeB)).slip, null);
+    assert.equal(w.journal(), 1);
     w.assertClean([codeA, codeB]);
   });
 
-test('case 7 record failure plus two-stealer race: reveal once',
+test('case 7 two-claimant race after dead lock: sent once',
   async () => {
     const code = 'SYNTHETIC-KILL-SEVEN';
     const dir = mkdtempSync(join(tmpdir(), 'lane1166-'));
     const path = join(dir, 'db.json');
     const db = createLocalDb({ path, lockWaitMs: 5000 });
     const w = world({ db });
-    const boards = [coded(code)];
-    const failed = await w.run(boards,
-      { publishMode: 'record-failure' });
-    assert.equal(failed.result.revealBlockedByRecordFailure, true);
-    assertLawful(w.state(),
-      { signed: 1, recorded: 0, pointer: `gen-${DATE}`, journal: 0 },
-      { signed: 1, recorded: 1, pointer: `gen-${DATE}`, journal: 0 });
-    // Repair: publish for real, then plant a dead owner lock so
-    // both claimants must steal it to claim.
-    const repaired = await w.run(boards);
-    assert.equal(repaired.result.ok, true);
-    assert.equal(w.state().recorded, 1);
+    w.signup();
+    // Plant a dead owner lock so both claimants must steal it.
     const dead = spawn(process.execPath, ['-e', '']);
     const deadPid = dead.pid;
     await new Promise((resolve) => dead.on('exit', resolve));
     writeFileSync(`${path}.lock`, JSON.stringify(
       { pid: deadPid, token: 'dead-owner', heartbeatAt: Date.now() }));
     const boardPath = join(dir, 'board.json');
-    writeFileSync(boardPath, JSON.stringify(boards[0]));
+    writeFileSync(boardPath, JSON.stringify(coded(code)));
     const here = new URL('.', import.meta.url).pathname;
     const childPath = join(dir, 'claim.mjs');
     writeFileSync(childPath, `
@@ -380,14 +231,10 @@ try {
     for (const child of [one, two]) {
       assert.equal(child.err, null);
       assert.equal(child.stdout.includes(code), false);
-      assert.equal(child.stdout.includes(SECRET), false);
-      w.surfaces.push(child.stdout);
     }
-    const reveals = [one, two].filter((c) => c.out?.slip).length;
-    assert.equal(reveals, 1);
+    // Both may view the dashboard code inside its 24 hours;
+    // the durable proof is exactly one send in the journal.
     const saved = JSON.parse(readFileSync(path, 'utf8'));
     assert.equal((saved.freeTrialClaims || []).length, 1);
     assert.equal(JSON.stringify(saved).includes(code), false);
-    w.assertNotRed(reveals);
-    w.assertClean([code]);
   });

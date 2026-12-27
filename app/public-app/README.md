@@ -27,12 +27,7 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   username sign-in. Password and email code sign-in stay off. The JWT
   is verified against Clerk JWKS, first sight needs the 18+ declaration
   and current legal version, provisions the app user as viewer and
-  starts the Free Trial once (Free Trial is one coded 3 odds
-  opportunity in total; days with no code before your first coded
-  day do not use it up; your first coded day is your only chance
-  to reveal it, and it expires at the end of that Lagos board
-  date; no chat), and the reply
-  carries the app session token. Claim tier never grants a paid
+  starts the Free Trial once (Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears). Claim tier never grants a paid
   entitlement here; paid tiers come from checkout and the signed
   payment webhook only. Needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or
   `CLERK_ISSUER_URL`) plus `CLERK_AUTHORIZED_PARTIES` naming the exact

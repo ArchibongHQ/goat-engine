@@ -269,7 +269,7 @@ if(!sessionToken){clerkOut('Clerk session had no token. Sign in again.');return 
 const body=clerkDeclared()?{ageDeclared18:true,legalVersion:clerkCfg.legalVersion}:{};
 const r=await api('/api/auth/clerk-session',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+sessionToken},body:JSON.stringify(body)});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token);sessionStorage.removeItem('goatClerkAge18');
-clerkOut('Signed in with Clerk.'+(r.body.provisioned?' Your Free Trial has started. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat.':'')+' Plan: '+(r.body.entitlement?r.body.entitlement.tier:'Free Trial')+'.');me();return true}
+clerkOut('Signed in with Clerk.'+(r.body.provisioned?' Your Free Trial has started. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. No chat.':'')+' Plan: '+(r.body.entitlement?r.body.entitlement.tier:'Free Trial')+'.');me();return true}
 if(r.body.reason==='age_declaration_required'||r.body.reason==='legal_version_outdated'){
 clerkOut('One step left: tick the 18 or older box, then tap Complete sign-in.');return false}
 clerkOut('Sign-in was refused: '+(r.body.reason||r.status)+'. No app session was stored.');return false}
