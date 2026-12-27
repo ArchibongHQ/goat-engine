@@ -103,11 +103,72 @@ class SyncCase(unittest.TestCase):
                          # board_gate/validate_board/slip_builder import
                          # it; missing here, run folders gated without
                          # story labels (15 Dec 2026 early WITHHELD).
-                         "story_gate.py", "board_gate.py"):
+                         "story_gate.py", "board_gate.py",
+                         # rss_news.py reads its source list from the
+                         # config beside it; missing here, the sync
+                         # never carried it and the news route fell
+                         # back to two feeds, so ESPN and Sky Sports
+                         # never ran (25 Dec 2026 run folder).
+                         "rss_news.py", "rss_sources_config.json",
+                         # Same class, lane 1880 audit: each config is
+                         # read beside its synced module, so missing
+                         # here the sync never carries it and a run
+                         # folder copy goes stale or missing. That
+                         # includes the story kill switch flag.
+                         "apwin_aliases.json", "apwin_xg_config.json",
+                         "story_params.json", "xg_team_urls.json"):
             self.assertIn(required, names)
         for name in names:
             self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
                             f"manifest lists {name} but it is not in files/")
+
+    def _real_live_dir(self, manifest):
+        """Temp live dir holding the real manifest set by symlink.
+
+        Sync refuses a live dir with no release record, and the
+        repo files/ tree carries none, so the real-set tests sync
+        from a temp dir that links every manifest name and adds
+        the lawful release record fixture from setUp.
+        """
+        live = os.path.join(self.tmp, "real_live")
+        os.makedirs(live)
+        for name in sync_mod.load_manifest(manifest):
+            dst = os.path.join(live, name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(os.path.join(FILES, name), dst)
+        shutil.copyfile(os.path.join(self.live, "release_sha.json"),
+                        os.path.join(live, "release_sha.json"))
+        return live
+
+    def test_real_manifest_sync_carries_rss_config_byte_for_byte(self):
+        # Sync the real manifest set from files/ into a fresh folder
+        # and prove the rss config arrives identical, so the news
+        # route in the run folder sees every enabled source.
+        manifest = os.path.join(FILES, "gate_modules_manifest.json")
+        ok, failures, copied = sync_mod.sync(
+            self._real_live_dir(manifest), self.run, manifest)
+        self.assertTrue(ok, failures)
+        self.assertIn("rss_sources_config.json", copied)
+        with open(os.path.join(FILES, "rss_sources_config.json"),
+                  "rb") as a, open(
+                      os.path.join(self.run, "rss_sources_config.json"),
+                      "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_real_manifest_sync_carries_reader_configs_byte_for_byte(self):
+        # Sync the real manifest set from files/ into a fresh folder
+        # and prove every config read beside a synced module arrives
+        # identical, so no run folder reader sees a stale copy.
+        manifest = os.path.join(FILES, "gate_modules_manifest.json")
+        ok, failures, copied = sync_mod.sync(
+            self._real_live_dir(manifest), self.run, manifest)
+        self.assertTrue(ok, failures)
+        for name in ("apwin_aliases.json", "apwin_xg_config.json",
+                     "story_params.json", "xg_team_urls.json"):
+            self.assertIn(name, copied)
+            with open(os.path.join(FILES, name), "rb") as a, open(
+                    os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
 
 
 if __name__ == "__main__":

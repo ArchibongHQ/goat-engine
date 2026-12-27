@@ -212,6 +212,296 @@ def _validate_record(family_id, record, event):
     return None
 
 
+_RSS_SLUG_SUFFIXES = (" fc", " cf", " sc", " afc", " ac", " u21",
+                      " u23", " ii", " b")
+_CLUB_SUFFIX_TOKENS = {"fc", "cf", "sc", "afc", "ac"}
+_SENIORITY_MARKERS = {"ii", "b", "reserve", "reserves", "youth",
+                      "academy"}
+
+
+def _rss_slug(name):
+    """Team slug exactly as the news route keys its rows.
+
+    Mirrors rss_news.norm with spaces to underscores: accent
+    folded, lower case, non alphanumeric to space, then every
+    matching trailing club suffix stripped in list order with no
+    break, exactly as the news route does. Lane 1143 proved the
+    earlier one-suffix mirror missed stacked names such as
+    Alpha U21 FC, which the news route keys as alpha.
+    """
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = text.encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[^a-z0-9 ]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    for suffix in _RSS_SLUG_SUFFIXES:
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+    return text.replace(" ", "_")
+
+
+def _is_seniority_marker(token):
+    return token in _SENIORITY_MARKERS or bool(
+        re.fullmatch(r"u\d{2}", token or ""))
+
+
+def _team_is_marked(name):
+    """True when the team name itself carries a youth or reserve
+    marker, so a senior row can never prove this team."""
+    tokens = _norm(name).split()
+    return any(_is_seniority_marker(t) for t in tokens)
+
+
+def _phrase_variants(name):
+    """Token phrases that name this exact team in item text.
+
+    Club suffix tokens are dropped wherever they sit, seniority
+    markers are kept. The slug phrase is included for unmarked
+    teams only, because the slug strips the marker that tells a
+    youth or reserve team apart from the senior team.
+    """
+    tokens = _norm(name).split()
+    kept = [t for t in tokens if t not in _CLUB_SUFFIX_TOKENS]
+    variants = []
+    if kept:
+        variants.append(kept)
+    if tokens and tokens != kept:
+        variants.append(tokens)
+    if not _team_is_marked(name):
+        slug_tokens = _rss_slug(name).split("_")
+        if slug_tokens and slug_tokens not in variants:
+            variants.append(slug_tokens)
+    return variants
+
+
+def _text_names_team(text_tokens, raw_text, name):
+    """True when item text names this exact team, seniority and
+    all. A marked team needs its marker in the text. An unmarked
+    team does not count when the phrase is followed by a youth or
+    reserve marker, because that names the marked team instead.
+    A one-word team also needs a capitalised occurrence in the
+    original text, mirroring the news route, so an ordinary word
+    in prose never names a team."""
+    marked = _team_is_marked(name)
+    for phrase in _phrase_variants(name):
+        if not phrase:
+            continue
+        if len(phrase) == 1 and not marked:
+            word = phrase[0]
+            if not re.search(r"\b(%s|%s)\b" % (
+                    re.escape(word.capitalize()),
+                    re.escape(word.upper())), raw_text or ""):
+                continue
+        for i in range(len(text_tokens) - len(phrase) + 1):
+            if text_tokens[i:i + len(phrase)] != phrase:
+                continue
+            following = text_tokens[i + len(phrase):i + len(phrase) + 1]
+            if not marked and following and _is_seniority_marker(
+                    following[0]):
+                continue
+            return True
+    return False
+
+
+def _row_text(row):
+    raw = row.get("raw") if isinstance(row.get("raw"), dict) else {}
+    parts = [str(row.get("summary") or ""),
+             str(raw.get("title") or ""),
+             str(raw.get("description") or "")]
+    return " ".join(p for p in parts if p)
+
+
+def _parse_instant(value):
+    try:
+        return datetime.fromisoformat(
+            str(value).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+# News feed source name to restored family, feed label, and the
+# provenance wording stamped on every record. One conversion serves
+# every feed listed here, so the identity law cannot drift between
+# families. A row whose source is not listed fills no family.
+_RSS_FEED_FAMILIES = (
+    ("espn", "espn_fixture_discovery", "ESPN",
+     "public ESPN soccer news feed already wired in the news route"),
+    ("sky_sports", "sky_sports_fixture_discovery", "Sky Sports",
+     "public Sky Sports football news feed already wired in the "
+     "news route"),
+    ("bbc_sport", "bbc_sport_fixture_discovery", "BBC Sport",
+     "public BBC Sport football news feed already wired in the "
+     "news route"),
+)
+
+
+def records_from_rss_news(work_dir, events, retrieved_at,
+                          run_date=None):
+    """Fixture discovery records from news rows already held.
+
+    The lawful route for these families is the public news feed
+    already wired in the news route, ESPN soccer, Sky Sports
+    football, and BBC Sport football. That route writes
+    rss_news_<run date>.json in the
+    run folder, keyed by team slug, with the feed name on every
+    row. This reads only the file for the run date the caller
+    passes, validates the payload date against it, and stamps
+    records with the payload fetched time, never with now. A
+    stale, future, misnamed, or date-mismatched file yields no
+    records and the families read missing.
+
+    A row becomes an identity cross-check for a fixture only when
+    all of these hold: the row source is a listed feed, the row is
+    keyed under one side slug of the fixture, the item text names
+    that side team with its seniority markers intact, the item
+    text also names the opponent, and exactly one fixture could
+    own the row. Senior never becomes youth and youth never
+    becomes senior. Duplicate rows dedupe by guid, falling back to
+    summary and source date. Events with no Sportradar event
+    identifier are skipped, a duplicate identifier emits once, and
+    a duplicate identifier with conflicting teams emits nothing.
+    Context only at weight zero: it adds no fixture and moves no
+    selection. Returns a mapping of family identifier to records,
+    carrying only families that earned at least one record.
+    """
+    import json
+    import os
+    if not run_date:
+        run_date = str(retrieved_at or "")[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(run_date)):
+        return {}
+    try:
+        datetime.strptime(run_date, "%Y-%m-%d")
+    except ValueError:
+        return {}
+    path = os.path.join(work_dir, "rss_news_%s.json" % run_date)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    if payload.get("date") != run_date:
+        return {}
+    fetched_at = payload.get("fetched_at_utc")
+    fetched = _parse_instant(fetched_at)
+    if fetched is None:
+        return {}
+    retrieved = _parse_instant(retrieved_at)
+    if retrieved is not None:
+        try:
+            if fetched > retrieved:
+                return {}
+        except TypeError:
+            return {}
+    teams = payload.get("teams")
+    if not isinstance(teams, dict):
+        return {}
+
+    eligible = []
+    seen_ids = {}
+    conflict_ids = set()
+    for event in events or []:
+        if not isinstance(event, dict) or _is_simulated(event):
+            continue
+        event_id = event.get("eventId")
+        if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        identity = (event.get("home"), event.get("away"))
+        if event_id in seen_ids:
+            if seen_ids[event_id] != identity:
+                conflict_ids.add(event_id)
+            continue
+        seen_ids[event_id] = identity
+        eligible.append(event)
+    eligible = [e for e in eligible
+                if e.get("eventId") not in conflict_ids]
+
+    feed_by_source = {spec[0]: spec for spec in _RSS_FEED_FAMILIES}
+    assigned = {}
+    for slug, slug_rows in teams.items():
+        if not isinstance(slug_rows, list):
+            continue
+        for row in slug_rows:
+            if not isinstance(row, dict):
+                continue
+            source = row.get("source")
+            if not isinstance(source, str):
+                continue
+            spec = feed_by_source.get(source)
+            if spec is None:
+                continue
+            raw_text = _row_text(row)
+            text_tokens = _norm(raw_text).split()
+            if not text_tokens:
+                continue
+            candidates = []
+            for event in eligible:
+                for side, other in (("home", "away"),
+                                    ("away", "home")):
+                    if _rss_slug(event.get(side)) != slug:
+                        continue
+                    if not _text_names_team(
+                            text_tokens, raw_text, event.get(side)):
+                        continue
+                    if not _text_names_team(
+                            text_tokens, raw_text, event.get(other)):
+                        continue
+                    candidates.append((event, side))
+            candidate_ids = {e.get("eventId") for e, _ in candidates}
+            if len(candidate_ids) != 1:
+                continue
+            event = candidates[0][0]
+            entry = assigned.setdefault(
+                (spec[1], event.get("eventId")), {
+                    "event": event, "spec": spec,
+                    "sides": set(), "rows": {}})
+            entry["sides"].update(side for _, side in candidates)
+            guid = row.get("guid")
+            dedupe_key = guid if isinstance(guid, str) and guid \
+                else "%s|%s" % (
+                    row.get("summary") or "",
+                    row.get("sourceDateUtc") or "")
+            entry["rows"].setdefault(dedupe_key, row)
+
+    records = {}
+    for _source, family_id, label, source_text in _RSS_FEED_FAMILIES:
+        rows = []
+        for event in eligible:
+            entry = assigned.get((family_id, event.get("eventId")))
+            if not entry:
+                continue
+            matched_rows = list(entry["rows"].values())
+            matched_sides = [s for s in ("home", "away")
+                             if s in entry["sides"]]
+            headlines = []
+            for row in matched_rows:
+                summary = str(row.get("summary") or "")[:300]
+                if summary and summary not in headlines:
+                    headlines.append(summary)
+            rows.append({
+                "eventId": event.get("eventId"),
+                "home": event.get("home"), "away": event.get("away"),
+                "retrieved_at": fetched_at,
+                "source": source_text,
+                "value": {
+                    "identity_cross_check": (
+                        "%s feed item named both teams in this "
+                        "fixture, matched on the %s side"
+                        % (label, " and ".join(matched_sides))),
+                    "matched_sides": matched_sides,
+                    "news_count": len(matched_rows),
+                    "headlines": headlines[:3],
+                    "news_file_date": run_date,
+                    "source_dates": sorted({
+                        str(r.get("sourceDateUtc"))
+                        for r in matched_rows
+                        if r.get("sourceDateUtc")})}})
+        if rows:
+            records[family_id] = rows
+    return records
+
+
 def attach_restored_context(events, records_by_family=None,
                             retrieved_at=None):
     """Attach restored family context to SportyBet fixtures only.
