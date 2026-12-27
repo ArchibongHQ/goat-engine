@@ -301,6 +301,7 @@
   "story_selector.py"
  ],
  "agreement": [
+  "arbiter_core.py",
   "build_report.py",
   "slip_builder.py"
  ],
@@ -313,7 +314,9 @@
   "build_batch5.py",
   "gate_enrichment_v2.py"
  ],
- "attribution": [],
+ "attribution": [
+  "arbiter_core.py"
+ ],
  "avg": [
   "corners_pricing.py",
   "goat_scoring.py",
@@ -986,7 +989,9 @@
   "ladder.py"
  ],
  "progressive_passes_carries": [],
- "provenance": [],
+ "provenance": [
+  "arbiter_core.py"
+ ],
  "psxg": [],
  "reason": [
   "arbiter_card.py",

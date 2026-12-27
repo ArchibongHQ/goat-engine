@@ -347,8 +347,8 @@ def _reason(record):
             path == "deterministic_fallback":
         return ("The degraded deterministic fallback decided this "
                 "fixture because %s. That fallback is not judge "
-                "approval, and no model fact check is claimed as "
-                "the decision."
+                "approval. No model fact check ran to decide this "
+                "fixture."
                 % (safe["judge_error_kind"]
                    or safe["judge_fallback_cause"]
                    or "the judge did not decide"))
