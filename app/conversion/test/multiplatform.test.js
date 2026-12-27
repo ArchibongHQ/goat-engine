@@ -1,0 +1,87 @@
+// Multiplatform anonymous booking adapters: failing-first tests.
+// Discovery 27 Dec 2026: Betika, Helabet, Betwinner, 22bet verified
+// anonymous codes. These tests use injected fake transports only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ONEXBET_BRANDS, buildSaveCouponPayload, createOnexbetAdapter,
+  buildBetikaEncodePayload, createBetikaAdapter, PLATFORM_PROOF,
+} from '../src/multiplatform.js';
+
+const leg = { fixtureId: 'Coventry City - Chelsea', market: '1X2', specifier: '', outcome: 'W2' };
+const reloadLeg = { fixtureId: 'Coventry City - Chelsea', market: 'W2', specifier: '', outcome: 'W2' };
+const resolved = { gameId: 779066182, type: 3, coef: 1.675, kind: 3, reloadLeg };
+
+test('brand parameters match discovery guide', () => {
+  assert.deepEqual(ONEXBET_BRANDS.Helabet, { base: 'https://helabet.ng', gr: 768, partner: 237 });
+  assert.deepEqual(ONEXBET_BRANDS.Betwinner, { base: 'https://betwinner.ng', gr: 526, partner: 152 });
+  assert.deepEqual(ONEXBET_BRANDS['22bet'], { base: 'https://22bet.ng', gr: 243, partner: 151 });
+});
+
+test('SaveCoupon payload carries Kind 3 and partner, refuses other kind', () => {
+  const p = buildSaveCouponPayload(237, [resolved]);
+  assert.equal(p.partner, 237);
+  assert.equal(p.Events[0].Kind, 3);
+  assert.equal(p.Events[0].GameId, 779066182);
+  assert.throws(() => buildSaveCouponPayload(237, [{ ...resolved, kind: 1 }]), /Kind must be 3/);
+  assert.throws(() => buildSaveCouponPayload(237, [{ ...resolved, kind: 0 }]), /Kind must be 3/);
+});
+
+test('onexbet create reload-verifies exact and returns code plus link', async () => {
+  const calls = [];
+  const transport = { async request(req) {
+    calls.push(req);
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true, ErrorCode: 0 };
+    return { Success: true, Value: { Events: [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Coef: 1.675 }] } };
+  } };
+  const a = createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved });
+  const r = await a.create([leg]);
+  assert.equal(r.status, 'complete');
+  assert.equal(r.code, 'HHZJL');
+  assert.equal(r.link, 'https://helabet.ng/en?coupon-code=HHZJL');
+  assert.equal(calls.length, 2);
+});
+
+test('onexbet refuses whole on unresolved leg before any request', async () => {
+  let called = 0;
+  const a = createOnexbetAdapter({ brand: '22bet', transport: { async request() { called++; } }, resolveLeg: async () => null });
+  const r = await a.create([leg]);
+  assert.equal(r.status, 'refused');
+  assert.equal(r.code, null);
+  assert.equal(called, 0);
+});
+
+test('onexbet refuses whole on partial reload, code withheld', async () => {
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [] } };
+  } };
+  const a = createOnexbetAdapter({ brand: 'Betwinner', transport, resolveLeg: async () => resolved });
+  const r = await a.create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+  assert.ok(r.flags.includes('code-withheld'));
+});
+
+test('betika payload and browser-page requirement named honestly', async () => {
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const p = buildBetikaEncodePayload([sel]);
+  assert.equal(p.betslip[0].parent_match_id, '72221518');
+  assert.equal(p.profile_id, null);
+  const transport = { async request(req) {
+    if (req.path.includes('encode')) return { code: 'KMLSec', link: 'https://betika.com/share/KMLSec' };
+    return { data: [{ home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: '1' }] };
+  } };
+  const a = createBetikaAdapter({ transport, resolveLeg: async () => sel });
+  assert.equal(a.requiresBrowserPage, true);
+  const r = await a.create([leg]);
+  assert.equal(r.status, 'complete');
+  assert.equal(r.link, 'https://betika.com/share/KMLSec');
+});
+
+test('proof counts keep denominators separate, never blended', () => {
+  assert.equal(PLATFORM_PROOF.provenGoatLive.length, 1);
+  assert.deepEqual(PLATFORM_PROOF.verifiedAnonymousDiscovery, ['Betika', 'Helabet', 'Betwinner', '22bet']);
+  assert.equal(PLATFORM_PROOF.observedLoggedOutTestsOnly.length, 7);
+  assert.equal(PLATFORM_PROOF.localShapeOnly.length, 6);
+});
