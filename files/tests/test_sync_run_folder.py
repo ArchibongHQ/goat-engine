@@ -122,12 +122,31 @@ class SyncCase(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
                             f"manifest lists {name} but it is not in files/")
 
+    def _real_live_dir(self, manifest):
+        """Temp live dir holding the real manifest set by symlink.
+
+        Sync refuses a live dir with no release record, and the
+        repo files/ tree carries none, so the real-set tests sync
+        from a temp dir that links every manifest name and adds
+        the lawful release record fixture from setUp.
+        """
+        live = os.path.join(self.tmp, "real_live")
+        os.makedirs(live)
+        for name in sync_mod.load_manifest(manifest):
+            dst = os.path.join(live, name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(os.path.join(FILES, name), dst)
+        shutil.copyfile(os.path.join(self.live, "release_sha.json"),
+                        os.path.join(live, "release_sha.json"))
+        return live
+
     def test_real_manifest_sync_carries_rss_config_byte_for_byte(self):
         # Sync the real manifest set from files/ into a fresh folder
         # and prove the rss config arrives identical, so the news
         # route in the run folder sees every enabled source.
         manifest = os.path.join(FILES, "gate_modules_manifest.json")
-        ok, failures, copied = sync_mod.sync(FILES, self.run, manifest)
+        ok, failures, copied = sync_mod.sync(
+            self._real_live_dir(manifest), self.run, manifest)
         self.assertTrue(ok, failures)
         self.assertIn("rss_sources_config.json", copied)
         with open(os.path.join(FILES, "rss_sources_config.json"),
@@ -141,7 +160,8 @@ class SyncCase(unittest.TestCase):
         # and prove every config read beside a synced module arrives
         # identical, so no run folder reader sees a stale copy.
         manifest = os.path.join(FILES, "gate_modules_manifest.json")
-        ok, failures, copied = sync_mod.sync(FILES, self.run, manifest)
+        ok, failures, copied = sync_mod.sync(
+            self._real_live_dir(manifest), self.run, manifest)
         self.assertTrue(ok, failures)
         for name in ("apwin_aliases.json", "apwin_xg_config.json",
                      "story_params.json", "xg_team_urls.json"):
