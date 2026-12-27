@@ -365,6 +365,7 @@
     "send_telegram.py",
     "build_telegram_codes_message.py",
     "preflight.py",
+    "halt_gate.py",
     "sync_run_folder.py",
     "sync_live_from_repo.py",
     "merge_early.py",
