@@ -211,6 +211,29 @@ def _matches(vote, leg):
     return True
 
 
+def _lawful_votes(votes):
+    """Keep only votes whose probability is a lawful fraction.
+
+    Words agree with the source reader: fractions only, anything
+    else earns nothing. Both apply paths trusted the probability
+    directly before this guard, so a vote carrying 100 moved a leg
+    chance of 0.5 to the saturation clip. The returned votes are
+    copies carrying the parsed fraction, so a refused vote leaves
+    no contribution record behind.
+    """
+    lawful = []
+    for vote in votes:
+        if not isinstance(vote, dict):
+            continue
+        probability = _prob(vote.get("probability"))
+        if probability is None:
+            continue
+        kept = dict(vote)
+        kept["probability"] = probability
+        lawful.append(kept)
+    return lawful
+
+
 def apply_votes_to_legs(legs, votes, blend_arms=None):
     """Move matching leg model chances toward source probabilities.
 
@@ -227,7 +250,8 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
         p_stats = leg.get("p_stats")
         if p_stats is None:
             continue
-        matching = [vote for vote in votes if _matches(vote, leg)]
+        matching = _lawful_votes(
+            [vote for vote in votes if _matches(vote, leg)])
         if not matching:
             continue
         total_weight = min(
@@ -300,8 +324,8 @@ def apply_votes_to_candidates(candidates, votes):
         leg_view = {"market": candidate.get("market"),
                     "outcome": candidate.get("outcome"),
                     "specifier": candidate.get("specifier", "")}
-        matching = [vote for vote in votes
-                    if _matches(vote, leg_view)]
+        matching = _lawful_votes(
+            [vote for vote in votes if _matches(vote, leg_view)])
         if not matching:
             continue
         before = float(raw)
