@@ -65,10 +65,12 @@ exit 1 is findings, exit 0 is a clean synthetic record. No exit
 code closes Issue 7, writes a tracker, grades a board, or lifts a
 halt, and every result carries those grants fixed false.
 
-Claimed validation semantics are restated here from the claimed
-design because the base head carries no claimed module; the
-restack onto the claimed head must recheck this restatement
-against the shipped validator before any merge claim.
+Claimed validation semantics are restated here so this proof
+tool stays standalone outside the gate manifest. At the
+position 9 landing the restatement was rechecked against the
+shipped claimed_probability.py validator: schema, scale,
+source semantics, required fields, optional fields, and bases
+all matched exactly.
 """
 
 import hashlib
