@@ -139,6 +139,7 @@ from suite_gate import (  # noqa: E402,F401
     SUITE_RECORD_NAME,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -413,7 +414,7 @@ def _load_existing_json(primary_path, fallback_path=None):
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            return booking_journal.strict_json_load(f)
     except Exception as e:
         print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
               f"to overwrite it")
@@ -1104,7 +1105,7 @@ def _load_early_codes():
         print(f"note: {path} absent — treating as no early codes")
         return {"slips": []}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def _load_early_booking():
@@ -1116,7 +1117,7 @@ def _load_early_booking():
         print(f"note: {path} absent — treating as no early booking")
         return {"slips": {}}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def kickoff_dt(x):
@@ -1341,13 +1342,17 @@ def bind_live(x, event_cache):
             event_cache[eid] = get_json(url)
             time.sleep(PACE)
         d = event_cache[eid]
-        if d.get("bizCode") == 19411 and attempt < BIND_19411_MAX_RETRIES:
+        if isinstance(d, dict) and d.get("bizCode") == 19411 \
+                and attempt < BIND_19411_MAX_RETRIES:
             del event_cache[eid]
             time.sleep(BIND_19411_BASE_BACKOFF_S * (attempt + 1))
             continue
         break
-    if d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode')}"
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) \
+            or not d.get("data"):
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d))
     data = d["data"]
     est = data.get("estimateStartTime")
     if est:
@@ -1450,9 +1455,9 @@ def create_code(selections, attempts=3):
                 continue
             raise
         last_resp = resp
-        if resp.get("bizCode") == 10000 and \
-                (resp.get("data") or {}).get("shareCode"):
-            data = resp["data"]
+        data = resp.get("data") if isinstance(resp, dict) else None
+        if isinstance(data, dict) and resp.get("bizCode") == 10000 \
+                and data.get("shareCode"):
             try:
                 code, load_url = booking_links.validated_code_info(data)
             except ValueError as exc:
@@ -1460,11 +1465,14 @@ def create_code(selections, attempts=3):
                     "AMBIGUITY: success response carried an "
                     "invalid share code (%s); a code may exist "
                     "server-side, never retried" % exc)
+            ticket = data.get("ticket")
+            ticket_legs = len(ticket["selections"]) if (
+                isinstance(ticket, dict)
+                and isinstance(ticket.get("selections"), list)) else 0
             return {
                 "code": code,
                 "loadUrl": load_url,
-                "ticket_legs": len(
-                    (data.get("ticket") or {}).get("selections") or []),
+                "ticket_legs": ticket_legs,
                 "mint_attempts": attempt,
             }, resp
         if attempt < attempts:
@@ -1477,9 +1485,7 @@ def load_journal(journal_path=None):
     if not os.path.exists(journal_path):
         return {"slips": {}}
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            j = json.load(f)
-        return booking_journal.validate_journal(j)
+        return booking_journal.load_journal_file(journal_path)
     except Exception as e:
         print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
         print("Aborting. The journal may already hold live codes and "
@@ -1589,7 +1595,10 @@ def _main():
             print("REFUSED: %s; refusing to book" % block)
             return 2
     if args.book:
-        _composition = assess_release_composition(args.run_dir)
+        _executing_head, _executing_detail = executing_head()
+        print(_executing_detail)
+        _composition = assess_release_composition(
+            args.run_dir, expected_head=_executing_head)
         if not _composition["booking_allowed"]:
             for _failure in _composition["failures"]:
                 print(f"FATAL: release gate composition: "
@@ -1603,12 +1612,13 @@ def _main():
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")
         return 2
+    generation_id = None
     if args.book or args.dry_run:
         # Resolve one board generation before output folder,
         # journal, binding or minting. A mixed board must mint
         # nothing, never mint first and fail in the merge step.
         try:
-            _main_generation_id(args.run_dir)
+            generation_id = _main_generation_id(args.run_dir)
             _out_dir = args.out_dir or args.run_dir
             _journal = args.journal or \
                 _run_date.default_journal_path(args.run_dir)
@@ -1791,6 +1801,19 @@ def _main():
               f"(early_codes category "
               f"{(e or {}).get('category') or 'none'}) — not re-booked")
     if args.dry_run or not args.book:
+        # Cancelled-code tombstone warnings (lane727 c6): dry
+        # run binds nothing, so it warns by category and never
+        # claims a tombstoned category bookable. The journal
+        # load also validates tombstones and aborts on a
+        # corrupt one, fail closed.
+        _dry_journal = load_journal()
+        for _name in sorted(cats):
+            if booking_journal.category_tombstones(
+                    _dry_journal, _name):
+                print(f"WARNING: cancelled-code tombstone "
+                      f"recorded for category {_name}; booking "
+                      f"refuses if the bound leg set matches, "
+                      f"and this slip is not claimed bookable")
         # Read-only merge plan: what --book WOULD write. Nothing is
         # written here (no E3, no journal, no booking/codes files).
         print(f"outputs (date {DATE}):")
@@ -1943,6 +1966,15 @@ def _main():
         # form the file was keyed under.
         _jkey, _j = _lookup_by_canonical(
             journal["slips"], name, internal_by_name)
+        if _jkey is not None and _j.get("code"):
+            _tomb = booking_journal.tombstone_match(
+                journal, name, generation_id,
+                _j.get("leg_set_hash"),
+                recorded_code=_j.get("code"))
+            if _tomb is not None:
+                print(booking_journal.tombstone_refusal(
+                    _tomb, name, generation_id))
+                raise SystemExit(2)
         if _jkey is not None and _j.get("status") in (
                 "ambiguous", "intent", "pending"):
             log["slips"][name] = {
@@ -2178,6 +2210,21 @@ def _main():
                             "no code, never padded"}
                 return
         _require_contract().assert_slip_contract(_cat, kept_legs)
+        # Cancelled-code tombstone (lane727 c6): judged on the
+        # exact bound leg set that would mint, before the post,
+        # force included. Earlier slips in this run may already
+        # have minted; that multi-slip limit is named in the
+        # merge record, and the refusal stops every later slip
+        # and the end-of-run writes.
+        _tomb = booking_journal.tombstone_match(
+            journal, _cat, generation_id,
+            booking_journal.leg_set_hash(sels, category=_cat),
+            recorded_code=(_j or {}).get("code")
+            if _jkey is not None else None)
+        if _tomb is not None:
+            print(booking_journal.tombstone_refusal(
+                _tomb, _cat, generation_id))
+            raise SystemExit(2)
         try:
             code_info, resp = create_code(sels)
         except Exception as e:
@@ -2200,8 +2247,9 @@ def _main():
                                   "booked": len(sels), "totalOdds": None,
                                   "display_name": _display_name_for(name, None),
                                   "unmatched": unmatched,
-                                  "error": str(resp)[:300]}
-            print(f"{name}: E3 FAILED bizCode={resp.get('bizCode')}")
+                                  "error": booking_journal.safe_response_label(resp)}
+            print(f"{name}: E3 FAILED bizCode="
+                  f"{booking_journal.safe_biz_code_label(resp)}")
             return
         total = 1.0
         for s in sels:

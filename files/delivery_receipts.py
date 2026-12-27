@@ -317,6 +317,80 @@ def load_delivery_receipts(path_or_run_dir):
     return _validate_doc(doc, path)
 
 
+def _safe_conflict_label(conflict):
+    """Hash prefix label for generation conflict text.
+
+    Conflict text embeds raw generation values from source
+    artefacts. The merged receipts document is copied into
+    Feeling Lucky records and printed by gates, so the merge
+    carries shape, length class and a hash prefix label only.
+    The prefix is a label, never an identity decision.
+    """
+    digest = hashlib.sha256(
+        str(conflict).encode("utf-8", "replace")).hexdigest()
+    return ("generation conflict sha256:%s (%s)"
+            % (digest[:12],
+               booking_journal.safe_value_label(conflict)))
+
+
+def _deep_sanitise_conflicts(value):
+    """Copy with every generation_conflict value labelled.
+
+    Validation does not close extra fields, so a receipt row
+    own generation_conflict and nested subrecords inside
+    correction and receipt rows reach the merge verbatim.
+    Labelling only the top level and declaration row field
+    left those raw. Every truthy generation_conflict anywhere
+    inside merged declarations and receipts goes through the
+    one helper; falsy shapes and every other key keep their
+    value, so truthiness and legitimate fields such as board
+    text and cancelled codes are unchanged. Other extra keys
+    are inert source data no merged consumer searches or
+    prints by name; generation_conflict is the one key the
+    gates search anywhere, so it is the one deep-sanitised.
+    The copy also stops the merge mutating source rows.
+
+    Iterative with an explicit stack, matching the two conflict
+    searchers: planted nesting depth that JSON parse, search,
+    and dump each handle must merge labelled, not crash gate
+    and Feeling readers with RecursionError. A direct cycle
+    cannot arrive through JSON; it is refused by name instead
+    of looping, while a shared subrecord copied twice stays
+    two copies, as the recursive form made.
+    """
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    root = {} if isinstance(value, dict) else []
+    active = set()
+    stack = [(value, root, False)]
+    while stack:
+        source, target, exiting = stack.pop()
+        if exiting:
+            active.discard(id(source))
+            continue
+        if id(source) in active:
+            raise ReceiptError(
+                "receipts record has a cyclic nested value")
+        active.add(id(source))
+        stack.append((source, target, True))
+        if isinstance(source, dict):
+            items = source.items()
+        else:
+            target.extend([None] * len(source))
+            items = enumerate(source)
+        for key, item in items:
+            if (isinstance(source, dict)
+                    and key == "generation_conflict" and item):
+                target[key] = _safe_conflict_label(item)
+            elif isinstance(item, (dict, list, tuple)):
+                child = {} if isinstance(item, dict) else []
+                target[key] = child
+                stack.append((item, child, False))
+            else:
+                target[key] = item
+    return root
+
+
 def load_delivery_receipts_set(path_or_run_dir):
     """Read canonical receipts plus legacy correction sibling files.
 
@@ -350,7 +424,10 @@ def load_delivery_receipts_set(path_or_run_dir):
         conflict = board_generation.find_generation_conflict(
             doc, os.path.basename(path))
         if conflict:
-            generation_conflicts.append(conflict)
+            generation_conflicts.append(
+                "%s.generation_conflict: %s"
+                % (os.path.basename(path),
+                   _safe_conflict_label(conflict)))
         explicit_rows = {
             row.get("correction_id"): row
             for row in (doc.get("corrections") or [])
@@ -371,9 +448,11 @@ def load_delivery_receipts_set(path_or_run_dir):
                 if (prior is not None and incoming_prior is not None
                         and str(prior) != str(incoming_prior)):
                     raise ReceiptError(
-                        "delivery receipts declare correction %s "
-                        "with different prior withheld messages in %s"
-                        % (name, path))
+                        "delivery receipts declare a correction "
+                        "(%s) with different prior withheld "
+                        "messages in %s"
+                        % (booking_journal.safe_value_label(name),
+                           path))
                 if prior is None and incoming_prior is not None:
                     existing["prior_withheld_message_id"] = incoming_prior
                 existing_generation = existing.get("generation_id")
@@ -381,11 +460,21 @@ def load_delivery_receipts_set(path_or_run_dir):
                 if existing_generation and incoming_generation and \
                         existing_generation != incoming_generation:
                     raise ReceiptError(
-                        "delivery receipts declare correction %s "
-                        "with different board generations in %s"
-                        % (name, path))
+                        "delivery receipts declare a correction "
+                        "(%s) with different board generations "
+                        "in %s"
+                        % (booking_journal.safe_value_label(name),
+                           path))
                 if not existing_generation and incoming_generation:
                     existing["generation_id"] = incoming_generation
+                # A conflict arriving only in a later sibling
+                # file must reach the existing row too, or the
+                # row reads falsy beside a truthy top level.
+                # The deep sanitise below labels it.
+                if not existing.get("generation_conflict") \
+                        and row.get("generation_conflict"):
+                    existing["generation_conflict"] = \
+                        row["generation_conflict"]
                 # A legacy sibling file carries the cancelled code
                 # union at top level, so its declaration for a later
                 # correction appears to cancel older codes again.
@@ -457,22 +546,28 @@ def load_delivery_receipts_set(path_or_run_dir):
                         same_sent = False
                     if not same_sent:
                         raise ReceiptError(
-                            "delivery receipts disagree on sent_at for "
-                            "%s %s correction %s message %s"
+                            "delivery receipts disagree on sent_at "
+                            "for a %s %s receipt (correction %s, "
+                            "message %s)"
                             % (receipt.get("channel"),
                                receipt.get("kind"),
-                               receipt.get("correction_id"),
-                               receipt.get("message_id")))
+                               booking_journal.safe_value_label(
+                                   receipt.get("correction_id")),
+                               booking_journal.safe_value_label(
+                                   receipt.get("message_id"))))
                 for field, old_value, new_value in comparisons:
                     if (old_value is not None and new_value is not None
                             and str(old_value) != str(new_value)):
                         raise ReceiptError(
-                            "delivery receipts disagree on %s for "
-                            "%s %s correction %s message %s"
+                            "delivery receipts disagree on %s "
+                            "for a %s %s receipt (correction %s, "
+                            "message %s)"
                             % (field, receipt.get("channel"),
                                receipt.get("kind"),
-                               receipt.get("correction_id"),
-                               receipt.get("message_id")))
+                               booking_journal.safe_value_label(
+                                   receipt.get("correction_id")),
+                               booking_journal.safe_value_label(
+                                   receipt.get("message_id"))))
                 continue
             row = dict(receipt)
             row["source_file"] = os.path.basename(path)
@@ -494,6 +589,9 @@ def load_delivery_receipts_set(path_or_run_dir):
         enumerate(declarations),
         key=lambda item: (
             first_sent.get(item[1]["correction_id"], "~"), item[0]))]
+    declarations = [_deep_sanitise_conflicts(row)
+                    for row in declarations]
+    receipts = [_deep_sanitise_conflicts(row) for row in receipts]
     latest = declarations[-1] if declarations else {}
     merged = {
         "schema": SCHEMA,
@@ -510,6 +608,102 @@ def load_delivery_receipts_set(path_or_run_dir):
         "source_files": [os.path.basename(path) for path in paths],
     }
     return _validate_doc(merged, canonical)
+
+
+def cross_check_tombstones(receipts_doc, journal_docs):
+    """Receipts cancellations against journal tombstones.
+
+    Both directions, for the receipts generation: every
+    cancelled code in the receipts has a tombstone in the
+    checked journals, and every tombstone for that generation,
+    or with null generation, is named in the receipts cancelled
+    codes. An absent receipts generation checks every
+    tombstone, because absence blocks wider, never narrower.
+    Failures name the category where a journal proves it and
+    hash prefixes only; the raw code never appears. A
+    pre-repair cancellation recorded only in receipts fails
+    this check until a tombstone is written from proven
+    category, generation and leg set records. Nobody backfills
+    a tombstone by guessing those fields."""
+    receipts_doc = receipts_doc or {}
+    cancelled = list(receipts_doc.get("cancelled_codes") or [])
+    for row in receipts_doc.get("corrections") or []:
+        if isinstance(row, dict):
+            for code in row.get("cancelled_codes") or []:
+                if code not in cancelled:
+                    cancelled.append(code)
+    cancelled_hashes = {}
+    for code in cancelled:
+        try:
+            cancelled_hashes[booking_journal.code_hash(code)] = code
+        except ValueError:
+            cancelled_hashes[None] = code
+    tombstones = []
+    shape_failures = []
+    category_by_hash = {}
+    for doc in journal_docs or []:
+        if not isinstance(doc, dict):
+            continue
+        for entry in (doc.get("slips") or {}).values():
+            if isinstance(entry, dict) and entry.get("code"):
+                try:
+                    digest = booking_journal.code_hash(
+                        entry["code"])
+                except ValueError:
+                    continue
+                if entry.get("category"):
+                    category_by_hash[digest] = entry["category"]
+        try:
+            rows = booking_journal.validate_tombstones(doc)
+        except ValueError as exc:
+            # A present non-list, null included, names a
+            # failure here instead of silently reading empty
+            # (lane751 low). The message carries shape only.
+            shape_failures.append(str(exc))
+            rows = []
+        for row in rows:
+            tombstones.append(row)
+            if row.get("category"):
+                category_by_hash[row.get("code_hash")] = \
+                    row["category"]
+    failures = list(shape_failures)
+    tombstone_hashes = {row.get("code_hash")
+                        for row in tombstones}
+    for digest in cancelled_hashes:
+        if digest is None:
+            failures.append(
+                "receipts cancelled code is not a valid booking "
+                "code and has no tombstone")
+        elif digest not in tombstone_hashes:
+            category = category_by_hash.get(digest)
+            failures.append(
+                "cancelled code hash %s%s has no tombstone in "
+                "the checked journals; a pre-repair cancellation "
+                "fails this check until a tombstone is written "
+                "from proven records, never backfilled by "
+                "guessing" % (
+                    digest[:12],
+                    " category %s"
+                    % booking_journal.safe_category_label(category)
+                    if category else ""))
+    generation = receipts_doc.get("generation_id")
+    for row in tombstones:
+        row_generation = row.get("generation_id")
+        if generation and row_generation is not None \
+                and row_generation != generation:
+            continue
+        if row.get("code_hash") not in cancelled_hashes:
+            failures.append(
+                "tombstone category %s code hash %s leg set "
+                "hash %s %s is not named in the "
+                "receipts cancelled codes" % (
+                    booking_journal.safe_category_label(
+                        row.get("category")),
+                    str(row.get("code_hash"))[:12],
+                    str(row.get("leg_set_hash"))[:12],
+                    booking_journal.safe_generation_label(
+                        row_generation)))
+    return failures
 
 
 def empty_doc():
@@ -564,7 +758,10 @@ def _alternate_identity_problem(doc, target_generation=None):
             if len(values) > 1:
                 return ("one delivery record carries conflicting "
                         "generation identities: %s"
-                        % ", ".join(sorted(values)))
+                        % ", ".join(
+                            booking_journal.safe_generation_label(
+                                value)
+                            for value in sorted(values)))
             if current.get("generation_id") in (None, ""):
                 for key in board_generation.GENERATION_KEYS[1:]:
                     value = current.get(key)
@@ -574,8 +771,12 @@ def _alternate_identity_problem(doc, target_generation=None):
                             != str(target_generation)):
                         return (
                             "delivery record alternate generation "
-                            "identity %s differs from generation "
-                            "%s" % (value, target_generation))
+                            "identity %s differs from %s" % (
+                                booking_journal
+                                .safe_generation_label(value),
+                                booking_journal
+                                .safe_generation_label(
+                                    target_generation)))
             stack.extend(current.values())
         elif isinstance(current, (list, tuple)):
             stack.extend(current)
@@ -585,8 +786,11 @@ def _alternate_identity_problem(doc, target_generation=None):
             if value not in (None, "") and top not in (None, "") \
                     and str(value) != str(top):
                 return ("delivery document alternate generation "
-                        "identity %s differs from generation %s"
-                        % (value, top))
+                        "identity %s differs from %s"
+                        % (booking_journal.safe_generation_label(
+                               value),
+                           booking_journal.safe_generation_label(
+                               top)))
     return None
 
 
@@ -638,12 +842,19 @@ def declare_correction(path_or_run_dir, *, correction_id,
             run_dir,
             ("verdicts.json", "slips.json", "arbiter_record.json"))
     except board_generation.GenerationConflict as exc:
-        raise ReceiptError(str(exc))
+        # From None: the message is sanitised, and the chain
+        # must not print the raw conflict text in a traceback.
+        raise ReceiptError(
+            "board generation identity conflict in source "
+            "artefacts (%s)"
+            % booking_journal.safe_value_label(str(exc))) from None
     if generation_id and source_generation and \
             generation_id != source_generation:
         raise ReceiptError(
-            "declared generation %s does not match the current "
-            "board generation %s" % (generation_id, source_generation))
+            "declared %s does not match the current board %s"
+            % (booking_journal.safe_generation_label(generation_id),
+               booking_journal.safe_generation_label(
+                   source_generation)))
     resolved_generation = generation_id or source_generation
     with _locked(path):
         doc = _load_or_new(path)
@@ -651,8 +862,9 @@ def declare_correction(path_or_run_dir, *, correction_id,
         if conflict:
             raise ReceiptError(
                 "delivery record records a generation conflict; "
-                "refusing to declare a correction beside it: %s"
-                % conflict)
+                "refusing to declare a correction beside it "
+                "(conflict text %s)"
+                % booking_journal.safe_value_label(conflict))
         alternate = _alternate_identity_problem(
             doc, resolved_generation or doc.get("generation_id"))
         if alternate:
@@ -769,11 +981,17 @@ def record_receipt(path_or_run_dir, *, channel, kind,
     kind = str(kind or "").strip().lower()
     status = str(status or "").strip().lower()
     if channel not in CHANNELS:
-        raise ReceiptError("unknown delivery channel %r" % channel)
+        raise ReceiptError(
+            "unknown delivery channel (%s)"
+            % booking_journal.safe_value_label(channel))
     if kind not in KINDS:
-        raise ReceiptError("unknown delivery kind %r" % kind)
+        raise ReceiptError(
+            "unknown delivery kind (%s)"
+            % booking_journal.safe_value_label(kind))
     if status not in STATUSES:
-        raise ReceiptError("unknown delivery status %r" % status)
+        raise ReceiptError(
+            "unknown delivery status (%s)"
+            % booking_journal.safe_value_label(status))
     if supersedes_message_id is not None and not (
             isinstance(supersedes_message_id, int)
             and not isinstance(supersedes_message_id, bool)):
@@ -800,8 +1018,9 @@ def record_receipt(path_or_run_dir, *, channel, kind,
         if conflict:
             raise ReceiptError(
                 "delivery record records a generation conflict; "
-                "refusing to record a receipt beside it: %s"
-                % conflict)
+                "refusing to record a receipt beside it "
+                "(conflict text %s)"
+                % booking_journal.safe_value_label(conflict))
         _declaration = _declaration_for(
             doc, str(correction_id) if correction_id
             else doc.get("correction_id"))
@@ -820,9 +1039,10 @@ def record_receipt(path_or_run_dir, *, channel, kind,
         declaration = _declaration_for(doc, correction_id)
         if correction_id and declaration is None:
             raise ReceiptError(
-                "receipt correction %s is not declared; declare "
-                "that correction before recording its receipts"
-                % correction_id)
+                "receipt correction (%s) is not declared; "
+                "declare that correction before recording its "
+                "receipts"
+                % booking_journal.safe_value_label(correction_id))
         if status == "sent" and kind in BOARD_KINDS + (
                 "feeling_lucky", "all_fixtures"):
             if declaration is None:
@@ -860,8 +1080,9 @@ def record_receipt(path_or_run_dir, *, channel, kind,
         if kind == "withheld" and correction_id \
                 and not declared:
             raise ReceiptError(
-                "withheld receipt names correction %r before "
-                "any correction was declared" % correction_id)
+                "withheld receipt names a correction (%s) "
+                "before any correction was declared"
+                % booking_journal.safe_value_label(correction_id))
         if kind == "withheld" \
                 and supersedes_message_id is not None:
             raise ReceiptError(

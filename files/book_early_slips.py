@@ -146,8 +146,14 @@ def post_share(payload, timeout=60):
             resp = json.loads(out.stdout.decode("utf-8"))
         except ValueError:
             return None, "AMBIGUITY: E3 POST unparseable response — never retried"
-        if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
-            return None, f"E3 business failure: {json.dumps(resp)[:400]}"
+        data_obj = resp.get("data") if isinstance(resp, dict) else None
+        if not isinstance(resp, dict) \
+                or resp.get("bizCode") != 10000 \
+                or not isinstance(data_obj, dict) \
+                or not data_obj.get("shareCode"):
+            return None, (
+                "E3 business failure: %s"
+                % booking_journal.safe_response_label(resp))
         data = resp["data"]
         try:
             code, load_url = booking_links.validated_code_info(data)
@@ -167,10 +173,8 @@ def load_journal():
     if not os.path.exists(JOURNAL):
         return {"date": DATE, "run": "early_pass", "slips": {}}
     try:
-        with open(JOURNAL, encoding="utf-8") as f:
-            data = json.load(f)
-        return booking_journal.validate_journal(data)
-    except (OSError, ValueError) as e:
+        return booking_journal.load_journal_file(JOURNAL)
+    except (OSError, ValueError, RecursionError) as e:
         print(f"ABORT: booking journal {JOURNAL} is corrupt/unreadable: {e}")
         print("A corrupt journal is never treated as empty — it may hold live codes.")
         sys.exit(2)
@@ -305,8 +309,11 @@ def bind_live(leg, event_cache):
         event_cache[eid] = get_json(url)
         time.sleep(PACE)
     d = event_cache[eid]
-    if d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode')}"
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) \
+            or not d.get("data"):
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d))
     data = d["data"]
     est = data.get("estimateStartTime")
     if est:
@@ -365,6 +372,7 @@ from suite_gate import (  # noqa: E402,F401
     STALE_SUITE_MARKER,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -410,7 +418,19 @@ def main():
         return 0 if suite_gate_or_stop(RUN) else 2
     if args.suite_gate:
         return 0 if suite_gate_or_stop(RUN) else 2
-    slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
+    try:
+        with open(os.path.join(RUN, "early_slips.json"),
+                  encoding="utf-8") as _fh:
+            slips_doc = booking_journal.strict_json_load(_fh)
+    except (OSError, ValueError) as exc:
+        print(f"FATAL: early_slips.json unreadable ({exc}); "
+              "refusing to book")
+        return 2
+    if not isinstance(slips_doc, dict) \
+            or not isinstance(slips_doc.get("slips"), list):
+        print("FATAL: early_slips.json is not a JSON object "
+              "carrying a slips list; refusing to book")
+        return 2
     try:
         generation_id = board_generation.resolve_generation(
             slips_doc,
@@ -440,7 +460,19 @@ def main():
     print(f"journal: {len(journal['slips'])} slip(s) already recorded")
     for name, _ in cats:
         if name in journal["slips"] and not args.force:
-            print(f"  skip (journaled): {name} -> {journal['slips'][name].get('code') or journal['slips'][name].get('status')}")
+            _entry = journal["slips"][name]
+            _shown = _entry.get("code")
+            if _shown and booking_journal.tombstone_match(
+                    journal, name, generation_id,
+                    _entry.get("leg_set_hash"),
+                    recorded_code=_shown) is not None:
+                _shown = "cancelled-code tombstone"
+            print(f"  skip (journaled): {name} -> {_shown or _entry.get('status')}")
+        if booking_journal.category_tombstones(journal, name):
+            print(f"  WARNING: cancelled-code tombstone "
+                  f"recorded for category {name}; booking "
+                  f"refuses if the bound leg set matches, "
+                  f"and this slip is not claimed bookable")
     if args.dry_run or not args.book:
         for name, s in cats:
             print(f"  {name}: {len(s['legs'])} legs, combined odds {s['combined_odds']}")
@@ -463,7 +495,10 @@ def main():
     # content fingerprint. No main record substitutes, and no
     # exemption is invented for this path. Dry run above mints
     # nothing and stays ungated.
-    _composition = assess_release_composition(RUN, early=True)
+    _executing_head, _executing_detail = executing_head()
+    print(_executing_detail)
+    _composition = assess_release_composition(
+        RUN, early=True, expected_head=_executing_head)
     if not _composition["booking_allowed"]:
         print("FATAL: early release gate composition refused "
               "booking; no code will be minted:")
@@ -489,6 +524,26 @@ def main():
     for eid, (sel, reason) in bound.items():
         if sel is None:
             print(f"  leg skipped: {eid} — {reason}")
+
+    # Cancelled-code tombstones (lane727 c6): judged for every
+    # category on its bound leg set before the mint loop, so a
+    # match refuses the whole run before any code is minted or
+    # any file written, force included. A recorded code that
+    # was cancelled blocks beside its journal entry too.
+    for name, s in cats:
+        _sels = [bound[lg["eventId"]][0] for lg in s["legs"]
+                 if bound[lg["eventId"]][0] is not None]
+        _entry = journal["slips"].get(name) or {}
+        _leg_hash = (booking_journal.leg_set_hash(
+            _sels, category=name) if _sels
+            else _entry.get("leg_set_hash"))
+        _tomb = booking_journal.tombstone_match(
+            journal, name, generation_id, _leg_hash,
+            recorded_code=_entry.get("code"))
+        if _tomb is not None:
+            print(booking_journal.tombstone_refusal(
+                _tomb, name, generation_id))
+            return 2
 
     for name, s in cats:
         _journaled = journal["slips"].get(name) or {}

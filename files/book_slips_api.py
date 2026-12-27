@@ -144,6 +144,7 @@ from suite_gate import (  # noqa: E402,F401
     SUITE_RECORD_NAME,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -808,17 +809,27 @@ def fetch_listing():
         if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
             raise RuntimeError(
                 f"listing fetch failed page {page}: "
-                f"bizCode={resp.get('bizCode') if isinstance(resp, dict) else 'n/a'}")
-        data = resp.get("data") or {}
+                f"bizCode={booking_journal.safe_biz_code_label(resp)}")
+        data = resp.get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"listing fetch failed page {page}: "
+                f"bizCode={booking_journal.safe_biz_code_label(resp)} "
+                f"data is not a JSON object")
         # Live shape (verified 6 Dec 2026): data.tournaments[].events[];
         # tolerate a flat data.events[] as well.
         events = []
-        for t in data.get("tournaments") or []:
-            tname = (t or {}).get("name") or ""
-            for ev in (t or {}).get("events") or []:
+        tournaments = data.get("tournaments")
+        for t in tournaments if isinstance(tournaments, list) else []:
+            if not isinstance(t, dict):
+                continue
+            tname = t.get("name") or ""
+            t_events = t.get("events")
+            for ev in t_events if isinstance(t_events, list) else []:
                 if isinstance(ev, dict):
                     events.append((ev, tname))
-        for ev in data.get("events") or []:
+        flat_events = data.get("events")
+        for ev in flat_events if isinstance(flat_events, list) else []:
             if isinstance(ev, dict):
                 events.append((ev, ""))
         if total is None:
@@ -2512,8 +2523,10 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         except Exception as e:
             return None, f"fetch_failed:{type(e).__name__}", audit
     d = event_cache[eid]
-    if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode') if isinstance(d, dict) else 'n/a'}", audit
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) or not d.get("data"):
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d)), audit
     data = d["data"]
     audit["match_status"] = str(data.get("matchStatus") or "")
     kickoff_ok, kickoff_reason, _ko_audit = kickoff_check(leg, data)
@@ -2704,9 +2717,9 @@ def create_code(selections, attempts=3):
                 continue
             raise
         last_resp = resp
-        if resp.get("bizCode") == 10000 and \
-                (resp.get("data") or {}).get("shareCode"):
-            data = resp["data"]
+        data = resp.get("data") if isinstance(resp, dict) else None
+        if isinstance(data, dict) and resp.get("bizCode") == 10000 \
+                and data.get("shareCode"):
             try:
                 # Server shareURL is never stored as returned: a
                 # spoofed response could plant a phishing load
@@ -2722,11 +2735,14 @@ def create_code(selections, attempts=3):
                     "AMBIGUITY: success response carried an "
                     "invalid share code (%s); a code may exist "
                     "server-side, never retried" % exc)
+            ticket = data.get("ticket")
+            ticket_legs = len(ticket["selections"]) if (
+                isinstance(ticket, dict)
+                and isinstance(ticket.get("selections"), list)) else 0
             return {
                 "code": code,
                 "loadUrl": load_url,
-                "ticket_legs": len(
-                    (data.get("ticket") or {}).get("selections") or []),
+                "ticket_legs": ticket_legs,
                 "mint_attempts": attempt,
             }, resp
         if attempt < attempts:
@@ -2865,7 +2881,7 @@ def verify_code(code, want_legs, want_total, want_selections=None,
     resp = _share_read(code)
     if not isinstance(resp, dict) or resp.get("bizCode") != 10000:
         return False, {"error": "share_read_failed",
-                       "bizCode": resp.get("bizCode") if isinstance(resp, dict) else None}
+                       "bizCode": booking_journal.safe_biz_code(resp)}
     legs, total, _ = _share_legs_and_total(resp)
     detail = {"reload_legs": len(legs),
               "reload_total": round(total, 2) if total is not None else None}
@@ -3022,12 +3038,11 @@ def load_journal(journal_path):
     if not os.path.exists(journal_path):
         return {"slips": {}}
     try:
-        with open(journal_path, encoding="utf-8") as f:
-            j = json.load(f)
-        # Strict entry schema: a corrupt or non-record entry
-        # aborts here, named, instead of falling through to a
-        # duplicate mint. --force never bypasses this.
-        return booking_journal.validate_journal(j)
+        # Strict entry schema and duplicate-key refusal: a
+        # corrupt or non-record entry aborts here, named,
+        # instead of falling through to a duplicate mint.
+        # --force never bypasses this.
+        return booking_journal.load_journal_file(journal_path)
     except Exception as e:
         print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
         print("Aborting. The journal may already hold live codes and "
@@ -3168,7 +3183,7 @@ def load_early_codes(run_dir):
     if not os.path.exists(path):
         return {"slips": []}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def load_early_booking(run_dir):
@@ -3179,18 +3194,22 @@ def load_early_booking(run_dir):
     if not os.path.exists(path):
         return {"slips": {}}
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        return booking_journal.strict_json_load(f)
 
 
 def load_slips(run_dir):
     path = os.path.join(run_dir, "slips.json")
     with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
+        doc = booking_journal.strict_json_load(f)
+    if not isinstance(doc, dict):
+        raise ValueError("slips.json is not a JSON object")
     slips = doc.get("slips") or []
+    if not isinstance(slips, list):
+        raise ValueError("slips.json slips is not a list")
     return doc, slips
 
 
-def refuse_if_withheld(run_dir, expected_head=None, now=None):
+def refuse_if_withheld(run_dir, expected_head, now=None):
     """Refuse booking unless the gate composition passed.
 
     A gate-failed report build leaves a stale slips.json in the
@@ -3225,7 +3244,7 @@ def refuse_if_withheld(run_dir, expected_head=None, now=None):
     gate_path = os.path.join(run_dir, "release_gate.json")
     try:
         with open(gate_path, encoding="utf-8") as f:
-            gate = json.load(f)
+            gate = booking_journal.strict_json_load(f)
     except (OSError, ValueError) as e:
         print(f"FATAL: release_gate.json unreadable ({e}); "
               "refusing to book without a passed release gate")
@@ -3251,7 +3270,7 @@ def _load_existing_json(path):
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            return booking_journal.strict_json_load(f)
     except Exception as e:
         print(f"FATAL: existing file corrupt ({path}): {e} — refusing "
               "to overwrite it")
@@ -4258,7 +4277,17 @@ def main():
             # cannot lose entries to a last-writer-wins replace.
             _journal_lock = booking_journal.acquire_journal_lock(
                 journal_path)
-            refuse_if_withheld(run_dir)
+            _executing_head, _executing_detail = executing_head()
+            print(_executing_detail)
+            refuse_if_withheld(run_dir,
+                               expected_head=_executing_head)
+        # Journal load before slips, listing and binding
+        # (lane727 c6): tombstone validation aborts a malformed
+        # tombstone before binding, and the loaded journal is
+        # the one the mint phase writes, never a second read.
+        # Dry run loads read-only and aborts on a corrupt
+        # journal too, fail closed.
+        journal = load_journal(journal_path)
         slips_doc, slips = load_slips(run_dir)
         slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
@@ -4561,6 +4590,45 @@ def main():
             slips_by_name[_nm] = dict(
                 _slip, legs=[l for l, _s in
                              final_slip_legs.get(_nm, [])])
+        # Cancelled-code tombstones (lane727 c6): judged for
+        # every slip on its final bound leg set after the
+        # post-backfill gate and before the bind audit write,
+        # so a match refuses the whole run before any mint or
+        # new file, force included. A recorded code that was
+        # cancelled blocks beside its journal entry too.
+        # Overnight never mints here and stays with the early
+        # booker check. Dry run warns per matched slip below
+        # and never claims it bookable.
+        _tombstone_matches = {}
+        for _slip in slips:
+            _nm = _slip.get("name") or "?"
+            if _nm in NEVER_REBOOK:
+                continue
+            _category = internal_by_name.get(_nm, _nm)
+            _sels = [sel for _leg, sel in
+                     final_slip_legs.get(_nm, [])]
+            _jkey, _j = _lookup_by_canonical(
+                journal["slips"], _nm, internal_by_name)
+            _leg_hash = (booking_journal.leg_set_hash(
+                _sels, category=_category) if _sels
+                else (_j or {}).get("leg_set_hash")
+                if _jkey is not None else None)
+            _tomb = booking_journal.tombstone_match(
+                journal, _category, generation_id, _leg_hash,
+                recorded_code=(_j or {}).get("code")
+                if _jkey is not None else None)
+            if _tomb is not None:
+                _tombstone_matches[_nm] = (_category, _tomb)
+        if _tombstone_matches and args.book:
+            for _nm in sorted(_tombstone_matches):
+                _category, _tomb = _tombstone_matches[_nm]
+                print(booking_journal.tombstone_refusal(
+                    _tomb, _category, generation_id))
+            try:
+                _journal_lock.close()
+            except Exception:
+                pass
+            return 2
         _drop_summary = drop_summary(all_drop_instances)
         print(f"drops: {_drop_summary['unique_tuples']} unique "
               f"tuple(s) / {_drop_summary['instances']} instance(s) / "
@@ -4630,6 +4698,14 @@ def main():
                     print(f"{name}: SKIPPED (never_rebook; standing code "
                           f"{(e or {}).get('code') or 'none'})")
                     continue
+                if name in _tombstone_matches:
+                    _category, _tomb = _tombstone_matches[name]
+                    print("WARNING: %s This slip is not "
+                          "bookable." % (
+                              booking_journal.tombstone_refusal(
+                                  _tomb, _category,
+                                  generation_id)))
+                    continue
                 sels = [sel for _leg, sel in
                         final_slip_legs.get(name, [])]
                 _info = slip_backfill.get(name) or {}
@@ -4662,7 +4738,8 @@ def main():
             return 0
 
         # --book: mint codes sequentially, journal each immediately.
-        journal = load_journal(journal_path)
+        # The journal was loaded and tombstone-validated before
+        # binding above; this phase writes that same record.
         # F-244: a journal-skipped slip keeps its recorded booking. The
         # journal holds code/odds only, so the legs come from the
         # existing booking file; writing booked_legs [] would leave the
@@ -5259,13 +5336,15 @@ def main():
                              _backfill_added],
                         "backfill_candidates_dropped":
                             _candidates_dropped,
-                        "error": str(resp)[:300]}
+                        "error": booking_journal.safe_response_label(resp)}
                     journal_ambiguous(
                         part_name,
                         "E3 response without a code: %s"
-                        % str(resp)[:300], _requested)
+                        % booking_journal.safe_response_label(resp),
+                        _requested)
                     print(f"{part_name}: E3 FAILED "
-                          f"bizCode={resp.get('bizCode')}")
+                          f"bizCode="
+                          f"{booking_journal.safe_biz_code_label(resp)}")
                     return
                 total = 1.0
                 for s in chunk:

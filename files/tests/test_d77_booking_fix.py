@@ -357,6 +357,7 @@ class D77Case(unittest.TestCase):
         with open(os.path.join(self.run_dir, "main_suite.log"),
                   "w", encoding="utf-8") as _lf:  # bound suite log
             _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
+        provenance = suite_gate.suite_provenance(FILES)
         with open(os.path.join(self.run_dir,
                                "suite_result.json"),
                   "w", encoding="utf-8") as fh:
@@ -364,21 +365,43 @@ class D77Case(unittest.TestCase):
                 "status": "PASS", "exit_code": 0,
                 "run_date": "2026-12-09",
                 "suite_dir": FILES,
-                **suite_gate.suite_provenance(FILES),
+                **provenance,
                 "suite_log_sha256": hashlib.sha256(
                     b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
                 "log": "main_suite.log",
                 "result_line": "OK (skipped=35)",
                 "recorded_at_utc":
                     datetime.now(timezone.utc).isoformat()}, fh)
-        self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep)
+        self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep,
+                       BSA.executing_head)
         BSA.time.sleep = lambda s: None
+        # Composition wiring (25 Dec 2026): the booker binds the
+        # release record to the executing head, read from
+        # release_sha.json beside suite_gate.py in a synced live
+        # folder. A repo checkout has no such record, so the
+        # fixture binds the helper to the suite record head, as
+        # the sibling booking tests do. The real composition
+        # still judges every governing record; a wrong head
+        # refusal is pinned in
+        # test_release_gate_composition_20261225.py. The fallback
+        # mirrors gate_composition_fixture, which stamps the
+        # same placeholder when provenance names no head.
+        head = provenance.get("repo_head")
+        if not (isinstance(head, str) and len(head) == 40
+                and all(c in "0123456789abcdef" for c in head)):
+            head = "d" * 40
+        BSA.executing_head = lambda: (
+            head,
+            "executing head %s from release record "
+            "release_sha.json; manifest digest matches"
+            % head[:12])
         self._orig_argv = sys.argv
         self.post_calls = {"n": 0}
         self.posted = {}  # shareCode -> selections (share-read stub)
 
     def tearDown(self):
-        BSA.get_json, BSA.post_json, BSA.time.sleep = self._saved
+        (BSA.get_json, BSA.post_json, BSA.time.sleep,
+         BSA.executing_head) = self._saved
         sys.argv = self._orig_argv
 
     def _save_slip_builder_state(self):

@@ -31,6 +31,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import board_generation
+import booking_journal
 import run_manifest
 
 GENERATION_KEYS = ("generation_id", "board_generation_id",
@@ -70,7 +71,7 @@ def _load(run_dir, name, failures):
     path = os.path.join(run_dir, name)
     try:
         with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
+            doc = booking_journal.strict_json_load(fh)
     except FileNotFoundError:
         failures.append(
             "%s is missing; the composition is incomplete and "
@@ -125,7 +126,7 @@ def _checklist_template(failures):
                         "run_checklist.json")
     try:
         with open(path, encoding="utf-8") as fh:
-            template = json.load(fh)
+            template = booking_journal.strict_json_load(fh)
         items = template["items"]
         result = {}
         for item in items:
@@ -594,6 +595,21 @@ def assess_release_composition(run_dir, expected_head=None,
     if docs[arbiter_name] is not None:
         _check_arbiter(docs[arbiter_name],
                        buckets[arbiter_name])
+    if not diagnostic and not expected_head:
+        # Lane702 c4: the sentinel stays None in the signature
+        # and no required Python signature is claimed, but an
+        # authoritative decision with omitted, None or empty
+        # expected head refuses by name. The suite record head
+        # alone never proves which code is executing; only the
+        # executing head helper bound to the release record
+        # may name it. Diagnostic mode is unchanged.
+        buckets["suite_result.json"].append(
+            "missing executing head: authoritative composition "
+            "was given no executing head (expected_head "
+            "omitted, None or empty); the suite record head "
+            "alone never proves which code is executing, so "
+            "booking refuses until the executing head helper "
+            "binds the release record to the executing files")
     if docs["suite_result.json"] is not None:
         _check_suite(run_dir, docs["suite_result.json"],
                      buckets["suite_result.json"],
@@ -678,8 +694,15 @@ def assess_release_composition(run_dir, expected_head=None,
             path = os.path.join(run_dir, name)
             try:
                 with open(path, encoding="utf-8") as fh:
-                    doc = json.load(fh)
-            except (OSError, ValueError):
+                    doc = booking_journal.strict_json_load(fh)
+            except (OSError, ValueError) as exc:
+                if "duplicate JSON key" in str(exc):
+                    failures.append(
+                        "%s is unreadable (%s); duplicate keys "
+                        "can hide an earlier generation stamp, "
+                        "so the record is superseded until a "
+                        "fresh same-generation record replaces it"
+                        % (name, exc))
                 continue  # fingerprint check already named it
             if isinstance(doc, dict):
                 identity, conflict = _generation_id(doc)
@@ -711,6 +734,10 @@ def assess_release_composition(run_dir, expected_head=None,
                  "authoritative-early" if early
                  else "authoritative"),
         "generation_id": generation_id,
+        "expected_head": expected_head or None,
+        "suite_head": (docs["suite_result.json"].get("repo_head")
+                       if isinstance(docs.get("suite_result.json"),
+                                     dict) else None),
         "failures": failures,
         "superseded": superseded if not composition_passed else [],
         "records": {
