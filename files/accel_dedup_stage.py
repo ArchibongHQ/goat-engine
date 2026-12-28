@@ -15,6 +15,8 @@ Three plans:
 """
 import json
 import os
+import stat
+import tempfile
 
 MAX_ITEMS = 500_000
 
@@ -405,13 +407,37 @@ class EntityDedupQueue:
 
 def save_state_atomic(path, state):
     """Write state JSON beside its target, then replace. A crash
-    mid-write leaves the old state whole. No pickle, ever."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, sort_keys=True)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    mid-write leaves the old state whole. No pickle, ever.
+
+    Inputs: target path and JSON-ready state. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in
+    the target folder, so a planted link at a fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps
+    the old target, and re-raises.
+    """
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".state-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def load_state(path):
