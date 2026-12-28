@@ -1885,6 +1885,200 @@ class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
                 collections.deque(["ab", "cd"])),
             str(collections.deque(["ab", "cd"])))
 
+    def test_generator_labels_fence_every_reading_bounded(self):
+        # Lanes 5912 and 5913: a generator label fences
+        # on the first reading and ships on the second,
+        # an infinite generator hangs, and a generator
+        # raising after the fence label raises.
+        import time
+        row = corners_row(gate_labels=(
+            x for x in ["evidence_audit_stale"]))
+        self.assertTrue(
+            board_presentation.audit_stale(row))
+        self.assertFalse(
+            board_presentation.gate_pass(row, NOW))
+        row = corners_row(
+            evidence_verdict=(x for x in ["NOT_SUPPORTED"]),
+            goal_verifier=None)
+        self.assertEqual(
+            board_presentation.accepted_audit_label(row),
+            "NOT_SUPPORTED")
+        self.assertEqual(
+            board_presentation.accepted_audit_label(row),
+            "NOT_SUPPORTED")
+        start = time.time()
+        self.assertFalse(board_presentation.audit_stale(
+            corners_row(gate_labels=(
+                x for x in iter(lambda: "junk", None)))))
+        self.assertLess(time.time() - start, 3.0)
+        start = time.time()
+        self.assertIsNone(
+            board_presentation.accepted_audit_label(
+                corners_row(
+                    evidence_verdict=(
+                        x for x in iter(lambda: "junk", None)),
+                    goal_verifier=None)))
+        self.assertLess(time.time() - start, 3.0)
+
+        def raising():
+            yield "evidence_audit_stale"
+            raise RuntimeError("boom")
+        self.assertTrue(board_presentation.audit_stale(
+            corners_row(gate_labels=raising())))
+        # Honest readings stay exact beside the shapes.
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_shared_nested_labels_and_audit_past_bound(self):
+        # Lane 5912: a shared sublist nested 24 deep
+        # expands without a node bound. Lane 5913: the
+        # audit container bound hides a known label
+        # past it.
+        import time
+        shared = ["junk"]
+        for _ in range(24):
+            shared = [shared, shared]
+        start = time.time()
+        self.assertFalse(board_presentation.audit_stale(
+            corners_row(gate_labels=shared)))
+        self.assertLess(time.time() - start, 3.0)
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row(
+                    evidence_verdict=["junk"] * 10000
+                    + ["NOT_SUPPORTED"],
+                    goal_verifier=None)),
+            "NOT_SUPPORTED")
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row(
+                    evidence_verdict=[["junk"] * 10000,
+                                      ["NOT_SUPPORTED"]],
+                    goal_verifier=None)),
+            "NOT_SUPPORTED")
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_any_separator_homoglyph_iterable_labels_read(self):
+        # Lanes 5912 and 5913: separator spellings past
+        # the named set, homoglyph spellings, dict
+        # values, key views, custom iterables and array
+        # label items evade the fence.
+        import array
+        import collections
+        for sep in ("+", ":", "|", "\\", ",", ";", "#",
+                    "@", "=", "~", "(", ")", "\u2013",
+                    "\u2014", "\u2212", "\ue000", "\ufffe",
+                    "\u0378", "\u0600"):
+            label = "evidence%saudit%sstale" % (sep, sep)
+            self.assertTrue(
+                board_presentation.audit_stale(
+                    corners_row(gate_labels=[label])),
+                repr(sep))
+        for label in ("[evidence_audit_stale]",
+                      '"evidence_audit_stale"',
+                      "\u0435vidence_audit_stale",
+                      "evidence_audit_stale" + "\u0301" * 2000,
+                      "evidence_audit_stale" + "\uff3f" * 2000):
+            self.assertTrue(
+                board_presentation.audit_stale(
+                    corners_row(gate_labels=[label])),
+                repr(label[:30]))
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row(evidence_verdict="N\u039fT_SUPPORTED",
+                            goal_verifier=None)),
+            "NOT_SUPPORTED")
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row(evidence_verdict="NOT+SUPPORTED",
+                            goal_verifier=None)),
+            "NOT_SUPPORTED")
+
+        class Bag:
+            def __iter__(self):
+                return iter(["evidence_audit_stale"])
+        for labels in (
+                collections.OrderedDict(
+                    [("evidence_audit_stale", 1)]),
+                collections.Counter(["evidence_audit_stale"]),
+                {"evidence_audit_stale": 1}.keys(),
+                {"label": "evidence_audit_stale"},
+                Bag(),
+                [array.array("B", b"evidence_audit_stale")]):
+            self.assertTrue(
+                board_presentation.audit_stale(
+                    corners_row(gate_labels=labels)),
+                type(labels).__name__)
+        self.assertFalse(board_presentation.audit_stale(
+            corners_row(gate_labels=range(3))))
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row(
+                    evidence_verdict={"verdict": "NOT_SUPPORTED"},
+                    goal_verifier=None)),
+            "NOT_SUPPORTED")
+        # Honest labels stay exact beside the variants.
+        self.assertEqual(
+            board_presentation._labels(corners_row(
+                gate_labels=["negative_ev", "custom_label"])),
+            ["negative_ev", "custom_label"])
+        self.assertIn(
+            "mystery_label",
+            board_presentation._labels(corners_row(
+                gate_labels=["mystery_label"])))
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_numeric_and_wider_leaf_budget(self):
+        # Lanes 5912 and 5913: numeric leaves amplify
+        # past the leaf budget, and dict views,
+        # UserList, UserDict, ChainMap and UserString
+        # leaves print whole.
+        import array
+        import collections
+        from fractions import Fraction
+        clean = board_presentation.clean_dashes
+        self.assertLessEqual(
+            len(clean([10 ** 18] * 9999)), 10000)
+        self.assertLessEqual(
+            len(clean([1.23456789012345] * 2000)), 10000)
+        self.assertEqual(
+            clean([array.array("q", [10 ** 18] * 1000)]), "")
+        self.assertLessEqual(
+            len(clean([Fraction(10 ** 9000, 3)])), 10000)
+        self.assertLessEqual(
+            len(clean(collections.deque([10 ** 18] * 9999))),
+            10000)
+        self.assertLess(
+            len(clean({("x" * 9000): 1,
+                       ("y" * 9000): 2}.keys())), 5000)
+        self.assertLess(
+            len(clean({"a": "x" * 9000,
+                       "b": "y" * 9000}.values())), 5000)
+        self.assertLess(
+            len(clean({"a": "x" * 9000,
+                       "b": "y" * 9000}.items())), 5000)
+        self.assertLess(
+            len(clean(collections.UserList(
+                ["x" * 9000, "y" * 9000]))), 5000)
+        self.assertLess(
+            len(clean(collections.UserDict(
+                {"a": "x" * 9000, "b": "y" * 9000}))), 5000)
+        self.assertLess(
+            len(clean(collections.ChainMap(
+                {"a": "x" * 9000}, {"b": "y" * 9000}))), 5000)
+        self.assertLess(
+            len(clean(collections.UserString("x" * 20000))),
+            5000)
+        # Honest small readings stay exact.
+        self.assertEqual(clean({"a": [1, 2]}), "{'a': [1, 2]}")
+        self.assertEqual(
+            clean({"a": 1}.keys()), str({"a": 1}.keys()))
+        self.assertEqual(
+            clean(collections.UserString("ab")), "ab")
+
+
 
 if __name__ == "__main__":
     unittest.main()

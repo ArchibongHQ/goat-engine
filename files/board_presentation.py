@@ -15,14 +15,61 @@ from __future__ import annotations
 
 import array
 import collections
+import collections.abc
+import decimal
+import fractions
 import math
 import claimed_probability
 import re
 import unicodedata
+import weakref
 from datetime import datetime, timedelta, timezone
 
 
 _TEXT_NODE_BOUND = 10000
+
+
+def _is_text_container(value):
+    """Container shapes whose text reading expands
+    children, lane 5915: mappings, sequences, sets,
+    dict views and other iterables print their items,
+    so each is judged by the bounded walk before str
+    or repr allocates it whole. String and bytes
+    shapes are leaves, never containers here."""
+    return isinstance(value, (
+        collections.abc.Mapping, list, tuple, set,
+        frozenset, collections.deque, collections.UserList,
+        collections.abc.MappingView)) or (
+            isinstance(value, collections.abc.Iterable)
+            and not isinstance(value, (
+                str, bytes, bytearray, memoryview,
+                array.array, collections.UserString)))
+
+
+def _numeric_leaf_width(item):
+    """Printed width estimate for a numeric leaf, or
+    None, lane 5915: repr prints every digit, so a
+    flood of wide integers, floats, fractions or
+    decimals amplifies past the leaf budget exactly
+    as a flood of long strings does. Width is judged
+    from bit length and digit counts, never by
+    formatting the value first."""
+    if isinstance(item, bool) or item is None:
+        return 5
+    if isinstance(item, int):
+        return item.bit_length() // 3 + 2
+    if isinstance(item, float):
+        return 24
+    if isinstance(item, complex):
+        return 48
+    if isinstance(item, fractions.Fraction):
+        return (item.numerator.bit_length() // 3
+                + item.denominator.bit_length() // 3 + 12)
+    if isinstance(item, decimal.Decimal):
+        sign, digits, exponent = item.as_tuple()
+        return min(_TEXT_NODE_BOUND + 1,
+                   len(digits) + abs(exponent) + 8)
+    return None
 
 
 def _container_text_bounded(value):
@@ -45,7 +92,12 @@ def _container_text_bounded(value):
     Array leaves and deque containers draw the same
     budget, lane 5908, an array by its byte count and
     element count, and a released memoryview reads as
-    past the bound instead of raising."""
+    past the bound instead of raising. Numeric leaves
+    draw the budget by printed width and mapping,
+    dict view, UserList, UserDict, ChainMap,
+    UserString and other iterable leaves walk the
+    same bound, lane 5915, so those shapes cannot
+    print whole past the bound either."""
     budget = _TEXT_NODE_BOUND
     leaf_budget = _TEXT_NODE_BOUND
     stack = [value]
@@ -54,7 +106,8 @@ def _container_text_bounded(value):
         budget -= 1
         if budget < 0:
             return False
-        if isinstance(item, (str, bytes, bytearray)):
+        if isinstance(item, (str, bytes, bytearray,
+                             collections.UserString)):
             leaf_budget -= len(item)
             if leaf_budget < 0:
                 return False
@@ -71,27 +124,60 @@ def _container_text_bounded(value):
                 return False
             continue
         if isinstance(item, array.array):
-            # Array leaf, lane 5908: repr prints every
-            # element, so byte count alone understates
-            # wide elements and element count alone
-            # understates nothing, judge both.
+            # Array leaf, lane 5908 and lane 5915: repr
+            # prints every element, so byte count alone
+            # understates wide numeric elements and
+            # element count alone understates nothing,
+            # judge both beside a wide element width.
             leaf_budget -= max(len(item) * item.itemsize,
-                               len(item) * 4)
+                               len(item) * 24)
             if leaf_budget < 0:
                 return False
             continue
-        if isinstance(item, dict):
+        width = _numeric_leaf_width(item)
+        if width is not None:
+            leaf_budget -= width
+            if leaf_budget < 0:
+                return False
+            continue
+        if isinstance(item, collections.abc.Mapping):
             if 2 * len(item) > budget:
                 return False
             stack.extend(item.keys())
             stack.extend(item.values())
         elif isinstance(item, (list, tuple, set, frozenset,
-                              collections.deque)):
+                              collections.deque,
+                              collections.UserList,
+                              collections.abc.MappingView)):
             if len(item) > budget:
                 return False
             stack.extend(item)
+        elif isinstance(item, collections.abc.Iterable):
+            # Other iterable leaf, lane 5915: items are
+            # read one at a time against the remaining
+            # node budget, so an endless iterable reads
+            # as past the bound instead of hanging, and
+            # a raising iterable reads the same way.
+            if isinstance(item, collections.abc.Sized) \
+                    and len(item) > budget:
+                return False
+            try:
+                for child in item:
+                    budget -= 1
+                    if budget < 0:
+                        return False
+                    stack.append(child)
+            except Exception:  # noqa: BLE001 - fail closed
+                return False
+        else:
+            # Other leaf, lane 5915: an unknown printed
+            # form draws a bounded share of the leaf
+            # budget, so a flood of such leaves cannot
+            # print whole past the bound either.
+            leaf_budget -= 128
+            if leaf_budget < 0:
+                return False
     return True
-
 
 def _text(value, cap=None):
     """Safe text reading, lane 5841, lane 5861, lane
@@ -108,29 +194,36 @@ def _text(value, cap=None):
     values read exactly as str() read them, capped
     only where the caller names a bound, and the cap
     slices before encoding so an oversized string is
-    never encoded whole."""
+    never encoded whole. Mapping, view, iterable,
+    bytes and UserString shapes read through the
+    same bound, lane 5915, and a container reading
+    past the bound in printed form reads as no text
+    instead of printing whole."""
     if value is None:
         return ""
     if isinstance(value, str):
         text = value
-    elif isinstance(value, (dict, list, tuple, set,
-                            frozenset, collections.deque)) \
+    elif _is_text_container(value) \
             and not _container_text_bounded(value):
         return ""
-    elif isinstance(value, (bytearray, memoryview,
-                            array.array)) \
+    elif isinstance(value, (bytes, bytearray, memoryview,
+                            array.array,
+                            collections.UserString)) \
             and not _container_text_bounded([value]):
-        # Oversized bytearray, memoryview or array leaf,
-        # lane 5900 and lane 5908: its repr would
-        # allocate whole before any
-        # cap, so it reads as no text like a container
-        # past the leaf bound.
+        # Oversized bytes, bytearray, memoryview, array
+        # or UserString leaf, lane 5900, lane 5908 and
+        # lane 5915: its repr would allocate whole
+        # before any cap, so it reads as no text like
+        # a container past the leaf bound.
         return ""
     else:
         try:
             text = str(value)
         except (TypeError, ValueError, OverflowError,
                 RecursionError):
+            return ""
+        if _is_text_container(value) \
+                and len(text) > _TEXT_NODE_BOUND:
             return ""
     if cap is not None:
         text = text[:cap]
@@ -148,24 +241,22 @@ def _safe_repr(value):
     whole, and an oversized bytearray, memoryview or
     array leaf reads the same way, lane 5900 and lane
     5908. A released memoryview reads the same way
-    instead of raising."""
-    if isinstance(value, (dict, list, tuple, set,
-                          frozenset, collections.deque,
-                          bytearray, memoryview,
-                          array.array)) \
-            and not _container_text_bounded(
-                value if isinstance(
-                    value, (dict, list, tuple, set,
-                            frozenset,
-                            collections.deque))
-                else [value]):
+    instead of raising. Mapping, view, iterable,
+    bytes and UserString shapes read through the
+    same bound, lane 5915."""
+    if _is_text_container(value) \
+            and not _container_text_bounded(value):
+        return "not recorded"
+    if isinstance(value, (bytes, bytearray, memoryview,
+                          array.array,
+                          collections.UserString)) \
+            and not _container_text_bounded([value]):
         return "not recorded"
     try:
         return _text(repr(value), _STAMP_TEXT_CAP)
     except (TypeError, ValueError, OverflowError,
             RecursionError):
         return "not recorded"
-
 
 def _count(value):
     """Bounded count guard, lane 5841 and lane 5848: a
@@ -826,64 +917,127 @@ def _strip_invisible_label(text):
     return text.translate(_INVISIBLE_LABEL_TABLE)
 
 
-# Separator runs between label words, lane 5908: a
-# hyphen, space, dot or slash split known label reads
-# as the underscore label, never evades by spelling.
-_LABEL_SEPARATORS = re.compile(r"[\s\-./_]+")
+# Separator runs between label words, lane 5908 and
+# lane 5915: any non letter run between label words
+# reads as one underscore, so a plus, colon, pipe,
+# bracket wrapped or private use split known label
+# reads as the underscore label, never evades by
+# spelling. Homoglyph letters fold to the latin
+# letter they copy, lane 5915, so a Cyrillic or
+# Greek spelling reads as that label too.
+_LABEL_SEPARATORS = re.compile(r"[^A-Za-z]+")
+_PLAIN_LABEL = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
+_HOMOGLYPH_LABEL_TABLE = {
+    ord(src): dst for src, dst in (
+        ("а", "a"), ("е", "e"), ("о", "o"), ("р", "p"),
+        ("с", "c"), ("у", "y"), ("х", "x"), ("і", "i"),
+        ("ј", "j"), ("ѕ", "s"), ("һ", "h"), ("ԁ", "d"),
+        ("А", "A"), ("В", "B"), ("Е", "E"), ("К", "K"),
+        ("М", "M"), ("Н", "H"), ("О", "O"), ("Р", "P"),
+        ("С", "C"), ("Т", "T"), ("Х", "X"), ("І", "I"),
+        ("Ј", "J"), ("Ѕ", "S"),
+        ("α", "a"), ("ε", "e"), ("ι", "i"), ("κ", "k"),
+        ("μ", "u"), ("ν", "v"), ("ο", "o"), ("ρ", "p"),
+        ("τ", "t"), ("υ", "u"), ("χ", "x"), ("ω", "w"),
+        ("Α", "A"), ("Β", "B"), ("Ε", "E"), ("Η", "H"),
+        ("Ι", "I"), ("Κ", "K"), ("Μ", "M"), ("Ν", "N"),
+        ("Ο", "O"), ("Ρ", "P"), ("Τ", "T"), ("Χ", "X"),
+        ("Ζ", "Z"))}
+_KNOWN_LABEL_INITIALS = {}
 _KNOWN_AUDIT_LABELS = frozenset({
     "SUPPORTED", "WEAKLY_SUPPORTED", "NOT_SUPPORTED",
     "UNVERIFIABLE"})
 
 
+_COMBINING_LABEL_MARKS = re.compile(
+    r"[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff"
+    r"\u20d0-\u20ff\ufe20-\ufe2f]+")
+_NON_ASCII_LABEL = re.compile(r"[^\x00-\x7f]+")
+
+
+def _fold_label_text(text):
+    """Label text folded to ascii letters, lane 5915:
+    fullwidth and accented letters fold to their
+    ascii base, combining marks drop, homoglyph
+    letters fold to the latin letter they copy, and
+    every other non ascii character reads as one
+    underscore separator, so an en dash, private use
+    or foreign letter split known label reads as
+    that label instead of joining into one word."""
+    folded = unicodedata.normalize("NFKC", text)
+    folded = _strip_invisible_label(folded)
+    folded = folded.translate(_HOMOGLYPH_LABEL_TABLE)
+    folded = unicodedata.normalize("NFKD", folded)
+    folded = _COMBINING_LABEL_MARKS.sub("", folded)
+    return _NON_ASCII_LABEL.sub("_", folded)
+
+
+def _plain_label_cannot_canonicalise(text, known):
+    """Plain label fast reading, lane 5908 and lane
+    5915: a plain lower case ascii label that is not
+    known folds only to itself, unless a digit run
+    inside it could read as a separator and join the
+    letter pieces into a known label, judged by the
+    first letter beside the known label initials so
+    a million junk labels stay cheap to scan."""
+    if text in known:
+        return False
+    if not _PLAIN_LABEL.fullmatch(text):
+        return False
+    initials = _KNOWN_LABEL_INITIALS.get(known)
+    if initials is None:
+        initials = frozenset(
+            label[0].upper() for label in known)
+        _KNOWN_LABEL_INITIALS[known] = initials
+    if text[0].isdigit() or text[0].upper() in initials:
+        return not any(ch.isdigit() for ch in text)
+    return True
+
+
 def _canonical_label(text, known):
     """Canonical known label for recorded text, or
-    None, lane 5908: invisible and control characters
-    stripped, fullwidth folded, combining marks
-    dropped, case normalised and separator runs read
-    as one underscore before the comparison, so every
-    spelling of a known label reads as that label.
-    Only a known result canonicalises, honest unknown
-    labels keep their recorded reading. A huge label
-    reads in bounded time: past the length bound only
-    a value that is a known label plus ignorable or
-    separator padding can match, judged by a scan
-    that fails on the first real letter run."""
+    None, lane 5908 and lane 5915: invisible and
+    control characters stripped, fullwidth and
+    homoglyph letters folded, combining marks
+    dropped, case normalised and any non letter run
+    read as one underscore before the comparison, so
+    every spelling of a known label reads as that
+    label. Only a known result canonicalises, honest
+    unknown labels keep their recorded reading. A
+    huge label reads in bounded time: past the
+    length bound only a value that is a known label
+    plus ignorable, combining or separator padding
+    can match, judged by folding passes in C and a
+    core length guard."""
     if text in known:
         return text
     if len(text) > 1024:
-        # Huge label, lane 5908: translating and folding
-        # megabytes per label made a flood of huge
-        # unknown labels slow. A known label is short,
-        # so strip ignorable and separator padding with
-        # one translate pass in C and judge what is
-        # left, still exact for a padded known label.
-        core = _strip_invisible_label(text)
-        core = _LABEL_SEPARATORS.sub("_", core.strip())
+        # Huge label, lane 5908 and lane 5915: folding
+        # megabytes per label in Python made a flood
+        # of huge unknown labels slow. A known label
+        # is short, so fold with C passes, read every
+        # non letter run as one underscore and judge
+        # what is left, still exact for a padded
+        # known label however the padding is spelled.
+        core = text if text.isascii() else \
+            _fold_label_text(text)
+        core = _strip_invisible_label(core)
+        core = _LABEL_SEPARATORS.sub("_", core).strip("_")
         if len(core) > 1024:
             return None
         text = core
     if text.isascii():
-        # Fast path, lane 5908: a plain lower case
-        # ascii label that is not known cannot fold
-        # into a known label, and a million junk labels
-        # must stay cheap to scan.
-        if re.fullmatch(r"[a-z0-9]+(_[a-z0-9]+)*", text):
+        if _plain_label_cannot_canonicalise(text, known):
             return None
         cleaned = _LABEL_SEPARATORS.sub(
-            "_", _strip_invisible_label(text).strip()
-        ).strip("_")
+            "_", _strip_invisible_label(text)).strip("_")
         for candidate in (cleaned, cleaned.lower(),
                           cleaned.upper()):
             if candidate in known:
                 return candidate
         return None
-    folded = unicodedata.normalize("NFKC", text)
-    folded = _strip_invisible_label(folded)
-    folded = "".join(
-        ch for ch in unicodedata.normalize("NFKD", folded)
-        if unicodedata.category(ch) not in ("Mn", "Me"))
     cleaned = _LABEL_SEPARATORS.sub(
-        "_", folded.strip()).strip("_")
+        "_", _fold_label_text(text)).strip("_")
     for candidate in (cleaned, cleaned.lower(),
                       cleaned.upper()):
         if candidate in known:
@@ -908,21 +1062,23 @@ _KNOWN_GATE_LABELS = frozenset({
 
 def _known_gate_label(text):
     """Canonical known gate label for recorded text,
-    or None, lane 5900 and lane 5908: invisible and
-    control padding stripped, case and separators
-    normalised before the comparison, so
-    Evidence_Audit_Stale, a zero width split stale
-    label and a hyphen split stale label fence
+    or None, lane 5900, lane 5908 and lane 5915:
+    invisible and control padding stripped, case,
+    separators and homoglyph spellings normalised
+    before the comparison, so Evidence_Audit_Stale,
+    a zero width split stale label, a colon split
+    stale label and a Cyrillic stale label fence
     exactly as the plain label."""
     return _canonical_label(text, _KNOWN_GATE_LABELS)
 
 
 def _label_text(value):
-    """Recorded label item as text, or None, lane 5908:
-    a bytes, bytearray or memoryview label decodes as
-    utf-8 with replacement, a released view reads as
-    no label, and any other item reads through the
-    bounded text guard."""
+    """Recorded label item as text, or None, lane 5908
+    and lane 5915: a bytes, bytearray, memoryview or
+    byte array label decodes as utf-8 with
+    replacement, a released view reads as no label,
+    and any other item reads through the bounded
+    text guard."""
     if isinstance(value, str):
         return value
     if isinstance(value, (bytes, bytearray)):
@@ -933,7 +1089,108 @@ def _label_text(value):
                 "utf-8", "replace")
         except ValueError:
             return None
+    if isinstance(value, array.array) \
+            and value.typecode in ("b", "B"):
+        return value.tobytes().decode("utf-8", "replace")
     return _text(value, _STAMP_TEXT_CAP)
+
+
+# Iterator label sources, lane 5915: a generator
+# label or verdict is consumed by the first reading,
+# so a second reading of the same row shipped what
+# the first reading fenced, and an endless generator
+# hung a whole list read. An iterator source is
+# materialised once with a bounded read and cached
+# by identity, items read before an exception are
+# kept, and a consumed source evicted from the
+# bounded cache fails closed by tombstone instead
+# of reading as empty.
+_LABEL_SOURCE_BOUND = 100000
+_LABEL_ITERATOR_CACHE = {}
+_LABEL_ITERATOR_CONSUMED = set()
+
+
+def _materialise_iterator(source):
+    """Bounded items of an iterator source, read once
+    and cached, lane 5915. Returns the items and a
+    fail closed flag set only when a consumed source
+    was evicted from the cache, so its fence label
+    can no longer be proved either way."""
+    key = id(source)
+    entry = _LABEL_ITERATOR_CACHE.get(key)
+    if entry is not None and entry[0] is source:
+        return entry[1], False
+    if key in _LABEL_ITERATOR_CONSUMED:
+        return (), True
+    items = []
+    try:
+        for item in source:
+            if len(items) >= _LABEL_SOURCE_BOUND:
+                break
+            items.append(item)
+    except Exception:  # noqa: BLE001 - keep items read
+        pass
+    items = tuple(items)
+    try:
+        weakref.ref(
+            source,
+            lambda _ref, k=key:
+                _LABEL_ITERATOR_CONSUMED.discard(k))
+    except TypeError:
+        pass
+    else:
+        _LABEL_ITERATOR_CONSUMED.add(key)
+    _LABEL_ITERATOR_CACHE[key] = (source, items)
+    while len(_LABEL_ITERATOR_CACHE) > 128:
+        _LABEL_ITERATOR_CACHE.pop(
+            next(iter(_LABEL_ITERATOR_CACHE)))
+    return items, False
+
+
+def _label_source_children(item, visited):
+    """Children of a label container shape, or None
+    for a leaf, lane 5908 and lane 5915: mappings
+    read keys and values, nested containers, dict
+    views, custom iterables and iterator sources
+    read through the same known label reading, and
+    a shared or cyclic container expands once by
+    visited identity, so a shared sublist nested
+    deep cannot expand without bound. The second
+    value fails closed for an evicted consumed
+    iterator source."""
+    if isinstance(item, (str, bytes, bytearray,
+                         memoryview, array.array)):
+        return None, False
+    if id(item) in visited:
+        return [], False
+    if isinstance(item, collections.abc.Mapping):
+        visited.add(id(item))
+        return list(item.keys()) + list(item.values()), False
+    if isinstance(item, (list, tuple)):
+        visited.add(id(item))
+        return item, False
+    if isinstance(item, (set, frozenset,
+                         collections.deque,
+                         collections.UserList,
+                         collections.abc.MappingView)):
+        visited.add(id(item))
+        return list(item), False
+    if hasattr(item, "__next__"):
+        visited.add(id(item))
+        items, evicted = _materialise_iterator(item)
+        return list(items), evicted
+    if isinstance(item, collections.abc.Iterable):
+        visited.add(id(item))
+        items = []
+        try:
+            for child in item:
+                if len(items) >= _LABEL_SOURCE_BOUND:
+                    break
+                items.append(child)
+        except Exception:  # noqa: BLE001 - keep items read
+            pass
+        return items, False
+    return None, False
 
 
 def _labels(v):
@@ -943,7 +1200,7 @@ def _labels(v):
     for key in ("labels", "gate_labels"):
         val = v.get(key)
         if isinstance(val, (str, bytes, bytearray,
-                            memoryview)):
+                            memoryview, array.array)):
             # One string is one label, the same reading
             # leg_parity.gate_label_list applies on the slip
             # side, lane 5758: a string stale label must not
@@ -960,75 +1217,59 @@ def _labels(v):
                 out.append(_known_gate_label(text)
                            or text.strip()[:_STAMP_TEXT_CAP])
         elif val is not None:
-            # A dict reads as its keys, the same reading
-            # leg_parity.gate_label_list applies on the slip
-            # side, lane 5787: a dict stale label must not
-            # fence on the slip side and evade here.
-            # Nested containers, bytes items and
-            # generator labels read through the same
-            # known label reading, lane 5908, cycle safe
-            # by ancestor identity, so a stale label
-            # cannot hide inside a nested list either.
-            # Known labels read wherever they sit,
-            # lane 5900: the whole recorded list is
-            # scanned for known labels with bounded
-            # output, each known label named once, so
-            # padding the list past a scan bound cannot
-            # hide a fence or ranking label. Unknown
-            # labels stay bounded to the first bound,
-            # lane 5888, so a junk flood cannot make
-            # every reading carry a million labels.
+            # A dict reads as its keys and values, lane
+            # 5787 and lane 5915: a dict stale label
+            # must not fence on the slip side and evade
+            # here. Nested containers, bytes items,
+            # custom iterables and generator labels
+            # read through the same known label
+            # reading, lane 5908 and lane 5915, shared
+            # and cyclic containers expand once, so a
+            # stale label cannot hide inside a nested
+            # list or a shared sublist either. Known
+            # labels read wherever they sit, lane 5900:
+            # the whole recorded list is scanned for
+            # known labels with bounded output, each
+            # known label named once, so padding the
+            # list past a scan bound cannot hide a
+            # fence or ranking label. Unknown labels
+            # stay bounded to the first bound, lane
+            # 5888, so a junk flood cannot make every
+            # reading carry a million labels.
             found = set()
             index = 0
-            ancestors = set()
-            stack = [(val, False)]
+            visited = set()
+            stack = [val]
             while stack:
-                item, leaving = stack.pop()
-                if leaving:
-                    ancestors.discard(id(item))
-                    continue
-                if isinstance(item, dict):
-                    item = list(item.keys())
-                if isinstance(item, (list, tuple, set,
-                                     frozenset,
-                                     collections.deque)):
-                    if id(item) in ancestors:
+                item = stack.pop()
+                if type(item) is not str:
+                    children, evicted = \
+                        _label_source_children(item, visited)
+                    if children is not None:
+                        if evicted and \
+                                "evidence_audit_stale" \
+                                not in found:
+                            found.add("evidence_audit_stale")
+                            out.append("evidence_audit_stale")
+                        stack.extend(reversed(children))
                         continue
-                    ancestors.add(id(item))
-                    stack.append((item, True))
-                    stack.extend(
-                        (child, False)
-                        for child in reversed(list(item)))
-                    continue
-                if not isinstance(item, (str, bytes,
-                                         bytearray,
-                                         memoryview)) \
-                        and hasattr(item, "__next__"):
-                    # Generator label source, lane 5908:
-                    # read its items through the same
-                    # reading, bounded by the same scan.
-                    try:
-                        stack.extend(
-                            (child, False)
-                            for child in reversed(
-                                list(item)))
-                    except TypeError:
-                        pass
-                    continue
-                if type(item) is str and item.isascii() \
-                        and item.isprintable() \
-                        and item.islower() \
-                        and item.strip() == item \
-                        and "-" not in item \
-                        and "." not in item \
-                        and "/" not in item \
-                        and " " not in item \
-                        and "__" not in item:
-                    # Plain label fast path, lane 5908: a
-                    # million junk labels must stay cheap
-                    # to scan for a known label past the
-                    # bound, and a plain lower case ascii
-                    # label folds only to itself.
+                    if isinstance(item, (bool, int, float,
+                                         complex)) \
+                            or item is None:
+                        # A numeric item is never a label,
+                        # lane 5915, and a range or numeric
+                        # flood stays cheap to scan.
+                        index += 1
+                        continue
+                if type(item) is str and \
+                        _plain_label_cannot_canonicalise(
+                            item, _KNOWN_GATE_LABELS):
+                    # Plain label fast path, lane 5908
+                    # and lane 5915: a million junk
+                    # labels must stay cheap to scan for
+                    # a known label past the bound, and
+                    # a plain lower case ascii label
+                    # folds only to itself.
                     if item in _KNOWN_GATE_LABELS:
                         if item not in found:
                             found.add(item)
@@ -1141,52 +1382,47 @@ def _audit_bound(audit, v):
 
 
 def _audit_label_text(value):
-    """Audit label reading, lane 5888, lane 5900 and
-    lane 5908: padding, invisible default ignorable
-    and control characters, case, separators,
-    fullwidth letters and combining marks are
-    normalised before the cap and before every known
-    label comparison, so a padded, split or respelled
-    NOT_SUPPORTED or UNVERIFIABLE stamp reads as that
-    label in direct stamps, bound audit verdicts and
-    audit label lists alike, never as blank spaces
-    that evade the fence or the printed ranking
-    evidence. A list, tuple, set, dict, bytes or
-    nested verdict reads through the same reading,
-    bounded and cycle safe, and a known label inside
-    it wins. Honest labels read exactly, upper case
-    as before."""
-    if isinstance(value, (list, tuple, set, frozenset,
-                          dict, collections.deque)) \
-            or hasattr(value, "__next__"):
-        # Container verdict, lane 5908: a known audit
-        # label recorded inside a list or nested shape
-        # reads as that label, fail closed, with the
-        # strongest fence label winning.
+    """Audit label reading, lane 5888, lane 5900,
+    lane 5908 and lane 5915: padding, invisible
+    default ignorable and control characters, case,
+    separators, fullwidth and homoglyph letters and
+    combining marks are normalised before the cap
+    and before every known label comparison, so a
+    padded, split or respelled NOT_SUPPORTED or
+    UNVERIFIABLE stamp reads as that label in direct
+    stamps, bound audit verdicts and audit label
+    lists alike, never as blank spaces that evade
+    the fence or the printed ranking evidence. A
+    list, tuple, set, dict, bytes, nested, custom
+    iterable or generator verdict reads through the
+    same reading, shared containers expand once, a
+    known label past any junk bound still reads, and
+    the strongest fence label wins. Honest labels
+    read exactly, upper case as before."""
+    children, evicted = _label_source_children(value, set())
+    if children is not None:
+        # Container verdict, lane 5908 and lane 5915:
+        # a known audit label recorded inside a list
+        # or nested shape reads as that label, fail
+        # closed, with the strongest fence label
+        # winning. An evicted consumed generator
+        # verdict fails closed the same way.
+        if evicted:
+            return "NOT_SUPPORTED"
         found = []
-        ancestors = set()
-        stack = [value]
-        seen = 0
-        while stack and seen < _TEXT_NODE_BOUND:
+        visited = {id(value)}
+        stack = list(reversed(children))
+        while stack:
             item = stack.pop()
-            seen += 1
-            if isinstance(item, dict):
-                item = list(item.keys())
-            if isinstance(item, (list, tuple, set,
-                                 frozenset,
-                                 collections.deque)):
-                if id(item) in ancestors:
-                    continue
-                ancestors.add(id(item))
-                stack.extend(reversed(list(item)))
+            item_children, item_evicted = \
+                _label_source_children(item, visited)
+            if item_children is not None:
+                if item_evicted:
+                    return "NOT_SUPPORTED"
+                stack.extend(reversed(item_children))
                 continue
-            if hasattr(item, "__next__") and not isinstance(
-                    item, (str, bytes, bytearray,
-                           memoryview)):
-                try:
-                    stack.extend(reversed(list(item)))
-                except TypeError:
-                    pass
+            if isinstance(item, (bool, int, float,
+                                 complex)) or item is None:
                 continue
             text = _label_text(item)
             if text is not None:
