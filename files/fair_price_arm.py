@@ -13,7 +13,9 @@ import copy
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 WAT = timezone(timedelta(hours=1))
@@ -137,6 +139,41 @@ def nightly_report(rows):
     }
 
 
+def _write_report_atomic(path, text):
+    """Write report text to path through an exclusive temp inode.
+
+    Inputs: target path and the exact text to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created, so a missing
+    target folder raises as the old fixed name open did.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".fair-price-arm-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Fair price arm nightly Brier report")
@@ -156,10 +193,7 @@ def main(argv=None):
         return 1
     text = json.dumps(report, indent=2, sort_keys=True)
     if args.out:
-        tmp = args.out + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text + "\n")
-        os.replace(tmp, args.out)
+        _write_report_atomic(args.out, text + "\n")
     print(text)
     return 0
 
