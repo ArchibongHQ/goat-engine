@@ -2889,35 +2889,20 @@ def slip_table(slips, codes, display=None, booked_names=None,
         return ", ".join(parts)
 
     def alias_code(value):
-        """(code, invalid_count) for an alias-resolved code.
+        """(code, invalid_count) for a recorded code value.
 
-        Alias and basket alias entries are recorded data, not a
-        fresh booking response, so one corrupt part must never
-        crash the whole report table through codes_html
-        validation (lane 4699). Valid parts keep their exact
-        link, deduped in order so one exact code renders once
-        with count one. Dedupe is case insensitive, first
-        spelling kept, because cancelled matching already
-        treats codes that way (lane 4724). Invalid parts are
-        counted and named by
-        shape only in the card note, never echoed or linked.
-        Cancelled parts stay unlinked, as live_code drops them.
+        Alias, basket alias and booked entries are recorded
+        data, not a fresh booking response, so one corrupt
+        part must never crash the whole report table through
+        codes_html validation (lanes 4699 and 4956). Valid
+        parts keep their exact link, deduped in order.
+        Invalid parts are counted and named by shape only in
+        the card note, never echoed or linked. Cancelled
+        parts stay unlinked.
         """
-        valid = []
-        seen = set()
-        invalid = 0
-        for part in str(value or "").split(","):
-            part = part.strip()
-            if not part or part.upper() in cancelled_upper:
-                continue
-            try:
-                booking_links.validate_share_code(part)
-            except ValueError:
-                invalid += 1
-                continue
-            if part.upper() not in seen:
-                seen.add(part.upper())
-                valid.append(part)
+        valid, invalid = booking_links.partition_code_parts(
+            value if isinstance(value, str) else "",
+            exclude_upper=cancelled_upper)
         return ", ".join(valid), invalid
 
     booked_by_category = {
@@ -2940,31 +2925,34 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 "singles_basket")
             and (entry.get("code_claim") is False
                  or entry.get("alias_of"))]
+        _alias_invalid = 0
+        _booked_invalid = 0
         if codes and not _is_alias:
             # D-21: resolve across the three codes-map keyings
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
+            # Each source partitions valid from corrupt parts
+            # (lane 4956): first source with a valid code wins,
+            # corrupt parts count for the card note, and a
+            # corrupt first source never blocks a valid later
+            # source or crashes the table.
             _booked_entry = booked_by_category.get(s.get("category")) or {}
-            code = (live_code(_booked_entry.get("code"))
-                    if s.get("category") != "singles_basket" else "")
-            code = code or live_code(
-                _slip_code(codes, s, display)) or live_code(
-                codes.get(str(i))) or ""
+            _sources = []
+            if s.get("category") != "singles_basket":
+                _sources.append(_booked_entry.get("code"))
+            _sources.append(_slip_code(codes, s, display))
+            _sources.append(codes.get(str(i)))
             if s.get("category") == "singles_basket":
-                _numbered = []
-                for _k in sorted(codes):
-                    _tail = str(_k).rsplit(" ", 1)[-1]
-                    _itail = str(_k).rsplit("_", 1)[-1]
-                    if codes.get(_k) and (
-                            (str(_k).startswith("Singles Basket")
-                             and _tail.isdigit())
-                            or (str(_k).startswith("singles_basket_")
-                                and _itail.isdigit())):
-                        if codes[_k] not in _numbered:
-                            _numbered.append(codes[_k])
+                _numbered = booking_links.numbered_basket_values(codes)
                 if _numbered:
-                    code = live_code(", ".join(_numbered))
-        _alias_invalid = 0
+                    _sources = [", ".join(
+                        str(value) for value in _numbered)]
+            for _source in _sources:
+                _valid_code, _invalid = alias_code(_source)
+                _booked_invalid += _invalid
+                if _valid_code:
+                    code = _valid_code
+                    break
         if _is_alias and not code:
             # Peter, 28 Dec 2026: every slip category card
             # carries its SportyBet click-to-book link. An
@@ -3021,6 +3009,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
             # No code beside a booked code fails the card
             # honesty check and misleads the reader.
             code_cell = booking_links.codes_html(code)
+        elif _booked_invalid:
+            code_cell = (
+                "<i>%d recorded code%s not a valid booking code "
+                "shape and not linked.</i>"
+                % (_booked_invalid,
+                   "s are" if _booked_invalid != 1 else " is"))
         elif len(s["legs"]) == 0:
             code_cell = "<i>%s</i>" % esc(
                 board_presentation.plain_empty_reason(
@@ -3056,6 +3050,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
         for _basket_alias in _basket_alias_entries:
             if code and _basket_alias.get("alias_disclosure"):
                 note_lines.append(_basket_alias["alias_disclosure"])
+        if _booked_invalid and code:
+            note_lines.append(
+                "%d recorded code%s not a valid booking code "
+                "shape and not linked."
+                % (_booked_invalid,
+                   "s are" if _booked_invalid != 1 else " is"))
         if _alias_invalid and code and not _is_alias:
             note_lines.append(
                 "%d recorded alias code%s not a valid booking "
@@ -3073,7 +3073,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
             note_lines.append(
                 "Alias disclosure: %s has the identical leg set and "
                 "same code %s. It is not a separate category claim."
-                % (_alias_name, code or _canonical_entry.get("code")))
+                % (_alias_name, code or "not linked"))
         note = "".join(
             "<br><span class='meta'>%s</span>" % esc(line)
             for line in note_lines)

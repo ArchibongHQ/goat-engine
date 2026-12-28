@@ -197,6 +197,61 @@ def validated_code_info(data):
     return code, load_url(code, data.get("shareURL"))
 
 
+def partition_code_parts(code, exclude_upper=None):
+    """(valid_parts, invalid_count) for a recorded code value.
+
+    Recorded codes are data, not a fresh booking response, so
+    one corrupt part must never crash a report or message
+    through link validation (lane 4956). Valid parts dedupe
+    case insensitively, first spelling and order kept, matching
+    split_codes. Invalid parts are counted once each by exact
+    text and named by shape only by callers, never echoed or
+    linked. Excluded parts (cancelled codes) drop silently.
+    """
+    valid = []
+    seen = set()
+    invalid = set()
+    exclude = exclude_upper or set()
+    for part in split_codes(code):
+        if part.upper() in exclude:
+            continue
+        try:
+            validate_share_code(part)
+        except ValueError:
+            invalid.add(part)
+            continue
+        if part.upper() not in seen:
+            seen.add(part.upper())
+            valid.append(part)
+    return valid, len(invalid)
+
+
+def numbered_basket_values(codes):
+    """Singles Basket numbered code values in numeric order.
+
+    Numbered keys sort on their numeric tail, so 2 comes
+    before 10 in copy buttons, links and telegram lines
+    (lane 4956). Duplicate values keep first position.
+    """
+    numbered = []
+    for key in codes or {}:
+        text = str(key)
+        tail = text.rsplit(" ", 1)[-1]
+        itail = text.rsplit("_", 1)[-1]
+        if codes.get(key) and (
+                (text.startswith("Singles Basket")
+                 and tail.isdigit())
+                or (text.startswith("singles_basket_")
+                    and itail.isdigit())):
+            number = int(tail if tail.isdigit() else itail)
+            numbered.append((number, text, codes[key]))
+    values = []
+    for _number, _key, value in sorted(numbered):
+        if value not in values:
+            values.append(value)
+    return values
+
+
 def code_text(code, recorded=None):
     """Plain-text label + link, for Telegram, WhatsApp and chat."""
     return (f"{BOOKMAKER} code: {code} - Load: "
