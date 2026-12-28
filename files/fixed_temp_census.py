@@ -30,7 +30,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "early_integrity_shadow.py": 1,
     "engine/b3_driver.py": 1,
     "engine/goat_verifier_swap.py": 1,
     "engine/goat_verifier_withheld.py": 1,

@@ -36,7 +36,9 @@ import json
 import math
 import os
 import re
+import stat
 import sys
+import tempfile
 from collections import Counter
 
 # Instrumentation thresholds (shadow flags only, never gates).
@@ -54,6 +56,46 @@ _SWAP_TARGET_RE = re.compile(r"swap to (.+?) @[0-9.]+")
 
 _HANDICAP_FAMILIES = ("asian_handicap", "handicap_3way", "handicap")
 _SECOND_HALF_FAMILIES = ("second_half_goals", "halves")
+
+
+def atomic_write_json(path, data):
+    """Write data as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and JSON serialisable data. Outputs: none.
+    Failure behaviour: data is serialised first, so unserialisable
+    data raises before the target folder is touched. The temp is an
+    exclusive mkstemp inode in the target folder, so a planted link
+    at the old fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created, so a missing target folder raises as the old
+    open did. Bytes are json.dump with indent 1 and default
+    ensure_ascii, exactly as before.
+    """
+    text = json.dumps(data, indent=1)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".early-integrity-shadow-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _num(value):
@@ -306,10 +348,7 @@ def run(run_dir, out_dir=None):
     summary = summarise(rows)
     summary["status"] = "ok"
     out = os.path.join(out_dir or run_dir, "early_integrity_shadow.json")
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"summary": summary, "rows": rows}, handle, indent=1)
-    os.replace(tmp, out)
+    atomic_write_json(out, {"summary": summary, "rows": rows})
     return summary
 
 
