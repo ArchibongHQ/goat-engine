@@ -167,6 +167,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       async clerkVerifyJwt(token) {
         return clerkVerifier.verify(token);
       },
+      // Named fields only: the full Clerk session object carries actor
+      // and latest activity internals that must never reach a browser
+      // or a log. Verified needs the requested id, a user id, and an
+      // active status, so a revoked or mismatched session fails closed.
       async clerkVerifySession(sessionId) {
         const gated = gate('auth', { verified: false }, { allowPartial: true }); if (gated) return gated;
         if (!sessionId) return invalid('auth', { verified: false });
@@ -177,7 +181,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
           });
-          return { ok: true, mode: 'vendor', session: data };
+          if (data?.id !== sessionId || !data?.user_id)
+            return { ok: false, mode: 'vendor-error', vendor: 'auth', reason: 'session_mismatch', verified: false };
+          if (data.status !== 'active')
+            return { ok: false, mode: 'vendor', vendor: 'auth', reason: 'session_not_active', verified: false, sessionId, status: data.status ?? null };
+          return { ok: true, mode: 'vendor', verified: true, sessionId, userId: data.user_id,
+            status: data.status, expiresAt: Number.isFinite(data.expire_at) ? data.expire_at : null };
         });
       },
     },

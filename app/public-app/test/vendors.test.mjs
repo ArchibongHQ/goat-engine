@@ -54,15 +54,49 @@ test('Gemini primary, DeepSeek fallback strips personal data', async () => {
   assert.doesNotMatch(calls[2].opts.body, /a@b\.ng/);
 });
 
+// Test-change-reason: lane 4480 return shrink. The fixture now carries
+// a realistic active Clerk session, because verification requires the
+// requested id, a user id, and an active status. Assertions keep their
+// substance and add the exact named-field return.
 test('Clerk configured shape, secrets never in status', async () => {
   const calls = [];
   const v = createVendorClients({
     env: { CLERK_SECRET_KEY: 'sk_clerk', DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
-    fetchImpl: mockFetch(calls, { id: 'sess_1', rows: [{ one: 1 }] }),
+    fetchImpl: mockFetch(calls, { id: 'sess_1', user_id: 'user_1', status: 'active', expire_at: 1893456000000 }),
   });
-  assert.equal((await v.auth.clerkVerifySession('sess_1')).mode, 'vendor');
+  assert.deepEqual(await v.auth.clerkVerifySession('sess_1'), {
+    ok: true, mode: 'vendor', verified: true, sessionId: 'sess_1',
+    userId: 'user_1', status: 'active', expiresAt: 1893456000000,
+  });
   assert.match(calls[0].url, /api\.clerk\.com\/v1\/sessions\/sess_1/);
   assert.doesNotMatch(JSON.stringify(v.status()), /sk_clerk|:p@/);
+});
+
+test('Clerk session return never carries session internals, revoked and mismatched fail closed', async () => {
+  const hostile = {
+    id: 'sess_1', user_id: 'user_1', status: 'active', expire_at: 1893456000000,
+    client_id: 'client_secret_shape', actor: { sub: 'admin_1' },
+    latest_activity: { ip_address: '203.0.113.9', device_type: 'phone' },
+  };
+  const env = { CLERK_SECRET_KEY: 'sk_clerk' };
+  const ok = createVendorClients({ env, fetchImpl: mockFetch([], hostile) });
+  const result = await ok.auth.clerkVerifySession('sess_1');
+  assert.equal(result.verified, true);
+  assert.doesNotMatch(JSON.stringify(result), /client_secret_shape|admin_1|203\.0\.113\.9|actor|latest_activity/);
+  const revoked = createVendorClients({
+    env, fetchImpl: mockFetch([], { ...hostile, status: 'revoked' }),
+  });
+  assert.deepEqual(await revoked.auth.clerkVerifySession('sess_1'), {
+    ok: false, mode: 'vendor', vendor: 'auth', reason: 'session_not_active',
+    verified: false, sessionId: 'sess_1', status: 'revoked',
+  });
+  const mismatched = createVendorClients({
+    env, fetchImpl: mockFetch([], { ...hostile, id: 'sess_other' }),
+  });
+  assert.deepEqual(await mismatched.auth.clerkVerifySession('sess_1'), {
+    ok: false, mode: 'vendor-error', vendor: 'auth',
+    reason: 'session_mismatch', verified: false,
+  });
 });
 
 // Test-change-reason: blocker 2 boundary fix. The web layer must not
