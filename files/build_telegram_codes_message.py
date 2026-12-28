@@ -634,8 +634,16 @@ def build(run_dir, date, old_code_specs=None, now=None):
         _entry = booked_entry_by_cat.get(slip_cat) or {}
         # D1/D4: a stale booked name never drops the provisional
         # label, and P4 prints as Short 5, never Top 5.
+        # A corrupt recorded category name is data, not a
+        # heading: a huge name echoed verbatim bloats the one
+        # telegram message past its limit (lane 4983). The code
+        # still survives below, under a shape-only heading.
+        _raw_heading = _entry.get("display_name") or name
+        if not isinstance(_raw_heading, str) \
+                or len(_raw_heading) > 120:
+            _raw_heading = "Recorded code, corrupt category name"
         heading = board_presentation.slip_display_name(
-            slip_cat, _entry.get("display_name") or name)
+            slip_cat, _raw_heading)
         if "Slip Score" in heading:
             seen_slip_score = True
         # One name, one code, one line: a code already emitted is
