@@ -1316,17 +1316,45 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     notificationSweepInFlight = true;
     const retryingDirty = notificationSweepDirty;
+    // Snapshot the work records before the phases run. A phase
+    // can deliver and mutate state, then throw before it returns
+    // its counts, so the catch path judges delivered work by
+    // the receipt, dead letter and quiet queue delta, never by
+    // counts alone. Alert counter mutation is left out on
+    // purpose: an invalid row increments its counter before it
+    // throws, and counting that would rewrite the store on
+    // every repeat failed tick.
+    const workSnapshot = () => {
+      const state = notificationRouter.state();
+      return { receipts: state.receipts.length,
+        deadLetters: state.deadLetters.length,
+        quietQueue: state.quietQueue.length };
+    };
+    let workBefore = null;
+    let workAfterRelease = null;
+    let releaseReturned = false;
+    let escalateReturned = false;
     try {
       notificationSweepStatus.lastReleased = 0;
       notificationSweepStatus.lastEscalated = 0;
+      workBefore = workSnapshot();
       const released = await notificationRouter.releaseQuietQueue();
+      releaseReturned = true;
+      workAfterRelease = workSnapshot();
       // Counts land in health before any save attempt, so a throw
       // in a later phase cannot erase work that already sent.
       notificationSweepStatus.lastReleased = released.released.length;
       if (released.released.length) notificationSweepDirty = true;
       const escalated = await notificationRouter.escalateOverdue();
+      escalateReturned = true;
       notificationSweepStatus.lastEscalated = escalated.escalated.length;
       if (escalated.escalated.length || escalated.deadLettered?.length) {
+        notificationSweepDirty = true;
+      }
+      const workNow = workSnapshot();
+      if (workNow.receipts > workBefore.receipts
+        || workNow.deadLetters > workBefore.deadLetters
+        || workNow.quietQueue < workBefore.quietQueue) {
         notificationSweepDirty = true;
       }
       if (notificationSweepDirty) {
@@ -1360,9 +1388,39 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       // rewrite, so it cannot overwrite an operator repair edit
       // or rewrite the whole store at timer rate. Failed health
       // and counts are kept either way.
+      // Work delivered inside a phase that later threw never
+      // reached the counts, so derive it from the snapshot
+      // delta. Any new receipt or dead letter, or a quiet
+      // queue removal, is work that must reach disk even when
+      // a prior catch save already landed, or a restart would
+      // send it again. A repeat failed tick with no delta
+      // still skips the rewrite.
+      const stateNow = workBefore ? notificationRouter.state() : null;
+      const deltaWork = Boolean(stateNow)
+        && (stateNow.receipts.length > workBefore.receipts
+        || stateNow.deadLetters.length > workBefore.deadLetters
+        || stateNow.quietQueue.length < workBefore.quietQueue);
+      if (stateNow && !releaseReturned) {
+        // Released alerts are the distinct alert ids among the
+        // new receipts and dead letters, since a released alert
+        // counts whether it delivered or dead-lettered, and
+        // sound adds a second record for the same alert.
+        notificationSweepStatus.lastReleased = new Set([
+          ...stateNow.receipts.slice(workBefore.receipts),
+          ...stateNow.deadLetters.slice(workBefore.deadLetters),
+        ].map((entry) => entry.alertId)).size;
+      } else if (stateNow && !escalateReturned) {
+        // Escalated health counts delivered escalations only,
+        // matching the returned list on a clean sweep. A
+        // dead-lettered escalation still persists by delta.
+        notificationSweepStatus.lastEscalated = new Set(
+          stateNow.receipts.slice(workAfterRelease.receipts)
+            .map((entry) => entry.alertId)).size;
+      }
       const deliveredThisTick =
         notificationSweepStatus.lastReleased > 0
         || notificationSweepStatus.lastEscalated > 0
+        || deltaWork
         || (notificationSweepDirty && !retryingDirty);
       // Pending counts accumulate across failed ticks, so an empty
       // retry tick cannot erase the work still waiting to save,

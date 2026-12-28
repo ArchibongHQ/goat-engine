@@ -241,3 +241,80 @@ test('repeat failed ticks do not overwrite an operator repair edit', async () =>
     assert.ok(sweep.lastError, 'error still named by class');
   } finally { stop(server); }
 });
+
+test('escalation delivered before a later throw persists after a prior catch save', async () => {
+  let clock = DAY;
+  const { server, calls, accessPath } = startApp({
+    alerts: [
+      alertRow({ id: 'valid', severity: 'board_blocking',
+        ackDeadlineAt: new Date(DAY + 60000).toISOString() }),
+      alertRow({ id: 'invalid', severity: 'not_a_severity',
+        dedupeKey: 'not_a_severity:vendor::Degraded quality',
+        ackDeadlineAt: new Date(DAY - 60000).toISOString() }),
+    ],
+    intervalMs: 10, clock: () => clock,
+  });
+  try {
+    await settle();
+    assert.equal(calls.length, 0, 'prior failure sends nothing');
+    const edited = JSON.parse(readFileSync(accessPath, 'utf8'));
+    edited.operatorRepair = 'keep-me';
+    writeFileSync(accessPath, JSON.stringify(edited));
+    clock = DAY + 120000;
+    await waitFor(() => calls.length === 1, 'valid escalation sends once');
+    await settle();
+    const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+    assert.equal(saved.notification.receipts.length, 1,
+      'delivered escalation receipt reaches disk, restart cannot resend');
+    const valid = saved.notification.alerts.find((a) => a.id === 'valid');
+    assert.equal(valid.escalations, 1);
+    assert.ok(Date.parse(valid.ackDeadlineAt) > clock,
+      'escalation deadline reaches disk');
+    const sweep = await health(server);
+    assert.equal(sweep.state, 'failed');
+    assert.equal(sweep.lastEscalated, 1,
+      'health counts work delivered inside the throwing phase');
+    assert.equal(calls.length, 1, 'repeat ticks never resend');
+  } finally { stop(server); }
+});
+
+test('release delivered before a later throw persists after a prior catch save', async () => {
+  let clock = DAY;
+  const { server, calls, accessPath } = startApp({
+    alerts: [
+      alertRow({ id: 'invalid-escalation', severity: 'not_a_severity',
+        dedupeKey: 'not_a_severity:vendor::Degraded quality',
+        ackDeadlineAt: new Date(DAY - 60000).toISOString() }),
+      alertRow({ id: 'valid-quiet',
+        quietReleaseAt: new Date(DAY + 60000).toISOString() }),
+      alertRow({ id: 'invalid-quiet', severity: 'not_a_severity',
+        dedupeKey: 'not_a_severity:vendor::Quiet',
+        quietReleaseAt: new Date(DAY + 60000).toISOString() }),
+    ],
+    quietQueue: [
+      { alertId: 'valid-quiet', releaseAt: new Date(DAY + 60000).toISOString() },
+      { alertId: 'invalid-quiet', releaseAt: new Date(DAY + 60000).toISOString() },
+    ],
+    intervalMs: 10, clock: () => clock,
+  });
+  try {
+    await settle();
+    assert.equal(calls.length, 0, 'prior failure sends nothing');
+    const edited = JSON.parse(readFileSync(accessPath, 'utf8'));
+    edited.operatorRepair = 'keep-me';
+    writeFileSync(accessPath, JSON.stringify(edited));
+    clock = DAY + 120000;
+    await waitFor(() => calls.length === 1, 'valid release sends once');
+    await settle();
+    const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+    assert.equal(saved.notification.receipts.length, 1,
+      'delivered release receipt reaches disk, restart cannot resend');
+    assert.deepEqual(saved.notification.quietQueue, [],
+      'queue removals inside the throwing phase reach disk');
+    const sweep = await health(server);
+    assert.equal(sweep.state, 'failed');
+    assert.equal(sweep.lastReleased, 1,
+      'health counts work delivered inside the throwing phase');
+    assert.equal(calls.length, 1, 'repeat ticks never resend');
+  } finally { stop(server); }
+});
