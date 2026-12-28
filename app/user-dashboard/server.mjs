@@ -14,6 +14,7 @@ import {
 } from './dashboard-core.mjs';
 import { liveScoresFromSearch } from '../blocked-slice/index.mjs';
 import { loadBoard, boardForTier } from '../public-app/board-feed.mjs';
+import { linkStatusFor, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
@@ -40,13 +41,22 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
       status: view.status === 'published' ? 'published' : (view.reason || view.status || 'empty'),
       date: view.date || null, tier: view.tier, access: view.access,
       counts: view.counts || null, coverage: view.coverage || null,
+      // Lane 4826: the link served here is rebuilt from the
+      // code, never passed through, and a missing or invalid
+      // linkStatus is derived by checking the recorded link
+      // against the code instead of labelling every coded row
+      // canonical.
       items: (view.slips || []).map((x) => ({
-        category: x.category, name: x.name, code: x.code || null,
-        bookmaker: x.bookmaker || null, loadUrl: x.loadUrl || null,
+        category: x.category, name: x.name,
+        code: validBookingCode(x.code),
+        bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
+        loadUrl: sportyBetLoadUrl(x.code),
         linkStatus: ['canonical', 'rebuilt_mismatch', 'no_code', 'code_refused']
-          .includes(x.linkStatus) ? x.linkStatus : (x.code ? 'canonical' : 'no_code'),
+          .includes(x.linkStatus) && x.loadUrl === sportyBetLoadUrl(x.code)
+          ? x.linkStatus
+          : linkStatusFor(x.code, [x.loadUrl, x.load_url], x.linkStatus),
         legs: x.legs || 0, combinedOdds: x.combinedOdds ?? null,
-        status: x.status, copyText: x.code || null,
+        status: x.status, copyText: validBookingCode(x.code),
       })),
       freeTrialPick: view.freeTrialPick || null,
       freeTrialSlip: view.freeTrialSlip || null,
