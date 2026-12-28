@@ -4,7 +4,7 @@ Sweep Bookie Nigeria S2 listing, filter to the early window, SRL guard,
 S4 odds per kept event, sportList validation. curl transport, retries <=5
 with growing backoff. Writes early_events.json, early_coverage.json,
 early_acquire.log into /home/hatch/workspace/daily-runs/2026-12-06/."""
-import json, os, subprocess, sys, time
+import json, os, stat, subprocess, sys, tempfile, time
 from datetime import datetime, timezone, timedelta
 
 WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
@@ -262,10 +262,42 @@ for i, k in enumerate(kept, 1):
         log(f"  odds {i}/{len(kept)}")
 
 def atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write data as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and JSON serialisable data. Outputs: none.
+    Failure behaviour: data is serialised first, so unserialisable
+    data raises before the target folder is touched. The temp is an
+    exclusive mkstemp inode in the target folder, so a planted link
+    at the old fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created, so a missing target folder raises as the old
+    fixed name open did. Bytes are json.dump with ensure_ascii
+    False and indent 1, exactly as before.
+    """
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".early-acquire-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 atomic_write(os.path.join(WORK, "early_events.json"), events)
 log(f"early_events.json: {len(events)} events; S4 failures: {len(failures)}")
