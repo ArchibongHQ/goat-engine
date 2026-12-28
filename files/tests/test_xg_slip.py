@@ -166,10 +166,11 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_21_slips(self):
-        # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active.
-        self.assertEqual(len(self.cfg["approved_slips"]), 21)
+    def test_config_loads_and_has_26_slips(self):
+        # Test-change-reason: Peter added the Best 40 five
+        # optional categories on 28 Dec 2026, leaving
+        # twenty-six active slips in the config.
+        self.assertEqual(len(self.cfg["approved_slips"]), 26)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -203,7 +204,7 @@ class TestXgConfig(unittest.TestCase):
         # Three Odds first, Lottery second, remaining core next
         # and optional categories after core. Expected Goals 10
         # is optional, so it builds after EV+ Six and before
-        # Nonsenior, at position nineteen of twenty-one.
+        # Nonsenior, at position nineteen of twenty-six.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order[:2], ["three_odds", "lottery_ticket"])
         self.assertEqual(order.index("xg_10"), 18)
