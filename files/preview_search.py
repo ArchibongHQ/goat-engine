@@ -58,11 +58,17 @@ Contract for callers (cron / analysis agent):
     live-score / fixture-list pages excluded). The raw result count is
     kept separately as raw_result_count and is never stored as
     previews_found.
+  * The fallback queue file is written through an exclusive temp
+    inode in the target folder and moved onto its target with
+    os.replace, so a name planted at the old fixed temp path is
+    never written through.
 """
 import json
 import math
 import os
 import re
+import stat
+import tempfile
 from urllib.parse import urlparse
 
 DEFAULT_LIMIT = 10
@@ -481,10 +487,33 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                       if r["preview_status"] != "searched"}
         queue = [q for q in queue if q["eventId"] in unsearched]
     if fallback_queue_path:
-        tmp = fallback_queue_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(queue, fh, indent=1)
-        os.replace(tmp, fallback_queue_path)
+        folder = os.path.dirname(
+            os.path.abspath(fallback_queue_path))
+        try:
+            mode = stat.S_IMODE(
+                os.lstat(fallback_queue_path).st_mode) & 0o777
+            if os.path.islink(fallback_queue_path):
+                mode = 0o644
+        except OSError:
+            mode = 0o644
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(
+                dir=folder, prefix=".preview-search-",
+                suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(queue, fh, indent=1)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, mode)
+            os.replace(tmp, fallback_queue_path)
+        except BaseException:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            raise
 
     retry = [{"eventId": r["eventId"], "query": r.get("query"),
               "previews_found": r.get("previews_found"),
