@@ -93,6 +93,12 @@ class AcquisitionJob:
         self.last_heartbeat_at = None
         self.next_allowed_at = None
         self.stop_reason = None
+        # Cumulative cloud query spend for the efficiency measure.
+        # Per call counts reset on takeover and carry, so the saved
+        # job carries the totals queries per consumed task needs.
+        self.queries_sent_total = 0
+        self.batches_total = 0
+        self.queries_sent_by_field = {}
         self.tasks = {}
         for raw in tasks:
             task_id = raw.get("task_id")
@@ -187,6 +193,35 @@ class AcquisitionJob:
         self.last_heartbeat_at = now
         self.lease_expires_at = now + self.lease_seconds
         return {"owner": agent_id, "lease_expires_at": self.lease_expires_at}
+
+    def note_queries_sent(self, agent_id, field_counts, now, batches=0):
+        """Record cloud queries actually sent, by field.
+
+        Only the live lease holder records spend, counts are whole
+        and never negative, and a refused record changes nothing.
+        Evidence ingest is not cloud spend and never calls this.
+        Returns the cumulative totals.
+        """
+        self._require_owner(agent_id, now)
+        if not isinstance(field_counts, dict):
+            raise ValueError("field_counts must be a dict")
+        for field, count in field_counts.items():
+            if not isinstance(field, str) or not field \
+                    or isinstance(count, bool) \
+                    or not isinstance(count, int) or count < 0:
+                raise ValueError(
+                    "query count for field %r out of range: %r"
+                    % (field, count))
+        if isinstance(batches, bool) or not isinstance(batches, int) \
+                or batches < 0:
+            raise ValueError("batches out of range: %r" % (batches,))
+        for field, count in field_counts.items():
+            self.queries_sent_by_field[field] = (
+                self.queries_sent_by_field.get(field, 0) + count)
+            self.queries_sent_total += count
+        self.batches_total += batches
+        return {"queries_sent_total": self.queries_sent_total,
+                "batches_total": self.batches_total}
 
     def next_batch(self, agent_id, now):
         """Return the next paced batch, expected goals first."""
@@ -324,6 +359,50 @@ class AcquisitionJob:
             "owner": self.owner,
             "lease_expires_at": self.lease_expires_at,
             "stop_reason": self.stop_reason,
+            "efficiency": self._efficiency(by_field, funnel),
+        }
+
+    def _efficiency(self, by_field, funnel):
+        """Queries spent per consumed task, overall and by field.
+
+        A ratio with a zero denominator is None, never a fake zero:
+        no consumed task yet, or no recorded cloud spend, means the
+        efficiency is unknown. Basis names that counters record
+        from this head, older saved jobs load zero unbackfilled.
+        """
+        def ratio(queries, consumed):
+            if not queries or not consumed:
+                return None
+            return queries / consumed
+
+        fields = {}
+        for field in sorted(set(by_field)
+                            | set(self.queries_sent_by_field)):
+            queries = self.queries_sent_by_field.get(field, 0)
+            consumed = (by_field.get(field, {}).get("funnel", {})
+                        .get("consumed", 0))
+            fields[field] = {
+                "queries_sent": queries,
+                "consumed_tasks": consumed,
+                "queries_per_consumed_task": ratio(queries, consumed),
+            }
+        consumed = funnel["consumed"]
+        return {
+            "basis": "recorded_from_this_head",
+            "queries_sent_total": self.queries_sent_total,
+            "batches_total": self.batches_total,
+            "attempts_total": sum(
+                t.get("attempts", 0) for t in self.tasks.values()),
+            "consumed_tasks": consumed,
+            "queries_per_consumed_task": ratio(
+                self.queries_sent_total, consumed),
+            "consumed_per_query": (
+                consumed / self.queries_sent_total
+                if self.queries_sent_total else None),
+            "by_field": fields,
+            "xg": fields.get("xg", {
+                "queries_sent": 0, "consumed_tasks": 0,
+                "queries_per_consumed_task": None}),
         }
 
     def analysis_gate(self, now):
