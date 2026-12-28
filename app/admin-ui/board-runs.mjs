@@ -3,10 +3,10 @@
 // real run history. It returns counts and status only. It never
 // returns slip codes, fixture picks, credentials, or file paths.
 import { existsSync, readFileSync } from 'node:fs';
-import { discoverDatedRuns } from './run-date.mjs';
+import { calendarDate, discoverDatedRuns } from './run-date.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boundTimestamp } from '../board-product/src/index.js';
+import { boundId, boundTimestamp } from '../board-product/src/index.js';
 
 const MAX_RUNS = 14;
 
@@ -18,10 +18,26 @@ function readJson(path) {
   }
 }
 
+// Lane 4958: cause text refuses control, format, and default
+// ignorable characters, so a bidi override, newline, zero
+// width, or variation selector shape can never print verbatim
+// on the admin screens. Input past a named bound refuses
+// instead of scanning unbounded text before the slice.
+const SPOOF_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 function cleanText(value, limit = 240) {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== 'string' || value.length > 1024) return null;
+  if (SPOOF_TEXT.test(value)) return null;
   const text = value.replace(/[\u2014\u2013]/g, '-').trim();
   return text ? text.slice(0, limit) : null;
+}
+
+// Lane 4958: run date is a calendar date, never free text.
+// A bounded value must name a real day, and the discovered
+// folder date is the fallback, so a hostile codes date can
+// never serve and never hides the run.
+function boundRunDate(value) {
+  return typeof value === 'string' && value.length <= 32
+    ? calendarDate(value) : null;
 }
 
 function countValue(value) {
@@ -70,16 +86,21 @@ function summariseRun(root, runId, date) {
       : checklist
         ? 'checked_no_board'
         : 'no_board_record';
+  // Lane 4958: the folder label serves only inside the id
+  // shape. A hostile suffix falls back to the discovered
+  // calendar date, while the folder read above stays exact.
+  const safeRunId = boundId(runId) || date;
   const summary = checklist?.summary && typeof checklist.summary === 'object'
     ? checklist.summary
     : {};
   const incident = withheld ? {
-    id: cleanText(withheld.run_id, 80) || `withheld-${runId}`,
+    id: boundId(withheld.run_id)
+      || boundId(`withheld-${runId}`) || `withheld-${date}`,
     title: `Withheld board for ${date}`,
     date,
     status: withheldOpen ? 'open' : 'fixed',
     cause: Array.isArray(withheld.failing_checks)
-      ? withheld.failing_checks.map((item) => cleanText(
+      ? withheld.failing_checks.slice(0, 64).map((item) => cleanText(
         typeof item === 'string' ? item : item?.name || item?.check || item?.reason,
         160,
       )).filter(Boolean).slice(0, 8)
@@ -95,9 +116,11 @@ function summariseRun(root, runId, date) {
   } : null;
   return {
     run: {
-      id: `daily-run-${runId}`,
-      runId,
-      date: cleanText(codes?.date || verdictsDocument?.date || withheld?.date, 32) || date,
+      id: `daily-run-${safeRunId}`,
+      runId: safeRunId,
+      date: boundRunDate(codes?.date)
+        || boundRunDate(verdictsDocument?.date)
+        || boundRunDate(withheld?.date) || date,
       status,
       fixtures: verdicts.length || null,
       selections: verdicts.length ? selections : null,
