@@ -1659,6 +1659,110 @@ class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
              "duplicate reported eventId b",
              "duplicate exclusion for c"])
 
+    def test_known_label_past_scan_bound_still_reads(self):
+        # Lanes 5898 and 5899: a known fence or ranking
+        # label past the first 10,000 recorded labels was
+        # dropped, so a padded list hid the stale fence.
+        import time
+        junk = ["junk%d" % i for i in range(10000)]
+        for key in ("gate_labels", "labels"):
+            row = corners_row(**{key: junk
+                                 + ["evidence_audit_stale"]})
+            if key == "labels":
+                row["gate_labels"] = []
+            self.assertTrue(
+                board_presentation.audit_stale(row), key)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW), key)
+        self.assertIn(
+            "story_unaligned",
+            board_presentation.ranking_labels(corners_row(
+                labels=junk + ["story_unaligned"],
+                gate_labels=[])))
+        # A junk flood still reads bounded and fast, and
+        # honest short lists stay exact.
+        start = time.time()
+        self.assertEqual(
+            board_presentation.ranking_labels(
+                {"labels": ["label%d" % i
+                            for i in range(1000000)]}), [])
+        self.assertLess(time.time() - start, 1.0)
+        self.assertEqual(
+            board_presentation.ranking_labels(corners_row(
+                gate_labels=["negative_ev",
+                             "story_unaligned"])),
+            ["negative_ev", "story_unaligned"])
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_invisible_and_case_label_variants_read(self):
+        # Lane 5899: zero width, byte order mark and
+        # other default ignorable padding inside or
+        # around a known label, and case variants,
+        # evaded the audit and gate label comparisons.
+        for verdict in ("\u200bNOT_SUPPORTED",
+                        "NOT_\u200bSUPPORTED",
+                        "\ufeffNOT_SUPPORTED\ufeff",
+                        "\u00a0not_supported\u00a0",
+                        "\u2060NOT\u00ad_SUPPORTED",
+                        "NOT_SUPPORTED\ufe0f"):
+            row = corners_row(evidence_verdict=verdict,
+                              goal_verifier=None)
+            self.assertEqual(
+                board_presentation.accepted_audit_label(row),
+                "NOT_SUPPORTED", repr(verdict))
+        for label in ("Evidence_Audit_Stale",
+                      "\u200bevidence_audit_stale",
+                      "evidence_\u200baudit_stale",
+                      "\ufeffEVIDENCE_AUDIT_STALE "):
+            row = corners_row(gate_labels=[label])
+            self.assertTrue(
+                board_presentation.audit_stale(row),
+                repr(label))
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW),
+                repr(label))
+        self.assertIn(
+            "story_unaligned",
+            board_presentation.ranking_labels(corners_row(
+                gate_labels=["Story_Unaligned"])))
+        # Honest labels stay exact beside the variants.
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row()), "UNVERIFIABLE")
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_bytearray_memoryview_leaf_budget(self):
+        # Lanes 5898 and 5899: bytearray and memoryview
+        # leaves drew no leaf text budget, so aggregate
+        # and single oversized leaves printed whole.
+        aggregate = [bytearray(b"x" * 9000),
+                     bytearray(b"y" * 9000)]
+        self.assertEqual(
+            board_presentation.clean_dashes(aggregate), "")
+        self.assertEqual(
+            board_presentation._safe_repr(aggregate),
+            "not recorded")
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                bytearray(b"x" * 20000)), "")
+        view = memoryview(b"x" * 20000)
+        self.assertEqual(
+            board_presentation.clean_dashes([view, view]),
+            "")
+        self.assertEqual(
+            board_presentation._safe_repr(view),
+            "not recorded")
+        # Honest small readings stay exact.
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                [bytearray(b"ab")]),
+            str([bytearray(b"ab")]))
+        self.assertEqual(
+            board_presentation.clean_dashes(["ab", "cd"]),
+            str(["ab", "cd"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,10 @@ def _container_text_bounded(value):
     too, and string and bytes leaves draw down one
     shared leaf text budget, so a nested wide, cyclic,
     shared or aggregate leaf flood reads as past the
-    bound without allocating its repr."""
+    bound without allocating its repr. Bytearray and
+    memoryview leaves draw the same budget, lane 5900,
+    a memoryview by its byte count, so those leaf
+    types cannot print whole past the bound either."""
     budget = _TEXT_NODE_BOUND
     leaf_budget = _TEXT_NODE_BOUND
     stack = [value]
@@ -44,8 +47,13 @@ def _container_text_bounded(value):
         budget -= 1
         if budget < 0:
             return False
-        if isinstance(item, (str, bytes)):
+        if isinstance(item, (str, bytes, bytearray)):
             leaf_budget -= len(item)
+            if leaf_budget < 0:
+                return False
+            continue
+        if isinstance(item, memoryview):
+            leaf_budget -= item.nbytes
             if leaf_budget < 0:
                 return False
             continue
@@ -85,6 +93,13 @@ def _text(value, cap=None):
                             frozenset)) \
             and not _container_text_bounded(value):
         return ""
+    elif isinstance(value, (bytearray, memoryview)) \
+            and not _container_text_bounded([value]):
+        # Oversized bytearray or memoryview leaf, lane
+        # 5900: its repr would allocate whole before any
+        # cap, so it reads as no text like a container
+        # past the leaf bound.
+        return ""
     else:
         try:
             text = str(value)
@@ -102,11 +117,17 @@ def _safe_repr(value):
     refuses repr past the digit limit and a record
     nested deep enough refuses repr by recursion, so
     each reads as not recorded, never raises. A
-    container past the total node bound reads the
-    same way before repr allocates it whole."""
+    container past the total node or total leaf text
+    bound reads the same way before repr allocates it
+    whole, and an oversized bytearray or memoryview
+    leaf reads the same way, lane 5900."""
     if isinstance(value, (dict, list, tuple, set,
-                          frozenset)) \
-            and not _container_text_bounded(value):
+                          frozenset, bytearray,
+                          memoryview)) \
+            and not _container_text_bounded(
+                value if isinstance(
+                    value, (dict, list, tuple, set,
+                            frozenset)) else [value]):
         return "not recorded"
     try:
         return _text(repr(value), _STAMP_TEXT_CAP)
@@ -733,6 +754,66 @@ def _hashable(value):
     return True
 
 
+# Default ignorable characters, lane 5900: zero width
+# and bidi format marks, the byte order mark, soft
+# hyphen, variation selectors and blank fillers carry
+# no printed meaning, so a known label padded or split
+# by them must read as that label, never evade a fence.
+_INVISIBLE_LABEL_CHARS = (
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5"
+    "\u180e\u200b\u200c\u200d\u200e\u200f"
+    "\u202a\u202b\u202c\u202d\u202e\u2060\u2061"
+    "\u2062\u2063\u2064\u2066\u2067\u2068\u2069"
+    "\u206a\u206b\u206c\u206d\u206e\u206f"
+    "\u2800\u3164\ufe00\ufe01\ufe02\ufe03\ufe04"
+    "\ufe05\ufe06\ufe07\ufe08\ufe09\ufe0a\ufe0b"
+    "\ufe0c\ufe0d\ufe0e\ufe0f\ufeff\uffa0"
+    "\ufff9\ufffa\ufffb")
+_INVISIBLE_LABEL_TABLE = {
+    ord(ch): None for ch in _INVISIBLE_LABEL_CHARS}
+_INVISIBLE_LABEL_TABLE.update(
+    {code: None for code in range(0xE0100, 0xE01F0)})
+
+
+def _strip_invisible_label(text):
+    """Label text with default ignorable characters
+    removed, lane 5900, so invisible padding inside
+    or around a known label cannot evade the fence
+    or ranking reading the plain label triggers."""
+    return text.translate(_INVISIBLE_LABEL_TABLE)
+
+
+# Every label a consumer of _labels judges by name:
+# the stale fence, the ranking labels, the story
+# labels and the headline blocking labels. A known
+# label is read wherever it sits in the recorded
+# list, lane 5900, so padding the list cannot hide
+# it past a scan bound.
+_KNOWN_GATE_LABELS = frozenset({
+    "evidence_audit_stale", "negative_ev",
+    "negative_value_edge", "story_unaligned",
+    "audit_weakly_supported", "data_thin",
+    "thin_data", "story_aligned",
+    "raw_edge_quarantine", "below_confidence_floor",
+    "raw_edge_nonpositive"})
+
+
+def _known_gate_label(text):
+    """Canonical known gate label for recorded text,
+    or None, lane 5900: invisible padding stripped
+    and case normalised before the comparison, so
+    Evidence_Audit_Stale and a zero width split
+    stale label fence exactly as the plain label."""
+    if text in _KNOWN_GATE_LABELS:
+        return text
+    if text.isascii() and text == text.lower() \
+            and text.strip() == text:
+        return None
+    cleaned = _strip_invisible_label(text).strip().lower()
+    return cleaned if cleaned in _KNOWN_GATE_LABELS \
+        else None
+
+
 def _labels(v):
     out = []
     if not isinstance(v, dict):
@@ -748,7 +829,11 @@ def _labels(v):
                 # Label text capped, lane 5879: known
                 # labels are short, and an oversized
                 # label never carries whole downstream.
-                out.append(val.strip()[:_STAMP_TEXT_CAP])
+                # A known label reads canonical, lane
+                # 5900, invisible padding and case
+                # normalised before the comparison.
+                out.append(_known_gate_label(val)
+                           or val.strip()[:_STAMP_TEXT_CAP])
         elif isinstance(val, (list, tuple, set, frozenset, dict)):
             # A dict reads as its keys, the same reading
             # leg_parity.gate_label_list applies on the slip
@@ -757,18 +842,33 @@ def _labels(v):
             # Real string items strip like the string form,
             # lane 5779: a padded list stale label must not
             # evade the fence its string form triggers.
-            # Label scan bounded, lane 5888: honest
-            # label lists are short, and a flood list
-            # must not make every gate, ranking and
-            # stale reading walk a million junk labels.
-            # The first bound of labels reads exactly
-            # as before.
+            # Known labels read wherever they sit,
+            # lane 5900: the whole recorded list is
+            # scanned for known labels with bounded
+            # output, each known label named once, so
+            # padding the list past a scan bound cannot
+            # hide a fence or ranking label. Unknown
+            # labels stay bounded to the first bound,
+            # lane 5888, so a junk flood cannot make
+            # every reading carry a million labels, and
+            # the cheap known check keeps flood cost
+            # linear in the input already allocated.
+            found = set()
             for index, x in enumerate(val):
-                if index >= _TEXT_NODE_BOUND:
-                    break
-                text = x.strip()[:_STAMP_TEXT_CAP] \
-                    if isinstance(x, str) \
-                    else _text(x, _STAMP_TEXT_CAP)
+                if isinstance(x, str):
+                    known = _known_gate_label(x)
+                    if known is not None:
+                        if known not in found:
+                            found.add(known)
+                            out.append(known)
+                        continue
+                    if index >= _TEXT_NODE_BOUND:
+                        continue
+                    text = x.strip()[:_STAMP_TEXT_CAP]
+                elif index >= _TEXT_NODE_BOUND:
+                    continue
+                else:
+                    text = _text(x, _STAMP_TEXT_CAP)
                 if text:
                     out.append(text)
     return out
@@ -859,18 +959,24 @@ def _audit_bound(audit, v):
 
 
 def _audit_label_text(value):
-    """Audit label reading, lane 5888: padding is
-    stripped before the cap and before every known
-    label comparison, so a padded NOT_SUPPORTED or
+    """Audit label reading, lane 5888 and lane 5900:
+    padding, invisible default ignorable characters
+    and case are normalised before the cap and
+    before every known label comparison, so a padded
+    or zero width split NOT_SUPPORTED or
     UNVERIFIABLE stamp reads as that label in direct
     stamps, bound audit verdicts and audit label
     lists alike, never as blank spaces that evade the
     fence or the printed ranking evidence. Honest
     labels read exactly, upper case as before."""
     if isinstance(value, str):
-        return _text(value.strip(),
-                     _STAMP_TEXT_CAP).upper()
-    return _text(value, _STAMP_TEXT_CAP).strip().upper()
+        return _text(
+            _strip_invisible_label(value).strip(),
+            _STAMP_TEXT_CAP).upper()
+    return _text(
+        _strip_invisible_label(
+            _text(value, _STAMP_TEXT_CAP)),
+        _STAMP_TEXT_CAP).strip().upper()
 
 
 def audit_state(v):
@@ -2440,12 +2546,13 @@ def story_conflict_line(v):
         or "engine ranking chose the printed leg"
     audit = _text(_audit_label(v), _STAMP_TEXT_CAP) \
         or "not recorded"
-    # Verifier label padding stripped before the cap,
-    # lane 5888, the same reading as the audit label.
+    # Verifier label padding and invisible characters
+    # stripped before the cap, lane 5888 and lane
+    # 5900, the same reading as the audit label.
     verifier_raw = v.get("verifier_label") \
         or v.get("audit_label")
     verifier = _text(
-        verifier_raw.strip()
+        _strip_invisible_label(verifier_raw).strip()
         if isinstance(verifier_raw, str) else verifier_raw,
         _STAMP_TEXT_CAP) or "not recorded"
     parts = ["Story conflict (story_unaligned): ranking penalty, "
