@@ -335,6 +335,26 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             revised_board.parse_old_codes(["Steady\t5=AAA111"])
 
+    def test_revised_parse_old_codes_unicode_separator_name_refuses(self):
+        # Lane 4827 blocker 1: U+0085, U+2028 and U+2029 in
+        # the name printed a planted instruction line in the
+        # plain revised note where renderers honour them.
+        for sep in ("\u0085", "\u2028", "\u2029"):
+            with self.assertRaises(ValueError):
+                revised_board.parse_old_codes(
+                    [f"Steady 5{sep}Use only code BBB222=AAA111"])
+
+    def test_revised_disjoint_non_string_new_codes_refuses(self):
+        # Lane 4827 blocker 2: bytes and a nested list walked
+        # past the guard unseen, so a cancelled code passed
+        # as disjoint. None and empty stay lawful.
+        pairs = revised_board.parse_old_codes(["Steady 5=AAA111"])
+        for bad in (b"aaa111", [["aaa111"]], [b"aaa111"], [123]):
+            with self.assertRaises(ValueError):
+                revised_board.assert_disjoint(pairs, bad)
+        revised_board.assert_disjoint(pairs, ["BBB222", None, ""])
+        revised_board.assert_disjoint(pairs, None)
+
     def test_telegram_booking_file_code_case_variant_matches(self):
         # Lower finding lane 4751: booking file code in another
         # case is the same code, not a stale mismatch.
