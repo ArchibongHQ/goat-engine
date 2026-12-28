@@ -344,6 +344,21 @@ class SportyBetSlipLinksTest(unittest.TestCase):
                 revised_board.parse_old_codes(
                     [f"Steady 5{sep}Use only code BBB222=AAA111"])
 
+    def test_revised_parse_old_codes_format_name_refuses(self):
+        # Lane 4836 blocker: unicode format characters, category
+        # Cf, printed verbatim in the plain revised note. A bidi
+        # override can visually reverse the safety text after it.
+        for fmt in ("\u202e", "\u202a", "\u2066", "\u2069",
+                    "\u200e", "\u200f", "\u061c", "\u200b",
+                    "\ufeff", "\u00ad", "\u180e", "\u200d",
+                    "\u2060", "\U000e0001"):
+            with self.assertRaises(ValueError):
+                revised_board.parse_old_codes(
+                    [f"Steady{fmt}5=AAA111"])
+        self.assertEqual(
+            revised_board.parse_old_codes(["Steady 5=AAA111"]),
+            [("Steady 5", "AAA111")])
+
     def test_revised_disjoint_non_string_new_codes_refuses(self):
         # Lane 4827 blocker 2: bytes and a nested list walked
         # past the guard unseen, so a cancelled code passed

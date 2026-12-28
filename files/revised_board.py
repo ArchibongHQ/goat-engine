@@ -23,6 +23,7 @@ an unlabelled board.
 """
 import html
 import re
+import unicodedata
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9]{4,10}$")
 
@@ -49,10 +50,18 @@ def parse_old_codes(specs):
         # C1 controls and the unicode line and paragraph
         # separators count too (lane 4827): some renderers
         # honour them as a new line inside the safety text.
+        # Unicode format characters, category Cf, count too
+        # (lane 4836): a bidi override such as U+202E can
+        # visually reverse the text after it inside the
+        # safety note, and zero width characters can hide
+        # planted text in plain sight.
         if any(ord(ch) < 32 or 127 <= ord(ch) <= 159
-               or ord(ch) in (0x2028, 0x2029) for ch in name):
+               or ord(ch) in (0x2028, 0x2029)
+               or unicodedata.category(ch) == "Cf"
+               for ch in name):
             raise ValueError(
-                "--old-code name must not hold control characters")
+                "--old-code name must not hold control or "
+                "format characters")
         if "feeling lucky" in name.lower():
             raise ValueError(
                 "the Feeling Lucky code is never listed in board "
