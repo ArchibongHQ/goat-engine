@@ -25,7 +25,10 @@ BOOKMAKER = "SportyBet"
 # code and fails closed by shape. Grammar never proves a
 # code was booked: a six letter word passes the fence, and
 # journal, reload identity and the link click prove the slip.
-_CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
+# Always fullmatch, never match with a dollar anchor: Python
+# dollar matches before a trailing newline, which let a code
+# plus newline validate and build a quoted link (lane 4962).
+_CODE_RE = re.compile(r"[A-Z0-9]{6}")
 
 
 def canonical_market_name(market, specifier="", home="", away=""):
@@ -168,7 +171,7 @@ def validate_share_code(code):
     query or path shape, lowercase, hyphen or underscore, is
     not a code and must never be stored, reloaded or delivered. The refusal
     names the shape only, never the rejected value."""
-    if not isinstance(code, str) or not _CODE_RE.match(code):
+    if not isinstance(code, str) or not _CODE_RE.fullmatch(code):
         length, pattern = _code_shape(code)
         raise ValueError(
             "not a booking code (length class: %s; "
