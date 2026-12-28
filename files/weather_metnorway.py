@@ -18,6 +18,8 @@ import json
 import math
 import os
 import re
+import stat
+import tempfile
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -113,15 +115,50 @@ def _load_json(path):
 
 
 def _save_json(path, doc):
+    """Write cache JSON through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written cache behind, and
+    a fixed temp name could be planted as a hardlink or symlink and
+    written through, so the temp file is created exclusively in the
+    target folder, flushed and fsynced, given the existing file mode
+    with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp and keeps
+    the old target, under the existing contract: a falsy path
+    returns at once and an OSError is swallowed.
+    """
     if not path:
         return
-    tmp = path + ".tmp"
+    folder = os.path.dirname(os.path.abspath(path))
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".weather-metnorway-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except OSError:
-        pass
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def _fetch(url, fetcher, headers, sleep, timeout):
