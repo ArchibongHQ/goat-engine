@@ -791,7 +791,7 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
     if len(slip_rows) != len(empty_majority_gate.ACTIVE_CATEGORIES) \
             or set(slip_categories) != set(empty_majority_gate.ACTIVE_CATEGORIES):
         fail("slips",
-             "slip categories are not exactly the active twenty-one: %s"
+             "slip categories are not exactly the active twenty-six: %s"
              % sorted(slip_categories))
     if len(slip_categories) != len(set(slip_categories)):
         fail("slips", "duplicate slip category rows are present")

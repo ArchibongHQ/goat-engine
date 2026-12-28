@@ -316,7 +316,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
         # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026, leaving 21 approved slips;
+        # 23 Dec 2026, leaving 21 approved slips, then added
+        # five Best 40 categories 28 Dec 2026 for 26 approved;
         # singles_basket books as separate 1-leg codes, so the
         # log holds the other 20 plus one entry per basket leg.
         # Test-change-reason: singles are exempt from combined
@@ -346,7 +347,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "singles_basket_05", "singles_basket_06",
                                  "singles_basket_07", "singles_basket_08",
                                  "singles_basket_09",
-                                 "xg_10", "nonsenior", "overnight"]))
+                                 "xg_10", "nonsenior", "overnight",
+                                 "oracle_best_40", "goat_best_40",
+                                 "oracle_goat_best_40",
+                                 "agreement_best_40",
+                                 "arbiter_best_40"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
         self.assertEqual(overnight["code"], "KWTDBC")

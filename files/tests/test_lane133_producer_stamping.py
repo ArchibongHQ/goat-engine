@@ -283,8 +283,11 @@ class ProducerStampingTests(unittest.TestCase):
         self.assertEqual(document["status"], "pass")
         self.assertEqual(document["counts"]["fixture_count"], 4)
         self.assertEqual(document["counts"]["selection_count"], 4)
+        # Test-change-reason: five Best 40 categories added
+        # 28 Dec 2026, so a fresh board carries twenty-six
+        # slip category rows, not twenty-one.
         self.assertEqual(
-            document["counts"]["slip_category_count"], 21)
+            document["counts"]["slip_category_count"], 26)
         failing = json.loads(producers.build_quality_control_artefact(
             artefacts["verdicts"], artefacts["slips"],
             artefacts["report"], generation_id=GENERATION,

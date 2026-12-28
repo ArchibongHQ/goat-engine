@@ -367,16 +367,20 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_twentieth_of_twenty_one_approved_slips(self):
+    def test_nonsenior_is_twentieth_of_twenty_six_approved_slips(self):
         # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT. Twenty-one active categories
-        # remain; nonsenior is twentieth and overnight last.
+        # 23 Dec 2026 at 18:22 WAT, then added five Best 40
+        # categories 28 Dec 2026. Twenty-six active categories;
+        # nonsenior is twentieth, overnight twenty-first, and
+        # the five Best 40 rows close the board order.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 21)
+        self.assertEqual(len(cfg["approved_slips"]), 26)
         self.assertEqual(cfg["approved_slips"][0], "three_odds")
         self.assertEqual(cfg["approved_slips"].index("nonsenior"), 19)
         self.assertIn("nonsenior", cfg["approved_slips"])
-        self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
+        self.assertEqual(cfg["global"]["board_order"][19], "nonsenior")
+        self.assertEqual(cfg["global"]["board_order"][-1],
+                         "arbiter_best_40")
         self.assertIn("nonsenior", cfg["global"]["build_order"])
         cat = next(c for c in cfg["categories"]
                    if c["name"] == "nonsenior")

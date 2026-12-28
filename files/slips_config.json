@@ -679,6 +679,14 @@
    "rank_key": "oracle_rank",
    "source": "best40",
    "tier": 7,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   },
    "gate_class": "optional"
   },
   {
@@ -696,6 +704,14 @@
    "rank_key": "probability",
    "source": "best40",
    "tier": 7,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   },
    "gate_class": "optional"
   },
   {
@@ -713,6 +729,14 @@
    "rank_key": "hybrid_oracle_goat",
    "source": "best40",
    "tier": 7,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   },
    "gate_class": "optional"
   },
   {
@@ -730,6 +754,14 @@
    "rank_key": "weaker_probability",
    "source": "best40",
    "tier": 7,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   },
    "gate_class": "optional"
   },
   {
@@ -747,6 +779,14 @@
    "rank_key": "probability",
    "source": "best40",
    "tier": 7,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   },
    "gate_class": "optional"
   }
  ],

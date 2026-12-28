@@ -36,14 +36,14 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_a3_ratification.py:359 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_a4_ah_parser_patch.py:56 | live refresh.py not present in this environment | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_a4_wiring_after_landing.py:44 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_d23_odds_target.py:383 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_d23_odds_target.py:442 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_d23_odds_target.py:382 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_d23_odds_target.py:441 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d27_half_scoped_clean_sheet.py:355 | 2 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d30_append_only_ledger.py:271 | live ledger not present at %s | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d71_f233_specifier.py:58 | 10 Dec run folder absent: %s | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d71_f233_specifier.py:61 | 10 Dec batch_5.json absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_e3_score_path.py:535 | closing_snapshot_driver.py not on path | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_empty_majority_core_gate_20261223.py:366 | historical slips file absent: | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_empty_majority_core_gate_20261223.py:371 | historical slips file absent: | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_exposure_cap.py:300 | 1 Dec corrected board not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_exposure_cap.py:587 | C1 staged build not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_f250_or_under_ban.py:120 | VM-only: 9 Dec 2026 run folder absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -68,9 +68,9 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_lane123_release_review_20261225.py:663 | home repository checkout absent | UNKNOWN | UNKNOWN | The home repository checkout is present, so the suite directory resolution check runs instead of skipping |
 | files/tests/test_lane64_generation_servy_nested.py:239 | 24 December run folder is not present | UNKNOWN | UNKNOWN | The 24 December 2026 run folder is present, so the generation identity check runs on that board instead of skipping |
 | files/tests/test_ne16_merge_margin.py:266 | real run files not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_ne18_checklist_regen.py:383 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_ne18_checklist_regen.py:396 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_ne18_checklist_regen.py:421 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_ne18_checklist_regen.py:386 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_ne18_checklist_regen.py:399 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_ne18_checklist_regen.py:424 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_p8.py:1221 | 1 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_phase1_market_catalogue.py:178 | audit table only exists on the dev VM | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_phase2_d67_fixes.py:494 | 2 Dec early events not present (read-only fixture) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |

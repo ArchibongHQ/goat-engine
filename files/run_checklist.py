@@ -49,7 +49,7 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 20,
+  - slip-build checks the category names against the approved 26,
     FAILs on banned category names, and verifies each slip's legs are
     ranked by the category's effective rank_key from slips_config.json
     (Phase 4: edge / story_conviction / calibrated_p c_hat; flag OFF:
@@ -4021,9 +4021,16 @@ def main():
                if len({leg_event_id(x) for x in l}) != len(l)]
         if dup:
             fail_problems.append(f"duplicate eventIds in a slip: {dup}")
+        # Exact approved names are exempt: Oracle and GOAT
+        # Agreement 40, Peter 28 Dec 2026, carries the word
+        # Agreement and is an approved category, not a banned
+        # agree label. Unknown agree or modify names still fail.
         banned = [n for n in slip_legs
-                  if "agree" in n.lower() or "modify" in n.lower()
-                  or "all selections" in n.lower() or "ladder" in n.lower()]
+                  if n not in APPROVED_CATEGORIES
+                  and n not in APPROVED_INTERNAL
+                  and ("agree" in n.lower() or "modify" in n.lower()
+                       or "all selections" in n.lower()
+                       or "ladder" in n.lower())]
         if banned:
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
         # Corners 10 is the pre-23-Dec-2026 display name of the

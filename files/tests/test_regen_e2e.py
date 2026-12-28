@@ -190,7 +190,11 @@ class TestRegenEndToEnd(unittest.TestCase):
                      # on import before the story stage.
                      "gate_measurement_registry.py",
                      "promotion_bars.py", "promotion_bars.json",
-                     "claimed_probability.py"):
+                     "claimed_probability.py",
+                     # Test-change-reason: slip_builder hard
+                     # imports best40_builder since the five
+                     # Best 40 categories landed 28 Dec 2026.
+                     "best40_builder.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
@@ -345,7 +349,8 @@ class TestRegenEndToEnd(unittest.TestCase):
         # promotion, report, booking or checklist. That is
         # the fail closed behaviour under test, asserted
         # exactly: no promotion stamp, a withheld record,
-        # twenty one slips all empty with counted reasons,
+        # twenty six slips all empty with counted reasons, five
+        # Best 40 rows added 28 Dec 2026,
         # and no checklist file. The gate is not weakened;
         # the earlier pin expected a promotion this board
         # no longer lawfully reaches.
@@ -367,7 +372,11 @@ class TestRegenEndToEnd(unittest.TestCase):
                     "Long 100+", "Long 50", "Lottery ticket",
                     "NONSENIOR", "Overnight",
                     "Single Pick", "Singles Basket (separate codes)",
-                    "Steady 5", "Value Picks", "xG 10"]))
+                    "Steady 5", "Value Picks", "xG 10",
+                    "Oracle only Best 40", "GOAT only Best 40",
+                    "Oracle and GOAT Best 40",
+                    "Oracle and GOAT Agreement 40",
+                    "Arbiter Best 40"]))
         self.assertEqual(
             sum(len(s["legs"]) for s in slips), 0)
         self.assertFalse(os.path.isfile(
@@ -417,7 +426,11 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      # registry closure as the end to end test.
                      "gate_measurement_registry.py",
                      "promotion_bars.py", "promotion_bars.json",
-                     "claimed_probability.py"):
+                     "claimed_probability.py",
+                     # Test-change-reason: slip_builder hard
+                     # imports best40_builder since the five
+                     # Best 40 categories landed 28 Dec 2026.
+                     "best40_builder.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)

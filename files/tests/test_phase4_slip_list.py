@@ -8,8 +8,9 @@ Five and restored three_odds for 20, PR #719 adds
 three_odds_enhanced second for 21 categories in total.
 Test-change-reason: Peter retired top_3_slip_score,
 top_5_slip_score, top_8_slip_score, non_under_three,
-verified_three and plus_line_away_five on 23 Dec 2026.
-Twenty-one active categories remain.
+verified_three and plus_line_away_five on 23 Dec 2026,
+leaving twenty-one. Peter added five Best 40 categories
+28 Dec 2026 for twenty-six active categories in total.
 """
 import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -26,7 +27,10 @@ class TestStrategyList(unittest.TestCase):
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
             "single_pick", "singles_basket", "ev_plus_six",
-            "lottery_ticket", "xg_10", "nonsenior", "overnight"])
+            "lottery_ticket", "xg_10", "nonsenior", "overnight",
+            "oracle_best_40", "goat_best_40",
+            "oracle_goat_best_40", "agreement_best_40",
+            "arbiter_best_40"])
 
     def test_retired_not_built(self):
         for name in ("top_5", "hundred_odds",
