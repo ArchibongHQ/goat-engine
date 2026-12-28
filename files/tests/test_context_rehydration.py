@@ -1036,8 +1036,14 @@ class Lane5362SecurityFixTest(unittest.TestCase):
             result = check_plan(self.pack, self.plan,
                                 max_age_hours=age, **binding)
             self.assertIn("malformed_input", self.codes(result), age)
+        # Naive check time derives from the pack generation time,
+        # never a fixed clock reading: a hard-coded noon went
+        # stale five minutes after it passed. The naive reading
+        # still covers Nigerian time, as _parse_wat reads it.
+        naive_now = datetime.fromisoformat(
+            self.pack["generated_at_wat"]).replace(tzinfo=None)
         result = check_plan(self.pack, self.plan,
-                            now=datetime(2026, 12, 28, 12, 0), **binding)
+                            now=naive_now, **binding)
         self.assertNotIn("pack_stale", self.codes(result))
 
     def test_cli_deep_nesting_and_oversize_file_exit_two(self):
@@ -1556,3 +1562,66 @@ class Lane5395Fix3Test(unittest.TestCase):
                             HostilePath(123)):
             with self.assertRaises(ValueError, msg=repr(matrix_path)):
                 build_pack(matrix_path=matrix_path, artefact_paths=[])
+
+
+class Lane5428Fix4Test(unittest.TestCase):
+    """Lane 5422 security reaffirm on 2d197bd0: digit filler tokens
+    drop before joining in the restriction scan and the owner
+    phrase check, exactly as the owner split token scan does."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_digit_filler_restriction_and_phrase_owner_refuse(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("No 1 more 2 than two legs per league.",
+                     "An upper 1 bound of two legs.",
+                     "An up 1 per 2 bound of two legs.",
+                     "Ca1 ps2 each league.",
+                     "Bl1 ac2 kl3 is4 t5 thin leagues."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Write the census 404 beside the slips 12.",
+                     "Team lead writes catalogue notes 54.",
+                     "Upper terrace 2 bound for the home stand."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+        for owner in ("awaiting 1 assignment owner",
+                      "not 1 assigned owner",
+                      "to 1 be 2 named owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Peter Archibong", "catalogue owner",
+                      "team lead", "team 2 lead"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)

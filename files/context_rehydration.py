@@ -536,6 +536,17 @@ def _owner_tokens(text):
     return tokens
 
 
+def _letter_tokens(tokens):
+    """Tokens with digit filler dropped: digit-only tokens and
+    digit suffixes on chunk tokens. A digit between chunks hides
+    a listed word from a joining scan while a reader still sees
+    the word whole, so every joining scan drops the filler
+    first, the owner scan, the owner phrase check and the
+    restriction scan alike."""
+    letter_tokens = [token.rstrip("0123456789") for token in tokens]
+    return [token for token in letter_tokens if token]
+
+
 def _answerable_owner(owner):
     """An owner who can be held to the deferral after a lane closes.
     A placeholder token anywhere is still a placeholder, so
@@ -548,7 +559,8 @@ def _answerable_owner(owner):
     Placeholder shapes refuse even when a matrix row or a doctored
     pack records them. Unicode folds first, so zero width,
     fullwidth, homoglyph and default ignorable spellings, dotted
-    or slashed single letters, split token spellings, plural
+    or slashed single letters, split token spellings, digit
+    filler between phrase words, plural
     inflections including somebodies and anybodies, and synonyms
     such as somebody, anybody and whoever judge as the
     placeholder they spell.
@@ -573,9 +585,16 @@ def _answerable_owner(owner):
         return False
     if LANE_ONLY_OWNER.match(joined):
         return False
+    # Placeholder phrases judge on the digit-dropped joined forms
+    # too: awaiting 1 assignment and to 1 be 2 named spell the
+    # listed phrase with digit filler doing the hiding.
+    letter_tokens = _letter_tokens(tokens)
+    joined_letters = " ".join(letter_tokens)
+    joined_letters_flat = "".join(letter_tokens)
     for phrase in PLACEHOLDER_OWNER_PHRASES:
-        if phrase in joined or \
-                phrase.replace(" ", "") in joined_flat:
+        if phrase in joined or phrase in joined_letters or \
+                phrase.replace(" ", "") in joined_flat or \
+                phrase.replace(" ", "") in joined_letters_flat:
             return False
     for token in tokens:
         base = token.rstrip("0123456789")
@@ -593,8 +612,6 @@ def _answerable_owner(owner):
     # so they cannot stretch the scan, and every joined token
     # contributes at least one character, so the cap keeps the
     # scan linear on hostile token counts.
-    letter_tokens = [token.rstrip("0123456789") for token in tokens]
-    letter_tokens = [token for token in letter_tokens if token]
     for start in range(len(letter_tokens)):
         joined_token = ""
         for end in range(start, len(letter_tokens)):
@@ -1218,8 +1235,8 @@ def _restriction_hit(text):
     unicode fold runs first, separators read as spaces, and
     inflections judge as their stem, so capped, limits, excludes,
     blocks, drops and upper bound refuse untraced, and zero width,
-    fullwidth, default ignorable or split token spellings cannot
-    hide the word."""
+    fullwidth, default ignorable, split token or digit filler
+    spellings cannot hide the word."""
     folded = _fold_text(str(text).lower())
     folded = re.sub(r"[_\-./\\]+", " ", folded)
     if RESTRICTION_WORDS.search(folded):
@@ -1229,12 +1246,15 @@ def _restriction_hit(text):
     # the separator doing the hiding. Adjacent tokens join while
     # the joined length stays inside the cap, with no fixed chunk
     # count: upper bound split into five chunks states the same
-    # restriction as four. Every joined token contributes at
+    # restriction as four. Digit filler drops before joining,
+    # exactly as the owner scan does: no 1 more 2 than, ca1 ps2
+    # and bl1 ac2 kl3 is4 t5 state the listed phrase with digits
+    # doing the hiding. Every joined token contributes at
     # least one character, so the cap keeps the scan linear on
     # hostile text, and only a whole joined shape matching a
     # listed word or phrase refuses, never a substring of an
     # honest word.
-    tokens = _owner_tokens(text)
+    tokens = _letter_tokens(_owner_tokens(text))
     phrases = {"atmost", "nomorethan", "atleast", "upperbound",
                "lowerbound"}
     for start in range(len(tokens)):
