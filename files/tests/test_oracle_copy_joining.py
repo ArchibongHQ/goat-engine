@@ -123,6 +123,58 @@ class GoogleAiModeSummaryBridgeTest(unittest.TestCase):
         self.assertEqual(records, {})
         self.assertEqual(refusals, [])
 
+    def test_zero_accepted_without_fixture_id_skips_quietly(self):
+        # Lane 5653: a well formed zero accepted row with no
+        # fixture identifier accepted nothing, so it is skipped
+        # quietly with no refusal and no record, for every field
+        # family the cached summary carried.
+        for field in ("corners", "recent_results",
+                      "expected_goals", "evidence", "referee"):
+            records, refusals = self._read(self._summary([
+                {"field": field, "accepted": 0,
+                 "answered": 0, "parsed": 0}]))
+            self.assertEqual(records, {}, field)
+            self.assertEqual(refusals, [], field)
+        # An empty identifier is no identifier, and a lawful row
+        # beside quiet rows still lands whole.
+        records, refusals = self._read(self._summary([
+            {"eventId": "", "field": "corners", "accepted": 0},
+            {"field": "injuries", "accepted": 0},
+            {"eventId": "sr:match:1", "field": "recent_results",
+             "unit_id": "Home", "accepted": 1, "answered": 1,
+             "parsed": 1}]))
+        self.assertEqual(refusals, [])
+        rows = records["google_ai_mode"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            [f["field"] for f in rows[0]["value"]["fields"]],
+            ["recent_results"])
+
+    def test_broken_zero_rows_still_refuse_by_name(self):
+        # A zero row with a broken shape is not well formed, so
+        # the quiet skip never covers it.
+        records, refusals = self._read(self._summary([
+            {"accepted": 0},
+            {"field": ["corners"], "accepted": 0},
+            {"field": "corners", "accepted": "zero"},
+            {"field": "corners", "accepted": True},
+            {"field": "corners", "accepted": 0,
+             "answered": {"count": 0}},
+            {"field": "corners", "accepted": 0, "parsed": -1},
+            {"eventId": ["sr:match:1"], "field": "corners",
+             "accepted": 0}]))
+        self.assertEqual(records, {})
+        self.assertEqual(len(refusals), 7, refusals)
+        for refusal in refusals:
+            self.assertIn("malformed", refusal)
+
+    def test_accepted_without_fixture_id_still_refuses(self):
+        records, refusals = self._read(self._summary([
+            {"field": "injuries", "accepted": 1},
+            {"field": "expected_goals", "accepted": 1}]))
+        self.assertEqual(records, {})
+        self.assertEqual(len(refusals), 2, refusals)
+
     def test_expected_goals_and_odds_refuse_by_name(self):
         records, refusals = self._read(self._summary([
             {"eventId": "sr:match:1", "field": "expected_goals",

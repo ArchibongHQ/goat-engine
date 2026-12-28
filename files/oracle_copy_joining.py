@@ -172,8 +172,12 @@ def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
     audit. No tag and no penalty ride in the value, and no score or
     lean is invented, so presence is truthful context and nothing
     moves a pick on a count alone. Zero accepted yields no record,
-    so the family reads honestly missing. Malformed and stale
-    shapes refuse by name into refusals.
+    so the family reads honestly missing, and a well formed zero
+    accepted row without a fixture identifier is skipped quietly
+    with no refusal, because it accepted nothing and refusal
+    noise hides real refusals. A broken shape row, and an
+    accepted row without a fixture identifier, refuse by name
+    into refusals, as do malformed and stale shapes.
     """
     if not isinstance(payload, dict) or not isinstance(
             payload.get("consumption_records"), list):
@@ -199,14 +203,11 @@ def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
         event_id = row.get("eventId")
         field = row.get("field")
         accepted = row.get("accepted")
-        if not isinstance(event_id, str) or not event_id \
-                or not isinstance(field, str) or not field:
+        if not isinstance(field, str) or not field:
             refusals.append(
                 "google_ai_mode summary malformed: consumption row "
-                "event identifier is %s and field is %s, both "
-                "must be named strings"
-                % (type(event_id).__name__,
-                   type(field).__name__))
+                "field is %s, it must be a named string"
+                % type(field).__name__)
             continue
         if isinstance(accepted, bool) or not isinstance(
                 accepted, int) or accepted < 0:
@@ -231,7 +232,22 @@ def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
                 "%s is not a whole number at or above zero"
                 % (malformed_count, _bounded(field)))
             continue
+        if event_id is not None \
+                and not isinstance(event_id, str):
+            refusals.append(
+                "google_ai_mode summary malformed: consumption row "
+                "event identifier is %s, it must be a named string"
+                % type(event_id).__name__)
+            continue
         if accepted == 0:
+            continue
+        if not event_id:
+            refusals.append(
+                "google_ai_mode summary malformed: consumption row "
+                "event identifier is %s and field is %s, both "
+                "must be named strings"
+                % (type(event_id).__name__,
+                   type(field).__name__))
             continue
         if _canonical_field(field) in _BRIDGE_REFUSED_CANONICAL:
             refusals.append(
