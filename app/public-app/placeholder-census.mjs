@@ -15,11 +15,15 @@
 // splitting the shape across a variable cannot hide a site either. A
 // mutation scan also sees fields assigned after the object exists, or
 // a placeholder literal reassigned in before the completing mutation,
-// so building the shape by assignment cannot hide a site either.
+// so building the shape by assignment cannot hide a site either. An
+// alias scan also follows a plain second name for the same object, so
+// completing the shape through the alias, or spreading the alias of
+// a remembered base, cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of imported, parameter or
-// call-result values, mutation through an alias, a computed key or a
-// helper call, and deletion of a field are not seen, and a brace
+// call-result values, mutation through a computed key or a helper
+// call, an alias passed through a function call or returned from
+// one, and deletion of a field are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -215,6 +219,22 @@ function lineAlreadyCounts(text, start, end) {
         && SITE_PATTERNS.slice(1).some((pattern) => pattern.test(line)))));
 }
 
+
+// Plain same-file alias assignments, in file order: a name set to
+// another plain name, with or without a declaration keyword. A call
+// result, a member read or a literal is not an alias here, so those
+// splits stay unseen, a named limit in the header.
+function aliasAssignments(clean) {
+  const aliases = [];
+  const pattern = /(?<![\w$.])(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([A-Za-z_$][\w$]*)\s*(?=[;\n,)])/g;
+  for (const match of clean.matchAll(pattern)) {
+    if (match[1] === match[2]) continue;
+    if (['true', 'false', 'null', 'undefined', 'this'].includes(match[2])) continue;
+    aliases.push({ at: match.index, name: match[1], target: match[2] });
+  }
+  return aliases;
+}
+
 // Counts placeholder success shapes completed by spreading a
 // remembered base, or by joining one with Object.assign. A site only
 // adds here when the spread or assign completes the shape: the block
@@ -226,6 +246,14 @@ function countSpreadSites(text) {
     .sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]));
   const definitions = objectDefinitions(text, blocks);
   if (definitions.size === 0) return 0;
+  // An alias of a remembered base carries the base evidence, so
+  // spreading the alias folds the same shape in. Assignments read in
+  // file order, so an alias later pointed elsewhere drops the link.
+  const remembered = new Set(definitions.keys());
+  for (const alias of aliasAssignments(blankComments(text))) {
+    if (definitions.has(alias.target)) definitions.set(alias.name, definitions.get(alias.target));
+    else if (!remembered.has(alias.name)) definitions.delete(alias.name);
+  }
   const counted = [];
   let sites = 0;
   for (const [start, end] of blocks) {
@@ -320,8 +348,8 @@ const MUTATION_FIELDS = [
 // does not already count under the line, block or spread scans. A
 // field overwritten by mutation drops its literal evidence, so an
 // honest overwrite stays honest. Honest rules carry over from
-// shapeHit and the local mock guard. Mutation through an alias, a
-// computed key or a helper call stays unseen, a named limit above.
+// shapeHit and the local mock guard. Mutation through a computed
+// key or a helper call stays unseen, a named limit above.
 function countMutationSites(text) {
   const clean = blankComments(text);
   const blocks = braceBlocks(clean);
@@ -329,12 +357,15 @@ function countMutationSites(text) {
   // Last literal assigned to each name, definition or reassignment,
   // with spread evidence folded in the same way the spread scan does.
   const literals = new Map();
+  const literalEvents = new Map();
   const literalPattern = /(?<![\w$.])(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\{/g;
   for (const match of clean.matchAll(literalPattern)) {
     const start = match.index + match[0].length - 1;
     const block = blocks.find(([cs]) => cs === start);
     if (!block) continue;
     const own = ownEvidence(clean, blocks, block[0], block[1]);
+    if (!literalEvents.has(match[1])) literalEvents.set(match[1], []);
+    literalEvents.get(match[1]).push(match.index);
     literals.set(match[1], {
       at: match.index,
       evidence: `${own}\n${spreadEvidence(own, definitions)}`,
@@ -345,9 +376,29 @@ function countMutationSites(text) {
     String.raw`(?<![\w$.])([A-Za-z_$][\w$]*)(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])\s*=(?![=>])\s*([^;\n]+)`,
     'g',
   );
+  // A mutation through an alias belongs to the object the alias
+  // pointed at when the field was assigned. The latest alias
+  // assignment before the mutation wins, a literal assigned to the
+  // alias after that breaks the link, and a chain resolves to the
+  // root name, so neither hop can hide the completing field.
+  const aliases = aliasAssignments(clean);
+  function resolveAlias(name, at) {
+    let current = name;
+    const seen = new Set([current]);
+    for (;;) {
+      const link = [...aliases].reverse()
+        .find((item) => item.name === current && item.at < at);
+      if (!link) return current;
+      const reliteral = (literalEvents.get(current) ?? [])
+        .some((eventAt) => eventAt > link.at && eventAt < at);
+      if (reliteral || seen.has(link.target)) return current;
+      seen.add(link.target);
+      current = link.target;
+    }
+  }
   const mutations = new Map();
   for (const match of clean.matchAll(mutationPattern)) {
-    const name = match[1];
+    const name = resolveAlias(match[1], match.index);
     if (!mutations.has(name)) mutations.set(name, []);
     mutations.get(name).push({
       at: match.index,
