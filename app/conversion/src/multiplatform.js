@@ -115,51 +115,72 @@ function safeItems(arr) {
 // sanitised. Input is bounded before any pattern runs. Control
 // characters, C0, DEL and C1 alike, become spaces; format, bidi,
 // zero width, private use, unassigned and default ignorable
-// characters are removed; URL shapes are removed whatever the
-// host shape: a scheme followed by a slash or backslash run, a
-// web scheme (http, https, ws, wss) after its colon, a
-// protocol-relative (double slash or double backslash) or www
-// prefix removes the whole non-space token, and user at a single
-// label, dotted, IPv4 or bracketed host, bare host with an
-// alphabetic final label, bare IPv4 including shorthand, hex and
-// single integer forms of six or more digits and one character
-// final label hosts with a slash, backslash, port, query or
-// fragment suffix, each allowing trailing dots and a run of
-// punctuation or symbol separators before the suffix, and
-// bracketed IPv6 hosts including an IPv4 tail with any number
-// of numeric segments, an IPvFuture form and an optional zone
+// characters are removed, and braille blank and object
+// replacement characters read as a plain dot so they join host
+// labels instead of vanishing; URL shapes
+// are removed for the host shapes named here: a scheme followed by
+// a slash or backslash run, a web scheme (http, https, ws, wss)
+// after its colon, a protocol-relative (double slash or double
+// backslash) or www prefix removes the whole non-space token, and
+// user at a single label, dotted, IPv4 or bracketed host, bare
+// dotted host whose final label carries a letter, bare IPv4
+// including shorthand, hex and single integer forms of six or
+// more digits, one character final label hosts and numeric final
+// label hosts with a suffix remove too. Host labels allow unicode
+// letters, marks and digits, apostrophe, plus, hyphen and
+// underscore, so accented, homoglyph and internationalised labels
+// strip whole, and the final label allows letters, marks, digits,
+// hyphen and underscore. A numeric final label strips only when a
+// suffix follows, so honest dotted numbers stay. Empty labels
+// between dots strip when a suffix follows, and bracketed IPv6
+// hosts including an IPv4 tail with any number of numeric
+// segments of any length, an IPvFuture form and an optional zone
 // identifier remove too, so a short hostile extra leg cannot
 // plant a tappable link or a direction override beside the
-// withheld result. Host labels allow unicode letters and marks,
-// so accented and homoglyph labels strip whole, and empty
-// labels between dots strip when a suffix follows. Honest dotted
-// text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3,
-// U.S. Soccer, 1. FC Köln and Over 1.5 stays unchanged, as do
-// the type:3;param:0 specifier and a 15:00 clock time. A single
-// integer host of fewer than six digits, such as 12345/evil,
-// stays by name as a stated limit, so honest fraction text is
-// never stripped. Unknown scheme tokens without a slash, such
-// as sms:, stay by name. Text is folded with unicode NFKC first,
-// so fullwidth host letters and digits read as the plain host a
-// URL parser would see and strip the same way. Dot lookalikes,
-// ideographic, Armenian, Ethiopic, Mongolian, Myanmar, Syriac,
-// runic, middle dot and hyphenation point forms alike, read as
-// a plain dot before the URL pattern, so they join host labels
-// instead of vanishing, and one slash lookalike class counts as
-// a suffix separator for every suffix shape. Honest dot
-// lookalike punctuation in echoed text reads as a dot, dash,
-// tilde and low line lookalikes read as the plain separator,
-// echo shaping only. Identity comparison already ran on the full
-// values; this only shapes what is handed back.
+// withheld result. On a bare host a punctuation or symbol
+// separator followed by non-space text counts as the suffix, so
+// no separator residue remains. On a suffix-required host a
+// punctuation or symbol separator followed by a letter, or a run
+// of separators before a slash, backslash, port, query, fragment
+// or named slash lookalike character, counts as the suffix; a
+// separator followed by a digit stays, so honest odds text such
+// as 1.5+2.5 and Home +1.5 is never stripped, and a hostile
+// separator followed by a digit on those hosts is a named limit.
+// Honest dotted text such as St. Johnstone, A.B. Copenhagen,
+// Version 1.2.3, U.S. Soccer, 1. FC Köln and Over 1.5 stays
+// unchanged, as do the type:3;param:0 specifier, Ratio 1:2 and a
+// 15:00 clock time. A single integer host of fewer than six
+// digits, such as 12345/evil, stays by name as a stated limit, so
+// honest fraction text is never stripped. Unknown scheme tokens
+// without a slash, such as sms:, stay by name. Text is folded
+// with unicode NFKC first, so fullwidth host letters and digits
+// read as the plain host a URL parser would see and strip the
+// same way, and a percent encoded dot reads as a plain dot. The
+// named dot lookalike list folded to a plain dot before the URL
+// pattern covers middle dot, dot above, Greek ano teleia,
+// Armenian, Syriac, Myanmar, Ethiopic, runic, Mongolian, bullet,
+// one dot leader, hyphenation point, word separator middle dot,
+// ideographic and katakana forms; dot lookalikes outside that
+// named list are a named limit. The named slash lookalike list
+// in the pattern covers fraction slash, division slash, set
+// minus, box diagonals, mathematical diagonals and big solidus
+// forms; slash lookalikes outside that named list are a named
+// limit. Honest dot lookalike punctuation in echoed text reads
+// as a dot, dash, tilde and low line lookalikes read as the
+// plain separator, echo shaping only. Identity comparison
+// already ran on the full values; this only shapes what is
+// handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\ufe00-\ufe0f\uffa0\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\uff0e]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\d{1,3})*|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|(?:[^\s@]+@)?(?:[\p{L}\p{M}0-9_-]+\.+)+[\p{L}\p{M}]\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|[^\s@]+@[\p{L}\p{M}0-9_-]+(?!\.+[\p{L}\p{M}0-9_-])\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}0-9_-]+\.+)+[\p{L}\p{M}]{2,}\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\d+)*|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?\b\d+(?:\.\d+){3}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?\b\d+(?:\.\d+){1,2}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d+)){0,3}|\d{6,})\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+[\p{L}\p{M}\p{Nd}_-]\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|[^\s@]+@[\p{L}\p{M}\p{Nd}'+\-_]+(?!\.+[\p{L}\p{M}\p{Nd}'+\-_])\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+(?=[\p{L}\p{M}\p{Nd}_-]*[\p{L}\p{M}])[\p{L}\p{M}\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+[\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.slice(0, MAX_ECHO_INPUT)
       .replace(/[\u2010-\u2015\u2212]/g, '-')
       .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
+      .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .normalize('NFKC')
-      .replace(/[\u00b7\u0589\u0701\u0702\u104a\u104b\u1362\u16eb\u16ec\u1803\u2024\u2027\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64]/g, '.')
+      .replace(/%2e/gi, '.')
+      .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')
       .replace(ECHO_URL_RE, ' ')
