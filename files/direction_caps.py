@@ -47,6 +47,8 @@ import json
 import math
 import os
 import re
+import stat
+import tempfile
 
 MASTER_ENV = "GOAT_DIRECTION_CAPS"
 OPPOSITE_ENV = "GOAT_DIRECTION_CAPS_OPPOSITE"
@@ -546,6 +548,42 @@ def _pair_rows(date, category, with_legs, without_legs):
     return rows, identical
 
 
+def _atomic_write_text(path, text):
+    """Write text to path through an exclusive temp inode.
+
+    Inputs: target path and the full text. Outputs: none. Failure
+    behaviour: the temp is an exclusive mkstemp inode in the target
+    folder, so a planted link at the old fixed temp name or at the
+    target is never written through. Existing permission bits are
+    preserved with special bits masked, a new file gets 0o644, and
+    a failed write removes only its own temp, keeps the old target,
+    and re-raises. No folder is created, so a missing target
+    folder raises as the old fixed name open did.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".direction-caps-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def record_direction_paired(run_dir, date, category, with_legs,
                             without_legs, env=None):
     """Record direction-cap with/without pairs pending, record-only.
@@ -577,11 +615,9 @@ def record_direction_paired(run_dir, date, category, with_legs,
             continue
         seen.add(key)
         fresh.append(row)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        for row in kept + fresh:
-            fh.write(json.dumps(row, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    text = "".join(json.dumps(row, sort_keys=True) + "\n"
+                   for row in kept + fresh)
+    _atomic_write_text(path, text)
     return {"category": category, "paired": len(fresh),
             "identical_excluded": identical,
             "duplicates_excluded": duplicates, "path": path}
