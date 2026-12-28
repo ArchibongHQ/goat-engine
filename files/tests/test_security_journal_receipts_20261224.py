@@ -268,7 +268,7 @@ class ReceiptsIntegrityTest(unittest.TestCase):
         DR.declare_correction(
             self.path, correction_id="corr-1",
             prior_withheld_message_id=205,
-            cancelled_codes=["CANCELLED1"])
+            cancelled_codes=["CAN001"])
 
     def _board(self, correction="corr-1"):
         for channel in ("telegram", "whatsapp", "main"):
@@ -349,17 +349,17 @@ class ReceiptsIntegrityTest(unittest.TestCase):
         DR.declare_correction(
             self.path, correction_id="corr-1",
             prior_withheld_message_id=205,
-            cancelled_codes=["CANCELLED1"])  # exact repeat is fine
+            cancelled_codes=["CAN001"])  # exact repeat is fine
         with self.assertRaises(ValueError):
             DR.declare_correction(
                 self.path, correction_id="corr-1",
                 prior_withheld_message_id=999,
-                cancelled_codes=["CANCELLED1"])
+                cancelled_codes=["CAN001"])
         with self.assertRaises(ValueError):
             DR.declare_correction(
                 self.path, correction_id="corr-1",
                 prior_withheld_message_id=205,
-                cancelled_codes=["CANCELLED1", "LATECODE"])
+                cancelled_codes=["CAN001", "LATE01"])
 
     def test_repeat_with_different_supersedes_conflicts(self):
         self._declare()
@@ -554,7 +554,7 @@ import io
 import types
 
 TOMB_GEN = "2026-12-26-main-010000-abcdef12"
-TOMB_CODE = "CANCELLED1"
+TOMB_CODE = "TOMB01"
 TOMB_CODE_HASH = hashlib.sha256(TOMB_CODE.encode()).hexdigest()
 
 
@@ -674,9 +674,9 @@ class TombstoneCase(unittest.TestCase):
 
     def fake_create(self, sels, attempts=3):
         self.mints["n"] += 1
-        return ({"code": "NEWCODE1",
+        return ({"code": "NEW001",
                  "loadUrl": "https://www.sportybet.com/ng/"
-                            "?shareCode=NEWCODE1",
+                            "?shareCode=NEW001",
                  "ticket_legs": len(sels)},
                 {"bizCode": 10000})
 
@@ -721,9 +721,9 @@ class TombstoneCase(unittest.TestCase):
 
         def post_share(payload, timeout=60):
             self.mints["n"] += 1
-            return ({"code": "NEWCODE1",
+            return ({"code": "NEW001",
                      "loadUrl": "https://www.sportybet.com/ng/"
-                                "?shareCode=NEWCODE1",
+                                "?shareCode=NEW001",
                      "ticket_legs": 1}, None)
         self.patch(early, "post_share", post_share)
         sys.argv = ["book_early_slips.py", "--book"] + \
@@ -950,7 +950,7 @@ class TombstoneCase(unittest.TestCase):
                 self.assert_tombstone_refusal(result, category)
 
     def test_force_without_tombstone_unchanged(self):
-        entry = {"status": "booked", "code": "OLDCODE12",
+        entry = {"status": "booked", "code": "OLD012",
                  "generation_id": TOMB_GEN,
                  "board_fingerprint": "a" * 64,
                  "booked": 1, "totalOdds": 1.5}
@@ -1081,7 +1081,7 @@ class TombstoneCase(unittest.TestCase):
         self.assert_inventory_unchanged(before,
                                         self.inventory(run))
         booking_journal.record_cancelled_tombstone(
-            path, "OTHERCODE1", "three_odds", TOMB_GEN, leg_hash,
+            path, "OTH001", "three_odds", TOMB_GEN, leg_hash,
             "reissued code also cancelled",
             cancelled_at_utc="2026-12-26T02:00:00+00:00")
         with open(path, encoding="utf-8") as fh:

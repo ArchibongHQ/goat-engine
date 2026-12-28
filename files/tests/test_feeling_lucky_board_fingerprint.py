@@ -30,7 +30,7 @@ import suite_gate  # noqa: E402
 
 DATE = "2026-12-10"
 MSG = "Feeling Lucky message body\n"
-FAKE_CODE = "FAKECODE1"
+FAKE_CODE = "FAKE01"
 
 
 def board(verdict="SELECTION", market="Over 2.5"):
@@ -321,8 +321,8 @@ class FeelingSuiteGateCase(unittest.TestCase):
 
     def _fake_create(self, sels):
         self.fake_creates.append(sels)
-        return ({"code": "FAKECODE1",
-                 "loadUrl": "https://x.invalid/FAKECODE1",
+        return ({"code": "FAKE01",
+                 "loadUrl": "https://x.invalid/FAKE01",
                  "ticket_legs": len(sels)}, {})
 
     def _fake_bind(self, leg, cache):
@@ -340,7 +340,7 @@ class FeelingSuiteGateCase(unittest.TestCase):
     def write_journal(self):
         self.write_json("feeling_lucky_journal.json", {
             "date": self.today, "slips": {"feeling_lucky": {
-                "code": "FAKECODE1", "booked": 1,
+                "code": "FAKE01", "booked": 1,
                 "totalOdds": 2.0,
                 "board_fingerprint": "a" * 64}}})
 
@@ -466,7 +466,7 @@ class TestFeelingSuiteGate(FeelingSuiteGateCase):
         self.write_json("feeling_lucky_code.json", {
             "generation_id": None,
             "board_fingerprint": "a" * 64,
-            "code": "FAKECODE1", "booked": 1, "totalOdds": 2.0})
+            "code": "FAKE01", "booked": 1, "totalOdds": 2.0})
         before = self.inventory()
         code, output = self.run_book()
         self.assertEqual(code, 0, output)
@@ -537,8 +537,8 @@ class TestFeelingIntent(FeelingSuiteGateCase):
         return outcome
 
     def _success(self):
-        return ({"code": "FAKECODE1",
-                 "loadUrl": "https://x.invalid/FAKECODE1",
+        return ({"code": "FAKE01",
+                 "loadUrl": "https://x.invalid/FAKE01",
                  "ticket_legs": 1}, {})
 
     def write_entry(self, entry, superseded=None):
@@ -550,7 +550,7 @@ class TestFeelingIntent(FeelingSuiteGateCase):
 
     def prior_booked(self):
         self.write_entry({
-            "code": "OLDCODE12", "booked": 1, "totalOdds": 2.0,
+            "code": "OLD012", "booked": 1, "totalOdds": 2.0,
             "generation_id": None,
             "board_fingerprint": self.OLD_FP})
 
@@ -628,7 +628,7 @@ class TestFeelingIntent(FeelingSuiteGateCase):
         self.assertEqual(intent["leg_set_hash"], leg_set)
         datetime.fromisoformat(intent["intent_at_utc"])
         self.assertEqual(len(snap.get("superseded") or []), 1)
-        self.assertEqual(snap["superseded"][0]["code"], "OLDCODE12")
+        self.assertEqual(snap["superseded"][0]["code"], "OLD012")
         self.assertEqual(self.archive_count(), 1)
 
     def test_feeling_crash_after_success_blocks_rerun(self):
@@ -707,7 +707,7 @@ class TestFeelingIntent(FeelingSuiteGateCase):
         self.assertEqual(code, 2, output)
         self.assertIn("intent", output)
         self.assertEqual(self.fake_creates, [])
-        self.assertEqual(self.entry()["code"], "OLDCODE12")
+        self.assertEqual(self.entry()["code"], "OLD012")
         self.assertEqual(self.archive_count(), 0)
         self.assert_invariant(before)
 
@@ -835,7 +835,7 @@ class TestFeelingIntent(FeelingSuiteGateCase):
 
     def test_feeling_booked_journal_missing_code_file_refuses(self):
         self.write_entry({
-            "status": "booked", "code": "FAKECODE1", "booked": 1,
+            "status": "booked", "code": "FAKE01", "booked": 1,
             "totalOdds": 2.0, "generation_id": None,
             "board_fingerprint": self.FP})
         before = self.inventory()
@@ -846,13 +846,13 @@ class TestFeelingIntent(FeelingSuiteGateCase):
         self.assert_invariant(before)
         # Mismatched generation subcase.
         self.write_entry({
-            "status": "booked", "code": "FAKECODE1", "booked": 1,
+            "status": "booked", "code": "FAKE01", "booked": 1,
             "totalOdds": 2.0, "generation_id": "gen-1",
             "board_fingerprint": self.FP})
         self.write_json("feeling_lucky_code.json", {
             "generation_id": "other-gen",
             "board_fingerprint": self.FP,
-            "code": "FAKECODE1", "booked": 1, "totalOdds": 2.0})
+            "code": "FAKE01", "booked": 1, "totalOdds": 2.0})
         before = self.inventory()
         code, output = self.run_book()
         self.assertEqual(code, 2, output)

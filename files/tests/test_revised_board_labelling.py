@@ -154,8 +154,8 @@ class TelegramCase(unittest.TestCase):
         # the producer names it as an exact value.
         text = bcm.build(
             self.run, DATE,
-            old_code_specs=["3 odds=Diff", "Goal Rush=OLD222"])
-        self.assertIn("3 odds SportyBet code: Diff", text)
+            old_code_specs=["3 odds=DIFF11", "Goal Rush=OLD222"])
+        self.assertIn("3 odds SportyBet code: DIFF11", text)
         self.assertNotIn("code: Difference", text)
 
     def test_normal_unchanged(self):
@@ -219,17 +219,17 @@ class WhatsAppCase(unittest.TestCase):
         # package name cancelled morning codes exact, so a
         # code spelled like a shorthand word stays exact.
         rc = cw.main(self.args("--revised",
-                               "--old-code", "3 odds=Diff",
+                               "--old-code", "3 odds=DIFF11",
                                "--old-code", OLD[1]))
         self.assertEqual(rc, 0)
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json")))
         job = specs["jobs"][0]["delivery_text"]
-        self.assertIn("3 odds SportyBet code: Diff", job)
+        self.assertIn("3 odds SportyBet code: DIFF11", job)
         self.assertNotIn("code: Difference", job)
         pkg = open(os.path.join(self.run,
                                 "main_chat_board_delivery.txt")).read()
-        self.assertIn("3 odds SportyBet code: Diff", pkg)
+        self.assertIn("3 odds SportyBet code: DIFF11", pkg)
         self.assertNotIn("code: Difference", pkg)
 
     def test_corrected_still_withheld_wording(self):

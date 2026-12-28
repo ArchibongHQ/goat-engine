@@ -212,10 +212,14 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertNotIn("<b>3</b>", html)
 
     def test_case_variant_first_spelling_and_order_kept(self):
-        html = self._alias_html("bbb222, AAA111, BBB222")
-        self.assertIn("shareCode=bbb222", html)
-        self.assertNotIn("shareCode=BBB222", html)
-        self.assertLess(html.index("shareCode=bbb222"),
+        # Test-change-reason (lane 5969): strict six grammar
+        # refuses a lowercase code, so the first valid spelling
+        # is the uppercase one and the lowercase variant is the
+        # duplicate that must not render a second link.
+        html = self._alias_html("BBB222, AAA111, bbb222")
+        self.assertIn("shareCode=BBB222", html)
+        self.assertNotIn("shareCode=bbb222", html)
+        self.assertLess(html.index("shareCode=BBB222"),
                         html.index("shareCode=AAA111"))
 
 

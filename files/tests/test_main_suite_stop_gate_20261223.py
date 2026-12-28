@@ -365,7 +365,7 @@ class EarlyGateOrderCase(unittest.TestCase):
 
     def _fake_post(self, payload):
         self.fake_posts.append(payload)
-        return {"code": "FAKECODE1", "loadUrl": "https://x.invalid",
+        return {"code": "FAKE01", "loadUrl": "https://x.invalid",
                 "ticket_legs": 0}, None
 
     def _fake_bind(self, leg, cache):
@@ -516,7 +516,7 @@ class TestEarlyGateOrder(EarlyGateOrderCase):
 
     def test_early_journaled_rerun_skips(self):
         self.write_record()
-        self.write_journal({"steady_5": {"code": "FAKECODE1", "booked": 1, "totalOdds": 5.0}})
+        self.write_journal({"steady_5": {"code": "FAKE01", "booked": 1, "totalOdds": 5.0}})
         before = self.inventory()
         code, output = self.run_early("--book")
         self.assertEqual(code, 0, output)

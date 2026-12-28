@@ -263,7 +263,7 @@ class FinalBoardGateTests(unittest.TestCase):
             {"channel": channel, "kind": "board", "status": "sent",
              "correction_id": "corr-24dec", "sequence": index + 1,
              "text": "Corrected board supersedes withheld message 205. "
-                     "Cancelled code OLDCODE1 do not use."}
+                     "Cancelled code OLD001 do not use."}
             for index, channel in enumerate(
                 ("telegram", "whatsapp", "main"))]
         receipts[0]["supersedes_message_id"] = 205
@@ -273,13 +273,13 @@ class FinalBoardGateTests(unittest.TestCase):
                          "code": "LUCKY1"})
         delivery = {"receipts": receipts, "correction_id": "corr-24dec",
                     "prior_withheld_message_id": 205,
-                    "cancelled_codes": ["OLDCODE1"]}
+                    "cancelled_codes": ["OLD001"]}
         delivery.update(changes)
         return delivery
 
     def test_delivery_correction_supersede_cancelled_and_lucky_last(self):
         board = good_board()
-        board["report_html"] += " Cancelled code OLDCODE1: do not use."
+        board["report_html"] += " Cancelled code OLD001: do not use."
         result = self.assess(board, stage="delivered",
                              delivery=self._delivery())
         self.assertTrue(result["passed"], result)
@@ -383,7 +383,7 @@ class TombstoneCrossCheckCallerTests(unittest.TestCase):
 
         import delivery_receipts
 
-        code = "CANCELLED1"
+        code = "CAN001"
         generation = "2026-12-26-main-010000-abcdef12"
         with tempfile.TemporaryDirectory() as td:
             run = os.path.join(td, "2026-12-26")
