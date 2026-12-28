@@ -34,6 +34,16 @@ primary family stamp yields to the first usable string stamp
 while an honest non-corners primary still governs, and
 pick_label normalises a non-dict row like the other entry
 points.
+
+Lane 5796 security blockers and the lane 5795 fresh
+blocker land in lane 5805: the NOT_SUPPORTED exemption in
+audit_stale applies only when every stamped mismatch audit
+itself carries NOT_SUPPORTED, so a separate label cannot
+mask a stamped mismatch, and one row normaliser guards
+every presentation entry point, gate_pass, watchlist_reason,
+pick_label, card_text, headline_pass, card_headline,
+no_bet_reason and ranking_labels, so a non-dict row fails
+closed at each of them without raising.
 """
 import copy
 import os
@@ -367,6 +377,72 @@ class TestFreshBlockersLane5779(unittest.TestCase):
         for bad in (["corner"], "corner", 123):
             self.assertEqual(
                 board_presentation.pick_label(bad, NOW), "No bet")
+
+
+class TestMaskingAndEntryPointsLane5805(unittest.TestCase):
+    def test_separate_not_supported_cannot_mask_mismatch(self):
+        mismatch = {
+            "eventId": "sr:match:5654",
+            "market": "Total Corners", "outcome": "Over 8.5",
+            "specifier": "total=8.5", "odds": 1.40}
+        shapes = (
+            {"evidence_verdict": "NOT_SUPPORTED",
+             "gate_labels": [],
+             "goal_verifier": {"evidence_audit": {
+                 "verdict": "UNVERIFIABLE",
+                 "evidence_key": mismatch}}},
+            {"gate_labels": [],
+             "goal_verifier": {"evidence_audit": {
+                 "verdict": "UNVERIFIABLE",
+                 "evidence_key": mismatch}},
+             "engine_selfcheck": {"evidence_audit": {
+                 "verdict": "NOT_SUPPORTED"}}},
+            {"evidence_verdict": "NOT_SUPPORTED",
+             "gate_labels": [],
+             "goal_verifier": {"evidence_audit": {
+                 "verdict": "SUPPORTED",
+                 "evidence_key": mismatch}}},
+        )
+        for kw in shapes:
+            row = corners_row(**kw)
+            text = board_presentation.card_text(row, NOW)
+            self.assertTrue(
+                board_presentation.audit_state(row)["stale"], kw)
+            self.assertTrue(
+                board_presentation.audit_stale(row), kw)
+            self.assertTrue(
+                board_presentation.audit_blocked(row), kw)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW), kw)
+            self.assertIn(
+                "stale",
+                board_presentation.watchlist_reason(row, NOW), kw)
+            self.assertIn("stale", text, kw)
+            self.assertNotIn("stays in slips", text, kw)
+            self.assertNotIn("printed ranking evidence", text, kw)
+
+    def test_non_dict_rows_fail_closed_every_entry_point(self):
+        for bad in (["corner"], "corner", 123, True):
+            self.assertFalse(
+                board_presentation.gate_pass(bad, NOW), bad)
+            self.assertIsInstance(
+                board_presentation.watchlist_reason(bad, NOW),
+                str, bad)
+            self.assertEqual(
+                board_presentation.pick_label(bad, NOW),
+                "No bet", bad)
+            self.assertIsInstance(
+                board_presentation.card_text(bad, NOW), str, bad)
+            self.assertFalse(
+                board_presentation.headline_pass(bad, NOW), bad)
+            self.assertIsInstance(
+                board_presentation.card_headline(bad, NOW),
+                str, bad)
+            reason = board_presentation.no_bet_reason(bad, NOW)
+            self.assertIsInstance(reason, dict, bad)
+            self.assertIn("code", reason, bad)
+            self.assertEqual(
+                board_presentation.ranking_labels(bad), [], bad)
 
 
 if __name__ == "__main__":

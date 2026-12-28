@@ -330,6 +330,15 @@ def started(v, booking_time):
     return ko is not None and bt is not None and not bookable(v, bt)
 
 
+def _row(v):
+    """One row normaliser for every presentation entry point,
+    lane 5805: a non-dict row reads as no selection and
+    fails closed, never raises, at gate, reason, label,
+    card, headline, card headline, no bet reason and
+    ranking labels alike."""
+    return v if isinstance(v, dict) else {}
+
+
 def _labels(v):
     out = []
     if not isinstance(v, dict):
@@ -389,9 +398,10 @@ RANKING_LABELS = ("negative_ev", "negative_value_edge",
 def ranking_labels(v):
     """Ranking labels named honestly. On an Arbiter final they
     rank the leg behind cleaner legs. They never fence it."""
+    v = _row(v)
     labels = set(_labels(v))
     out = [name for name in RANKING_LABELS if name in labels]
-    if (v or {}).get("thin_data") and "thin_data" not in out:
+    if v.get("thin_data") and "thin_data" not in out:
         out.append("thin_data")
     if accepted_audit_label(v) == "WEAKLY_SUPPORTED" \
             and "audit_weakly_supported" not in out:
@@ -561,10 +571,14 @@ def audit_stale(v):
     holder. A stamped audit bound to a different selection is
     stale the same way audit_state judges it, unless a bound
     audit on the exact final leg replaces it. The stamped
-    reading is label aware: a NOT_SUPPORTED stamp alone stays
-    ranking evidence on the signed final and never becomes a
-    stale fence here, while an explicit stale stamp above
-    still fences every row, signed included."""
+    reading is label aware, lane 5805: the exemption applies
+    only when every stamped mismatch audit itself carries
+    NOT_SUPPORTED, so that stamp alone stays ranking
+    evidence on the signed final and never becomes a stale
+    fence here, while a separate NOT_SUPPORTED label cannot
+    mask a stamped UNVERIFIABLE or SUPPORTED mismatch, and
+    an explicit stale stamp above still fences every row,
+    signed included."""
     v = v if isinstance(v, dict) else {}
     if v.get("evidence_audit_stale") is True \
             or v.get("audit_stale") is True \
@@ -583,7 +597,14 @@ def audit_stale(v):
         return True
     stamped = [a for a in audits if _audit_key(a) is not None]
     if stamped and not any(_audit_bound(a, v) for a in audits):
-        return accepted_audit_label(v) != "NOT_SUPPORTED"
+        # Exemption only when every stamped mismatch audit
+        # itself carries NOT_SUPPORTED, lane 5805: a direct
+        # label or a second unstamped audit must not mask a
+        # stamped mismatch audit_state calls stale.
+        return any(
+            str(a.get("verdict_before_downgrade")
+                or a.get("verdict") or "").upper()
+            != "NOT_SUPPORTED" for a in stamped)
     return False
 
 
@@ -751,8 +772,8 @@ def gate_pass(v, booking_time=None):
     the card wording still never calls it value at or below
     zero headline EV (Q2).
     """
-    # Non-dict row fails closed, never raises, lane 5787.
-    v = v if isinstance(v, dict) else {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if v.get("verdict") != "SELECTION":
         return False
     nested = v.get("one_engine") if isinstance(
@@ -794,8 +815,8 @@ def gate_pass(v, booking_time=None):
 def watchlist_reason(v, booking_time=None):
     """Plain reason a pick is watchlist, naming every blocker.
     Empty string when the pick is slip-eligible."""
-    # Non-dict row fails closed, never raises, lane 5787.
-    v = v if isinstance(v, dict) else {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if gate_pass(v, booking_time):
         return ""
     parts = []
@@ -888,7 +909,8 @@ def headline_pass(v, booking_time=None):
     above zero outside the stamped clean band. This is a subset
     of the slip-eligible clean pool, never a second definition
     of slip-eligible: header and card labels use gate_pass."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if v.get("verdict") != "SELECTION":
         return False
     if v.get("slip_eligible") is False:
@@ -977,8 +999,8 @@ def headline_pass(v, booking_time=None):
 def pick_label(v, booking_time=None):
     """Q1/Q6 split labels. Gate-failed picks are analysis only and
     are never called a selection recommendation."""
-    # Non-dict row fails closed, never raises, lane 5779.
-    v = v if isinstance(v, dict) else {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if booking_time is not None and started(v, booking_time):
         return "Started, not bookable"
     if v.get("verdict") != "SELECTION":
@@ -1101,7 +1123,8 @@ def odds_age_header(verdicts, now):
 def no_bet_reason(v, booking_time=None):
     """Q7: reason code from actual state, in a fixed precedence.
     A stale recorded code never overrides the fixture state."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if booking_time is not None and started(v, booking_time):
         code = "kicked_off"
     elif v.get("market") is None or _num(v.get("odds")) is None:
@@ -1809,8 +1832,8 @@ def card_text(v, booking_time=None):
     """The printed card line as plain text. build_report renders
     this exact string as the market line, and structured board
     data copies it, so a checker never scrapes HTML."""
-    # Non-dict row fails closed, never raises, lane 5787.
-    v = v if isinstance(v, dict) else {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     label = pick_label(v, booking_time)
     if v.get("verdict") != "SELECTION":
         reason = no_bet_reason(v, booking_time)
@@ -1907,7 +1930,8 @@ def card_text(v, booking_time=None):
 def card_headline(v, booking_time=None):
     """Short first-view pick line. Full numbers stay in card_text
     for structured data and audit detail, not repeated in bold."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5805.
+    v = _row(v)
     if v.get("verdict") != "SELECTION":
         return card_text(v, booking_time)
     odds = _num(v.get("odds"))
