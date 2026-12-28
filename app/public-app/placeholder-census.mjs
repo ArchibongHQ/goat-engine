@@ -10,11 +10,14 @@
 // apart, so formatting alone cannot hide a site. A nested scan also
 // sees the split across an envelope object, ok true outside with the
 // placeholder mode inside result or detail, or the reverse, so nesting
-// alone cannot hide a site either. Named limits remain: prose-only
-// placeholder wording in a note field, splits under non-envelope keys,
-// and shapes built by spreading or variables are not seen, and a brace
-// inside a regex literal can
-// confuse block matching in that file. A clean census is not proof no placeholder
+// alone cannot hide a site either. A spread scan also sees a same-file
+// base object spread into the return, or joined by Object.assign, so
+// splitting the shape across a variable cannot hide a site either.
+// Named limits remain: prose-only placeholder wording in a note field,
+// splits under non-envelope keys, spreads of imported, parameter or
+// call-result values, mutation after definition and reassignment are
+// not seen, and a brace inside a regex literal can confuse block
+// matching in that file. A clean census is not proof no placeholder
 // success exists.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -96,6 +99,46 @@ function braceBlocks(text) {
 // honest beside an outer ok true.
 const ENVELOPE_KEY = /\b(?:result|detail|details|data|meta|outcome|response|payload)\s*:\s*$/;
 
+// Own fields are the block with every direct child blanked out, so
+// evidence inside a nested record never leaks into the parent. A
+// direct envelope child body folds into the parent evidence, a
+// non-envelope child body drops out so nested records stay honest.
+function ownEvidence(text, blocks, start, end) {
+  const children = blocks.filter(([cs, ce]) => cs > start && ce < end
+    && !blocks.some(([os, oe]) => os > start && oe < end && os < cs && ce < oe));
+  let own = '';
+  let cursor = start;
+  for (const [cs, ce] of children.sort((a, b) => a[0] - b[0])) {
+    own += text.slice(cursor, cs);
+    own += ENVELOPE_KEY.test(own) ? `\n${text.slice(cs, ce + 1)}\n` : ' ';
+    cursor = ce + 1;
+  }
+  own += text.slice(cursor, end + 1);
+  return own;
+}
+
+// Reads one evidence string for a placeholder success shape. Queued
+// true counts even with sent false, because queued still reads as
+// accepted. Any other sent false shape is honest.
+function shapeHit(evidence) {
+  const queued = BLOCK_QUEUED.test(evidence);
+  const placeholder = BLOCK_PLACEHOLDER.test(evidence);
+  const hit = (BLOCK_OK.test(evidence) && (placeholder || BLOCK_MOCK.test(evidence)))
+    || (queued && placeholder)
+    || (BLOCK_SUCCESS.test(evidence) && BLOCK_MOCK.test(evidence));
+  return hit && (queued || !BLOCK_SENT_FALSE.test(evidence));
+}
+
+// A mock success guarded by the explicit local mock opt-in is a
+// configured local mode, not a placeholder. The guard usually sits
+// in the statement just before the object, so read a short window
+// before the block as well as the block itself.
+function guardedLocalMock(text, start, block) {
+  const before = text.slice(Math.max(0, start - 80), start);
+  const guardWindow = before.slice(before.lastIndexOf(';') + 1);
+  return /\blocalMock\(\)/.test(guardWindow) || /\blocalMock\(\)/.test(block);
+}
+
 // Counts multiline placeholder success blocks in one file. Innermost
 // blocks count on their own fields. A parent block counts on its own
 // fields plus its direct envelope children, so a shape split across
@@ -112,38 +155,119 @@ function countMultilineSites(text) {
     const block = text.slice(start, end + 1);
     if (!block.includes('\n')) continue;
     if (counted.some(([cs, ce]) => cs > start && ce < end)) continue;
-    const children = blocks.filter(([cs, ce]) => cs > start && ce < end
-      && !blocks.some(([os, oe]) => os > start && oe < end && os < cs && ce < oe));
-    // Own fields are the block with every direct child blanked out, so
-    // evidence inside a nested record never leaks into the parent.
-    let own = '';
-    let cursor = start;
-    for (const [cs, ce] of children.sort((a, b) => a[0] - b[0])) {
-      own += text.slice(cursor, cs);
-      // Fold an envelope child body into the parent evidence, drop a
-      // non-envelope child body so nested records stay honest data.
-      const key = own.match(ENVELOPE_KEY);
-      own += key ? `\n${text.slice(cs, ce + 1)}\n` : ' ';
-      cursor = ce + 1;
-    }
-    own += text.slice(cursor, end + 1);
-    const queued = BLOCK_QUEUED.test(own);
-    const placeholder = BLOCK_PLACEHOLDER.test(own);
-    const hit = (BLOCK_OK.test(own) && (placeholder || BLOCK_MOCK.test(own)))
-      || (queued && placeholder)
-      || (BLOCK_SUCCESS.test(own) && BLOCK_MOCK.test(own));
-    if (!hit) continue;
-    // Queued true counts even with sent false, because queued still
-    // reads as accepted. Any other sent false shape is honest.
-    if (!queued && BLOCK_SENT_FALSE.test(own)) continue;
-    // A mock success guarded by the explicit local mock opt-in is a
-    // configured local mode, not a placeholder. The guard usually sits
-    // in the statement just before the object, so read a short window
-    // before the block as well as the block itself.
-    const before = text.slice(Math.max(0, start - 80), start);
-    const guardWindow = before.slice(before.lastIndexOf(';') + 1);
-    if (/\blocalMock\(\)/.test(guardWindow) || /\blocalMock\(\)/.test(block)) continue;
+    if (!shapeHit(ownEvidence(text, blocks, start, end))) continue;
+    if (guardedLocalMock(text, start, block)) continue;
     counted.push([start, end]);
+    sites += 1;
+  }
+  return sites;
+}
+
+// Simple same-file object literal definitions, by name, with their
+// field evidence. Only a direct const, let or var assignment of an
+// object literal is remembered. An imported, parameter or call-result
+// value has no definition here, so spreading it stays unseen, a named
+// limit in the header. The first definition of a name wins, so a later
+// honest redefinition in another scope cannot hide an earlier base.
+function objectDefinitions(text, blocks) {
+  const definitions = new Map();
+  const pattern = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index + match[0].length - 1;
+    const block = blocks.find(([cs]) => cs === start);
+    if (block && !definitions.has(match[1])) {
+      definitions.set(match[1], ownEvidence(text, blocks, block[0], block[1]));
+    }
+  }
+  return definitions;
+}
+
+// Evidence folded in by spreading remembered definitions named in one
+// evidence string. A definition built by spreading another definition
+// carries that evidence too. The seen set and depth cap stop a cycle
+// or a long chain from looping the scan.
+function spreadEvidence(evidence, definitions, seen = new Set(), depth = 0) {
+  if (depth > 4) return '';
+  let folded = '';
+  for (const match of evidence.matchAll(/\.\.\.\s*([A-Za-z_$][\w$]*)/g)) {
+    const name = match[1];
+    if (!definitions.has(name) || seen.has(name)) continue;
+    const nextSeen = new Set(seen).add(name);
+    const body = definitions.get(name);
+    folded += `\n${body}\n${spreadEvidence(body, definitions, nextSeen, depth + 1)}`;
+  }
+  return folded;
+}
+
+// True when a line overlapping the block already counts under the
+// line scan patterns, so the spread scan must not count it again.
+function lineAlreadyCounts(text, start, end) {
+  const from = text.lastIndexOf('\n', start) + 1;
+  const to = text.indexOf('\n', end);
+  const lines = text.slice(from, to === -1 ? text.length : to).split('\n');
+  return lines.some((line) => !line.trimStart().startsWith('//')
+    && !/\blocalMock\(\)/.test(line)
+    && (SITE_PATTERNS[4].test(line)
+      || (!/\bsent\s*:\s*false\b/.test(line)
+        && SITE_PATTERNS.slice(1).some((pattern) => pattern.test(line)))));
+}
+
+// Counts placeholder success shapes completed by spreading a
+// remembered base, or by joining one with Object.assign. A site only
+// adds here when the spread or assign completes the shape: the block
+// without the folded evidence does not already count under the line
+// or multiline scans. Honest rules carry over from shapeHit and the
+// local mock guard.
+function countSpreadSites(text) {
+  const blocks = braceBlocks(text)
+    .sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]));
+  const definitions = objectDefinitions(text, blocks);
+  if (definitions.size === 0) return 0;
+  const counted = [];
+  let sites = 0;
+  for (const [start, end] of blocks) {
+    if (counted.some(([cs, ce]) => cs > start && ce < end)) continue;
+    const own = ownEvidence(text, blocks, start, end);
+    const folded = spreadEvidence(own, definitions);
+    if (!folded) continue;
+    if (!shapeHit(`${own}\n${folded}`)) continue;
+    const block = text.slice(start, end + 1);
+    const already = (block.includes('\n') && shapeHit(own))
+      || lineAlreadyCounts(text, start, end);
+    if (already) continue;
+    if (guardedLocalMock(text, start, block)) continue;
+    counted.push([start, end]);
+    sites += 1;
+  }
+  // Object.assign builds the same shape without spread syntax. The
+  // literal arguments hold one half, a remembered name argument holds
+  // the other. An assign holding a spread literal is left to the
+  // block scan above, so one site never counts twice.
+  for (const match of text.matchAll(/\bObject\.assign\s*\(/g)) {
+    const open = match.index + match[0].length - 1;
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < text.length; i += 1) {
+      if (text[i] === '(') depth += 1;
+      else if (text[i] === ')') { depth -= 1; if (depth === 0) { close = i; break; } }
+    }
+    if (close === -1) continue;
+    const args = text.slice(open + 1, close);
+    if (/\.\.\./.test(args)) continue;
+    const literals = blocks.filter(([cs, ce]) => cs > open && ce < close
+      && !blocks.some(([os, oe]) => os > open && oe < close && os < cs && ce < oe));
+    const plain = literals
+      .map(([cs, ce]) => ownEvidence(text, blocks, cs, ce)).join('\n');
+    let folded = '';
+    for (const name of definitions.keys()) {
+      if (new RegExp(`(^|[,\\s])${name}([,\\s]|$)`).test(args)) {
+        folded += `\n${definitions.get(name)}`;
+        folded += spreadEvidence(definitions.get(name), definitions, new Set([name]));
+      }
+    }
+    if (!folded || !shapeHit(`${plain}\n${folded}`)) continue;
+    if (shapeHit(plain) || lineAlreadyCounts(text, match.index, close)) continue;
+    if (guardedLocalMock(text, match.index, args)) continue;
     sites += 1;
   }
   return sites;
@@ -180,6 +304,7 @@ function walk(dir, root, counts) {
         if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
       }
       sites += countMultilineSites(text);
+      sites += countSpreadSites(text);
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
   }
