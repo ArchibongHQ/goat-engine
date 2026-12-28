@@ -65,6 +65,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 GENESIS = "0" * 64
@@ -558,11 +559,42 @@ def verify_receipt(receipt, pinned_public_key=None):
 
 
 def _write_json_atomic(path, doc):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, path)
+    """Write doc as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and the JSON document. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in
+    the target folder, so a planted link at the old fixed temp
+    name or at the target is never written through. Existing
+    permission bits are preserved with special bits masked, a new
+    file gets 0o644, and a failed write removes only its own
+    temp, keeps the old target, and re-raises. Bytes stay exactly
+    as before: json indent 1, sort_keys, one trailing newline.
+    No folder is created, so a missing target folder raises as
+    the old fixed name open did.
+    """
+    text = json.dumps(doc, indent=1, sort_keys=True) + "\n"
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".daily-bundle-ledger-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def write_receipt(run_dir, entry, public_key=None):
