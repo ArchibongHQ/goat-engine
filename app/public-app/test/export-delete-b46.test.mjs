@@ -115,7 +115,12 @@ test('export covers history support codehub ledgers, delete purges owner only', 
   const kept = db.data.codeHubEntries.find((e) => e.submitterId === bId);
   assert.deepEqual(kept.reports, [], 'deleted reporter stays on second account entry');
   assert.equal(kept.activeReportCount, 0);
-  assert.deepEqual(db.data.referrals[0].claimedBy, [], 'deleted id stays in referral claimedBy');
+  const keptReferral = db.data.referrals.find((row) => row.userId === bId);
+  assert.equal(keptReferral.claimedBy.length, 1,
+    'anonymised referral accounting must stay so deletion cannot reset caps');
+  assert.ok(keptReferral.claimedBy[0].startsWith('deleted-'));
+  assert.ok(!JSON.stringify(db.data.referrals).includes(aId),
+    'plain deleted id stays in referral accounting');
   // Disk copy agrees: the save merge must not resurrect purged rows.
   const disk = JSON.parse(readFileSync(dbPath, 'utf8'));
   assert.equal(disk.codeHubEntries.filter((e) => e.submitterId === aId).length, 0);
