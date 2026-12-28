@@ -92,6 +92,12 @@ def _finite_float(text):
 
 
 def _parse_facts(raw):
+    # Lane 5538, lane 5519 blocker 3 root: a raw facts string
+    # subclass read as plain JSON text at the gate. The raw
+    # text reads through the exact plain type only, beside
+    # the checker profile and facts key surfaces.
+    if type(raw) is not str:
+        raise ValueError("facts JSON must be plain text")
     data = json.loads(raw, object_pairs_hook=_no_duplicates,
                       parse_constant=_no_constant,
                       parse_float=_finite_float)

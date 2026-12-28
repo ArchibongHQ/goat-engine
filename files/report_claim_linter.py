@@ -1035,6 +1035,126 @@ _KNOWN_FACT_KEYS = frozenset((
 MAX_AUDIENCE_NAMES = 20
 MAX_AUDIENCE_NAME_CHARS = 64
 
+# Inline judged vocabulary, lane 5538 lane 5519 blocker 1: the
+# three odds shapes, the lane claim shape, the verification
+# phrase and the contradiction synonym shapes were judged from
+# pattern literals inside lint_report, outside every list the
+# reserved audience derivation read, so a supplied name that
+# was an inline word, filled, rebuilt, populated, legs,
+# combined, slip, trial or manifest, folded that word to the
+# recipient token and erased the claim, and a shorthand token
+# supplied as a name erased its own finding the same way.
+# Every inline pattern now lives in a named constant here and
+# lint_report judges through the constants, so the derivation
+# below reads the same lists the checker judges and a new
+# inline word is reserved by construction. The guard test
+# derives from _INLINE_JUDGED_PATTERNS beside the claim lists,
+# so list drift fails loud. Words whose folding can only add
+# a finding, negation, evidence and talk mention vocabulary,
+# stay outside this set by design: folding them unmasks or
+# unnegates a claim, it never erases one.
+_VERIFICATION_PATTERN = (
+    r"\b(coordinator\s+verified|verified\s+the\s+artefact|"
+    r"recounted|reproduced|read\s+the\s+artefact|"
+    r"checked\s+the\s+artefact)\b")
+_LANE_CLAIM_PATTERN = (
+    r"(?:\blane\s+\d+\b[^.;]{0,60}?\b(?:reports?|says?|claims?|"
+    r"states?|found|confirms?|verified|completed|finished|"
+    r"delivered|built|fixed|resolved|closed)\b"
+    r"|\baccording\s+to\s+lane\s+\d+\b"
+    r"|\blane\s+\d+\s+(?:record|report)\s+(?:says|shows|states)\b)")
+_THREE_ODDS_PATTERN = r"\b3\s+odds\b"
+_THREE_ODDS_DISCREPANCY_PATTERN = r"\b(discrepancy|stale|mismatch)\b"
+_THREE_ODDS_CONTEXT_PATTERN = (
+    r"\b(rebuilt|filled|fixed|available|ready|populated)\b"
+    r"[^.]{0,40}?\bslip\b"
+    r"|\bslip\b[^.]{0,40}?\b(rebuilt|filled|fixed|available|"
+    r"ready|populated)\b"
+    r"|\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
+    r"|\b(?:holds|contains|has)(?!\s+(?:no|not|never|zero|"
+    r"none)\b)[^.]{0,40}?\b(?:legs?|selections?|code)\b"
+    r"|\btotalling\s+\d|\btotaling\s+\d")
+_THREE_ODDS_PROGRESS_PATTERN = (
+    r"\b(rebuilt|filled|fixed|ready|complete|done|resolved|"
+    r"closed|working|available|launched|operational|live|"
+    r"delivered|present|populated)\b")
+_THREE_ODDS_COMBINED_PATTERN = (
+    r"\blegs?\s+combined\b|\bcombined\s+(?:to\s+)?\d")
+_THREE_ODDS_CARRIES_PATTERN = (
+    r"\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
+    r"|\b(?:holds|contains|has)(?!\s+(?:no|not|"
+    r"never|zero|none)\b)[^.]{0,40}?"
+    r"\b(?:legs?|selections?|code)\b"
+    r"|\btotalling\s+\d|\btotaling\s+\d"
+    r"|\bis\s+back\b")
+_THREE_ODDS_CODE_PATTERN = (
+    r"\bslip\s+code\b|\bcode\s+is\s+present\b")
+_THREE_ODDS_SIGNUP_PATTERN = (
+    r"\b(signup|sign-up|free\s+trial|new\s+users?)\b")
+_THREE_ODDS_SIGNUP_PROGRESS_PATTERN = (
+    r"\b(available|present|ready|code|legs?|combined|"
+    r"filled|back)\b")
+_THREE_ODDS_ACTION_PATTERN = (
+    r"\b(rebuilt|fixed|populated|ready|available|launched|"
+    r"operational|delivered)\b|\bis\s+back\b")
+_THREE_ODDS_MANIFEST_PATTERN = r"\bmanifest\b"
+_THREE_ODDS_STATE_PATTERN = r"\b(null|empty)\b"
+_LIVE_INLINE_PATTERN = (
+    r"\bin production\b|\brolled[-\s]out\b"
+    r"|\bserving\s+(?:users|customers|subscribers)\b"
+    r"|\b(?:switched|turned)\s+on\b"
+    r"|\b(?:signup|sign-up)\s+(?:is\s+)?open\b"
+    r"|\bopen\s+for\s+(?:signup|sign-up|new\s+users)\b"
+    r"|\b(?:not|never)\s+un(?:live|deployed|"
+    r"launched|released|operational)\b")
+_USED_INLINE_PATTERN = (
+    r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
+    r"(?:analysis|picks|selections|board)\b"
+    r"|\b(?:fed|drove)\s+(?:the\s+)?"
+    r"(?:analysis|picks|selections|board)\b")
+_PROVEN_SYNONYM_PATTERN = (
+    r"\b(?:result|board|issue|work|fix|it|this)\b[^.;]{0,24}?"
+    r"\b(?:verified|confirmed)\b"
+    r"|\b(?:is|are|was|were)\s+(?:verified|confirmed)\b")
+_DELIVERED_INLINE_PATTERN = (
+    r"\b(?:not|never)\s+un(?:delivered|"
+    r"shipped|sent|published)\b")
+_PROVEN_INLINE_PATTERN = (
+    r"\b(?:not|never)\s+un(?:proven|validated|"
+    r"verified|confirmed)\b")
+# Smoothing connectors judged between a smoothing pair: a
+# supplied name that was the connector word folded it to the
+# recipient token and the pair no longer joined.
+_SMOOTHING_CONNECTORS = ("and", "so", "therefore", "thus")
+# Contradiction claim words judged through _any_claim inside
+# lint_report, named here so the derivation reads them too.
+_CONTRADICTION_CLAIM_WORDS = (
+    "live", "deployed", "launched", "operational", "released",
+    "adopted", "integrated", "wired", "consumed", "delivered",
+    "shipped", "sent", "published", "proven", "validated",
+)
+_INLINE_JUDGED_PATTERNS = (
+    _VERIFICATION_PATTERN,
+    _LANE_CLAIM_PATTERN,
+    _THREE_ODDS_PATTERN,
+    _THREE_ODDS_DISCREPANCY_PATTERN,
+    _THREE_ODDS_CONTEXT_PATTERN,
+    _THREE_ODDS_PROGRESS_PATTERN,
+    _THREE_ODDS_COMBINED_PATTERN,
+    _THREE_ODDS_CARRIES_PATTERN,
+    _THREE_ODDS_CODE_PATTERN,
+    _THREE_ODDS_SIGNUP_PATTERN,
+    _THREE_ODDS_SIGNUP_PROGRESS_PATTERN,
+    _THREE_ODDS_ACTION_PATTERN,
+    _THREE_ODDS_MANIFEST_PATTERN,
+    _THREE_ODDS_STATE_PATTERN,
+    _LIVE_INLINE_PATTERN,
+    _USED_INLINE_PATTERN,
+    _PROVEN_SYNONYM_PATTERN,
+    _DELIVERED_INLINE_PATTERN,
+    _PROVEN_INLINE_PATTERN,
+)
+
 # Lane 5482, lane 5477 blocker and lane 5478 blocker 1: a
 # configured name that is itself claim, stage, generic audience
 # or board vocabulary folds that word to the recipient token
@@ -1052,8 +1172,18 @@ MAX_AUDIENCE_NAME_CHARS = 64
 # patterns, phrase triggers, smoothing pairs and negative stage
 # starts where those lists already live, so a new claim phrase
 # word is reserved by construction and the lists cannot drift.
-# A guard test fails loud if a derived token ever stops being
-# reserved. Singular forms ride beside plural pattern tokens,
+# Lane 5538, lane 5519 blocker 1: the derivation still stopped
+# short of the vocabulary judged inline, the three odds shapes
+# and the shorthand tokens, so filled, rebuilt, populated,
+# legs, combined and EV supplied as names erased their claims.
+# The inline patterns live in named constants above and the
+# derivation reads them, the shorthand tokens, the smoothing
+# connectors, the contradiction claim words and the fact keys
+# and state values beside the claim lists, so every list the
+# checker judges is reserved by construction. A guard test
+# derives from the same lists and fails loud if a derived
+# token ever stops being reserved. Singular forms ride beside
+# plural pattern tokens,
 # checks beside check, because the pattern quantifier makes
 # both spellings judge. A one letter token followed by a dot
 # in the supplied name is an initial, not vocabulary, so
@@ -1083,15 +1213,24 @@ def _reserved_audience_tokens():
             tokens |= _pattern_tokens(phrase)
     for start in _NEGATIVE_STAGE_STARTS:
         tokens |= _pattern_tokens(start)
-    # Contradiction vocabulary judged inline in lint_report
-    # beside the phrase lists: the live, used and proven
-    # synonym shapes bind to these words the same way.
+    # Lane 5538: inline judged patterns, shorthand tokens,
+    # smoothing connectors, contradiction claim words and the
+    # fact keys and state values, read from the named lists
+    # above so the derivation cannot drift from the checker.
+    for pattern in _INLINE_JUDGED_PATTERNS:
+        tokens |= _pattern_tokens(pattern)
+    tokens |= {token.lower() for token in _SHORTHAND}
+    tokens |= set(_SMOOTHING_CONNECTORS)
+    tokens |= set(_CONTRADICTION_CLAIM_WORDS)
+    for key in _KNOWN_FACT_KEYS:
+        tokens |= _pattern_tokens(key.replace("_", " "))
+    for key, states in _STATE_FACTS.items():
+        tokens |= _pattern_tokens(key.replace("_", " "))
+        for state in states:
+            tokens |= _pattern_tokens(state.replace("_", " "))
+    # Generic audience and board nouns the shapes bind to.
     tokens |= {
-        "production", "rolled", "out", "serving", "switched",
-        "turned", "on", "signup", "sign", "up", "open", "new",
-        "used", "fed", "drove", "analysis", "picks",
-        "selections", "result", "issue", "work", "fix", "it",
-        "this", "board", "code", "codes", "main", "recipient",
+        "board", "code", "codes", "main", "recipient",
         "owner", "possession", "hands", "hand",
     }
     tokens |= {token[:-1] for token in list(tokens)
@@ -1130,20 +1269,79 @@ def _audience_name_pattern(name):
     file shape carrying the name, while a sentence-final dot,
     spaces, brackets, commas and line ends stay honest
     boundaries and dotted initials inside the name match as
-    written. Internal spaces match any whitespace run and
-    either apostrophe shape matches the folded straight
-    apostrophe.
+    written. Lane 5538, lane 5519 blocker 2: the dot bound
+    still read every dot between word characters as joining,
+    so a name beside a sentence dot with no following space,
+    codes with Adaeze full stop Next sentence, never matched.
+    The dot neighbour now judges in _fold_audience_name,
+    where the neighbour characters are visible: a dot joins
+    only a domain or file token, a lowercase, digit or
+    underscore label after the dot or a lowercase name start
+    after a joining dot, while a sentence dot before a
+    capital sentence start stays an honest boundary on
+    either side. A capital label after the dot reads as a
+    sentence start by design, and a lowercase sentence start
+    after a dot reads as a domain label: both readings are
+    named here, never silent. Internal spaces match any
+    whitespace run and either apostrophe shape matches the
+    folded straight apostrophe. Lane 5538, lane 5520 security
+    blocker 3: every space in a many space name became its
+    own whitespace run in the pattern, so the runs backtracked
+    against a long space run in the text without bound, a
+    20 space name against 60 spaces timed out. Each run of
+    spaces in the folded name collapses to one whitespace
+    run here, so honest one space, double space and two word
+    names match the same sentences inside the bound.
     """
     folded = _folded_audience_name(name)
     parts = []
+    previous_space = False
     for char in folded:
         if char == " ":
-            parts.append(r"\s+")
-        elif char == "'":
+            if not previous_space:
+                parts.append(r"\s+")
+            previous_space = True
+            continue
+        previous_space = False
+        if char == "'":
             parts.append(r"['\u2019]")
         else:
             parts.append(re.escape(char))
-    return r"(?<!\w)(?<!\w\.)" + "".join(parts) + r"(?!\w)(?!\.\w)"
+    return r"(?<!\w)" + "".join(parts) + r"(?!\w)"
+
+
+def _fold_audience_name(text, name):
+    """Fold one configured name to the recipient token.
+
+    Lane 5538, lane 5519 blocker 2: the dot neighbour bound
+    lives here, where the characters beside the match are
+    visible, instead of in lookarounds that cannot tell a
+    sentence dot from a domain dot. A dot after the name
+    joins only where a lowercase, digit or underscore label
+    follows it, adaeze.example and adaeze.5 stay blocked,
+    while a capital sentence start after the dot folds,
+    Adaeze.Next sentence. A dot before the name joins only
+    where a word character stands before the dot and the
+    name starts lowercase in the text, www.adaeze stays
+    blocked, while a capital name after a sentence dot
+    folds, ready.Adaeze has the codes.
+    """
+    def replace(match):
+        whole = match.string
+        after = whole[match.end():match.end() + 2]
+        if len(after) == 2 and after[0] == "." and (
+                after[1].islower() or after[1].isdigit()
+                or after[1] == "_"):
+            return match.group(0)
+        before = whole[max(0, match.start() - 2):match.start()]
+        if len(before) == 2 and before[1] == "." and (
+                before[0].isalnum() or before[0] == "_") \
+                and not match.group(0)[:1].isupper():
+            return match.group(0)
+        return "recipient"
+
+    return re.sub(_audience_name_pattern(name), replace,
+                  text, flags=re.IGNORECASE)
 
 
 def _name_has_reserved_token(name):
@@ -1181,9 +1379,22 @@ def _validate_facts(facts):
     # one surface over. Facts and every value below read
     # through exact plain types only, so a subclass shape
     # refuses by name instead of running caller code.
+    # Lane 5538, lane 5519 blocker 3: the facts keys sat one
+    # surface over from the values, so a key string subclass
+    # whose equality or hash raises crashed unnamed in the
+    # contains and unknown key checks below. Every key reads
+    # through the exact plain type only, before any equality
+    # or hash use, and a non-string key refuses by type name.
     if type(facts) is not dict:
         raise ValueError("facts must be a mapping of verified artefact "
                          "truth, got " + type(facts).__name__)
+    for key in facts:
+        if type(key) is not str:
+            raise ValueError(
+                "facts carries an unknown key shape: keys must "
+                "be plain strings, got "
+                + type(key).__name__
+                + "; a hostile key shape is refused by name")
     for key in ("merged", "live", "delivered", "proven"):
         if key in facts and type(facts[key]) is not bool:
             raise ValueError(
@@ -1401,7 +1612,13 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     stage fields: claim, shorthand, dash, exact code, lane claim and
     contradiction checks stay on, stage checks stay off.
     """
-    if profile not in ("coordinator", "channel"):
+    # Lane 5538, lane 5519 blocker 3: a profile string
+    # subclass whose equality raises crashed unnamed at this
+    # check, the same hostile direct shape class the facts
+    # and code surfaces closed. The profile reads through
+    # the exact plain type only, before any equality use.
+    if type(profile) is not str \
+            or profile not in ("coordinator", "channel"):
         raise ValueError("profile must be coordinator or channel")
     # Lane 5364, root 4: falsy non-mapping facts used to coerce to
     # an empty mapping before validation, and non-text input
@@ -1446,9 +1663,10 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         # Lane 5482: fold the name through the same scan copy
         # and bound it by its own edge characters, so accented,
         # apostrophe and dotted honest names flag exactly as
-        # the generic shape does.
-        text = re.sub(_audience_name_pattern(name), "recipient",
-                      text, flags=re.IGNORECASE)
+        # the generic shape does. Lane 5538: the dot neighbour
+        # judges in the fold, so a sentence dot with no
+        # following space stays an honest boundary.
+        text = _fold_audience_name(text, name)
     sentences = _sentences(text)
 
     for char, name in _BANNED_DASHES.items():
@@ -1496,8 +1714,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     def _is_verification(candidate):
         return bool(
-            re.search(r"\b(coordinator\s+verified|verified\s+the\s+artefact|recounted|"
-                      r"reproduced|read\s+the\s+artefact|checked\s+the\s+artefact)\b",
+            re.search(_VERIFICATION_PATTERN,
                       candidate.lower()) and _has_evidence(candidate))
 
     verification_sentences = [candidate for candidate in sentences
@@ -1508,9 +1725,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # its clause labels, from the verification phrase onward, to
     # itself, exactly as the per-sentence scan judged before.
     _verification_phrase = re.compile(
-        r"\b(coordinator\s+verified|verified\s+the\s+artefact|"
-        r"recounted|reproduced|read\s+the\s+artefact|"
-        r"checked\s+the\s+artefact)\b", re.IGNORECASE)
+        _VERIFICATION_PATTERN, re.IGNORECASE)
     verification_full = {}
     verification_clause = {}
     verification_label_counts = {}
@@ -1562,7 +1777,8 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                 continue
             pattern = (
                 r"\b" + first + r"\b(?!\s*:)[^.;]{0,40}?"
-                r"(?:,|;|-|\b(?:and|so|therefore|thus)\b|/)"
+                r"(?:,|;|-|\b(?:" + "|".join(_SMOOTHING_CONNECTORS)
+                + r")\b|/)"
                 r"[^.;]{0,24}?\b" + second + r"\b(?!\s*:)"
             )
             match = re.search(pattern, masked_segment, re.IGNORECASE)
@@ -1592,13 +1808,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                 sentence,
             ))
 
-        lane_match = re.search(
-            r"(?:\blane\s+\d+\b[^.;]{0,60}?\b(?:reports?|says?|claims?|states?|found|"
-            r"confirms?|verified|completed|finished|delivered|built|fixed|resolved|closed)\b"
-            r"|\baccording\s+to\s+lane\s+\d+\b"
-            r"|\blane\s+\d+\s+(?:record|report)\s+(?:says|shows|states)\b)",
-            lower,
-        )
+        lane_match = re.search(_LANE_CLAIM_PATTERN, lower)
         if lane_match:
             claimed = _claimed_labels(sentence)
             # The escape binds per claimed label, lane 304 after lane
@@ -1673,37 +1883,23 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     if facts.get("three_odds_manifest", "present") in (None, "", "null", "empty"):
         def _three_odds_progress(candidate, context=False):
             lowered = candidate.lower()
-            if not re.search(r"\b3\s+odds\b", lowered):
+            if not re.search(_THREE_ODDS_PATTERN, lowered):
                 # A slip progress sentence anywhere after a 3 odds
                 # sentence in the same report carries the claim by
                 # context, pronoun continuation included, unless it
                 # names the discrepancy itself.
-                if re.search(r"\b(discrepancy|stale|mismatch)\b", lowered):
+                if re.search(_THREE_ODDS_DISCREPANCY_PATTERN, lowered):
                     return False
                 return bool(context and re.search(
-                    r"\b(rebuilt|filled|fixed|available|ready|populated)\b"
-                    r"[^.]{0,40}?\bslip\b"
-                    r"|\bslip\b[^.]{0,40}?\b(rebuilt|filled|fixed|available|"
-                    r"ready|populated)\b"
-                    r"|\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
-                    r"|\b(?:holds|contains|has)(?!\s+(?:no|not|never|zero|"
-                    r"none)\b)[^.]{0,40}?\b(?:legs?|selections?|code)\b"
-                    r"|\btotalling\s+\d|\btotaling\s+\d", lowered))
+                    _THREE_ODDS_CONTEXT_PATTERN, lowered))
             return bool(
-                re.search(r"\b(rebuilt|filled|fixed|ready|complete|done|resolved|"
-                          r"closed|working|available|launched|operational|live|"
-                          r"delivered|present|populated)\b", lowered)
-                or re.search(r"\blegs?\s+combined\b|\bcombined\s+(?:to\s+)?\d", lowered)
-                or re.search(r"\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
-                             r"|\b(?:holds|contains|has)(?!\s+(?:no|not|"
-                             r"never|zero|none)\b)[^.]{0,40}?"
-                             r"\b(?:legs?|selections?|code)\b"
-                             r"|\btotalling\s+\d|\btotaling\s+\d"
-                             r"|\bis\s+back\b", lowered)
-                or re.search(r"\bslip\s+code\b|\bcode\s+is\s+present\b", lowered)
-                or (re.search(r"\b(signup|sign-up|free\s+trial|new\s+users?)\b", lowered)
-                    and re.search(r"\b(available|present|ready|code|legs?|combined|"
-                                  r"filled|back)\b", lowered))
+                re.search(_THREE_ODDS_PROGRESS_PATTERN, lowered)
+                or re.search(_THREE_ODDS_COMBINED_PATTERN, lowered)
+                or re.search(_THREE_ODDS_CARRIES_PATTERN, lowered)
+                or re.search(_THREE_ODDS_CODE_PATTERN, lowered)
+                or (re.search(_THREE_ODDS_SIGNUP_PATTERN, lowered)
+                    and re.search(
+                        _THREE_ODDS_SIGNUP_PROGRESS_PATTERN, lowered))
             )
 
         def _three_odds_action_progress(candidate):
@@ -1714,17 +1910,16 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             # carries four legs while the manifest value is null, a
             # stale artefact discrepancy named for repair.
             return bool(re.search(
-                r"\b(rebuilt|fixed|populated|ready|available|launched|"
-                r"operational|delivered)\b|\bis\s+back\b",
+                _THREE_ODDS_ACTION_PATTERN,
                 candidate.lower()))
 
         def _three_odds_discrepancy(candidate):
             lowered = candidate.lower()
             return bool(
-                re.search(r"\b3\s+odds\b", lowered)
-                and re.search(r"\bmanifest\b", lowered)
-                and re.search(r"\b(null|empty)\b", lowered)
-                and re.search(r"\b(discrepancy|stale|mismatch)\b", lowered)
+                re.search(_THREE_ODDS_PATTERN, lowered)
+                and re.search(_THREE_ODDS_MANIFEST_PATTERN, lowered)
+                and re.search(_THREE_ODDS_STATE_PATTERN, lowered)
+                and re.search(_THREE_ODDS_DISCREPANCY_PATTERN, lowered)
                 and _has_evidence(candidate)
             )
 
@@ -1737,7 +1932,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                     and (candidate not in discrepancy_sentences
                          or _three_odds_action_progress(candidate))):
                 later_progress.append(candidate)
-            if re.search(r"\b3\s+odds\b", candidate.lower()):
+            if re.search(_THREE_ODDS_PATTERN, candidate.lower()):
                 seen_three_odds = True
         if later_progress:
             findings.append(_finding(
@@ -1786,13 +1981,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                                    "open to the public", "board is up",
                                    "in subscribers hands"))
                   or any(True for _ in _affirmative_matches(
-                      text, r"\bin production\b|\brolled[-\s]out\b"
-                            r"|\bserving\s+(?:users|customers|subscribers)\b"
-                            r"|\b(?:switched|turned)\s+on\b"
-                            r"|\b(?:signup|sign-up)\s+(?:is\s+)?open\b"
-                            r"|\bopen\s+for\s+(?:signup|sign-up|new\s+users)\b"
-                            r"|\b(?:not|never)\s+un(?:live|deployed|"
-                            r"launched|released|operational)\b")))
+                      text, _LIVE_INLINE_PATTERN)))
     if facts.get("merged_scope") == "local" and live_claim:
         findings.append(_finding(
             "CONTRADICTION_LOCAL_NOT_LIVE",
@@ -1807,10 +1996,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             "contradicts the artefact. Present is not adopted.",
         ))
     used_claim = any(True for _ in _affirmative_matches(
-        text, r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
-              r"(?:analysis|picks|selections|board)\b"
-              r"|\b(?:fed|drove)\s+(?:the\s+)?"
-              r"(?:analysis|picks|selections|board)\b"))
+        text, _USED_INLINE_PATTERN))
     if facts.get("expected_goals_consumed") == 0 and (
             _affirmative_claim(text, "consumed") or used_claim):
         findings.append(_finding(
@@ -1822,9 +2008,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # so coordinator verified the artefact stays an action, not a claim
     # that the work is proven.
     proven_synonym = any(True for _ in _affirmative_matches(
-        text, r"\b(?:result|board|issue|work|fix|it|this)\b[^.;]{0,24}?"
-              r"\b(?:verified|confirmed)\b"
-              r"|\b(?:is|are|was|were)\s+(?:verified|confirmed)\b"))
+        text, _PROVEN_SYNONYM_PATTERN))
     synonym_claims = {
         "merged": _state_claim(("in main",)),
         "live": live_claim,
@@ -1836,15 +2020,13 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                                        "using the board",
                                        "in subscribers hands"))
                       or any(True for _ in _affirmative_matches(
-                          text, r"\b(?:not|never)\s+un(?:delivered|"
-                                r"shipped|sent|published)\b"))),
+                          text, _DELIVERED_INLINE_PATTERN))),
         "proven": (_affirmative_claim(text, "proven") or proven_synonym
                    or _affirmative_claim(text, "validated")
                    or stage_claims.get("proven", False)
                    or _state_claim(("checks passed", "result stands"))
                    or any(True for _ in _affirmative_matches(
-                       text, r"\b(?:not|never)\s+un(?:proven|validated|"
-                             r"verified|confirmed)\b"))),
+                       text, _PROVEN_INLINE_PATTERN))),
     }
     for key, code in (("merged", "CONTRADICTION_NOT_MERGED"),
                       ("live", "CONTRADICTION_NOT_LIVE"),
@@ -1994,8 +2176,13 @@ def _parse_facts_json(raw):
 
     Duplicate JSON keys refuse by key length only. Non-finite and
     mistyped values refuse later in fact validation, which names
-    the field. The facts value must be one object.
+    the field. The facts value must be one object. Lane 5538:
+    the raw text reads through the exact plain type only,
+    beside the profile and facts key surfaces, so a string
+    subclass refuses by name instead of running caller code.
     """
+    if type(raw) is not str:
+        raise ValueError("facts JSON must be plain text")
     if len(raw.encode("utf-8")) > MAX_FACTS_BYTES:
         raise ValueError(
             "facts JSON is larger than " + str(MAX_FACTS_BYTES)
