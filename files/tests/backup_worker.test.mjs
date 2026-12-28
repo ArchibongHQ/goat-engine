@@ -110,3 +110,57 @@ test("valid put still stored and reported", async () => {
   assert.equal(body.size, "archive bytes".length);
   assert.equal(puts.length, 1);
 });
+
+// Lane 4523 deploy record tests (lane 4487 slice 5): the record
+// names the deploy facts so dashboard drift is detectable, and
+// it must stay in step with the code it describes.
+import {readFileSync} from "node:fs";
+import {DEPLOY_RECORD} from "../backup_worker.js";
+
+const SOURCE = readFileSync(
+  new URL("../backup_worker.js", import.meta.url), "utf8");
+
+test("deploy record names script, module, route and bindings", () => {
+  assert.equal(DEPLOY_RECORD.script, "goat-backup-upload");
+  assert.equal(DEPLOY_RECORD.main_module, "worker.js");
+  assert.equal(DEPLOY_RECORD.source_file, "files/backup_worker.js");
+  assert.deepEqual(DEPLOY_RECORD.keep_bindings, ["secret_text"]);
+  assert.deepEqual(
+    DEPLOY_RECORD.bindings.map(b => [b.type, b.name]),
+    [["r2_bucket", "BUCKET"], ["secret_text", "UPLOAD_SECRET"]]);
+  assert.equal(DEPLOY_RECORD.bindings[0].bucket, "goat-ai-bundles");
+});
+
+test("no binding in the record carries a value", () => {
+  for (const b of DEPLOY_RECORD.bindings) {
+    assert.equal("value" in b, false);
+    assert.equal("text" in b, false);
+  }
+});
+
+test("every env name the handler reads is a named binding", () => {
+  const read = [...SOURCE.matchAll(/env\.([A-Z_]+)/g)]
+    .map(m => m[1]);
+  assert.ok(read.length > 0);
+  const named = new Set(DEPLOY_RECORD.bindings.map(b => b.name));
+  for (const name of new Set(read)) assert.ok(named.has(name), name);
+});
+
+test("record prefix, cap and routes match the enforced code", () => {
+  assert.equal(DEPLOY_RECORD.key_prefix, "goat-backup/");
+  assert.ok(SOURCE.includes(
+    'key.startsWith("' + DEPLOY_RECORD.key_prefix + '")'));
+  assert.equal(DEPLOY_RECORD.max_put_bytes, MAX_PUT_BYTES);
+  assert.deepEqual(DEPLOY_RECORD.routes,
+                   ["PUT /upload", "GET /download"]);
+  assert.equal(DEPLOY_RECORD.token_header, "x-upload-token");
+  assert.ok(SOURCE.includes(
+    'req.headers.get("' + DEPLOY_RECORD.token_header + '")'));
+});
+
+test("deploy record is frozen against quiet edits", () => {
+  assert.ok(Object.isFrozen(DEPLOY_RECORD));
+  assert.ok(Object.isFrozen(DEPLOY_RECORD.bindings));
+  assert.ok(DEPLOY_RECORD.bindings.every(b => Object.isFrozen(b)));
+  assert.match(DEPLOY_RECORD.drift_check, /sha256/);
+});

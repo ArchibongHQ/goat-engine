@@ -20,9 +20,36 @@
 // legitimate upload is larger.
 export const MAX_PUT_BYTES = 50_000_000;
 
-// Deploy: PUT the script with metadata main_module worker.js,
-// bindings r2_bucket BUCKET=goat-ai-bundles, and keep_bindings
-// ["secret_text"] so the live secret survives a code-only upload.
+// Deploy record: DEPLOY_RECORD below is the one machine
+// readable record of how this script is deployed, so a
+// dashboard edit cannot drift unseen. Deploy by uploading
+// this file through the registered Cloudflare connector with
+// metadata main_module worker.js, bindings r2_bucket
+// BUCKET=goat-ai-bundles, and keep_bindings ["secret_text"]
+// so the live secret survives a code-only upload. Drift
+// check: hash this repo file, read the live script back
+// through the connector, compare hashes. Any mismatch, or a
+// binding the record does not name, is drift and a red stop
+// before the next backup relies on the Worker. Binding
+// values are never recorded here, names only.
+export const DEPLOY_RECORD = Object.freeze({
+  script: "goat-backup-upload",
+  main_module: "worker.js",
+  source_file: "files/backup_worker.js",
+  deploy_route: "connector script upload",
+  keep_bindings: Object.freeze(["secret_text"]),
+  bindings: Object.freeze([
+    Object.freeze({type: "r2_bucket", name: "BUCKET",
+                   bucket: "goat-ai-bundles"}),
+    Object.freeze({type: "secret_text", name: "UPLOAD_SECRET"}),
+  ]),
+  key_prefix: "goat-backup/",
+  routes: Object.freeze(["PUT /upload", "GET /download"]),
+  token_header: "x-upload-token",
+  max_put_bytes: MAX_PUT_BYTES,
+  drift_check: "sha256 of this repo file equals sha256 of " +
+    "the live script read back through the connector",
+});
 
 // Constant time compare for the hex signature. Length is public
 // (a sha256 hex digest), so a length mismatch may return early;
