@@ -31,6 +31,33 @@ STATES = frozenset(
 )
 # Expected goals first, then the fields analysis needs most, then the rest.
 FIELD_ORDER = {"xg": 0, "referee": 1, "injuries": 2, "stats": 3}
+# Lawful state routes. A task reaches a terminal state only by being
+# driven there: pending was never claimed or answered, so it can only
+# close as unavailable or expired, never consumed. Terminal states
+# have no outgoing route, so a consumed, unavailable or expired record
+# cannot be resurrected or rewritten by a later caller.
+ALLOWED_TRANSITIONS = {
+    "pending": frozenset({"unavailable_named", "expired"}),
+    "claimed": frozenset(
+        {"answered", "pending", "consumed", "unavailable_named", "expired"}
+    ),
+    "answered": frozenset(
+        {"accepted", "joined", "consumed", "pending",
+         "unavailable_named", "expired"}
+    ),
+    "accepted": frozenset(
+        {"joined", "consumed", "pending", "unavailable_named", "expired"}
+    ),
+    "joined": frozenset(
+        {"consumed", "pending", "unavailable_named", "expired"}
+    ),
+    "consumed": frozenset(),
+    "unavailable_named": frozenset(),
+    "expired": frozenset(),
+}
+# In flight states a dead owner can strand. The saved job holds no
+# answer text, so a replacement owner must re-drive these questions.
+IN_FLIGHT_STATES = frozenset({"claimed", "answered", "accepted", "joined"})
 
 
 class AcquisitionJob:
@@ -94,11 +121,14 @@ class AcquisitionJob:
             }
         resumed = self.owner is not None and self.owner != agent_id
         if resumed:
-            # The previous owner is gone, so its claimed tasks resume as
-            # pending instead of staying claimed by nobody.
+            # The previous owner is gone, so every in flight task it
+            # left behind resumes as pending instead of staying
+            # stranded where next_batch can never serve it. Terminal
+            # records are untouched.
             for task in self.tasks.values():
-                if task["state"] == "claimed":
+                if task["state"] in IN_FLIGHT_STATES:
                     task["state"] = "pending"
+                    task["reason"] = "owner_takeover_resume"
         self.owner = agent_id
         self.last_heartbeat_at = now
         self.lease_expires_at = now + self.lease_seconds
@@ -150,6 +180,14 @@ class AcquisitionJob:
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError("unknown task_id: %r" % (task_id,))
+        if task["state"] not in ALLOWED_TRANSITIONS:
+            raise ValueError(
+                "task %r holds unknown state %r"
+                % (task_id, task["state"]))
+        if state not in ALLOWED_TRANSITIONS[task["state"]]:
+            raise ValueError(
+                "task %r cannot move from %s to %s"
+                % (task_id, task["state"], state))
         if state in ("unavailable_named", "expired") and not reason:
             raise ValueError("state %s needs a named reason" % state)
         task["state"] = state
@@ -174,6 +212,12 @@ class AcquisitionJob:
         by_state = {state: 0 for state in sorted(STATES)}
         by_field = {}
         for task in self.tasks.values():
+            if task["state"] not in STATES:
+                # A corrupt saved record refuses by name instead of
+                # crashing the census or reading as a smaller job.
+                raise ValueError(
+                    "task %r holds unknown state %r"
+                    % (task["task_id"], task["state"]))
             by_state[task["state"]] += 1
             field_counts = by_field.setdefault(task["field"], {"total": 0})
             field_counts["total"] += 1
