@@ -105,31 +105,36 @@ def _bounded_duplicate_source(source):
     return "non-text source refused: " + type(source).__name__
 
 
-def _bounded_first_source(source):
-    """Bound the first record source echo, naming type and length.
+def _bounded_echo(value, label, prefix):
+    """Bound one echo, naming type and length.
 
     Lawful short text returns unchanged with no extra keys, so
     lawful rows stay byte equal. Text over the duplicate bound
     echoes its first characters with the full length named.
     Non-text is named by type and length, never copied.
     """
-    if source is None:
+    if value is None:
         return None, {}
-    if isinstance(source, str):
-        if len(source) <= DUPLICATE_SOURCE_MAX_CHARS:
-            return source, {}
-        return (source[:DUPLICATE_SOURCE_MAX_CHARS],
-                {"source_length": len(source),
-                 "source_truncated": True})
+    if isinstance(value, str):
+        if len(value) <= DUPLICATE_SOURCE_MAX_CHARS:
+            return value, {}
+        return (value[:DUPLICATE_SOURCE_MAX_CHARS],
+                {prefix + "_length": len(value),
+                 prefix + "_truncated": True})
     try:
-        length = len(source)
+        length = len(value)
     except TypeError:
         length = None
-    name = "non-text source refused: " + type(source).__name__
+    name = ("non-text " + label + " refused: "
+            + type(value).__name__)
     if length is None:
         return name, {}
     return (name + " (length " + str(length) + ")",
-            {"source_length": length})
+            {prefix + "_length": length})
+
+
+def _bounded_first_source(source):
+    return _bounded_echo(source, "source", "source")
 
 
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
@@ -657,6 +662,10 @@ def attach_restored_context(events, records_by_family=None,
     records_by_family = records_by_family or {}
     retrieved_at = retrieved_at or datetime.now(
         timezone.utc).isoformat()
+    retrieved_echo, retrieved_extra = _bounded_echo(
+        retrieved_at, "retrieved_at", "retrieved_at")
+    recorded_echo, recorded_extra = _bounded_echo(
+        retrieved_at, "retrieved_at", "recorded_at")
     eligible = [e for e in events if not _is_simulated(e)]
     eligible_ids = {e.get("eventId") for e in eligible
                     if _lawful_event_id(e.get("eventId"))}
@@ -716,7 +725,8 @@ def attach_restored_context(events, records_by_family=None,
                 block[family_id] = {
                     "status": "missing", "value": None,
                     "reason": reason, "source": None,
-                    "retrieved_at": retrieved_at,
+                    "retrieved_at": retrieved_echo,
+                    **retrieved_extra,
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
@@ -730,12 +740,16 @@ def attach_restored_context(events, records_by_family=None,
             problem = _validate_record(family_id, record, event)
             first_source, source_extra = _bounded_first_source(
                 record.get("source"))
+            record_echo, record_extra = _bounded_echo(
+                record.get("retrieved_at"), "retrieved_at",
+                "retrieved_at")
             if problem:
                 block[family_id] = {
                     "status": "missing", "value": None,
                     "reason": problem, "source": first_source,
                     **source_extra,
-                    "retrieved_at": record.get("retrieved_at"),
+                    "retrieved_at": record_echo,
+                    **record_extra,
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
@@ -752,7 +766,8 @@ def attach_restored_context(events, records_by_family=None,
                 "status": "present", "value": record.get("value"),
                 "reason": None, "source": first_source,
                 **source_extra,
-                "retrieved_at": record.get("retrieved_at"),
+                "retrieved_at": record_echo,
+                **record_extra,
                 "lawful_route": spec["lawful_route"],
                 "terms_blocker": spec["terms_blocker"],
                 "role": spec["role"], "weight": spec["weight"],
@@ -788,7 +803,7 @@ def attach_restored_context(events, records_by_family=None,
                 "missing on every fixture"),
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"],
-            "recorded_at": retrieved_at})
+            "recorded_at": recorded_echo, **recorded_extra})
     for event in eligible:
         contributions = []
         total = 0.0
@@ -827,7 +842,7 @@ def attach_restored_context(events, records_by_family=None,
             "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
             "contributions": contributions,
             "affects_selections": bool(contributions),
-            "recorded_at": retrieved_at}
+            "recorded_at": recorded_echo, **recorded_extra}
     for event in events:
         if _is_simulated(event):
             event["restored_endpoint_context"] = {
@@ -837,7 +852,7 @@ def attach_restored_context(events, records_by_family=None,
     return {"coverage": coverage, "consumption_ledger": ledger,
             "eligible_fixtures": len(eligible),
             "families": len(REGISTRY),
-            "retrieved_at": retrieved_at}
+            "retrieved_at": retrieved_echo, **retrieved_extra}
 
 
 def _parse_instant(value):
