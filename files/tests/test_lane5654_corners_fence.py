@@ -87,8 +87,28 @@ one bounded count guard, one safe text reading and the
 shared numeric reading on arithmetic results, so a huge
 integer or an overflowed result fails closed at every
 public presentation entry point without raising.
+
+Lane 5843 fresh review and lane 5844 security review found
+wider shapes in the same class still raising: a huge
+confidence, odds or lb_ev value reaching leg_parity
+through the clean pool probe, a superscript or circled
+digit string reaching int conversion in the count guard,
+and board_data stamping raw hostile identity values, plus
+an honest lb_ev of exactly 0.0 failing the clean band and
+split_placeholder_fixtures keeping a non-dict row against
+the lane 5835 expectation. Lane 5848 closes them at the
+shared roots, numeric fields read through the shared
+numeric guard before the probe with a probe failure
+reading as clean_pool_unavailable, the count conversion
+itself guarded, identity stamps read through a bounded
+scalar guard, the clean band testing None instead of
+truthiness, and non-dict rows dropped in the split so
+the shape fails closed, so a huge integer, a hostile
+digit string or an overflowed result fails closed at
+every public presentation entry point without raising.
 """
 import copy
+import json
 import os
 import sys
 import unittest
@@ -605,10 +625,26 @@ class TestRemainingEntryPointsLane5835(unittest.TestCase):
                 ([], []), bad)
             record = board_presentation.reconcile_fixture_counts(
                 bad, bad, excluded=bad)
-            self.assertTrue(record["ok"], bad)
-            self.assertEqual(
-                record["counts"],
-                {"listed": 0, "reported": 0, "excluded": 0}, bad)
+            if bad == ["corner"]:
+                # Lane 5848 decision: reconcile listed and
+                # reported rows may be bare ids by contract,
+                # so "corner" reads as one listed and
+                # reported id, while the non-dict exclusion
+                # record fails closed as a named problem.
+                # The split drops non-dict rows instead,
+                # because its rows are fixture dicts only.
+                self.assertFalse(record["ok"], bad)
+                self.assertEqual(
+                    record["counts"],
+                    {"listed": 1, "reported": 1,
+                     "excluded": 0}, bad)
+                self.assertTrue(record["problems"], bad)
+            else:
+                self.assertTrue(record["ok"], bad)
+                self.assertEqual(
+                    record["counts"],
+                    {"listed": 0, "reported": 0,
+                     "excluded": 0}, bad)
             self.assertEqual(
                 board_presentation.future_selections(bad, NOW),
                 [], bad)
@@ -880,6 +916,149 @@ class TestHugeIntegerTextLane5841(unittest.TestCase):
             corners_row(lb_ev=-0.50), NOW)
         self.assertIn("ranking penalty of", honest_card)
         self.assertNotIn("inf", honest_card)
+
+
+class TestProbeCountStampLane5848(unittest.TestCase):
+    HUGE = 10 ** 10000
+
+    def test_huge_probe_fields_fail_closed_every_entry(self):
+        # Lanes 5843 and 5844: a huge confidence, odds or
+        # lb_ev value raised OverflowError through the
+        # clean pool probe into leg_parity at gate, label,
+        # watchlist, card and board data.
+        huge = self.HUGE
+        for field in ("confidence", "odds", "lb_ev"):
+            row = corners_row(**{field: huge})
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW), field)
+            self.assertNotEqual(
+                board_presentation.pick_label(row, NOW),
+                "Slip-eligible", field)
+            self.assertTrue(
+                board_presentation.watchlist_reason(row, NOW),
+                field)
+            card = board_presentation.card_text(row, NOW)
+            self.assertNotIn("Slip-eligible", card, field)
+            data = board_presentation.board_data([row], NOW)
+            self.assertFalse(
+                data["cards"][0]["slip_eligible"], field)
+            json.dumps(data)
+        honest = corners_row()
+        self.assertTrue(board_presentation.gate_pass(honest, NOW))
+        self.assertEqual(
+            board_presentation.pick_label(honest, NOW),
+            "Slip-eligible")
+        self.assertEqual(
+            board_presentation.watchlist_reason(honest, NOW), "")
+
+    def test_honest_lb_ev_zero_inside_clean_band(self):
+        # Lane 5843: lb_ev of exactly 0.0 read as minus
+        # 1e308 points through an or fallback and failed
+        # the clean band, while minus 0.1 passed.
+        def headline_row(lb):
+            return corners_row(
+                market="Over 2.5 Goals", market_family="goals",
+                outcome="Over 2.5", specifier="total=2.5",
+                evidence_verdict="SUPPORTED", gate_labels=[],
+                slip_eligible=True, ev_value=-1.0, lb_ev=lb,
+                goal_verifier={
+                    "action": "KEEP", "trigger": "NONE",
+                    "evidence_audit": {"verdict": "SUPPORTED"}})
+        self.assertTrue(board_presentation.headline_pass(
+            headline_row(0.0), NOW))
+        self.assertTrue(board_presentation.headline_pass(
+            headline_row(-0.1), NOW))
+        self.assertFalse(board_presentation.headline_pass(
+            headline_row(-0.30), NOW))
+
+    def test_board_data_huge_identity_stamps_serialisable(self):
+        # Lane 5843: board_data stamped raw hostile
+        # identity values, so the next json write raised.
+        huge = self.HUGE
+        row = corners_row(
+            eventId=huge, home=huge, away=huge, kickoff_wat=huge,
+            verdict="SELECTION", market=huge, specifier=huge,
+            outcome=huge, data_tier=huge,
+            headline_market=huge, headline_outcome=huge,
+            headline_divergence=huge)
+        data = board_presentation.board_data(
+            [row], NOW, scored_days=huge, sample_size=huge)
+        json.dumps(data)
+        card = data["cards"][0]
+        for key in ("fixture_id", "home", "away", "kickoff",
+                    "market", "outcome", "verdict_data_tier",
+                    "headline_market", "headline_outcome",
+                    "headline_divergence"):
+            self.assertIsNone(card[key], key)
+        self.assertEqual(card["specifier"], "")
+        self.assertIsNone(data["header"]["scored_days"])
+        self.assertIsNone(data["header"]["sample_size"])
+        honest = board_presentation.board_data(
+            [corners_row()], NOW, scored_days=21,
+            sample_size=1550)
+        json.dumps(honest)
+        self.assertEqual(
+            honest["cards"][0]["fixture_id"], "sr:match:5654")
+        self.assertEqual(honest["cards"][0]["home"], "Home")
+        self.assertEqual(
+            honest["cards"][0]["market"], "Total Corners")
+        self.assertEqual(honest["header"]["scored_days"], 21)
+        self.assertEqual(honest["header"]["sample_size"], 1550)
+
+    def test_superscript_digit_string_count_fails_closed(self):
+        # Lane 5844: a superscript two or circled one
+        # passed the digit check and raised ValueError in
+        # int conversion in the count guard.
+        for bad in ("²", "①"):
+            self.assertEqual(
+                board_presentation.strongest_heading(bad),
+                "Strongest picks: none qualified", bad)
+            line = board_presentation.interim_confidence_line(
+                scored_days=bad, sample_size=10)
+            self.assertNotIn("scored days", line, bad)
+            self.assertIn("sample size 10", line, bad)
+            line = board_presentation.interim_confidence_line(
+                scored_days=21, sample_size=bad)
+            self.assertIn("21 scored days", line, bad)
+            self.assertNotIn("sample size", line, bad)
+            line = board_presentation.interim_confidence_line(
+                scored_days=bad, sample_size=bad)
+            self.assertIn("not recorded", line, bad)
+            self.assertEqual(
+                board_presentation.bindable_market_count({
+                    "placeholder_markets_bind": True,
+                    "placeholder_bindable_markets": bad}), 0, bad)
+            record = board_presentation.exclusion_record(
+                {"market_count": bad})
+            self.assertIsNone(record["market_count"], bad)
+        self.assertEqual(
+            board_presentation.strongest_heading("3"),
+            "Strongest 3")
+        self.assertEqual(
+            board_presentation.strongest_heading("٣"),
+            "Strongest 3")
+        self.assertEqual(
+            board_presentation.bindable_market_count({
+                "placeholder_markets_bind": True,
+                "placeholder_bindable_markets": "4"}), 4)
+        self.assertEqual(
+            board_presentation.exclusion_record(
+                {"market_count": "7"})["market_count"], 7)
+
+    def test_split_placeholder_drops_non_dict_rows(self):
+        # Lane 5848 decision: non-dict rows drop in the
+        # split so the shape fails closed and the lane
+        # 5835 expectation stands. Honest dict rows keep
+        # their reading.
+        self.assertEqual(
+            board_presentation.split_placeholder_fixtures(
+                ["corner"]), ([], []))
+        honest = {"eventId": "sr:match:5654", "home": "Home"}
+        kept, excluded = \
+            board_presentation.split_placeholder_fixtures(
+                [honest, "corner", 123, None])
+        self.assertEqual(kept, [honest])
+        self.assertEqual(excluded, [])
 
 
 if __name__ == "__main__":

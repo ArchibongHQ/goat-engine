@@ -45,10 +45,11 @@ def _safe_repr(value):
 
 
 def _count(value):
-    """Bounded count guard, lane 5841: a count past a
-    trillion, or a digit string past twelve digits, is
-    not a board count and reads as not recorded before
-    any integer conversion or formatting, never raises."""
+    """Bounded count guard, lane 5841 and lane 5848: a
+    count past a trillion, a digit string past twelve
+    digits, or a superscript or circled digit string the
+    conversion refuses is not a board count and reads as
+    not recorded, never raises."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -61,7 +62,31 @@ def _count(value):
         text = value.strip()
         digits = text[1:] if text[:1] in ("+", "-") else text
         if digits.isdigit() and len(digits) <= 12:
-            return int(text)
+            # Guard the conversion itself, lane 5844: a
+            # superscript or circled digit passes isdigit
+            # and raises ValueError in int(), so it reads
+            # as not recorded, never raises. Digit strings
+            # the conversion accepts keep reading as counts.
+            try:
+                return int(text)
+            except ValueError:
+                return None
+    return None
+
+
+def _stamp_scalar(value):
+    """Bounded scalar stamp, lane 5848: an honest identity
+    or label scalar stamps exactly as recorded, while a
+    huge integer, a non-finite number or a container reads
+    as not recorded, so the stamped surface stays
+    serialisable and never raises on the next json write.
+    """
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= 10 ** 12 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     return None
 
 
@@ -375,6 +400,18 @@ def _num(value):
         return None
 
 
+def _lb_pts(lb):
+    """Cautious value points for the clean band, lane 5848:
+    lb_ev of exactly 0.0 is zero points inside the band,
+    never a missing reading, so the guarded value tests
+    for None instead of truthiness. An overflowed product
+    reads as below the band, never raises."""
+    if lb is None:
+        return None
+    pts = _num(lb * 100.0)
+    return pts if pts is not None else -1e308
+
+
 def parse_time(value):
     if value is None:
         return None
@@ -430,10 +467,15 @@ def _row(v):
     _hashable before any dict key or set membership, and
     non-finite values read through _num, lane 5838, so
     they fail closed the same way. Huge integer values
-    read through _text and _count, lane 5841, and
-    arithmetic results read back through _num before
-    returning or printing, so a huge integer or an
-    overflowed result fails closed the same way."""
+    read through _text and _count, lane 5841, arithmetic
+    results read back through _num before returning or
+    printing, numeric fields read through _num before
+    the clean pool probe with a probe failure reading as
+    clean_pool_unavailable, identity stamps read through
+    _stamp_scalar, and superscript digit strings read through
+    the guarded count conversion, lane 5848, so a huge
+    integer, a hostile digit string or an overflowed
+    result fails closed the same way."""
     return v if isinstance(v, dict) else {}
 
 
@@ -867,19 +909,78 @@ def _under_direction(v):
             and outcome == "no"
 
 
+def _probe_copy(value):
+    """Probe copy with numeric fields sanitised, lane 5848:
+    a huge integer or non-finite number anywhere in the
+    row, nested included, reads as not recorded before
+    leg_parity converts it, so the probe never raises
+    OverflowError on a hostile confidence, odds or lb_ev
+    value. Honest values copy exactly, and the verdict
+    itself is never stamped."""
+    if isinstance(value, dict):
+        return {key: _probe_copy(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_probe_copy(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_probe_copy(item) for item in value)
+    if isinstance(value, (int, float)) \
+            and not isinstance(value, bool) \
+            and _num(value) is None:
+        return None
+    return value
+
+
+_PROBE_NUMERIC_KEYS = frozenset({
+    "confidence", "odds", "lb_ev", "lb_chance", "c_hat",
+    "ev_value", "implied_prob", "p_win_pct", "p_lose_pct",
+    "p_push_pct", "audited_odds", "bound_odds",
+    "ranking_penalty_pts"})
+
+
+def _hostile_probe_numeric(value):
+    """True when an admission numeric field, nested
+    included, carries a huge integer or non-finite
+    number, lane 5848. Honest numbers and missing fields
+    read clean."""
+    if isinstance(value, dict):
+        return any(
+            (key in _PROBE_NUMERIC_KEYS
+             and isinstance(item, (int, float))
+             and not isinstance(item, bool)
+             and _num(item) is None)
+            or _hostile_probe_numeric(item)
+            for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_hostile_probe_numeric(item)
+                   for item in value)
+    return False
+
+
 def _clean_pool_probe(v):
     """(admission_reasons, shippable) from leg_parity, the same
     admission the slip builder clean pool uses, judged on a copy
     so presentation never stamps the verdict. Import failure
-    fails closed: no proof, no slip-eligible label."""
+    fails closed: no proof, no slip-eligible label. A probe
+    failure reads the same way, lane 5848."""
     try:
         import leg_parity
     except Exception:  # noqa: BLE001 - fail closed, named below
         return ["clean_pool_unavailable"], False
-    probe = dict(_row(v))
-    leg_parity.ensure_lb_fields(probe)
-    return (leg_parity.admission_reasons("single_pick", probe),
-            leg_parity.shippable_proof_ok(probe))
+    if _hostile_probe_numeric(_row(v)):
+        # A huge or non-finite admission number is corrupt
+        # proof, lane 5848: sanitising it away would let
+        # the leg ship on the remaining fields while the
+        # card prints the number as not available, so the
+        # probe reads unavailable and not shippable.
+        return ["clean_pool_unavailable"], False
+    probe = _probe_copy(_row(v))
+    try:
+        leg_parity.ensure_lb_fields(probe)
+        return (leg_parity.admission_reasons("single_pick", probe),
+                leg_parity.shippable_proof_ok(probe))
+    except Exception:  # noqa: BLE001 - fail closed, lane 5848
+        return ["clean_pool_unavailable"], False
 
 
 def gate_pass(v, booking_time=None):
@@ -1094,7 +1195,7 @@ def headline_pass(v, booking_time=None):
     lb = _num(v.get("lb_ev"))
     clean_band = (v.get("slip_eligible") is True and ev is not None
                   and ev <= 0 and lb is not None
-                  and (_num(lb * 100.0) or -1e308) >= CLEAN_BAND_LB_EV_PTS)
+                  and _lb_pts(lb) >= CLEAN_BAND_LB_EV_PTS)
     blocking = {"negative_ev", "negative_value_edge", "data_thin",
                 "raw_edge_quarantine", "below_confidence_floor",
                 "raw_edge_nonpositive"}
@@ -1111,7 +1212,7 @@ def headline_pass(v, booking_time=None):
     if v.get("slip_eligible") is True:
         if ev is not None and ev <= 0:
             return lb is not None \
-                and (_num(lb * 100.0) or -1e308) >= CLEAN_BAND_LB_EV_PTS
+                and _lb_pts(lb) >= CLEAN_BAND_LB_EV_PTS
         return ev is not None
     if ev is None or ev <= 0:
         return False
@@ -1499,17 +1600,21 @@ def exclusion_record(row, reason_code=None, reason=None):
             reason_code = "no_verdict_unexplained"
             reason = reason or ("Listed fixture has no verdict and "
                                 "no recorded exclusion reason")
+    # Identity stamps read through _stamp_scalar, lane 5848, so
+    # a huge integer identity value reads as not recorded
+    # and the record stays serialisable.
     return {
-        "eventId": row.get("eventId"),
-        "home": row.get("home"),
-        "away": row.get("away"),
-        "league": row.get("league"),
-        "kickoff_wat": row.get("kickoff_wat") or row.get("ko"),
-        "event_source": row.get("event_source"),
+        "eventId": _stamp_scalar(row.get("eventId")),
+        "home": _stamp_scalar(row.get("home")),
+        "away": _stamp_scalar(row.get("away")),
+        "league": _stamp_scalar(row.get("league")),
+        "kickoff_wat": _stamp_scalar(row.get("kickoff_wat")
+                              or row.get("ko")),
+        "event_source": _stamp_scalar(row.get("event_source")),
         "market_count": _listed_market_total(row),
         "bindable_markets": bindable,
-        "reason_code": reason_code,
-        "reason": reason,
+        "reason_code": _stamp_scalar(reason_code),
+        "reason": _stamp_scalar(reason),
     }
 
 
@@ -1518,12 +1623,16 @@ def split_placeholder_fixtures(rows):
 
     Placeholder rows with bindable markets are kept and stamped.
     Placeholder rows with none are excluded as named records.
-    Every other row is kept untouched.
+    Every other dict row is kept untouched. A non-dict row
+    drops, lane 5848 decision, so the shape fails closed
+    as no row, matching the lane 5835 expectation and the
+    whole file non-dict rule.
     """
     kept, excluded = [], []
     for row in _rows(rows):
-        if isinstance(row, dict) and is_placeholder_id(
-                row.get("eventId")):
+        if not isinstance(row, dict):
+            continue
+        if is_placeholder_id(row.get("eventId")):
             stamp_placeholder(row)
             if row["placeholder_markets_bind"]:
                 kept.append(row)
@@ -1694,15 +1803,22 @@ def future_selection_index(verdicts, now, anchor_by_id=None):
     # Non-dict mapping fails closed through _mapping,
     # lane 5835.
     anchors = _mapping(anchor_by_id)
+    # Identity stamps read through _stamp_scalar, lane
+    # 5848, so the index surface stays serialisable.
     return [{
-        "eventId": v.get("eventId"),
-        "home": v.get("home"), "away": v.get("away"),
-        "league": v.get("league"),
-        "kickoff_wat": v.get("kickoff_wat") or v.get("kickoff"),
-        "market": v.get("market"), "outcome": v.get("outcome"),
-        "specifier": v.get("specifier"),
-        "odds": v.get("odds"), "confidence": v.get("confidence"),
-        "anchor": _map_get(anchors, v.get("eventId")),
+        "eventId": _stamp_scalar(v.get("eventId")),
+        "home": _stamp_scalar(v.get("home")),
+        "away": _stamp_scalar(v.get("away")),
+        "league": _stamp_scalar(v.get("league")),
+        "kickoff_wat": _stamp_scalar(v.get("kickoff_wat")
+                                     or v.get("kickoff")),
+        "market": _stamp_scalar(v.get("market")),
+        "outcome": _stamp_scalar(v.get("outcome")),
+        "specifier": _stamp_scalar(v.get("specifier")),
+        "odds": _num(v.get("odds")),
+        "confidence": _num(v.get("confidence")),
+        "anchor": _stamp_scalar(
+            _map_get(anchors, v.get("eventId"))),
     } for v in future_selections(verdicts, now)]
 
 
@@ -2222,28 +2338,36 @@ def board_data(verdicts, build_time, delivery_time=None,
             _pair = claimed_probability.card_pair(_card_row)
         reason = (no_bet_reason(v, build_time)
                   if v.get("verdict") != "SELECTION" else None)
+        # Identity and label stamps read through _stamp_scalar,
+        # lane 5848: a huge integer identity value reads
+        # as not recorded, so the board data surface stays
+        # serialisable. Honest scalars stamp exactly.
         cards.append({
-            "fixture_id": v.get("eventId"),
-            "home": v.get("home"), "away": v.get("away"),
-            "kickoff": v.get("kickoff_wat") or v.get("kickoff"),
-            "verdict": v.get("verdict"),
-            "market": v.get("market"),
-            "specifier": v.get("specifier") or "",
-            "outcome": v.get("outcome"), "odds": _num(v.get("odds")),
+            "fixture_id": _stamp_scalar(v.get("eventId")),
+            "home": _stamp_scalar(v.get("home")),
+            "away": _stamp_scalar(v.get("away")),
+            "kickoff": _stamp_scalar(v.get("kickoff_wat")
+                              or v.get("kickoff")),
+            "verdict": _stamp_scalar(v.get("verdict")),
+            "market": _stamp_scalar(v.get("market")),
+            "specifier": _stamp_scalar(v.get("specifier")) or "",
+            "outcome": _stamp_scalar(v.get("outcome")),
+            "odds": _num(v.get("odds")),
             "thin_data": bool(v.get("thin_data")),
-            "verdict_data_tier": v.get("data_tier"),
-            "headline_market": v.get("headline_market")
-            or v.get("market"),
-            "headline_outcome": v.get("headline_outcome")
-            or v.get("outcome"),
-            "headline_divergence": v.get("headline_divergence"),
+            "verdict_data_tier": _stamp_scalar(v.get("data_tier")),
+            "headline_market": _stamp_scalar(v.get("headline_market")
+                                      or v.get("market")),
+            "headline_outcome": _stamp_scalar(v.get("headline_outcome")
+                                       or v.get("outcome")),
+            "headline_divergence": _stamp_scalar(
+                v.get("headline_divergence")),
             "ranking_labels": ranking_labels(v),
             "arbiter_final": arbiter_final(v),
             "card_label": pick_label(v, build_time),
             "card_text": card_text(v, build_time),
             "coverage_vector": cov["vector"],
             "coverage_tier": cov["tier"],
-            "data_tier": v.get("data_tier") or cov["tier"],
+            "data_tier": _stamp_scalar(v.get("data_tier")) or cov["tier"],
             "reason_code": reason["code"] if reason else None,
             "slip_eligible": gate_pass(v, build_time),
             "audit_label": state["label"],
@@ -2258,25 +2382,25 @@ def board_data(verdicts, build_time, delivery_time=None,
             "headline_ev_pts": ev,
             "headline_ev_fraction": (_num(ev / 100.0)
                                      if ev is not None else None),
-            "confidence_pct": (_pair["confidence_pct"] if _pair
+            "confidence_pct": (_num(_pair["confidence_pct"]) if _pair
                                else conf),
             "confidence_fraction": (
-                _pair["confidence_fraction"] if _pair
+                _num(_pair["confidence_fraction"]) if _pair
                 else (_num(conf / 100.0)
                       if conf is not None else None)),
             "claimed_probability_status": (
-                _pair["claimed_probability_status"] if _pair
+                _stamp_scalar(_pair["claimed_probability_status"]) if _pair
                 else "not_signed"),
             "claimed_probability_reason": (
-                _pair["claimed_probability_reason"] if _pair else None),
+                _stamp_scalar(_pair["claimed_probability_reason"]) if _pair else None),
             "claimed_probability_scale": (
-                _pair["claimed_probability_scale"] if _pair else None),
+                _stamp_scalar(_pair["claimed_probability_scale"]) if _pair else None),
             "claimed_probability_basis": (
-                _pair["claimed_probability_basis"] if _pair else None),
+                _stamp_scalar(_pair["claimed_probability_basis"]) if _pair else None),
             "claimed_probability_source": (
-                _pair["claimed_probability_source"] if _pair else None),
+                _stamp_scalar(_pair["claimed_probability_source"]) if _pair else None),
             "claimed_probability_sha256": (
-                _pair["claimed_probability_sha256"] if _pair else None),
+                _stamp_scalar(_pair["claimed_probability_sha256"]) if _pair else None),
             "odds_age_hours": (
                 round(_age_minutes(v, build_time) / 60.0, 3)
                 if _age_minutes(v, build_time) is not None else None),
@@ -2329,8 +2453,8 @@ def board_data(verdicts, build_time, delivery_time=None,
                            if cutoff_time else None,
             "bookable_rule": "kickoff more than %d minutes after "
                              "booking" % BOOKABLE_BUFFER_MINUTES,
-            "scored_days": scored_days,
-            "sample_size": sample_size,
+            "scored_days": _count(scored_days),
+            "sample_size": _count(sample_size),
             "counts": counts,
             "reconciliation": reconciliation,
             "odds_age": odds_age_stats(verdicts, build_time),
@@ -2371,9 +2495,11 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
         eid = _text(f.get("eventId") or "")
         if eid.startswith("sr:match:11111111"):
             derived.append({
-                "eventId": eid, "home": f.get("home"),
-                "away": f.get("away"), "league": f.get("league"),
-                "ko": f.get("ko") or f.get("kickoff_wat"),
+                "eventId": eid, "home": _stamp_scalar(f.get("home")),
+                "away": _stamp_scalar(f.get("away")),
+                "league": _stamp_scalar(f.get("league")),
+                "ko": _stamp_scalar(f.get("ko")
+                             or f.get("kickoff_wat")),
                 "reason": "phantom_11111111",
                 "reason_text": "placeholder event id with no "
                                "Sportradar record; excluded from "
