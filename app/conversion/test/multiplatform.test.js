@@ -705,3 +705,45 @@ test('check leg echo strips fullwidth and residue host forms, honest text unchan
   assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - U.S. Soccer');
   assert.equal(r.check.extra[0].market, 'Over 1.5');
 });
+
+test('check leg echo strips dotted userinfo, bracketed and separator host forms, honest text unchanged', async () => {
+  const hostiles = [
+    'user.name@evil\\evil', 'user.name@evil/evil', 'user.name@evil../evil',
+    'user.name@evil.a\\evil', 'a.b@[::1]\\evil', 'user.name@127.1\\evil',
+    'user.name@evil.com\\evil',
+    '[::ffff:127.0.0.1]/evil', '[::ffff:127.0.0.1]\\evil', '[v7.a]/evil',
+    'evil.com-\\evil', 'evil.com_\\evil', 'evil.com~\\evil', '[::1]-\\evil',
+    'user@evil-\\evil', 'user@evil_host\\evil', 'evil_host.com\\evil',
+    'evil.com-../evil', '[::1]_/evil', 'user@evil~/evil',
+    'evil.com⁄evil', 'evil.com∕evil', 'evil.com⧸evil',
+    'evil.com∖evil', 'evil.com⧵evil',
+    'evil。com/evil', 'evil｡com/evil', 'evil､com/evil',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('127'), text);
+    assert.ok(!text.includes('user'), text);
+    assert.ok(!text.includes('host'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'St. Johnstone', Opp2: 'A.B. Copenhagen', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - A.B. Copenhagen');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});

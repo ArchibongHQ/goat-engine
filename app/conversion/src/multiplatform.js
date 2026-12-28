@@ -116,9 +116,11 @@ function safeItems(arr) {
 // label, bare IPv4 including shorthand, hex and single integer
 // forms of six or more digits and one character final label
 // hosts with a slash, backslash, port, query or fragment
-// suffix, each allowing trailing dots before the suffix, and
-// bracketed IPv6 hosts with an optional zone
-// identifier remove too, so a short hostile extra leg cannot
+// suffix, each allowing trailing dots and hyphen, underscore
+// or tilde separators before the suffix, and bracketed IPv6
+// hosts including an IPv4 tail, an IPvFuture form and an
+// optional zone identifier remove too, so a short hostile
+// extra leg cannot
 // plant a tappable link or a
 // direction override beside the withheld result. Honest dotted
 // text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3
@@ -129,14 +131,20 @@ function safeItems(arr) {
 // Unknown scheme tokens without a slash, such as sms:, stay
 // by name. Text is folded with unicode NFKC first, so
 // fullwidth host letters and digits read as the plain host a
-// URL parser would see and strip the same way.
+// URL parser would see and strip the same way. Ideographic
+// full stops and commas read as a plain dot before the URL
+// pattern, so they join host labels instead of vanishing, and
+// unicode slash lookalikes count as a suffix separator.
+// Honest ideographic punctuation in echoed text reads as a
+// dot, echo shaping only.
 // Identity comparison already ran on the full values; this only
 // shapes what is handed back.
-const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u3002\uff0e\uff61]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\.*(?:[:/?#\\][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.*(?:[:/?#\\][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.*[:/?#\\][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.*[:/?#\\][^\s]*|(?:[^\s@]+@)?[a-z0-9-]+\.[a-z]\.*[:/?#\\][^\s]*|[^\s@]+@[a-z0-9-]+\.*(?:[:/?#\\][^\s]*)?|(?:[^\s@]+@)?\[[0-9a-f:]+(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[:/?#\\][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
+const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\uff0e]/gu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\d{1,3}){0,3}|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|(?:[^\s@]+@)?[a-z0-9_-]+\.[a-z]\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|[^\s@]+@[a-z0-9_-]+(?!\.[a-z0-9_-])\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{2,}\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
-    ? v.normalize('NFKC').replace(/[\u0000-\u001f\u007f]/g, ' ')
+    ? v.normalize('NFKC').replace(/[\u3002\u3001]/g, '.')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')
       .replace(ECHO_URL_RE, ' ')
       .replace(/ {2,}/g, ' ').trim()
