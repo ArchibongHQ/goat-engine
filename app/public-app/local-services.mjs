@@ -598,10 +598,20 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
   db.data.dsrRequests = db.data.dsrRequests || [];
   db.data.exclusionHashes = db.data.exclusionHashes || [];
   const failures = new Map(); // email -> { count, lockedUntil }
-  const issue = (user) => {
+  // MFA state from a verified Clerk exchange, strict shape only:
+  // verified exactly true with a finite age at least 0, anything
+  // else reads false with a null age. Recorded on the session row
+  // so a later admin step-up check has evidence to read. No route
+  // reads it yet, so behaviour is unchanged.
+  const mfaRecord = (meta) => meta?.mfaVerified === true
+    && Number.isFinite(meta.mfaAgeMin) && meta.mfaAgeMin >= 0
+    ? { mfaVerified: true, mfaAgeMin: meta.mfaAgeMin }
+    : { mfaVerified: false, mfaAgeMin: null };
+  const issue = (user, mfaMeta) => {
     const token = randomBytes(32).toString('hex');
     const t = now();
-    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs });
+    const mfa = mfaMeta === undefined ? {} : { ...mfaRecord(mfaMeta), mfaRecordedAt: t };
+    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs, ...mfa });
     db.save();
     return token;
   };
@@ -653,7 +663,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     // from the signed payment webhook, Free Trial from the trial
     // start the server runs after this returns. No password is ever
     // stored for a Clerk user, and no email is trusted from claims.
-    provisionClerk(principal, { ageDeclared18, legalVersion } = {}) {
+    provisionClerk(principal, { ageDeclared18, legalVersion } = {}, mfaMeta = null) {
+      // mfaMeta is a separate argument from the client body on
+      // purpose: only the server exchange route may pass the
+      // verifier result fields, a body field can never forge them.
       if (!principal?.id || typeof principal.id !== 'string')
         return { ok: false, reason: 'missing_subject' };
       let user = db.data.users.find((u) => u.clerkId === principal.id);
@@ -675,13 +688,13 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
         db.data.users.push(user);
         db.audit('auth.clerk_provisioned', { userId: user.id }, now());
         return { ok: true, provisioned: true, trialAlreadyUsed: Boolean(tomb?.trialUsed),
-          user: publicUser(user), token: issue(user) };
+          user: publicUser(user), token: issue(user, mfaMeta) };
       }
       if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
       user.roles = roles;
       user.clerkTier = principal.tier || null;
       db.audit('auth.clerk_login', { userId: user.id }, now());
-      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user) };
+      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user, mfaMeta) };
     },
     acceptLegal(userId, legalVersion) {
       const user = db.data.users.find((u) => u.id === userId);

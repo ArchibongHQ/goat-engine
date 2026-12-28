@@ -35,7 +35,7 @@ function issuerFrom(env) {
 
 export function createClerkSessionVerifier({ env = process.env, fetchImpl = globalThis.fetch,
   now = () => Date.now(), jwksTtlMs = 10 * 60_000, clockSkewSec = 30,
-  jwksForceCooldownMs = 60_000, jwksTimeoutMs = 5_000, adminMfaMaxAgeMin = 12 * 60 } = {}) {
+  jwksForceCooldownMs = 60_000, jwksTimeoutMs = 5_000, adminMfaMaxAgeMin = 5 } = {}) {
   const issuer = issuerFrom(env);
   const parties = (env.CLERK_AUTHORIZED_PARTIES || '').split(',').map((s) => s.trim()).filter(Boolean);
   let cache = null; // { keys: Map kid->KeyObject, fetchedAt }
@@ -113,14 +113,19 @@ export function createClerkSessionVerifier({ env = process.env, fetchImpl = glob
       // factor]; -1 means that factor was never verified this session.
       // Strict types: null, empty string and arrays coerce to >= 0 in
       // JavaScript and must never count as a verified second factor.
-      // Freshness: a second factor from long ago is not an admin
-      // step-up, so admin MFA ages out after adminMfaMaxAgeMin.
+      // Freshness: admin actions need a second factor at most
+      // adminMfaMaxAgeMin old, 5 minutes by owner ruling. The gate
+      // fires only for role admin, so ordinary sign in never needs
+      // a second factor. Age rides the return so the app session
+      // record can carry it; null means never verified or malformed.
+      const mfaAgeMin = Array.isArray(claims.fva)
+        && Number.isFinite(claims.fva[1]) && claims.fva[1] >= 0
+        ? claims.fva[1] : null;
       const mfaVerified = Array.isArray(claims.fva)
         && Number.isFinite(claims.fva[0]) && claims.fva[0] >= 0
-        && Number.isFinite(claims.fva[1]) && claims.fva[1] >= 0
-        && claims.fva[1] <= adminMfaMaxAgeMin;
+        && mfaAgeMin !== null && mfaAgeMin <= adminMfaMaxAgeMin;
       if (principal.roles.includes('admin') && !mfaVerified) return { ok: false, reason: 'mfa_required' };
-      return { ok: true, principal, sessionId: claims.sid || null, mfaVerified };
+      return { ok: true, principal, sessionId: claims.sid || null, mfaVerified, mfaAgeMin };
     },
   };
 }
