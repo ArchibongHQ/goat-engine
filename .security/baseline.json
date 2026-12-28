@@ -97,12 +97,12 @@
       "reviewer": "lane31 security review, independent of the lane26 scanner author"
     },
     {
-      "rule": "SEC-PLAINTEXT-HTTP",
-      "path": "app/public-app/test/strategy-dashboard-b21.test.mjs",
-      "fingerprint": "c7e16a861a6470f5",
-      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "rule": "SEC-EVAL-EXEC",
+      "path": "app/tests/dashboard-code-grammar.test.js",
+      "fingerprint": "4e6e527eac7ff17c",
+      "reason": "Confirmed test-only dynamic load. The test compiles a slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane5965 slice E scanner fix on 28 December 2026, with fresh and security reaffirm owed on the fixed head before the slot.",
       "expiry": "2027-03-24",
-      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+      "reviewer": "lane5965 scanner fix, fresh and security reaffirm owed before slot"
     },
     {
       "rule": "SEC-PLAINTEXT-HTTP",

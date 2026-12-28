@@ -101,11 +101,11 @@ class ChannelWordingTests(unittest.TestCase):
         import build_telegram_codes_message as bcm
         with tempfile.TemporaryDirectory() as run:
             with open(os.path.join(run, "codes.json"), "w") as f:
-                json.dump({"codes": {"3 odds": "wat123",
+                json.dump({"codes": {"3 odds": "XYZ123",
                                      "xG 10": ""},
                            "slips": [
                                {"category": "three_odds",
-                                "name": "3 odds", "code": "wat123",
+                                "name": "3 odds", "code": "XYZ123",
                                 "legs": [{"home": "Home",
                                           "away": "Away",
                                           "market": "Over/Under",
@@ -124,10 +124,10 @@ class ChannelWordingTests(unittest.TestCase):
             with open(os.path.join(run, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": []}, f)
             text = bcm.build(run, "2026-12-25")
-        self.assertIn("wat123", text)
+        self.assertIn("XYZ123", text)
         self.assertEqual(
             reader_wording.scan_channel_text(text, "telegram",
-                              exact_values=["wat123"]), [],
+                              exact_values=["XYZ123"]), [],
             text)
         self.assertNotIn("WAT", text)
         # The builder prints its own plain empty reason for
@@ -142,10 +142,10 @@ class ChannelWordingTests(unittest.TestCase):
             run = os.path.join(tmp, "2026-12-25")
             os.makedirs(run)
             with open(os.path.join(run, "codes.json"), "w") as f:
-                json.dump({"codes": {"3 odds": "wat123",
+                json.dump({"codes": {"3 odds": "XYZ123",
                                      "xG 10": ""},
                            "slips": [
-                               {"category": "3 odds", "code": "wat123",
+                               {"category": "3 odds", "code": "XYZ123",
                                 "legs": 2, "combined_odds": 3.1},
                                {"category": "xG 10", "code": "",
                                 "empty_reason":
@@ -181,9 +181,9 @@ class ChannelWordingTests(unittest.TestCase):
                            ("main", main_text)):
             self.assertEqual(
                 reader_wording.scan_channel_text(text, "whatsapp",
-                                  exact_values=["wat123"]),
+                                  exact_values=["XYZ123"]),
                 [], name + ": " + text)
-        self.assertIn("wat123", board["delivery_text"])
+        self.assertIn("XYZ123", board["delivery_text"])
         self.assertIn("Nigerian time", board["delivery_text"])
         # The withheld notice file bytes are the sent bytes, so
         # the ledger hash binds the cleaned text actually sent.
@@ -200,12 +200,12 @@ class ChannelWordingTests(unittest.TestCase):
                           "reason": "lb_ev strong at 07:00 WAT, "
                                     "+3 pts, xg rising."}]}
         text = sfl.build_message(
-            slip, {"code": "wat123", "totalOdds": 2.5,
+            slip, {"code": "XYZ123", "totalOdds": 2.5,
                    "booked": 1, "requested": 1})
-        self.assertIn("wat123", text)
+        self.assertIn("XYZ123", text)
         self.assertEqual(
             reader_wording.scan_channel_text(text, "whatsapp",
-                                  exact_values=["wat123"]), [],
+                                  exact_values=["XYZ123"]), [],
             text)
         self.assertIn("Nigerian time", text)
 
@@ -233,10 +233,10 @@ class ChannelWordingTests(unittest.TestCase):
             os.makedirs(run)
             with open(os.path.join(
                     run, "feeling_lucky_code.json"), "w") as f:
-                json.dump({"code": "wat123"}, f)
+                json.dump({"code": "XYZ123"}, f)
             path = os.path.join(run, "feeling_lucky_message.txt")
             with open(path, "w", encoding="utf-8") as f:
-                f.write("Feeling Lucky 07:00 WAT, code wat123, "
+                f.write("Feeling Lucky 07:00 WAT, code XYZ123, "
                         "+3 pts.\n")
             payload = cw.build_feeling_lucky_payload(
                 run, "2026-12-25")
@@ -245,9 +245,9 @@ class ChannelWordingTests(unittest.TestCase):
         self.assertEqual(payload["delivery_text_source"], path)
         self.assertEqual(
             reader_wording.scan_channel_text(sent, "whatsapp",
-                              exact_values=["wat123"]), [],
+                              exact_values=["XYZ123"]), [],
             sent)
-        self.assertIn("wat123", sent)
+        self.assertIn("XYZ123", sent)
         self.assertIn("Nigerian time", sent)
 
 
@@ -319,11 +319,11 @@ class ReviewBlockerTests(unittest.TestCase):
     def test_caption_cleans_and_keeps_named_code(self):
         import send_telegram
         caption = send_telegram.clean_caption(
-            "Board 07:00 WAT code wat123 load "
-            "https://www.sportybet.com/ng/?shareCode=wat123 "
+            "Board 07:00 WAT code XYZ123 load "
+            "https://www.sportybet.com/ng/?shareCode=XYZ123 "
             "+3 pts")
-        self.assertIn("wat123", caption)
-        self.assertIn("shareCode=wat123", caption)
+        self.assertIn("XYZ123", caption)
+        self.assertIn("shareCode=XYZ123", caption)
         self.assertIn("Nigerian time", caption)
         self.assertIn("+3 points", caption)
 
@@ -348,19 +348,19 @@ class ReviewBlockerTests(unittest.TestCase):
 
     def test_exact_list_cannot_mask_shorthand(self):
         cleaned = reader_wording.clean_and_scan_channel(
-            "Board 07:00 WAT, +3 pts, xG rising, code wat123",
+            "Board 07:00 WAT, +3 pts, xG rising, code XYZ123",
             "telegram",
-            exact_values=["WAT", "pts", "xG", "wat123"])
+            exact_values=["WAT", "pts", "xG", "XYZ123"])
         self.assertIn("Nigerian time", cleaned)
         self.assertIn("+3 points", cleaned)
         self.assertIn("expected goals rising", cleaned)
-        self.assertIn("code wat123", cleaned)
+        self.assertIn("code XYZ123", cleaned)
 
     def test_caption_code_label_without_link_keeps_code(self):
         import send_telegram
         caption = send_telegram.clean_caption(
-            "Board 07:00 WAT, SportyBet code: wat123, +3 pts")
-        self.assertIn("code: wat123", caption)
+            "Board 07:00 WAT, SportyBet code: XYZ123, +3 pts")
+        self.assertIn("code: XYZ123", caption)
         self.assertIn("Nigerian time", caption)
         self.assertIn("+3 points", caption)
 
@@ -460,8 +460,8 @@ class ReviewBlockerTests(unittest.TestCase):
             "Steady 5 diff | " + link,
             long_cancelled,
             "Reissued code: wat999 (reissue of code: diff).",
-            "Codes\ndiff\nBold 10 wat123",
-            "Codes\r\ndiff\r\nBold 10 wat123",
+            "Codes\ndiff\nBold 10 XYZ123",
+            "Codes\r\ndiff\r\nBold 10 XYZ123",
         )
         for text in cases:
             cleaned = reader_wording.clean_and_scan_channel(
@@ -545,21 +545,21 @@ class ReviewBlockerTests(unittest.TestCase):
             {"3 odds": "NEW111"},
             {"slips": [{"code": "NEW222"}],
              "cancelled_codes": [
-                 {"category": "Bold 10", "code": "Diff"}]},
+                 {"category": "Bold 10", "code": "DIFF11"}]},
             {"slips": [{"category": "NONSENIOR",
-                        "code": "Top5"}],
-             "codes": {"Overnight": "Nats"}},
-            [("3 odds", "Devig")])
-        for code in ("NEW111", "NEW222", "Diff", "Top5",
-                     "Nats", "Devig"):
+                        "code": "TOP511"}],
+             "codes": {"Overnight": "NATS11"}},
+            [("3 odds", "DEVIG1")])
+        for code in ("NEW111", "NEW222", "DIFF11", "TOP511",
+                     "NATS11", "DEVIG1"):
             self.assertIn(code, exact)
         banner = (
-            "<li>3 odds SportyBet code: <b>Devig</b></li>"
-            "<p>Non senior code: Top5 beside its link.</p>")
+            "<li>3 odds SportyBet code: <b>DEVIG1</b></li>"
+            "<p>Non senior code: TOP511 beside its link.</p>")
         cleaned = reader_wording.clean_and_scan(
             banner, "report", exact_values=exact)
-        self.assertIn("<b>Devig</b>", cleaned)
-        self.assertIn("code: Top5", cleaned)
+        self.assertIn("<b>DEVIG1</b>", cleaned)
+        self.assertIn("code: TOP511", cleaned)
 
     def test_capitalised_residual_forms_are_banned(self):
         cleaned = reader_wording.clean_and_scan_channel(

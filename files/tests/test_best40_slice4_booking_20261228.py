@@ -79,7 +79,7 @@ class BookingTest(unittest.TestCase):
 
         def mint(legs):
             minted.append(legs)
-            return "CODE%d" % len(minted)
+            return "CODE%02d" % len(minted)
 
         out = arbiter_booking.book_final_slips(
             slips, BOARD, live_lookup, mint, now=NOW)
@@ -109,7 +109,7 @@ class BookingTest(unittest.TestCase):
             s["bookable"] = False
         out = arbiter_booking.book_final_slips(
             slips, BOARD, live_lookup,
-            lambda legs: "CODE%d" % len(legs), now=NOW)
+            lambda legs: "CODE%02d" % len(legs), now=NOW)
         self.assertEqual(out["status"], "booked")
         self.assertEqual(len(out["codes"]), 2)
         for code in out["codes"]:

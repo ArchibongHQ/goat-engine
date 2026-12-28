@@ -83,7 +83,7 @@ class FakeMint:
              leg["bound_odds"])
             for leg in legs
         ])
-        return {"code": "DRY1133", "ticket_legs": len(legs)}
+        return {"code": "DRY133", "ticket_legs": len(legs)}
 
 
 class BookingDryProofLane1133Test(unittest.TestCase):
@@ -157,7 +157,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
 
         reloaded = BSA.load_journal(self.journal_path)
         booked_surface = copy.deepcopy(reloaded["slips"]["3 odds"])
-        entry["code"] = "MUTATED1"
+        entry["code"] = "MUTAT1"
         legs[0]["bound_outcome"] = "Under 1.5"
         fake.seen[0][0] = ("mutated",)
         reloaded_again = BSA.load_journal(self.journal_path)
@@ -188,11 +188,11 @@ class BookingDryProofLane1133Test(unittest.TestCase):
         leg_hash = booking_journal.leg_set_hash(
             legs, category=CATEGORY)
         first = booking_journal.record_cancelled_tombstone(
-            self.journal_path, "CANCEL1133", CATEGORY, GENERATION,
+            self.journal_path, "CAN133", CATEGORY, GENERATION,
             leg_hash, "cancelled in dry proof",
             cancelled_at_utc="2026-12-26T00:33:00+00:00")
         second = booking_journal.record_cancelled_tombstone(
-            self.journal_path, "CANCEL1134", CATEGORY, GENERATION,
+            self.journal_path, "CAN134", CATEGORY, GENERATION,
             leg_hash, "second cancelled code in dry proof",
             cancelled_at_utc="2026-12-26T00:34:00+00:00")
         with open(self.journal_path, encoding="utf-8") as fh:
@@ -201,12 +201,12 @@ class BookingDryProofLane1133Test(unittest.TestCase):
         self.assertEqual(doc["cancelled_tombstones"][1], second)
         match = booking_journal.tombstone_match(
             doc, CATEGORY, GENERATION, leg_hash,
-            recorded_code="CANCEL1133")
+            recorded_code="CAN133")
         self.assertIsNotNone(match)
         refusal = booking_journal.tombstone_refusal(
             match, CATEGORY, GENERATION)
         self.assertIn("cancelled-code tombstone match", refusal)
-        self.assertTrue("CANCEL1133" not in refusal)
+        self.assertTrue("CAN133" not in refusal)
 
     def mutation_results(self):
         results = {}
@@ -300,7 +300,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
         leg_hash = booking_journal.leg_set_hash(
             legs, category=CATEGORY)
         booking_journal.record_cancelled_tombstone(
-            tomb_path, "CANCEL1133", CATEGORY, GENERATION, leg_hash,
+            tomb_path, "CAN133", CATEGORY, GENERATION, leg_hash,
             "cancelled in dry proof",
             cancelled_at_utc="2026-12-26T00:33:00+00:00")
         with open(tomb_path, encoding="utf-8") as fh:
@@ -312,7 +312,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
             before = fh.read()
         try:
             booking_journal.record_cancelled_tombstone(
-                tomb_path, "CANCEL1133", CATEGORY, GENERATION,
+                tomb_path, "CAN133", CATEGORY, GENERATION,
                 leg_hash, "cancelled in dry proof",
                 cancelled_at_utc="2026-12-26T00:33:00+00:00")
             refusal = "not_refused"
@@ -342,7 +342,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
         code_path = os.path.join(
             self.td.name, "feeling_lucky_code.json")
         self.write_json(code_path, {
-            "code": "DRY1133", "generation_id": GENERATION,
+            "code": "DRY133", "generation_id": GENERATION,
             "board_fingerprint": "fingerprint-1133",
             "marker": MARKER,
         })
@@ -363,7 +363,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
             leg_hash
         match = booking_journal.tombstone_match(
             cancelled_doc, CATEGORY, GENERATION, leg_hash,
-            recorded_code="CANCEL1133")
+            recorded_code="CAN133")
         refusal = booking_journal.tombstone_refusal(
             match, CATEGORY, GENERATION) if match else ""
         results["cancelled_code_resubmitted"] = (
@@ -505,7 +505,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
             fh.write(dup)
         with self.assertRaises(ValueError):
             booking_journal.record_cancelled_tombstone(
-                self.journal_path, "DRY1133", CATEGORY, GENERATION,
+                self.journal_path, "DRY133", CATEGORY, GENERATION,
                 "a" * 64, "synthetic")
         with open(self.journal_path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), dup)
@@ -542,7 +542,7 @@ class BookingDryProofLane1133Test(unittest.TestCase):
         self.write_json(record, {
             "generation_id": "newer-generation",
             "board_fingerprint": "newer-fingerprint"})
-        entry = {"code": "DRY1133", "generation_id": GENERATION,
+        entry = {"code": "DRY133", "generation_id": GENERATION,
                  "board_fingerprint": "older-fingerprint"}
         refusal = book_feeling_lucky.standing_code_record_refusal(
             entry, record)
