@@ -185,9 +185,10 @@ def _write_json_exclusive(path, payload):
     A fixed temp name can be planted as a hardlink or symlink and
     opened for writing would truncate the outside file. mkstemp makes
     a fresh inode in the target folder so os.replace swaps the target
-    name itself, preserves the existing target mode when present
-    (a symlink target gets 0o644, never the outside file mode), and
-    unlinks the temp on any failure.
+    name itself, preserves the existing target permission bits when
+    present (a symlink target gets 0o644, never the outside file
+    mode, and setuid, setgid or sticky bits are never carried
+    over), and unlinks the temp on any failure.
     """
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(
@@ -201,7 +202,10 @@ def _write_json_exclusive(path, payload):
             # the new file. os.stat follows the link, so guard first.
             mode = 0o644
         else:
-            mode = stat.S_IMODE(os.stat(path).st_mode)
+            # Permission bits only: S_IMODE also keeps setuid,
+            # setgid and sticky, which a planted regular target
+            # must not pass to the new JSON file.
+            mode = stat.S_IMODE(os.stat(path).st_mode) & 0o777
         os.chmod(tmp, mode)
         os.replace(tmp, path)
         tmp = None

@@ -161,6 +161,26 @@ class PipelineWatchdogTempWritersTest(unittest.TestCase):
                          if name != os.path.basename(path)]
             self.assertEqual(leftovers, [], label)
 
+    def test_special_mode_bits_not_preserved(self):
+        # Lane 4705 probe: a planted regular target at 4755 kept
+        # setuid through the write because S_IMODE keeps special
+        # bits. Preserved mode must be permission bits only.
+        if os.name == "nt":
+            self.skipTest("special mode bits are POSIX only")
+        for special in (0o4755, 0o2755, 0o1755):
+            for label, path, call in self._cases(RECORD):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("planted")
+                os.chmod(path, special)
+                if stat.S_IMODE(os.stat(path).st_mode) != special:
+                    self.skipTest(
+                        "host drops special bits on chmod: %o" % special)
+                call()
+                self.assertEqual(
+                    stat.S_IMODE(os.stat(path).st_mode), 0o755,
+                    "%s %o" % (label, special))
+                self._assert_output_exact(path, RECORD)
+
     def test_no_fixed_temp_writer_remains_and_census_shrunk(self):
         self.assertNotIn('tmp = path + ".tmp"', SOURCE)
         self.assertIn("mkstemp", SOURCE)
