@@ -1,5 +1,8 @@
 // Paystack proof evidence wiring, lane 4745 (28 Dec 2026), stacked
-// on lane 4727.
+// on lane 4727. Lane 4757 fix stacked on lane 4745: hostile
+// observed objects refuse by name instead of throwing, report
+// fields are snapshotted once so a flipping getter cannot yield
+// impossible counts, and counts stay inside the safe integer range.
 //
 // The proof record builder (proof-record.mjs) and its caller
 // (proof-caller.mjs) had no producer, so a proof run operator hand
@@ -33,7 +36,7 @@
 // for the builder to judge, unknown fields included.
 import { writePaystackProofRecord } from './proof-caller.mjs';
 
-const isCount = (value) => Number.isInteger(value) && value >= 0;
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 // Read the aggregate report once and check its shape. Any failure
 // refuses by name; report values are never echoed into the error.
@@ -42,11 +45,24 @@ function readReport(payments) {
     if (!payments || typeof payments.reconciliationReport !== 'function') return null;
     const report = payments.reconciliationReport();
     if (!report || typeof report !== 'object' || Array.isArray(report)) return null;
-    if (!isCount(report.paidCount) || !isCount(report.mismatchCount)) return null;
-    if (!Array.isArray(report.orphanPayments)
-      || !Array.isArray(report.orphanEntitlements)) return null;
-    if (report.orphanPayments.length > report.paidCount) return null;
-    return report;
+    // Snapshot each field and length exactly once, then validate and
+    // compute from the snapshot only: a getter that answers one
+    // value during validation and another during arithmetic cannot
+    // produce joined below zero or any other impossible count.
+    const paidCount = report.paidCount;
+    const mismatchCount = report.mismatchCount;
+    const orphanPayments = report.orphanPayments;
+    const orphanEntitlements = report.orphanEntitlements;
+    if (!isCount(paidCount) || !isCount(mismatchCount)) return null;
+    if (!Array.isArray(orphanPayments) || !Array.isArray(orphanEntitlements)) return null;
+    const orphanPaymentCount = orphanPayments.length;
+    const orphanEntitlementCount = orphanEntitlements.length;
+    if (!isCount(orphanPaymentCount) || !isCount(orphanEntitlementCount)) return null;
+    if (orphanPaymentCount > paidCount) return null;
+    const checked = paidCount + orphanEntitlementCount + mismatchCount;
+    const orphans = orphanPaymentCount + orphanEntitlementCount;
+    if (!Number.isSafeInteger(checked) || !Number.isSafeInteger(orphans)) return null;
+    return { paidCount, mismatchCount, orphanPaymentCount, orphanEntitlementCount };
   } catch {
     return null;
   }
@@ -55,30 +71,49 @@ function readReport(payments) {
 // Build builder evidence from operator observations plus the runtime
 // reconciliation counts. A hand supplied reconciliation refuses, so
 // unexplained zero can only come from the payments state itself.
-export function evidenceFromPayments({ payments, observed } = {}) {
-  if (!observed || typeof observed !== 'object' || Array.isArray(observed)) {
+export function evidenceFromPayments(input = {}) {
+  let payments;
+  let observed;
+  let snapshot;
+  try {
+    ({ payments, observed } = input ?? {});
+    if (!observed || typeof observed !== 'object' || Array.isArray(observed)) {
+      return { ok: false, errors: ['observed_evidence_invalid'] };
+    }
+    if ('reconciliation' in observed) {
+      return { ok: false, errors: ['reconciliation_must_come_from_payments'] };
+    }
+    // Snapshot once inside the guard: a throwing getter or proxy
+    // refuses by name with nothing echoed, and the builder judges
+    // plain values, never a live hostile object.
+    snapshot = { ...observed };
+  } catch {
     return { ok: false, errors: ['observed_evidence_invalid'] };
-  }
-  if ('reconciliation' in observed) {
-    return { ok: false, errors: ['reconciliation_must_come_from_payments'] };
   }
   const report = readReport(payments);
   if (!report) return { ok: false, errors: ['payments_reconciliation_unreadable'] };
-  const orphans = report.orphanPayments.length + report.orphanEntitlements.length;
   const reconciliation = {
-    checked: report.paidCount + report.orphanEntitlements.length + report.mismatchCount,
-    joined: report.paidCount - report.orphanPayments.length,
-    orphans,
+    checked: report.paidCount + report.orphanEntitlementCount + report.mismatchCount,
+    joined: report.paidCount - report.orphanPaymentCount,
+    orphans: report.orphanPaymentCount + report.orphanEntitlementCount,
     unexplained: report.mismatchCount,
   };
-  return { ok: true, evidence: { ...observed, reconciliation } };
+  return { ok: true, evidence: { ...snapshot, reconciliation } };
 }
 
 // Wire the derived evidence through the existing caller: the record
 // is written once and never overwritten, a not proven run is still
 // kept as evidence, and refused evidence writes nothing. Exit codes
 // match the caller, with 2 for evidence refused here or there.
-export function recordPaystackProof({ payments, observed, outputPath } = {}) {
+export function recordPaystackProof(input = {}) {
+  let payments;
+  let observed;
+  let outputPath;
+  try {
+    ({ payments, observed, outputPath } = input ?? {});
+  } catch {
+    return { ok: false, exitCode: 2, errors: ['observed_evidence_invalid'] };
+  }
   const built = evidenceFromPayments({ payments, observed });
   if (!built.ok) return { ok: false, exitCode: 2, errors: built.errors };
   return writePaystackProofRecord({ evidence: built.evidence, outputPath });
