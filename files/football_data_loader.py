@@ -93,8 +93,10 @@ Stdlib only.
 
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime
 
 REFRESH_TIMEOUT_SECONDS = 900  # refresh.py downloads 21 CSVs; 15 min cap
@@ -502,6 +504,41 @@ def write_football_data_json(run_dir, result):
         return None
 
 
+def _write_events_atomic(path, text):
+    """Write events text to path through an exclusive temp inode.
+
+    Inputs: target path and the exact text to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created, so a missing
+    target folder raises as the old fixed name open did.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".football-data-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def attach_to_events(run_dir, result):
     """Attach each fixture's packet block to its event in events.json.
 
@@ -551,19 +588,12 @@ def attach_to_events(run_dir, result):
         attached += 1
         if block.get("covered"):
             covered += 1
-    tmp_path = events_path + ".fd_tmp"
     try:
-        with open(tmp_path, "w") as f:
-            json.dump(events, f)
-        os.replace(tmp_path, events_path)
+        _write_events_atomic(events_path, json.dumps(events))
     except Exception as exc:
         print("football_data_loader: attach_to_events: could not write %s "
               "(%s: %s); attached 0 blocks — check disk space"
               % (events_path, type(exc).__name__, exc), file=sys.stderr)
-        try:
-            os.remove(tmp_path)
-        except Exception:
-            pass
         return (0, 0)
     return (attached, covered)
 
