@@ -39,6 +39,10 @@ float, str and dict shapes read as lawful values, so a
 hostile subclass whose text, magnitude, comparison or hash
 raises or lies counts malformed or unrankable instead of
 raising out of the builder or inventing identity.
+Security fix 4, lane 4876: known fields data tier, story
+family and kickoff clean in leg cleaning, so an unclean
+value drops at the shared root instead of echoing into
+agreement, Arbiter or GOAT legs.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -323,6 +327,35 @@ def _clean_leg(leg, engine, census):
                 del out[name]
             else:
                 out[name] = number
+    # Known fields travel only in their clean shape, lane
+    # 4876. Rank gating alone left a huge integer or
+    # infinity data tier, a long story family and a huge,
+    # hostile or long kickoff echoing into agreement,
+    # Arbiter and GOAT legs, where serialising raised or
+    # carried unbounded text. An unclean value drops here
+    # at the shared root and the rank gate still names a
+    # dropped rank field, so nothing is repaired by
+    # guessing and no category invents the field back.
+    if "data_tier" in out:
+        tier = out["data_tier"]
+        clean_tier = (
+            (type(tier) is int
+             and 0 <= tier < 10 ** MAX_IDENTITY_TEXT)
+            or (type(tier) is float and math.isfinite(tier)
+                and tier.is_integer()
+                and 0 <= tier < 10 ** MAX_IDENTITY_TEXT))
+        if not clean_tier:
+            del out["data_tier"]
+    if "story_family" in out:
+        family = out["story_family"]
+        if type(family) is not str or not family.strip() \
+                or len(family) > MAX_IDENTITY_TEXT:
+            del out["story_family"]
+    if "kickoff" in out:
+        kickoff = out["kickoff"]
+        if type(kickoff) is not str or not kickoff \
+                or len(kickoff) > 64:
+            del out["kickoff"]
     return out
 
 
