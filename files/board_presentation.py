@@ -343,8 +343,16 @@ def _labels(v):
             # evade the board stale fence.
             if val.strip():
                 out.append(val.strip())
-        elif isinstance(val, (list, tuple)):
-            out.extend(str(x) for x in val)
+        elif isinstance(val, (list, tuple, set, frozenset, dict)):
+            # A dict reads as its keys, the same reading
+            # leg_parity.gate_label_list applies on the slip
+            # side, lane 5787: a dict stale label must not
+            # fence on the slip side and evade here.
+            # Real string items strip like the string form,
+            # lane 5779: a padded list stale label must not
+            # evade the fence its string form triggers.
+            out.extend(x.strip() if isinstance(x, str)
+                       else str(x) for x in val)
     return out
 
 
@@ -543,20 +551,39 @@ def _audit_label(v):
 def audit_stale(v):
     """Stale evidence audit, wherever recorded. A stale audit
     judged a different pick, so it never slips: a fresh audit on
-    the exact final leg is required first, fail closed."""
+    the exact final leg is required first, fail closed.
+
+    One definition over every location and label shape
+    audit_state and leg_parity already read, lane 5787: the
+    top level stamps, the stale label in string, list, tuple,
+    set or dict form, and a stale stamp inside either audit
+    name in the top level, goal_verifier or engine_selfcheck
+    holder. A stamped audit bound to a different selection is
+    stale the same way audit_state judges it, unless a bound
+    audit on the exact final leg replaces it. The stamped
+    reading is label aware: a NOT_SUPPORTED stamp alone stays
+    ranking evidence on the signed final and never becomes a
+    stale fence here, while an explicit stale stamp above
+    still fences every row, signed included."""
     v = v if isinstance(v, dict) else {}
     if v.get("evidence_audit_stale") is True \
             or v.get("audit_stale") is True \
             or "evidence_audit_stale" in _labels(v):
         return True
-    for block in ("engine_selfcheck", "goal_verifier"):
-        holder = v.get(block)
-        audit = (holder.get("evidence_audit")
-                 if isinstance(holder, dict) else None) or {}
-        if isinstance(audit, dict) and (
-                audit.get("evidence_stale") is True
-                or audit.get("stale") is True):
-            return True
+    audits = []
+    gv = v.get("goal_verifier")
+    for holder in (v, gv, v.get("engine_selfcheck")):
+        if isinstance(holder, dict):
+            audits += [holder.get(name) for name in
+                       ("evidence_audit", "swap_target_audit")
+                       if isinstance(holder.get(name), dict)
+                       and holder.get(name)]
+    if any(audit.get("evidence_stale") is True
+           or audit.get("stale") is True for audit in audits):
+        return True
+    stamped = [a for a in audits if _audit_key(a) is not None]
+    if stamped and not any(_audit_bound(a, v) for a in audits):
+        return accepted_audit_label(v) != "NOT_SUPPORTED"
     return False
 
 
@@ -604,13 +631,20 @@ def _is_corners(v):
     a real string market name. Containers, bytes, numbers
     and booleans fail closed as not corners, so a malformed
     row can never gain the exemption from a representation,
-    and an honest padded stamp still counts.
+    and an honest padded stamp still counts. A blank or
+    container primary stamp is no stamp at all, lane 5779:
+    the first usable string stamp with non-blank content
+    across market_family then family judges, so an honest
+    non-corners primary still governs over the secondary.
     """
     if not isinstance(v, dict):
         return False
-    raw_fam = v.get("market_family") or v.get("family")
-    fam = raw_fam.strip().lower() \
-        if isinstance(raw_fam, str) else ""
+    fam = ""
+    for key in ("market_family", "family"):
+        raw_fam = v.get(key)
+        if isinstance(raw_fam, str) and raw_fam.strip():
+            fam = raw_fam.strip().lower()
+            break
     market = v.get("market")
     return fam in ("corner", "corners") or (
         isinstance(market, str)
@@ -717,7 +751,8 @@ def gate_pass(v, booking_time=None):
     the card wording still never calls it value at or below
     zero headline EV (Q2).
     """
-    v = v or {}
+    # Non-dict row fails closed, never raises, lane 5787.
+    v = v if isinstance(v, dict) else {}
     if v.get("verdict") != "SELECTION":
         return False
     nested = v.get("one_engine") if isinstance(
@@ -759,7 +794,8 @@ def gate_pass(v, booking_time=None):
 def watchlist_reason(v, booking_time=None):
     """Plain reason a pick is watchlist, naming every blocker.
     Empty string when the pick is slip-eligible."""
-    v = v or {}
+    # Non-dict row fails closed, never raises, lane 5787.
+    v = v if isinstance(v, dict) else {}
     if gate_pass(v, booking_time):
         return ""
     parts = []
@@ -941,7 +977,8 @@ def headline_pass(v, booking_time=None):
 def pick_label(v, booking_time=None):
     """Q1/Q6 split labels. Gate-failed picks are analysis only and
     are never called a selection recommendation."""
-    v = v or {}
+    # Non-dict row fails closed, never raises, lane 5779.
+    v = v if isinstance(v, dict) else {}
     if booking_time is not None and started(v, booking_time):
         return "Started, not bookable"
     if v.get("verdict") != "SELECTION":
@@ -1772,7 +1809,8 @@ def card_text(v, booking_time=None):
     """The printed card line as plain text. build_report renders
     this exact string as the market line, and structured board
     data copies it, so a checker never scrapes HTML."""
-    v = v or {}
+    # Non-dict row fails closed, never raises, lane 5787.
+    v = v if isinstance(v, dict) else {}
     label = pick_label(v, booking_time)
     if v.get("verdict") != "SELECTION":
         reason = no_bet_reason(v, booking_time)

@@ -22,6 +22,18 @@ card text judges stale through the one audit_stale
 definition, corners identity counts only real string family
 and market values, and non-dict rows fail closed without
 raising while a string gate label reads as one label.
+
+Lane 5787 closes the two lane 5780 security blockers: the
+stale definition covers every location and label shape
+audit_state and leg_parity already read, label aware so a
+NOT_SUPPORTED signed final keeps its ranking scope, and
+non-dict rows fail closed at the presentation entry points.
+Lane 5779 fresh blockers land in the same fix: a padded list
+stale label strips like the string form, a blank or container
+primary family stamp yields to the first usable string stamp
+while an honest non-corners primary still governs, and
+pick_label normalises a non-dict row like the other entry
+points.
 """
 import copy
 import os
@@ -254,6 +266,107 @@ class TestSecurityBlockersLane5758(unittest.TestCase):
             self.assertFalse(board_presentation.arbiter_final(bad))
             self.assertFalse(board_presentation.audit_stale(bad))
             self.assertFalse(board_presentation._is_corners(bad))
+
+class TestSecurityBlockersLane5787(unittest.TestCase):
+    def test_wider_stale_shapes_fence_gate_reason_and_card(self):
+        shapes = (
+            {"gate_labels": {"evidence_audit_stale": 1}},
+            {"labels": {"evidence_audit_stale": True}},
+            {"evidence_audit": {"verdict": "UNVERIFIABLE",
+                                "stale": True}},
+            {"goal_verifier": {
+                "action": "KEEP", "trigger": "NONE",
+                "evidence_audit": {"verdict": "UNVERIFIABLE"},
+                "swap_target_audit": {
+                    "verdict": "UNVERIFIABLE", "stale": True}}},
+            {"goal_verifier": {
+                "action": "KEEP", "trigger": "NONE",
+                "evidence_audit": {
+                    "verdict": "UNVERIFIABLE",
+                    "evidence_key": {
+                        "eventId": "sr:match:5654",
+                        "market": "Total Corners",
+                        "outcome": "Over 8.5",
+                        "specifier": "total=8.5",
+                        "odds": 1.40}}}},
+        )
+        for kw in shapes:
+            row = corners_row(**kw)
+            text = board_presentation.card_text(row, NOW)
+            self.assertTrue(
+                board_presentation.audit_stale(row), kw)
+            self.assertTrue(
+                board_presentation.audit_blocked(row), kw)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW), kw)
+            self.assertIn(
+                "stale",
+                board_presentation.watchlist_reason(row, NOW), kw)
+            self.assertIn("stale", text, kw)
+            self.assertNotIn("printed ranking evidence", text, kw)
+
+    def test_not_supported_signed_final_keeps_ranking_scope(self):
+        # An unbound NOT_SUPPORTED stamp alone is ranking
+        # evidence on the signed final, never a stale fence.
+        row = corners_row(
+            evidence_verdict="NOT_SUPPORTED", gate_labels=[],
+            goal_verifier={"evidence_audit": {
+                "verdict": "NOT_SUPPORTED",
+                "evidence_key": {
+                    "eventId": "sr:match:5654",
+                    "market": "Total Corners",
+                    "outcome": "Over 8.5",
+                    "specifier": "total=8.5", "odds": 1.40}}})
+        self.assertFalse(board_presentation.audit_stale(row))
+        self.assertFalse(board_presentation.audit_blocked(row))
+        self.assertIn("stays in slips",
+                      board_presentation.card_text(row, NOW))
+
+    def test_non_dict_rows_fail_closed_at_presentation(self):
+        for bad in (["corner"], "corner", 123):
+            self.assertFalse(
+                board_presentation.gate_pass(bad, NOW), bad)
+            self.assertIsInstance(
+                board_presentation.watchlist_reason(bad, NOW), str)
+            self.assertIsInstance(
+                board_presentation.card_text(bad, NOW), str)
+
+
+class TestFreshBlockersLane5779(unittest.TestCase):
+    def test_padded_list_stale_label_fences_all_surfaces(self):
+        row = corners_row(gate_labels=[" evidence_audit_stale "])
+        text = board_presentation.card_text(row, NOW)
+        self.assertFalse(board_presentation.gate_pass(row, NOW))
+        self.assertIn(
+            "stale",
+            board_presentation.watchlist_reason(row, NOW))
+        self.assertIn("stale", text)
+        self.assertNotIn("printed ranking evidence", text)
+
+    def test_blank_or_container_primary_family_yields(self):
+        for primary in (" ", ["goals"], {"x": "goals"}, 123):
+            row = corners_row(market="Total",
+                              market_family=primary,
+                              family="corners")
+            self.assertFalse(
+                board_presentation.audit_blocked(row), primary)
+            unsigned = corners_row(
+                market="Total", market_family=primary,
+                family="corners", arbiter_final=False, arbiter=None)
+            self.assertIn(
+                "SUPPORTED",
+                board_presentation.watchlist_reason(
+                    unsigned, NOW), primary)
+
+    def test_honest_non_corners_primary_still_governs(self):
+        row = corners_row(market="Total", market_family="goals",
+                          family="corners")
+        self.assertTrue(board_presentation.audit_blocked(row))
+
+    def test_non_dict_pick_label_fails_closed(self):
+        for bad in (["corner"], "corner", 123):
+            self.assertEqual(
+                board_presentation.pick_label(bad, NOW), "No bet")
 
 
 if __name__ == "__main__":
