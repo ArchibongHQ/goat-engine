@@ -8,9 +8,9 @@ remains a separate WhatsApp-only special, not a board category.
 Arbiter final picks are the booked pool for the existing
 categories. The Best 40 engine pool categories are the owner
 named exception, defined here with their pool and ranking named;
-their builder lands in slice 3, so this module records them
-empty with the reason named and never fills them from Arbiter
-finals. One name, one definition, one pool. Layout version is
+their builder landed in slice 3 and builds them from the
+persisted engine legs, never from Arbiter finals. Booking is
+slice 4, so Best 40 rows stay bookable false until then. One name, one definition, one pool. Layout version is
 part of every slip key. Live by owner order 20 Dec 2026.
 """
 import json
@@ -18,6 +18,7 @@ import math
 import os
 
 import arbiter_card
+import best40_builder
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "arbiter_config.json")
@@ -45,9 +46,9 @@ _DEFS = [
     ("nonsenior", "NONSENIOR", "optional", 40, 40, "booked", "nonsenior"),
     ("overnight", "Overnight", "optional", 40, 40, "early", "overnight"),
     ("xg_10", "xG 10", "optional", 10, 10, "booked", "xg"),
-    # Best 40 five, Peter 28 Dec 2026. Status defined until the
-    # slice 3 builder lands: empty with reason, never bookable,
-    # never filled from Arbiter finals in this module.
+    # Best 40 five, Peter 28 Dec 2026. Status defined: built
+    # by the slice 3 builder from engine legs, bookable false
+    # until slice 4 booking, never filled from Arbiter finals.
     ("oracle_best_40", "Oracle only Best 40", "optional", 40, 40, "defined", "best40"),
     ("goat_best_40", "GOAT only Best 40", "optional", 40, 40, "defined", "best40"),
     ("oracle_goat_best_40", "Oracle and GOAT Best 40", "optional", 40, 40, "defined", "best40"),
@@ -244,7 +245,7 @@ def slip_metrics(legs, exposure):
     }
 
 
-def build_slips(final_picks, cfg=None):
+def build_slips(final_picks, cfg=None, engine_legs=None):
     """Build the final set from Arbiter final picks only.
 
     Three Odds allocates first, Lottery second, other core next
@@ -277,12 +278,33 @@ def build_slips(final_picks, cfg=None):
         "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
         "overnight", "lottery_ticket", "singles_basket",
         "feeling_lucky"}
+    best40_rows = None
+    if engine_legs is not None:
+        best40_rows = best40_builder.build_best40(
+            engine_legs, final_picks)
     for definition in sorted(definitions(cfg), key=allocation_rank):
         if definition["status"] == "defined":
-            # Best 40 definitions, slice 2. The engine pool
-            # builder is slice 3. Record empty with the reason
-            # named; never fill from Arbiter finals, never pad,
-            # no code. Optional class, so this never withholds.
+            # Best 40 builder, slice 3, Peter 28 Dec 2026.
+            # Legs build from the persisted engine pools with
+            # the settled ranking, refill and exact agreement.
+            # Booking is slice 4, so the row stays bookable
+            # false with no code and no link. No engine legs
+            # supplied records empty with the reason named,
+            # never filled from Arbiter finals, never padded.
+            # Optional class, so this never withholds.
+            if best40_rows is None:
+                row = {"legs": [], "qualified": 0, "census": {},
+                       "notes": [],
+                       "shortfall": "no engine legs supplied: "
+                                    "Best 40 pool absent, empty "
+                                    "with reason named"}
+            else:
+                row = best40_rows[definition["key"]]
+            legs = [_stamp_clean_floor(dict(leg), cfg)
+                    for leg in row["legs"]]
+            for leg in legs:
+                exposure[leg_identity(leg)] = exposure.get(
+                    leg_identity(leg), 0) + 1
             slips.append({
                 "key": definition["key"],
                 "slip_key": definition["slip_key"],
@@ -290,16 +312,16 @@ def build_slips(final_picks, cfg=None):
                 "group": definition["group"],
                 "status": definition["status"],
                 "bookable": False,
-                "legs": [],
-                "notes": ["Best 40 builder pending (slice 3): "
-                          "definition only, empty with reason "
-                          "named, never padded"],
-                "empty_reason": "Best 40 builder pending "
-                                "(slice 3): definition only",
-                "ships_short": True,
+                "legs": legs,
+                "qualified": row["qualified"],
+                "census": row["census"],
+                "notes": list(row["notes"]) + (
+                    [row["shortfall"]] if row["shortfall"] else []),
+                "empty_reason": row["shortfall"] if not legs else None,
+                "ships_short": len(legs) < definition["max_legs"],
                 "labelled_lottery": False,
                 "trial": None,
-                "metrics": slip_metrics([], exposure),
+                "metrics": slip_metrics(legs, exposure),
             })
             continue
         legs, seen_events = [], set()

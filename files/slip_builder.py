@@ -226,6 +226,7 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 # broken run folder and fails loud, never a silent unranked pool.
 import claimed_probability as _claimed_probability
 import one_engine  # Slice A: published score ranking
+import best40_builder as _best40
 import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
@@ -320,8 +321,8 @@ DEFAULT_LEAGUE_TABLE_PATH = os.path.join(
 VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
                      "composite_first_reach", "accumulate",
                      "best40")
-# Best 40 engine pools, Peter 28 Dec 2026. The builder for
-# these pools is slice 3; slice 2 defines and validates only.
+# Best 40 engine pools, Peter 28 Dec 2026. Slice 2 defined
+# and validated them; the slice 3 builder builds the legs.
 VALID_BEST40_POOLS = ("oracle", "goat", "oracle_goat",
                       "agreement", "arbiter_final")
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
@@ -10187,6 +10188,69 @@ def _complete_fixture_coverage(built, verdicts, eligible,
     }
 
 
+def _best40_rows_from_verdicts(verdicts):
+    """Best 40 rows from verdict Arbiter stamps, or (None, {}).
+
+    Slice 1 persists full engine legs on the stamp. Arbiter
+    finals are the chosen engine leg of each signed selection
+    verdict, exact identity, never an unsigned engine leg.
+    """
+    engine_legs, finals, by_event = [], [], {}
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        by_event[str(v.get("eventId"))] = v
+        stamp = v.get("arbiter") or {}
+        legs = stamp.get("engine_legs")
+        if isinstance(legs, dict):
+            engine_legs.append(legs)
+            chosen = stamp.get("chosen_engine")
+            if chosen in ("goat", "oracle") \
+                    and v.get("verdict") == "SELECTION" \
+                    and isinstance(legs.get(chosen), dict):
+                final = dict(legs[chosen])
+                final["source"] = "arbiter_final"
+                final["chosen_engine"] = chosen
+                finals.append(final)
+    if not engine_legs:
+        return None, {}
+    return _best40.build_best40(engine_legs, finals), by_event
+
+
+def _best40_generic_leg(leg, by_event):
+    """One Best 40 leg in the generic builder leg shape.
+
+    Engine origin stamps on the leg and prints from slice 4.
+    Identity, odds and probability carry exactly as persisted.
+    """
+    v = by_event.get(str(leg["event_id"])) or {}
+    out = {
+        "eventId": leg["event_id"], "home": v.get("home"),
+        "away": v.get("away"), "league": v.get("league"),
+        "kickoff_wat": v.get("kickoff_wat") or leg.get("kickoff"),
+        "verdict": "SELECTION", "market": leg["market"],
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg["outcome"], "odds": float(leg["odds"]),
+        "raw_prob": round(float(leg["probability"]) * 100.0, 4),
+        "confidence": round(float(leg["probability"]) * 100.0, 4),
+        "engine_origin": leg["engine"],
+        "sourced_from": "best40:%s" % leg["engine"],
+        "early_pass_done": False,
+    }
+    if leg.get("market_id"):
+        out["market_id"] = str(leg["market_id"])
+        out["bookAs"] = {"market_id": str(leg["market_id"]),
+                         "market_name": leg["market"],
+                         "specifier": leg.get("specifier") or "",
+                         "selection_desc": leg["outcome"]}
+    for key in ("goat_probability", "oracle_probability",
+                "agreement_gap", "agreement_stamped",
+                "agreement_strong", "chosen_engine"):
+        if key in leg:
+            out[key] = leg[key]
+    return out
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -10414,7 +10478,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
-        if _parity is not None and legs:
+        if _parity is not None and legs and \
+                _build.get("kind") != "best40":
             _by_id = {str(v.get("eventId")): v for v in verdicts
                       if isinstance(v, dict)}
             _kept = []
@@ -10489,7 +10554,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
         if _doctrine is not None and legs and name not in (
-                "singles_basket", "lottery_ticket") and not _build.get(
+                "singles_basket", "lottery_ticket") and \
+                _build.get("kind") != "best40" and not _build.get(
                 "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
@@ -10535,8 +10601,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # slip, enforced here with story-aligned alternatives from
         # the eligible pool; quota/band slips preserve count and
         # label UNMET. Carried Overnight is already booked.
-        if legs and not (name == "overnight" and any(
-                v.get("early_pass_done") for v in legs)):
+        if legs and _build.get("kind") != "best40" and not (
+                name == "overnight" and any(
+                    v.get("early_pass_done") for v in legs)):
             notes = list(notes or [])
             # Story-aligned alternatives first, then the rest of
             # the eligible pool: restricting to story-aligned only
@@ -10697,6 +10764,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         }
 
     _GOAL_RUSH_WITHOUT[0] = None  # B34: no stale stash across boards
+    _best40_cache = []
     for name in build_order:
         if name not in approved:
             # Phase 4: a phase4_only category (top_5) is not built
@@ -10725,16 +10793,29 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                      "(early_slips.json), already booked, never "
                      "re-booked."])
         elif kind == "best40":
-            # Best 40 slice 2 definitions only, Peter 28 Dec
-            # 2026. The engine pool builder is slice 3. Record
-            # empty with the reason named, qualified zero, never
-            # filled from the eligible Arbiter pool, never
-            # padded, no code. Optional class: never withholds.
-            _record(name, [], 0,
-                    "Best 40 builder pending (slice 3): "
-                    "definition only, empty with reason named",
-                    ["Best 40 builder pending (slice 3): "
-                     "definition only, never padded"])
+            # Best 40 builder, slice 3, Peter 28 Dec 2026.
+            # Engine legs ride the Arbiter stamp slice 1
+            # persists on each verdict. The settled ranking,
+            # refill and exact agreement build the row; booking
+            # and SportyBet links are slice 4, so no code here.
+            # No stamp records empty with the reason named,
+            # never filled from the eligible pool, never padded.
+            # Optional class: never withholds the board.
+            if not _best40_cache:
+                _best40_cache.append(
+                    _best40_rows_from_verdicts(verdicts))
+            _rows, _by_event = _best40_cache[0]
+            if _rows is None:
+                _record(name, [], 0,
+                        "no engine legs supplied: Best 40 pool "
+                        "absent, empty with reason named",
+                        ["no engine legs supplied, never padded"])
+            else:
+                _row = _rows[name]
+                _legs = [_best40_generic_leg(leg, _by_event)
+                         for leg in _row["legs"]]
+                _record(name, _legs, _row["qualified"],
+                        _row["shortfall"], list(_row["notes"]))
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
                 cat, ranked_eligible, cfg, verdicts=verdicts)
