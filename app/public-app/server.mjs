@@ -350,6 +350,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     try { await vendors.email.send({ to: row.email, ...renderTemplate('export_ready'), idempotencyKey: `export_ready:${user.id}:${exportDate}` }); }
     catch (e) { await vendors.errors.capture(e, { route: 'export-ready-email' }); }
   };
+  // Account deleted mail, lane 4661: fires only after a real account
+  // deletion returns ok with a receipt. The address is captured from
+  // the stored row before deletion erases it, never from the request.
+  // Failure is captured and never blocks the delete reply. The send
+  // result is never read as receipt.
+  const sendAccountDeletedEmail = async (user, email, deleted) => {
+    if (!deleted?.receipt?.deletedAt || !user?.id || !email) return;
+    const deletionDate = new Date(deleted.receipt.deletedAt)
+      .toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+    try { await vendors.email.send({ to: email, ...renderTemplate('account_deleted'), idempotencyKey: `account_deleted:${user.id}:${deletionDate}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'account-deleted-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -1682,7 +1694,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           if (exported?.exportedAt) await sendExportReadyEmail(user, exported);
           return json(res, 200, exported);
         }
-        if (path === '/api/dashboard/account' && req.method === 'DELETE') return json(res, 200, dashboard.deleteAccount(user.id));
+        if (path === '/api/dashboard/account' && req.method === 'DELETE') {
+          const row = db.data.users.find((u) => u.id === user.id);
+          const deleted = dashboard.deleteAccount(user.id);
+          if (deleted?.ok && deleted?.deleted && deleted?.receipt?.deletedAt) await sendAccountDeletedEmail(user, row?.email, deleted);
+          return json(res, 200, deleted);
+        }
         if (path === '/api/dashboard/conversations/export' && req.method === 'GET') return json(res, 200, dashboard.exportConversations(user.id));
         if (path === '/api/dashboard/conversations' && req.method === 'DELETE') return json(res, 200, dashboard.deleteConversations(user.id));
         return json(res, 404, { error: 'not_found' });

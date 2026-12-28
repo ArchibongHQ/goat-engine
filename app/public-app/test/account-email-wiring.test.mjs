@@ -403,3 +403,40 @@ test('export mail carries no export and no code, failure captured', () => {
   assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'export-ready-email' \}\); \}/);
   assert(!/queued|delivered/.test(body));
 });
+
+// Deleted sender, lane 4661: account_deleted fires only after a real
+// account deletion returns ok with a receipt. The stored row email is
+// captured before deletion erases the row, never from the request.
+test('registry names the deleted caller event and retry basis', () => {
+  const info = templateInfo('account_deleted');
+  assert.equal(info.event, 'account deleted');
+  assert.equal(info.idempotencyBasis, 'account id plus deletion date');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires account_deleted with account and date key', () => {
+  assert.equal(server.match(/renderTemplate\('account_deleted'\)/g).length, 1);
+  assert.match(server, /idempotencyKey: `account_deleted:\$\{user\.id\}:\$\{deletionDate\}`/);
+});
+
+test('delete route captures email first, sends only after ok deletion', () => {
+  const route = server.slice(server.indexOf("'/api/dashboard/account' && req.method === 'DELETE'"));
+  const body = route.slice(0, route.indexOf("'/api/dashboard/conversations/export'"));
+  assert.match(body, /const row = db\.data\.users\.find\(\(u\) => u\.id === user\.id\);/);
+  assert.match(body, /const deleted = dashboard\.deleteAccount\(user\.id\);/);
+  assert.match(body, /if \(deleted\?\.ok && deleted\?\.deleted && deleted\?\.receipt\?\.deletedAt\) await sendAccountDeletedEmail\(user, row\?\.email, deleted\);/);
+  assert.match(body, /return json\(res, 200, deleted\);/);
+  const conv = server.slice(server.indexOf("'/api/dashboard/conversations' && req.method === 'DELETE'"));
+  assert(!conv.slice(0, 200).includes('sendAccountDeletedEmail'));
+});
+
+test('deleted mail confirms deletion only, no code, failure captured', () => {
+  const { subject, text } = renderTemplate('account_deleted');
+  assert.match(text, /confirms the deletion only/);
+  assert(!/booking code is|your code is/i.test(subject + text));
+  const sender = server.slice(server.indexOf('sendAccountDeletedEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!deleted\?\.receipt\?\.deletedAt \|\| !user\?\.id \|\| !email\) return;/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'account-deleted-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
