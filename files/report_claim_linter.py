@@ -1039,20 +1039,67 @@ MAX_AUDIENCE_NAME_CHARS = 64
 # configured name that is itself claim, stage, generic audience
 # or board vocabulary folds that word to the recipient token
 # everywhere and erases the very claim it should judge, so any
-# reserved token inside a supplied name refuses by name. The
-# list is the claim words, the stage fields, the generic
-# audience roles and the board and code nouns the state shapes
-# bind to, judged on the folded name so an accented or dotted
-# spelling of a reserved word refuses the same way.
-_RESERVED_AUDIENCE_TOKENS = frozenset(
-    CLAIM_WORDS + STAGE_FIELDS + (
-        "board", "code", "codes", "main", "ready", "working",
-        "green", "production", "public", "recipient", "owner",
-        "user", "users", "customer", "customers", "subscriber",
-        "subscribers", "member", "members", "everyone",
-        "everybody", "anyone", "checks", "tests", "suite",
-        "gate", "gates", "result", "hands", "hand", "possession",
-    ))
+# reserved token inside a supplied name refuses by name, judged
+# on the folded name so an accented or dotted spelling of a
+# reserved word refuses the same way. Lane 5495, lane 5491
+# blocker 1 and lane 5490 fresh blocker: the hand list covered
+# the board and code nouns but missed the verbs, auxiliaries
+# and shape words the same shapes bind to, access, holds,
+# contains, everything, passed, build, signup, serving and
+# their kin, so a state shape word supplied as a name still
+# erased the claim one word over. The reserved set now derives
+# from the claim words, stage fields, claim phrase labels and
+# patterns, phrase triggers, smoothing pairs and negative stage
+# starts where those lists already live, so a new claim phrase
+# word is reserved by construction and the lists cannot drift.
+# A guard test fails loud if a derived token ever stops being
+# reserved. Singular forms ride beside plural pattern tokens,
+# checks beside check, because the pattern quantifier makes
+# both spellings judge. A one letter token followed by a dot
+# in the supplied name is an initial, not vocabulary, so
+# A. Bello stays lawful beside the reserved word a.
+def _pattern_tokens(pattern):
+    """Literal words a claim label or pattern judges.
+
+    Escapes and character classes carry no vocabulary, so they
+    come out before the word scan. The double negative prefix
+    shape un plus a claim word reserves un beside the word.
+    """
+    plain = re.sub(r"\\.", " ", pattern)
+    plain = re.sub(r"\[[^\]]*\]", " ", plain)
+    return frozenset(re.findall(r"[a-z]+", plain.lower()))
+
+
+def _reserved_audience_tokens():
+    tokens = set(CLAIM_WORDS) | set(STAGE_FIELDS)
+    for label, pattern in CLAIM_PHRASES:
+        tokens |= _pattern_tokens(label)
+        tokens |= _pattern_tokens(pattern)
+    for triggers in _PHRASE_TRIGGERS.values():
+        for trigger in triggers:
+            tokens |= _pattern_tokens(trigger)
+    for pair in _SMOOTHING_PAIRS:
+        for phrase in pair:
+            tokens |= _pattern_tokens(phrase)
+    for start in _NEGATIVE_STAGE_STARTS:
+        tokens |= _pattern_tokens(start)
+    # Contradiction vocabulary judged inline in lint_report
+    # beside the phrase lists: the live, used and proven
+    # synonym shapes bind to these words the same way.
+    tokens |= {
+        "production", "rolled", "out", "serving", "switched",
+        "turned", "on", "signup", "sign", "up", "open", "new",
+        "used", "fed", "drove", "analysis", "picks",
+        "selections", "result", "issue", "work", "fix", "it",
+        "this", "board", "code", "codes", "main", "recipient",
+        "owner", "possession", "hands", "hand",
+    }
+    tokens |= {token[:-1] for token in list(tokens)
+               if len(token) > 2 and token.endswith("s")}
+    return frozenset(tokens)
+
+
+_RESERVED_AUDIENCE_TOKENS = _reserved_audience_tokens()
 
 
 def _folded_audience_name(name):
@@ -1075,11 +1122,17 @@ def _audience_name_pattern(name):
     Lane 5482: the blanket word boundary after a dotted
     initial could never hold before a space, so that honest
     name never matched. The pattern is bound by the name own
-    edge characters instead: a word or dot neighbour on either
-    side joins a different token, while spaces, brackets,
-    commas and line ends stay honest boundaries. Internal
-    spaces match any whitespace run and either apostrophe
-    shape matches the folded straight apostrophe.
+    edge characters instead. Lane 5495, lane 5490 fresh
+    blocker: a dot neighbour on either side blocked a name at
+    sentence end, codes with Adaeze full stop, because the
+    sentence-final dot read as a joining neighbour. A dot
+    joins only where it joins word characters, a domain or
+    file shape carrying the name, while a sentence-final dot,
+    spaces, brackets, commas and line ends stay honest
+    boundaries and dotted initials inside the name match as
+    written. Internal spaces match any whitespace run and
+    either apostrophe shape matches the folded straight
+    apostrophe.
     """
     folded = _folded_audience_name(name)
     parts = []
@@ -1090,7 +1143,26 @@ def _audience_name_pattern(name):
             parts.append(r"['\u2019]")
         else:
             parts.append(re.escape(char))
-    return r"(?<![\w.])" + "".join(parts) + r"(?![\w.])"
+    return r"(?<!\w)(?<!\w\.)" + "".join(parts) + r"(?!\w)(?!\.\w)"
+
+
+def _name_has_reserved_token(name):
+    """True where a folded name carries reserved vocabulary.
+
+    Lane 5495: tokens judge on the folded name, so an accented
+    spelling of a reserved word refuses the same way. A one
+    letter token followed by a dot is an initial, A. Bello,
+    not the reserved word a, so it stays lawful; the same
+    letter standing alone as a name refuses.
+    """
+    folded = _folded_audience_name(name).lower()
+    for match in re.finditer(r"[0-9a-z]+", folded):
+        token = match.group(0)
+        if len(token) == 1 and folded[match.end():match.end() + 1] == ".":
+            continue
+        if token in _RESERVED_AUDIENCE_TOKENS:
+            return True
+    return False
 
 
 def _validate_facts(facts):
@@ -1103,19 +1175,25 @@ def _validate_facts(facts):
     number for expected goals consumed, enumerated states exactly
     or null for the named states, and no unknown keys.
     """
-    if not isinstance(facts, dict):
+    # Lane 5495, lane 5491 blocker 2: a facts mapping subclass
+    # whose contains or get raises crashed unnamed, the same
+    # hostile direct shape class the audience surface closed
+    # one surface over. Facts and every value below read
+    # through exact plain types only, so a subclass shape
+    # refuses by name instead of running caller code.
+    if type(facts) is not dict:
         raise ValueError("facts must be a mapping of verified artefact "
                          "truth, got " + type(facts).__name__)
     for key in ("merged", "live", "delivered", "proven"):
-        if key in facts and not isinstance(facts[key], bool):
+        if key in facts and type(facts[key]) is not bool:
             raise ValueError(
                 "facts['" + key + "'] must be a boolean true or false, "
                 "got " + _short_repr(facts[key]) + "; a mistyped fact is refused "
                 "by name, never read as no truth")
     if "expected_goals_consumed" in facts:
         value = facts["expected_goals_consumed"]
-        if isinstance(value, bool) or not isinstance(value, (int, float)) \
-                or (isinstance(value, float)
+        if type(value) not in (int, float) \
+                or (type(value) is float
                     and not math.isfinite(value)) or value < 0:
             raise ValueError(
                 "facts['expected_goals_consumed'] must be a finite number "
@@ -1128,7 +1206,7 @@ def _validate_facts(facts):
     # null stays lawful as no recorded state.
     for key, states in _STATE_FACTS.items():
         if key in facts and facts[key] is not None \
-                and not (isinstance(facts[key], str)
+                and not (type(facts[key]) is str
                          and facts[key] in states):
             raise ValueError(
                 "facts['" + key + "'] must be one of "
@@ -1157,11 +1235,7 @@ def _validate_facts(facts):
                            or (char != " "
                                and _hostile_code_char(char))
                            for char in name)
-                    or any(token in _RESERVED_AUDIENCE_TOKENS
-                           for token in re.split(
-                               r"[^0-9a-z]+",
-                               _folded_audience_name(name).lower())
-                           if token)
+                    or _name_has_reserved_token(name)
                     for name in names):
             raise ValueError(
                 "facts['audience_names'] must be a list of at most "
@@ -1238,10 +1312,17 @@ def _validate_expected_codes(expected_codes):
     Lane 5364, root 4: a string expected_codes used to iterate
     character by character and an empty code passed as preserved.
     The caps mirror the gate: at most 50 codes of 128 characters.
+    Lane 5495, lane 5491 blocker 2: an expected codes list
+    subclass whose length raises and an exact code string
+    subclass whose length raises crashed unnamed. The list and
+    each code read through exact plain types only, length
+    included, so a subclass shape refuses by name instead of
+    running caller code. Honest plain list, tuple and code
+    shapes stay unchanged.
     """
     if expected_codes is None:
         return []
-    if not isinstance(expected_codes, (list, tuple)):
+    if type(expected_codes) not in (list, tuple):
         raise ValueError(
             "expected_codes must be a list of exact code strings, got "
             + type(expected_codes).__name__)
@@ -1250,10 +1331,10 @@ def _validate_expected_codes(expected_codes):
             "expected_codes carries " + str(len(expected_codes))
             + " codes; at most " + str(MAX_CODES) + " exact codes")
     for code in expected_codes:
-        if not isinstance(code, str) or not code \
+        if type(code) is not str or not code \
                 or len(code) > MAX_CODE_CHARS or any(
                     _hostile_code_char(char) for char in code):
-            length = len(code) if isinstance(code, str) else -1
+            length = len(code) if type(code) is str else -1
             raise ValueError(
                 "exact code shape is invalid (code length "
                 + str(length) + ", value withheld)")
@@ -1328,7 +1409,11 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # facts value of None stays the documented no-facts default
     # for the direct checker; the coordinator boundary above
     # still requires an explicit mapping.
-    if not isinstance(text, str):
+    # Lane 5495, lane 5491 blocker 2: a report text string
+    # subclass is the same hostile direct shape, so the text
+    # reads through the exact plain type only beside facts and
+    # codes, and a subclass shape refuses by name.
+    if type(text) is not str:
         raise ValueError(
             "report text must be a string, got "
             + type(text).__name__)
@@ -1927,7 +2012,7 @@ def _parse_facts_json(raw):
         return result
 
     facts = json.loads(raw, object_pairs_hook=no_duplicates)
-    if not isinstance(facts, dict):
+    if type(facts) is not dict:
         raise ValueError("facts JSON must be one object")
     return facts
 

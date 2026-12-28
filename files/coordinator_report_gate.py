@@ -95,7 +95,7 @@ def _parse_facts(raw):
     data = json.loads(raw, object_pairs_hook=_no_duplicates,
                       parse_constant=_no_constant,
                       parse_float=_finite_float)
-    if not isinstance(data, dict):
+    if type(data) is not dict:
         raise ValueError("facts JSON must be one object")
     if any(key in data for key in ("facts", "expected_codes", "grants")):
         unknown = set(data) - {"facts", "expected_codes", "grants"}
@@ -116,21 +116,25 @@ def _parse_facts(raw):
         grants = data.get("grants", {})
     else:
         facts, codes, grants = data, [], {}
-    if not isinstance(facts, dict):
+    # Lane 5495, lane 5491 blocker 2: facts, codes and grants
+    # read through exact plain types only at the gate beside
+    # the checker, so a subclass shape refuses by name instead
+    # of running caller code. JSON input already arrives plain.
+    if type(facts) is not dict:
         raise ValueError("facts must be one object")
     unknown = set(facts) - FACT_KEYS
     if unknown:
         raise ValueError(_unknown_detail("unknown fact keys", unknown))
-    if not isinstance(codes, list) or not all(
-            isinstance(code, str) for code in codes):
+    if type(codes) is not list or not all(
+            type(code) is str for code in codes):
         raise ValueError("expected_codes must be a list of strings")
-    if not isinstance(grants, dict):
+    if type(grants) is not dict:
         raise ValueError("grants must be one object")
     unknown = set(grants) - set(GRANT_NAMES)
     if unknown:
         raise ValueError(_unknown_detail("unknown grant names", unknown))
     for name, value in grants.items():
-        if not isinstance(value, bool):
+        if type(value) is not bool:
             raise ValueError("grant " + name + " must be true or false")
     return facts, codes, grants
 
@@ -140,11 +144,20 @@ def _check_codes(codes):
     # refused, so a code carrying a bidi override or a C1
     # control read as a lawful shape at the gate too. The gate
     # shares the checker hostile character root, length only.
+    # Lane 5495, lane 5491 blocker 2: a codes list subclass
+    # whose length raises and a code string subclass whose
+    # length raises crashed unnamed at the gate. The list and
+    # each code read through exact plain types only, length
+    # included, beside the checker surface. Honest plain list,
+    # tuple and code shapes stay unchanged.
+    if type(codes) not in (list, tuple):
+        raise ValueError("exact codes must be a list of exact code strings")
     if len(codes) > MAX_CODES:
         raise ValueError("at most " + str(MAX_CODES) + " exact codes")
     for code in codes:
-        if not code or len(code) > MAX_CODE_CHARS or any(
-                _hostile_code_char(char) for char in code):
+        if type(code) is not str or not code \
+                or len(code) > MAX_CODE_CHARS or any(
+                    _hostile_code_char(char) for char in code):
             raise ValueError("exact code shape is invalid")
 
 
