@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { CATEGORY_DEFS, fingerprint } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, fingerprint, mergeUnknownRows } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -221,17 +221,18 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
+  const unknown = [];
   for (const slip of codes.slips || []) {
     if (/feeling.?lucky/i.test(`${slip.category || ''} ${slip.display_name || slip.name || ''}`)) continue;
     const def = resolveDef(slip);
-    if (!def) continue;
+    if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
     if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
   const codeById = new Map();
   for (const [key, code] of Object.entries(codes.codes || {})) {
     const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) continue;
+    if (!def) { unknown.push({ category: key, name: key }); continue; }
     present.set(def[0], def);
     if (code && !codeById.has(def[0])) codeById.set(def[0], code);
   }
@@ -325,7 +326,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source,
-    slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
+    slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
+    unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
