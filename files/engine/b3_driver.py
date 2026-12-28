@@ -24,7 +24,9 @@ import argparse
 import gzip
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import date, timedelta, datetime, timezone
 
 try:
@@ -173,10 +175,42 @@ def first_real_checks(rows):
 
 
 def _atomic_json(path, doc):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(doc, fh, indent=2, default=str)
-    os.replace(tmp, path)
+    """Write doc as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and a report dict. Outputs: none. Failure
+    behaviour: doc is serialised first, so unserialisable data
+    raises before the target folder is touched. The temp is an
+    exclusive mkstemp inode in the target folder, so a planted link
+    at the old fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created, so a missing target folder raises as the old
+    open did. Bytes are json.dump with indent 2 and default str,
+    exactly as before.
+    """
+    text = json.dumps(doc, indent=2, default=str)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".b3-driver-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _ledger_append(root, entry):
