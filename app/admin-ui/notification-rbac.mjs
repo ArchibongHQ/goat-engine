@@ -102,32 +102,119 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
 // works, and the raw text, which can carry a secret or a link,
 // never rides a payload, a dead letter or a sweep result. A
 // parseable time reads normalised, anything else reads unknown.
-// Hash input for a corrupt id. Plain scalars carry type and
-// value, so numeric 111 and 222, and true and the text true,
-// never collide. Objects carry a bounded canonical form of
-// their first entries, read inside guards, so distinct stored
-// rows stay distinct without any raw text riding the record.
-const canonicalIdInput = (value, depth = 0) => {
-  try {
-    if (typeof value === 'string') {
-      return depth ? `string:${value.slice(0, 512)}` : `string:${value}`;
-    }
-    if (value === null || value === undefined) return String(value);
-    if (['number', 'boolean', 'bigint'].includes(typeof value)) {
-      return `${typeof value}:${String(value).slice(0, 64)}`;
-    }
-    if (typeof value !== 'object' || depth > 1) return typeof value;
-    const entries = Array.isArray(value)
-      ? value.slice(0, 16).map((item, index) => [index, item])
-      : Object.keys(value).sort().slice(0, 16)
-        .map((key) => [key.slice(0, 64), value[key]]);
-    return `${Array.isArray(value) ? 'array' : 'object'}:{${entries
-      .map(([key, item]) => `${key}=${canonicalIdInput(item, depth + 1)}`)
-      .join(',').slice(0, 512)}}`;
-  } catch { return typeof value; }
+// Hash input for a corrupt id. The digest walks the full
+// stable canonical form, streamed into the hash with an
+// explicit stack, so no depth, entry count or string length
+// bound truncates a difference away: plain scalars carry type
+// and value, so numeric 111 and 222, and true and the text
+// true, never collide, and deep nested, long string and long
+// array ids stay distinct. A repeated reference reads as a
+// cycle marker, so circular ids terminate. Each field read
+// runs inside its own guard, so a throwing getter hashes as a
+// fixed marker and never crashes the sweep. No raw text rides
+// the record, only the short digest.
+const canonicalDigest = (value) => {
+  const hash = createHash('sha256');
+  const seen = new Set();
+  const stack = [{ read: () => value }];
+  while (stack.length) {
+    const item = stack.pop();
+    if (item.text !== undefined) { hash.update(item.text); continue; }
+    try {
+      const current = item.read();
+      if (typeof current === 'string') {
+        hash.update(`string:${current.length}:`);
+        hash.update(current);
+        hash.update(';');
+        continue;
+      }
+      if (current === null || typeof current !== 'object') {
+        const text = typeof current === 'number'
+          && Object.is(current, -0) ? '-0' : String(current);
+        hash.update(`${typeof current}:${text};`);
+        continue;
+      }
+      if (seen.has(current)) { hash.update('cycle;'); continue; }
+      seen.add(current);
+      const tag = Object.prototype.toString.call(current);
+      if (current instanceof Date) {
+        hash.update(`date:${current.getTime()};`);
+        continue;
+      }
+      if (current instanceof RegExp) {
+        hash.update(`regexp:${current.source.length}:`);
+        hash.update(current.source);
+        hash.update(`/${current.flags};`);
+        continue;
+      }
+      if (current instanceof Map || current instanceof Set) {
+        const entries = [...current.entries()];
+        hash.update(`${tag}:${entries.length}:{`);
+        stack.push({ text: '};' });
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          const [key, entryValue] = entries[index];
+          stack.push({ read: () => entryValue });
+          stack.push({ text: '=' });
+          stack.push({ read: () => key });
+        }
+        continue;
+      }
+      if (ArrayBuffer.isView(current) || current instanceof ArrayBuffer) {
+        const bytes = ArrayBuffer.isView(current)
+          ? new Uint8Array(current.buffer, current.byteOffset,
+            current.byteLength)
+          : new Uint8Array(current);
+        hash.update(`${tag}:${bytes.length}:`);
+        hash.update(bytes);
+        hash.update(';');
+        continue;
+      }
+      if (Array.isArray(current)) {
+        // Present keys only, length hashed apart, so a sparse
+        // array costs its stored entries, never its length.
+        const keys = Object.keys(current).sort((a, b) =>
+          (Number(a) - Number(b)) || a.localeCompare(b));
+        const symbols = Object.getOwnPropertySymbols(current)
+          .filter((key) => Object.getOwnPropertyDescriptor(current, key)
+            ?.enumerable)
+          .sort((a, b) => String(a).localeCompare(String(b)));
+        hash.update(`array:${current.length}:`
+          + `${keys.length + symbols.length}:[`);
+        stack.push({ text: '];' });
+        for (let index = symbols.length - 1; index >= 0; index -= 1) {
+          const key = symbols[index];
+          stack.push({ read: () => current[key] });
+          stack.push({ text: `symbol:${String(key)}=` });
+        }
+        for (let index = keys.length - 1; index >= 0; index -= 1) {
+          const key = keys[index];
+          stack.push({ read: () => current[key] });
+          stack.push({ text: `key:${key.length}:${key}=` });
+        }
+        continue;
+      }
+      const keys = Object.keys(current).sort();
+      const symbols = Object.getOwnPropertySymbols(current)
+        .filter((key) => Object.getOwnPropertyDescriptor(current, key)
+          ?.enumerable)
+        .sort((a, b) => String(a).localeCompare(String(b)));
+      hash.update(`${tag}:${keys.length + symbols.length}:{`);
+      stack.push({ text: '};' });
+      for (let index = symbols.length - 1; index >= 0; index -= 1) {
+        const key = symbols[index];
+        stack.push({ read: () => current[key] });
+        stack.push({ text: `symbol:${String(key)}=` });
+      }
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        const key = keys[index];
+        stack.push({ read: () => current[key] });
+        stack.push({ text: `key:${key.length}:${key}=` });
+      }
+    } catch { hash.update('throws;'); }
+  }
+  return hash.digest('hex').slice(0, 16);
 };
-const unknownName = (value) => `unknown-${createHash('sha256')
-  .update(canonicalIdInput(value)).digest('hex').slice(0, 16)}`;
+const unknownName = (value) => `unknown-${canonicalDigest(value)}`;
 const safeAlertId = (id) => (typeof id === 'string'
   && /^alert-[0-9]{1,15}$/.test(id) ? id : unknownName(id));
 // Stored sound user identity is corrupt state until it matches
@@ -236,20 +323,36 @@ export const canonicalSection = (section) => SECTION_ALIASES[section] || section
 // named sound sections, the alert section must be among them.
 // No section or no named user means no sound, never global sound.
 export function soundEligibleUsers(section, users = [], now = Date.now()) {
-  const canonical = canonicalSection(section);
+  const canonical = typeof section === 'string'
+    ? canonicalSection(section) : null;
   if (!canonical || !SECTIONS.includes(canonical)) return [];
   // Stored state comes back from disk. A non-array user list
   // reads as no sound users, never a crash after Slack sent.
+  // Each row is read once inside its own guard, by index, so a
+  // row whose element or field read throws, id, userId, role,
+  // soundEnabled, soundSections or grants, drops by shape and
+  // never crashes escalation or loses the sweep result, and a
+  // valid user after the hostile row still hears sound.
   if (!Array.isArray(users)) return [];
-  return users.filter((user) => {
-    if (!user?.id && !user?.userId) return false;
-    if (user.soundEnabled === false) return false;
-    if (Array.isArray(user.soundSections) && !user.soundSections
-      .map(canonicalSection).includes(canonical)) return false;
-    return checkPermission({ role: user.role,
-      grants: Array.isArray(user.grants) ? user.grants : [],
-      section: canonical, action: 'view', now }).ok;
-  });
+  const eligible = [];
+  let userCount = 0;
+  try { userCount = users.length; } catch { return []; }
+  for (let index = 0; index < userCount; index += 1) {
+    try {
+      const user = users[index];
+      if (!user?.id && !user?.userId) continue;
+      if (user.soundEnabled === false) continue;
+      if (Array.isArray(user.soundSections) && !user.soundSections
+        .map((name) => (typeof name === 'string'
+          ? canonicalSection(name) : null)).includes(canonical)) continue;
+      if (checkPermission({ role: user.role,
+        grants: Array.isArray(user.grants) ? user.grants : [],
+        section: canonical, action: 'view', now }).ok) {
+        eligible.push(user);
+      }
+    } catch { continue; }
+  }
+  return eligible;
 }
 
 // The router. Sending goes through injected Model Context

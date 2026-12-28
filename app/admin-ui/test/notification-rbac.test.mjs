@@ -570,3 +570,84 @@ test('tool receipt id reads bounded clean text or null', async () => {
     source: 'board' });
   assert.equal(honestResult.receipts[0].receiptId, 'receipt-slack.1');
 });
+
+test('throwing sound user row drops by shape and valid alert escalates', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const hostile = (field) => {
+    const user = { id: 'hostile-user', role: 'owner' };
+    if (field === 'userId') delete user.id;
+    Object.defineProperty(user, field, {
+      get() { throw new Error('boom SECRETVALUE'); } });
+    return user;
+  };
+  const sectionGetter = { id: 'section-user', role: 'owner',
+    soundSections: [] };
+  Object.defineProperty(sectionGetter.soundSections, '0', {
+    get() { throw new Error('boom SECRETVALUE'); } });
+  sectionGetter.soundSections.length = 1;
+  const elementGetter = [];
+  Object.defineProperty(elementGetter, '0', {
+    get() { throw new Error('boom SECRETVALUE'); } });
+  elementGetter.length = 2;
+  elementGetter[1] = { id: 'element-user', role: 'owner' };
+  const stored = (id, soundUsers) => ({ id, severity: 'board_blocking',
+    source: 'x', section: 'users', soundUsers, acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: new Date(at).toISOString() });
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }),
+      sound: async (call) => { calls.push(call);
+        return { receiptId: 's1' }; } }, now: () => at,
+    initialState: { alerts: [
+      stored('alert-9', [hostile('id'), hostile('userId'),
+        hostile('role'), hostile('soundEnabled'),
+        hostile('soundSections'), hostile('grants'), sectionGetter,
+        { id: 'valid-user', role: 'owner' }]),
+      stored('alert-10', elementGetter)] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.escalated, ['alert-9', 'alert-10']);
+  assert.deepEqual(calls.map((call) => call.recipient),
+    ['valid-user', 'element-user']);
+  assert.equal(JSON.stringify([calls, router.state().receipts,
+    router.state().deadLetters]).includes('SECRETVALUE'), false);
+});
+
+test('canonical corrupt ids stay distinct past every bound', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const past = new Date(at - 1000).toISOString();
+  const name = (id) => lockScreenPayload({ id, severity: 'cosmetic',
+    at: past }).alertId;
+  const pairs = [
+    [{ x: { y: { z: 1 } } }, { x: { y: { z: 2 } } }],
+    [{ x: `${'a'.repeat(600)}1` }, { x: `${'a'.repeat(600)}2` }],
+    [Array.from({ length: 17 }, (_, i) => i),
+      Array.from({ length: 17 }, (_, i) => (i === 16 ? 99 : i))],
+    [Object.fromEntries(Array.from({ length: 17 },
+      (_, i) => [`k${i}`, i])),
+    Object.fromEntries(Array.from({ length: 17 },
+      (_, i) => [`k${i}`, i === 16 ? 99 : i]))],
+    [-0, 0], [111n, 111], [NaN, 'NaN'],
+  ];
+  for (const [left, right] of pairs) assert.notEqual(name(left), name(right));
+  const circular = {}; circular.self = circular;
+  assert.match(name(circular), /^unknown-[0-9a-f]{16}$/);
+  const getter = {};
+  Object.defineProperty(getter, 'x', { enumerable: true,
+    get() { throw new Error('boom SECRETVALUE'); } });
+  assert.match(name(getter), /^unknown-[0-9a-f]{16}$/);
+  const stored = (id) => ({ id, severity: 'bogus', source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: past, escalations: 0, at: past });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored({ x: { y: { z: 1 } } }),
+      stored({ x: { y: { z: 2 } } })] } });
+  const first = await router.escalateOverdue();
+  assert.equal(first.deadLettered.length, 2);
+  assert.notEqual(first.deadLettered[0], first.deadLettered[1]);
+  await router.escalateOverdue();
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
+});
