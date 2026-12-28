@@ -110,13 +110,47 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
 // true, never collide, and deep nested, long string and long
 // array ids stay distinct. A repeated reference reads as a
 // cycle marker, so circular ids terminate. Each field read
-// runs inside its own guard, so a throwing getter hashes as a
-// fixed marker and never crashes the sweep. No raw text rides
-// the record, only the short digest.
+// and each container level read, tag, special case content,
+// length and key list, runs inside its own guard, so one
+// throwing read hashes as a fixed marker beside the readable
+// content and never poisons the whole digest into one shared
+// name or crashes the sweep. No raw text rides the record,
+// only the short digest.
 const canonicalDigest = (value) => {
   const hash = createHash('sha256');
   const seen = new Set();
   const stack = [{ read: () => value }];
+  const guarded = (read, fallback) => {
+    try { return { ok: true, value: read() }; }
+    catch { return { ok: false, value: fallback }; }
+  };
+  const count = (read) => (read.ok ? read.value.length : 'throws');
+  // Generic key walk for plain objects, arrays and any special
+  // case whose own content read throws. Key and symbol lists
+  // are guarded apart, so one throwing list still hashes the
+  // other beside a throws marker.
+  const walk = (current, makePrefix, close, sortKeys) => {
+    const keys = guarded(() => sortKeys(Object.keys(current)), []);
+    const symbols = guarded(() => Object.getOwnPropertySymbols(current)
+      .filter((key) => Object.getOwnPropertyDescriptor(current, key)
+        ?.enumerable)
+      .sort((a, b) => String(a).localeCompare(String(b))), []);
+    hash.update(makePrefix(keys, symbols));
+    stack.push({ text: close });
+    for (let index = symbols.value.length - 1; index >= 0; index -= 1) {
+      const key = symbols.value[index];
+      stack.push({ read: () => current[key] });
+      stack.push({ text: `symbol:${String(key)}=` });
+    }
+    for (let index = keys.value.length - 1; index >= 0; index -= 1) {
+      const key = keys.value[index];
+      stack.push({ read: () => current[key] });
+      stack.push({ text: `key:${key.length}:${key}=` });
+    }
+  };
+  const byName = (keys) => keys.sort();
+  const byIndex = (keys) => keys.sort((a, b) =>
+    (Number(a) - Number(b)) || a.localeCompare(b));
   while (stack.length) {
     const item = stack.pop();
     if (item.text !== undefined) { hash.update(item.text); continue; }
@@ -130,86 +164,107 @@ const canonicalDigest = (value) => {
       }
       if (current === null || typeof current !== 'object') {
         const text = typeof current === 'number'
-          && Object.is(current, -0) ? '-0' : String(current);
+          && Object.is(current, -0) ? '-0'
+          : guarded(() => String(current), 'throws').value;
         hash.update(`${typeof current}:${text};`);
         continue;
       }
       if (seen.has(current)) { hash.update('cycle;'); continue; }
       seen.add(current);
-      const tag = Object.prototype.toString.call(current);
-      if (current instanceof Date) {
-        hash.update(`date:${current.getTime()};`);
+      const tag = guarded(
+        () => Object.prototype.toString.call(current), '[object Throws]');
+      const is = (ctor) => guarded(() => current instanceof ctor,
+        false).value;
+      if (is(Date)) {
+        // Intrinsic read, so a shadowing getTime getter cannot
+        // hide the real time. A fake date falls back to the
+        // generic walk beside a throws marker.
+        const time = guarded(() => Date.prototype.getTime.call(current),
+          null);
+        if (time.ok) { hash.update(`date:${time.value};`); continue; }
+        walk(current, (keys, symbols) =>
+          `date:throws:${count(keys)}+${count(symbols)}:{`, '};', byName);
         continue;
       }
-      if (current instanceof RegExp) {
-        hash.update(`regexp:${current.source.length}:`);
-        hash.update(current.source);
-        hash.update(`/${current.flags};`);
-        continue;
-      }
-      if (current instanceof Map || current instanceof Set) {
-        const entries = [...current.entries()];
-        hash.update(`${tag}:${entries.length}:{`);
-        stack.push({ text: '};' });
-        for (let index = entries.length - 1; index >= 0; index -= 1) {
-          const [key, entryValue] = entries[index];
-          stack.push({ read: () => entryValue });
-          stack.push({ text: '=' });
-          stack.push({ read: () => key });
+      if (is(RegExp)) {
+        const source = guarded(() => Object
+          .getOwnPropertyDescriptor(RegExp.prototype, 'source')
+          .get.call(current), null);
+        const flags = guarded(() => Object
+          .getOwnPropertyDescriptor(RegExp.prototype, 'flags')
+          .get.call(current), null);
+        if (source.ok && flags.ok) {
+          hash.update(`regexp:${source.value.length}:`);
+          hash.update(source.value);
+          hash.update(`/${flags.value};`);
+          continue;
         }
+        walk(current, (keys, symbols) => 'regexp:'
+          + `${source.ok ? `${source.value.length}:${source.value}` : 'throws'}`
+          + `/${flags.ok ? flags.value : 'throws'}`
+          + `:${count(keys)}+${count(symbols)}:{`, '};', byName);
         continue;
       }
-      if (ArrayBuffer.isView(current) || current instanceof ArrayBuffer) {
-        const bytes = ArrayBuffer.isView(current)
+      if (is(Map) || is(Set)) {
+        const kind = is(Map) ? 'Map' : 'Set';
+        const entries = guarded(() => [...(kind === 'Map'
+          ? Map.prototype.entries.call(current)
+          : Set.prototype.entries.call(current))], null);
+        if (entries.ok) {
+          const label = tag.ok ? tag.value : `[object ${kind}]`;
+          hash.update(`${label}:${entries.value.length}:{`);
+          stack.push({ text: '};' });
+          for (let index = entries.value.length - 1; index >= 0;
+            index -= 1) {
+            const [key, entryValue] = entries.value[index];
+            stack.push({ read: () => entryValue });
+            stack.push({ text: '=' });
+            stack.push({ read: () => key });
+          }
+          continue;
+        }
+        walk(current, (keys, symbols) =>
+          `${kind.toLowerCase()}:throws:${count(keys)}+${count(symbols)}:{`,
+        '};', byName);
+        continue;
+      }
+      const isView = guarded(() => ArrayBuffer.isView(current),
+        false).value;
+      if (isView || is(ArrayBuffer)) {
+        const bytes = guarded(() => (isView
           ? new Uint8Array(current.buffer, current.byteOffset,
             current.byteLength)
-          : new Uint8Array(current);
-        hash.update(`${tag}:${bytes.length}:`);
-        hash.update(bytes);
-        hash.update(';');
+          : new Uint8Array(current)), null);
+        if (bytes.ok) {
+          const label = tag.ok ? tag.value : '[object View]';
+          hash.update(`${label}:${bytes.value.length}:`);
+          hash.update(bytes.value);
+          hash.update(';');
+          continue;
+        }
+        walk(current, (keys, symbols) =>
+          `view:throws:${count(keys)}+${count(symbols)}:{`, '};', byIndex);
         continue;
       }
-      if (Array.isArray(current)) {
+      if (guarded(() => Array.isArray(current), false).value) {
         // Present keys only, length hashed apart, so a sparse
-        // array costs its stored entries, never its length.
-        const keys = Object.keys(current).sort((a, b) =>
-          (Number(a) - Number(b)) || a.localeCompare(b));
-        const symbols = Object.getOwnPropertySymbols(current)
-          .filter((key) => Object.getOwnPropertyDescriptor(current, key)
-            ?.enumerable)
-          .sort((a, b) => String(a).localeCompare(String(b)));
-        hash.update(`array:${current.length}:`
-          + `${keys.length + symbols.length}:[`);
-        stack.push({ text: '];' });
-        for (let index = symbols.length - 1; index >= 0; index -= 1) {
-          const key = symbols[index];
-          stack.push({ read: () => current[key] });
-          stack.push({ text: `symbol:${String(key)}=` });
-        }
-        for (let index = keys.length - 1; index >= 0; index -= 1) {
-          const key = keys[index];
-          stack.push({ read: () => current[key] });
-          stack.push({ text: `key:${key.length}:${key}=` });
-        }
+        // array costs its stored entries, never its length. A
+        // throwing length read hashes as a marker beside the
+        // readable entries.
+        const length = guarded(() => current.length, null);
+        walk(current, (keys, symbols) => (length.ok && keys.ok
+          && symbols.ok
+          ? `array:${length.value}:`
+            + `${keys.value.length + symbols.value.length}:[`
+          : `array:${length.ok ? length.value : 'throws'}:`
+            + `${count(keys)}+${count(symbols)}:[`),
+        '];', byIndex);
         continue;
       }
-      const keys = Object.keys(current).sort();
-      const symbols = Object.getOwnPropertySymbols(current)
-        .filter((key) => Object.getOwnPropertyDescriptor(current, key)
-          ?.enumerable)
-        .sort((a, b) => String(a).localeCompare(String(b)));
-      hash.update(`${tag}:${keys.length + symbols.length}:{`);
-      stack.push({ text: '};' });
-      for (let index = symbols.length - 1; index >= 0; index -= 1) {
-        const key = symbols[index];
-        stack.push({ read: () => current[key] });
-        stack.push({ text: `symbol:${String(key)}=` });
-      }
-      for (let index = keys.length - 1; index >= 0; index -= 1) {
-        const key = keys[index];
-        stack.push({ read: () => current[key] });
-        stack.push({ text: `key:${key.length}:${key}=` });
-      }
+      walk(current, (keys, symbols) => (tag.ok && keys.ok && symbols.ok
+        ? `${tag.value}:${keys.value.length + symbols.value.length}:{`
+        : `${tag.value}:${count(keys)}+${count(symbols)}:{`),
+      '};', byName);
     } catch { hash.update('throws;'); }
   }
   return hash.digest('hex').slice(0, 16);
@@ -322,31 +377,58 @@ export const canonicalSection = (section) => SECTION_ALIASES[section] || section
 // or a live grant, must not have muted sound, and, where the user
 // named sound sections, the alert section must be among them.
 // No section or no named user means no sound, never global sound.
+// Present index keys of a stored list, in index order. A fake
+// huge sparse length costs its stored entries only, never the
+// full length, so a hostile list cannot hang escalation after
+// Slack sent or lose the sweep result. A throwing length or
+// key list read throws here and the caller guards it.
+const presentIndices = (list) => {
+  const length = list.length;
+  return Object.keys(list)
+    .filter((key) => /^(0|[1-9][0-9]*)$/.test(key)
+      && Number(key) < length)
+    .sort((a, b) => Number(a) - Number(b));
+};
 export function soundEligibleUsers(section, users = [], now = Date.now()) {
   const canonical = typeof section === 'string'
     ? canonicalSection(section) : null;
   if (!canonical || !SECTIONS.includes(canonical)) return [];
   // Stored state comes back from disk. A non-array user list
   // reads as no sound users, never a crash after Slack sent.
-  // Each row is read once inside its own guard, by index, so a
-  // row whose element or field read throws, id, userId, role,
-  // soundEnabled, soundSections or grants, drops by shape and
-  // never crashes escalation or loses the sweep result, and a
+  // Present entries only, each row read once inside its own
+  // guard, by index, so a fake huge sparse length cannot hang
+  // the sweep. A row whose element or field read throws, id,
+  // userId, role, soundEnabled, soundSections or grants,
+  // drops by shape and never crashes escalation or loses the
+  // sweep result, and a
   // valid user after the hostile row still hears sound.
   if (!Array.isArray(users)) return [];
   const eligible = [];
-  let userCount = 0;
-  try { userCount = users.length; } catch { return []; }
-  for (let index = 0; index < userCount; index += 1) {
+  let indices = [];
+  try { indices = presentIndices(users); } catch { return []; }
+  for (const index of indices) {
     try {
       const user = users[index];
       if (!user?.id && !user?.userId) continue;
       if (user.soundEnabled === false) continue;
-      if (Array.isArray(user.soundSections) && !user.soundSections
-        .map((name) => (typeof name === 'string'
-          ? canonicalSection(name) : null)).includes(canonical)) continue;
+      const sections = user.soundSections;
+      if (Array.isArray(sections)) {
+        // Present entries only, early exit on the match, so a
+        // fake huge sparse section list cannot hang the sweep.
+        let matched = false;
+        for (const entry of presentIndices(sections)) {
+          const name = sections[entry];
+          if (typeof name === 'string'
+            && canonicalSection(name) === canonical) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) continue;
+      }
+      const grants = user.grants;
       if (checkPermission({ role: user.role,
-        grants: Array.isArray(user.grants) ? user.grants : [],
+        grants: Array.isArray(grants) ? grants : [],
         section: canonical, action: 'view', now }).ok) {
         eligible.push(user);
       }
@@ -367,8 +449,16 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const receipts = [...(initialState?.receipts || [])];
   const deadLetters = [...(initialState?.deadLetters || [])];
   const quietQueue = [...(initialState?.quietQueue || [])];
-  let seq = [...alerts.keys()].reduce((max, id) =>
-    Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
+  // Only an honest generated id advances the sequence. A
+  // corrupt stored id is never stringified here, so a throwing
+  // tag or conversion read cannot crash construction before
+  // the sweep names the row.
+  let seq = 0;
+  for (const id of alerts.keys()) {
+    const match = typeof id === 'string'
+      && /^alert-([0-9]{1,15})$/.exec(id);
+    if (match) seq = Math.max(seq, Number(match[1]));
+  }
   async function route({ severity, source, section = null,
     soundUsers = [], force = false, existingAlert = null }) {
     const title = fixedAlertTitle(severity);
@@ -682,9 +772,11 @@ export function checkPermission({ role, grants = [], section, action,
   const timeValue = (value) => {
     try { return Date.parse(value); } catch { return NaN; }
   };
-  let rowCount = 0;
-  try { rowCount = rows.length; } catch { rowCount = 0; }
-  for (let index = 0; index < rowCount; index += 1) {
+  // Present entries only, so a fake huge sparse grant list
+  // costs its stored rows, never its length.
+  let indices = [];
+  try { indices = presentIndices(rows); } catch { indices = []; }
+  for (const index of indices) {
     try {
       const g = rows[index];
       if (!g || typeof g !== 'object' || Array.isArray(g)) continue;

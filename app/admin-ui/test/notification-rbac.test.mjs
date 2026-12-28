@@ -7,6 +7,7 @@ import {
   requestElevation, assignPermission, revokePermission,
   recertificationState, attemptedMisuseMatrix,
   notificationAccessSummary, SECTIONS as ALL_SECTIONS, ACTIONS,
+  soundEligibleUsers,
 } from '../notification-rbac.mjs';
 
 const wiredRegistry = () => {
@@ -650,4 +651,74 @@ test('canonical corrupt ids stay distinct past every bound', async () => {
   await router.escalateOverdue();
   assert.equal(router.state().deadLetters
     .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
+});
+
+test('container level throwing reads keep corrupt ids distinct', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const past = new Date(at - 1000).toISOString();
+  const name = (id) => lockScreenPayload({ id, severity: 'cosmetic',
+    at: past }).alertId;
+  const shadow = (obj, key) => Object.defineProperty(obj, key,
+    { get() { throw new Error('boom SECRETVALUE'); } });
+  const tagged = (v) => shadow({ v }, Symbol.toStringTag);
+  const dated = (ms) => shadow(new Date(ms), 'getTime');
+  const mapped = (v) => shadow(new Map([['k', v]]), 'entries');
+  const setOf = (v) => shadow(new Set([v]), 'entries');
+  const regexed = (src) => shadow(new RegExp(src, 'g'), 'source');
+  const viewed = (v) => shadow(new Uint8Array([v]), 'buffer');
+  const proxied = (v) => new Proxy([v], { get(target, key) {
+    if (key === 'length') throw new Error('boom SECRETVALUE');
+    return target[key];
+  } });
+  const pairs = [
+    [tagged(1), tagged(2)], [dated(1000), dated(2000)],
+    [mapped(1), mapped(2)], [setOf(1), setOf(2)],
+    [regexed('a'), regexed('b')], [viewed(1), viewed(2)],
+    [proxied(1), proxied(2)],
+  ];
+  for (const [left, right] of pairs) {
+    assert.match(name(left), /^unknown-[0-9a-f]{16}$/);
+    assert.notEqual(name(left), name(right));
+  }
+  assert.equal(JSON.stringify(pairs.map(([left]) => name(left)))
+    .includes('SECRETVALUE'), false);
+  const stored = (id) => ({ id, severity: 'bogus', source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: past, escalations: 0, at: past });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored(tagged(1)), stored(tagged(2))] } });
+  const first = await router.escalateOverdue();
+  assert.equal(first.deadLettered.length, 2);
+  assert.notEqual(first.deadLettered[0], first.deadLettered[1]);
+  await router.escalateOverdue();
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
+});
+
+test('fake huge sparse lists never hang sound eligibility', () => {
+  const honest = { id: 'valid-user', role: 'owner' };
+  const sparseUsers = [];
+  sparseUsers.length = 20000000;
+  sparseUsers[19999999] = honest;
+  let started = Date.now();
+  assert.deepEqual(soundEligibleUsers('users', sparseUsers), [honest]);
+  assert.ok(Date.now() - started < 1000, 'sparse users list hung');
+  const sparseSections = [];
+  sparseSections.length = 20000000;
+  sparseSections[19999999] = 'users';
+  started = Date.now();
+  assert.deepEqual(soundEligibleUsers('users',
+    [{ id: 'valid-user', role: 'owner', soundSections: sparseSections }])
+    .map((user) => user.id), ['valid-user']);
+  assert.ok(Date.now() - started < 1000, 'sparse soundSections hung');
+  const sparseGrants = [];
+  sparseGrants.length = 20000000;
+  sparseGrants[19999999] = { permission: 'users:view' };
+  started = Date.now();
+  assert.equal(checkPermission({ role: 'viewer', grants: sparseGrants,
+    section: 'users', action: 'view' }).ok, true);
+  assert.ok(Date.now() - started < 1000, 'sparse grants list hung');
+  assert.deepEqual(soundEligibleUsers('users',
+    [{ id: 'valid-user', role: 'owner', soundSections: ['board'] }]), []);
 });
