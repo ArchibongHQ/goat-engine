@@ -10,7 +10,7 @@ the sweep; this script does NOT re-fetch odds).
   pre-populated with a read-only COPY of the 1 Dec cache, so already
   fetched docs are reused and nothing is ever written into 2026-12-03.
 - Stage 3: FotMob matches 20261205 + team pages (xG), beyondELO
-  (reused raw/beyondelo_teams.json copy), Open-Meteo weather,
+  (reused raw/beyondelo_teams.json copy), MET Norway weather,
   FootyMetrics league rates (best effort).
 - Output: early_events_enriched.json (same record shape as events.json:
   eventId/home/away/league/kickoff_wat/marketCount_listing/odds/stats/

@@ -2503,7 +2503,12 @@ def raw_rows(event, verdict, msport, enrich=None):
             val = f"Elo {e['elo']}" + (f" · rank {e['rank']}" if e.get("rank") else "")
         add(f"Elo rating — {side}", val, "beyondELO", ts_elo, val is not None)
 
-    # Weather
+    # Weather. Shown weather carries its CC BY attribution on the
+    # row itself, because a reader who sees the values must also
+    # see whose data they are. Missing weather stays Not publicly
+    # available through add() and is never invented or zero
+    # filled. Weight 0 is a ruling, not a measurement, and the
+    # row says so wherever the values are shown.
     w = ext.get("weather") or {}
     ts_w = w.get("retrieved_at") or "—"
     wv = w.get("value") or {}
@@ -2514,6 +2519,13 @@ def raw_rows(event, verdict, msport, enrich=None):
                 f"elevation {wv.get('elevation_m')} m")
         if wv.get("venue"):
             wval = f"{wv['venue']} — " + wval
+        attribution = (wv.get("attribution") or w.get("attribution")
+                       or "Weather data from MET Norway, CC BY 4.0")
+        if "GeoNames" not in attribution:
+            attribution += ("; Geographic data from GeoNames, "
+                            "CC BY 4.0")
+        wval += (f". {attribution}. Weather weight 0 by ruling, "
+                 "not measurement.")
     add("Weather at kickoff", wval,
         w.get("source") or "source not recorded", ts_w,
         wval is not None)
