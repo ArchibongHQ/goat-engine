@@ -29,8 +29,16 @@ Rules enforced here, in one place:
   near market and never dropped silently.
 - The SportyBet link is rebuilt from the validated code through
   booking_links. A recorded link is never trusted.
+- Verified means exact reload identity in this call. A journal
+  verified flag alone never verifies, because the flag is a claim
+  and reload legs are the proof.
+- The journal leg identity hash binds booked odds, so it cannot
+  be rechecked against current legs at drifted prices. The leg
+  set hash, booked count, requested count and record category
+  govern the claim here. That limit is named, not hidden.
 """
 import math
+import re
 
 import booking_journal
 import booking_links
@@ -51,6 +59,18 @@ def _text(value):
     return " ".join(str(value or "").split())
 
 
+def _safe_reason(value, fallback):
+    """Bounded plain reason text, never raw markup or a scheme."""
+    if not isinstance(value, str):
+        return fallback
+    if "<" in value or ">" in value or re.search(
+            r"(?i)\b(?:javascript|data|vbscript)\s*:", value):
+        return fallback
+    text = value
+    text = " ".join(text.split())[:160].strip()
+    return text or fallback
+
+
 def journal_leg(leg):
     """One native leg in the booking journal leg shape.
 
@@ -61,7 +81,8 @@ def journal_leg(leg):
     """
     if not isinstance(leg, dict):
         raise ValueError("native leg is not a record")
-    book = leg.get("book_as") or {}
+    book = leg.get("book_as")
+    book = book if isinstance(book, dict) else {}
     market = _text(book.get("market_name") or leg.get("market")
                    or leg.get("_market"))
     outcome = _text(book.get("selection_desc") or leg.get("outcome")
@@ -69,7 +90,7 @@ def journal_leg(leg):
     specifier = book.get("specifier")
     if specifier is None:
         specifier = leg.get("specifier")
-    if (not market or not outcome) and leg.get("key"):
+    if (not market or not outcome) and isinstance(leg.get("key"), str):
         parts = str(leg["key"]).split("|")
         if len(parts) == 3:
             market = market or _text(parts[0])
@@ -97,8 +118,10 @@ def journal_leg(leg):
         "specifier": "" if specifier is None else str(specifier),
         "outcome": outcome,
         "odds": odds,
-        "home": leg.get("home") or "",
-        "away": leg.get("away") or "",
+        "home": _text(leg.get("home")) if isinstance(
+            leg.get("home"), str) else "",
+        "away": _text(leg.get("away")) if isinstance(
+            leg.get("away"), str) else "",
     }
 
 
@@ -112,9 +135,14 @@ def _identity(leg):
 
 def _checked_legs(entry):
     """Journal legs for one entry, or raise with the reason."""
+    raw_legs = entry.get("legs")
+    if raw_legs is None:
+        raw_legs = []
+    if not isinstance(raw_legs, (list, tuple)):
+        raise ValueError("native legs are not a list")
     legs = []
     seen = set()
-    for raw in entry.get("legs") or []:
+    for raw in raw_legs:
         if isinstance(raw, dict) and is_simulated_fixture(raw):
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
@@ -122,8 +150,8 @@ def _checked_legs(entry):
         if banned_direction(leg["market"], leg["outcome"],
                             leg["specifier"]):
             raise ValueError(
-                "banned direction on %s; pivot owed upstream"
-                % leg["market"])
+                "banned direction on a native leg; pivot owed "
+                "upstream")
         identity = _identity(leg)
         if identity in seen:
             raise ValueError(
@@ -141,7 +169,9 @@ def journal_record_for(entry, code, reload_verified=False):
     code that fails shape, and writes the existing booking
     journal schema so validate_journal_entry accepts it as is.
     """
-    kind = (entry or {}).get("category")
+    if not isinstance(entry, dict):
+        raise ValueError("native entry is not a record")
+    kind = entry.get("category")
     if kind in PRINT_ONLY:
         raise ValueError(PRINT_ONLY[kind])
     if kind not in BOOKING_ELIGIBLE:
@@ -173,7 +203,9 @@ def journal_record_for(entry, code, reload_verified=False):
 
 def _row(entry, state, reason, legs=None, code=None,
          reload_verified=False, reload_drift=None, alias_of=None):
-    kind = (entry or {}).get("category")
+    if not isinstance(entry, dict):
+        raise ValueError("native entry is not a record")
+    kind = entry.get("category")
     return {
         "category": kind if kind in DISPLAY else None,
         "name": DISPLAY.get(kind),
@@ -194,14 +226,19 @@ def _row(entry, state, reason, legs=None, code=None,
 
 def _reload_check(kind, legs, code, reload_legs):
     """(verified, reason, drift) for one claimed code."""
-    supplied = (reload_legs or {}).get(code)
+    if not isinstance(reload_legs, dict):
+        return False, "reload proof missing for the journal code", []
+    supplied = reload_legs.get(code)
     if supplied is None:
         return False, "reload proof missing for the journal code", []
+    if not isinstance(supplied, (list, tuple)):
+        return False, "reload legs are not a list", []
     try:
         reloaded = [journal_leg(leg) for leg in supplied]
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         return False, "reload legs unreadable: %s" % exc, []
-    if booking_journal.leg_set_hash(reloaded, kind) != \
+    if len(reloaded) != len(legs) or \
+            booking_journal.leg_set_hash(reloaded, kind) != \
             booking_journal.leg_set_hash(legs, kind):
         return False, ("reload leg set does not match the journal "
                        "leg identity exactly"), []
@@ -227,46 +264,52 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     held. Only booked and alias rows carry a code and a rebuilt
     SportyBet link. Nothing here mints, so a ready row is an
     instruction to the booking seam, never a booking claim.
+
+    Alias handling runs after every row resolves on its own
+    evidence, so a held first row never hides an honest second
+    code, a ready first row aliases to a booked second row, and a
+    tombstoned row keeps its held reason instead of hiding behind
+    an alias. Two different minted codes for one identical set
+    hold the later row by name, never silently orphan a code.
     """
     journal = journal if isinstance(journal, dict) else {}
     slips = journal.get("slips")
     slips = slips if isinstance(slips, dict) else {}
+    if not isinstance(entries, (list, tuple)):
+        entries = []
     rows = []
-    seen_sets = {}
-    for entry in entries or []:
+    identity_sets = []
+    tombstoned = set()
+    for entry in entries:
         entry = entry if isinstance(entry, dict) else {}
         kind = entry.get("category")
         if kind in PRINT_ONLY:
             rows.append(_row(entry, "print_only", PRINT_ONLY[kind]))
+            identity_sets.append(None)
             continue
         if kind not in BOOKING_ELIGIBLE:
             rows.append(_row(
                 entry, "held",
                 "unknown native category (%s); held, never booked"
                 % booking_journal.safe_category_label(kind)))
+            identity_sets.append(None)
             continue
         if not entry.get("legs"):
             rows.append(_row(
                 entry, "empty",
-                entry.get("empty_reason")
-                or "no qualified legs; short and honest, no code"))
+                _safe_reason(
+                    entry.get("empty_reason"),
+                    "no qualified legs; short and honest, no code")))
+            identity_sets.append(None)
             continue
         try:
             legs = _checked_legs(entry)
         except ValueError as exc:
             rows.append(_row(entry, "held", str(exc)))
+            identity_sets.append(None)
             continue
-        identity_set = frozenset(_identity(leg) for leg in legs)
-        if identity_set in seen_sets:
-            first = seen_sets[identity_set]
-            rows.append(_row(
-                entry, "alias",
-                "identical leg set to %s; one code, not booked "
-                "separately" % first["category"],
-                legs=legs, code=first["code"],
-                reload_verified=first["reload_verified"],
-                alias_of=first["category"]))
-            continue
+        identity_sets.append(
+            frozenset(_identity(leg) for leg in legs))
         leg_set = booking_journal.leg_set_hash(legs, kind)
         record = slips.get(kind)
         recorded_code = (record.get("code")
@@ -279,21 +322,19 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             rows.append(_row(
                 entry, "held",
                 "journal tombstones corrupt: %s" % exc, legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
         if tombstone is not None:
+            tombstoned.add(len(rows))
             rows.append(_row(
                 entry, "held",
                 "cancelled code tombstone match; the same leg set "
                 "never re-mints", legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
         if record is None:
             rows.append(_row(
                 entry, "ready_to_book",
                 "eligible native legs with exact identity; no "
                 "journal entry yet", legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
         try:
             checked = booking_journal.validate_journal_entry(
@@ -304,7 +345,6 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 entry, "held",
                 "journal entry corrupt, booking blocked: %s" % exc,
                 legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
         code = checked.get("code")
         if not code:
@@ -312,27 +352,88 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 entry, "held",
                 "journal entry carries no code; identity unproven, "
                 "never re-minted beside it", legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
-        if checked.get("leg_set_hash") != leg_set \
-                or checked.get("booked") != len(legs):
+        if checked.get("category") not in (None, kind) \
+                or checked.get("leg_set_hash") != leg_set \
+                or checked.get("booked") != len(legs) \
+                or checked.get("requested") not in (None, len(legs)):
             rows.append(_row(
                 entry, "held",
                 "journal leg identity does not match the current "
                 "native legs; code not claimed", legs=legs))
-            seen_sets[identity_set] = rows[-1]
             continue
         verified, reason, drift = _reload_check(
             kind, legs, code, reload_legs)
-        if not verified and checked.get("verified") is True \
-                and reload_legs is None:
-            verified = True
-            reason = ("journal verified flag with leg identity hash "
-                      "matching the current native legs")
         rows.append(_row(
             entry,
             "booked_verified" if verified else "booked_unverified",
             reason, legs=legs, code=code,
             reload_verified=verified, reload_drift=drift))
-        seen_sets[identity_set] = rows[-1]
+    _apply_aliases(rows, identity_sets, tombstoned)
     return rows
+
+
+def _apply_aliases(rows, identity_sets, tombstoned):
+    """One code per identical leg set, held rows untouched."""
+    groups = {}
+    for index, identity_set in enumerate(identity_sets):
+        if identity_set is not None:
+            groups.setdefault(identity_set, []).append(index)
+    for indexes in groups.values():
+        if len(indexes) < 2:
+            continue
+        booked = [i for i in indexes if rows[i]["state"] in (
+            "booked_verified", "booked_unverified")]
+        canonical = None
+        if booked:
+            canonical = booked[0]
+            for index in booked[1:]:
+                if rows[index]["code"] != rows[canonical]["code"]:
+                    rows[index] = dict(
+                        rows[index], state="held", code=None,
+                        sportybet_link=None, bookmaker=None,
+                        reload_verified=False, reload_drift=[],
+                        reason="identical leg set already booked "
+                               "under %s with a different code; "
+                               "duplicate code held, never "
+                               "orphaned" % rows[canonical]["category"])
+                else:
+                    _alias_row(rows, index, canonical)
+        ready = [i for i in indexes
+                 if rows[i]["state"] == "ready_to_book"]
+        if canonical is None and ready:
+            canonical = ready[0]
+        for index in ready:
+            if index == canonical:
+                if any(i in tombstoned for i in indexes):
+                    rows[index] = dict(
+                        rows[index], state="held",
+                        reason="identical leg set is tombstoned "
+                               "under another native category; "
+                               "never re-mints under this name")
+                continue
+            if rows[canonical]["code"]:
+                _alias_row(rows, index, canonical)
+            elif any(i in tombstoned for i in indexes):
+                rows[index] = dict(
+                    rows[index], state="held",
+                    reason="identical leg set is tombstoned under "
+                           "another native category; never "
+                           "re-mints under this name")
+            else:
+                _alias_row(rows, index, canonical)
+
+
+def _alias_row(rows, index, canonical):
+    """Rewrite one row as an alias of the canonical row."""
+    first = rows[canonical]
+    rows[index] = dict(
+        rows[index], state="alias",
+        reason="identical leg set to %s; one code, not booked "
+               "separately" % first["category"],
+        code=first["code"],
+        sportybet_link=first["sportybet_link"],
+        bookmaker=first["bookmaker"],
+        reload_verified=first["reload_verified"],
+        reload_drift=list(first["reload_drift"]),
+        alias_of=first["category"])

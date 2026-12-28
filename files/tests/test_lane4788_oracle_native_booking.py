@@ -1,4 +1,4 @@
-"""Lane 4788: Oracle native booking journal and reload resolver.
+"""Lane 4788 plus lane 4819 fix: native booking resolver.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -197,6 +197,121 @@ class ResolverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             native_booking.journal_record_for(
                 entry("STATS_SHOTS", []), "ABC123")
+
+
+class Lane4819FixTests(unittest.TestCase):
+    """Lane 4807 probe shapes: fail closed, never crash."""
+
+    def test_verified_flag_alone_never_verifies(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        record = native_booking.journal_record_for(
+            shots, "ABC123", reload_verified=True)
+        rows = native_booking.resolve_native_booking(
+            [shots], {"slips": {"STATS_SHOTS": record}})
+        self.assertEqual(rows[0]["state"], "booked_unverified")
+        self.assertFalse(rows[0]["reload_verified"])
+
+    def test_alias_never_hides_honest_second_code(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        goals = entry("STATS_GOALS", [leg()])
+        bad = native_booking.journal_record_for(
+            entry("STATS_SHOTS", [leg("E9")]), "ABC123")
+        good = native_booking.journal_record_for(goals, "XYZ789")
+        journal = {"slips": {"STATS_SHOTS": bad,
+                             "STATS_GOALS": good}}
+        rows = native_booking.resolve_native_booking(
+            [shots, goals], journal,
+            reload_legs={"XYZ789": [leg()]})
+        self.assertEqual(rows[0]["state"], "held")
+        self.assertEqual(rows[1]["state"], "booked_verified")
+        self.assertEqual(rows[1]["code"], "XYZ789")
+
+    def test_ready_first_aliases_to_booked_second(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        goals = entry("STATS_GOALS", [leg()])
+        good = native_booking.journal_record_for(goals, "XYZ789")
+        rows = native_booking.resolve_native_booking(
+            [shots, goals], {"slips": {"STATS_GOALS": good}},
+            reload_legs={"XYZ789": [leg()]})
+        self.assertEqual(rows[0]["state"], "alias")
+        self.assertEqual(rows[0]["code"], "XYZ789")
+        self.assertEqual(rows[1]["state"], "booked_verified")
+
+    def test_duplicate_codes_and_tombstone_group_hold(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        goals = entry("STATS_GOALS", [leg()])
+        journal = {"slips": {
+            "STATS_SHOTS": native_booking.journal_record_for(
+                shots, "ABC123"),
+            "STATS_GOALS": native_booking.journal_record_for(
+                goals, "XYZ789")}}
+        rows = native_booking.resolve_native_booking(
+            [shots, goals], journal,
+            reload_legs={"ABC123": [leg()], "XYZ789": [leg()]})
+        self.assertEqual(rows[0]["code"], "ABC123")
+        self.assertEqual(rows[1]["state"], "held")
+        self.assertIsNone(rows[1]["code"])
+
+        journal = {"slips": {}, "cancelled_tombstones": [{
+            "code_hash": booking_journal.code_hash("ZZZ999"),
+            "category": "STATS_GOALS", "generation_id": None,
+            "leg_set_hash": booking_journal.leg_set_hash(
+                [native_booking.journal_leg(leg())], "STATS_GOALS"),
+            "cancelled_at_utc": "2026-12-28T05:00:00+00:00",
+            "reason": "cancelled in test"}]}
+        rows = native_booking.resolve_native_booking(
+            [shots, goals], journal)
+        self.assertEqual([r["state"] for r in rows],
+                         ["held", "held"])
+        self.assertIsNone(rows[0]["code"])
+
+    def test_record_category_and_requested_mismatch_hold(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        for change in ({"category": "STATS_GOALS"},
+                       {"requested": 5}):
+            record = native_booking.journal_record_for(
+                shots, "ABC123")
+            record.update(change)
+            rows = native_booking.resolve_native_booking(
+                [shots], {"slips": {"STATS_SHOTS": record}},
+                reload_legs={"ABC123": [leg()]})
+            self.assertEqual(rows[0]["state"], "held", change)
+            self.assertIsNone(rows[0]["code"], change)
+
+    def test_hostile_shapes_hold_never_crash(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        journal = {"slips": {"STATS_SHOTS": record}}
+        rows = native_booking.resolve_native_booking(
+            [shots], journal, reload_legs={"ABC123": 123})
+        self.assertEqual(rows[0]["state"], "booked_unverified")
+        rows = native_booking.resolve_native_booking(
+            [{"category": "STATS_SHOTS", "legs": 123}], {})
+        self.assertEqual(rows[0]["state"], "held")
+        with self.assertRaises(ValueError):
+            native_booking.journal_record_for(["x"], "ABC123")
+        odd = leg()
+        odd["book_as"] = "x"
+        odd["market"] = "Shots on Target"
+        odd["outcome"] = "Over"
+        odd["specifier"] = "total=4.5"
+        odd["home"] = 123
+        odd["away"] = ["x"]
+        rows = native_booking.resolve_native_booking(
+            [entry("STATS_SHOTS", [odd])], {})
+        self.assertEqual(rows[0]["state"], "ready_to_book")
+
+    def test_markup_never_echoed_in_reasons(self):
+        rows = native_booking.resolve_native_booking(
+            [entry("STATS_CARDS", [],
+                   "<script>alert(1)</script>")], {})
+        self.assertNotIn("<script>", rows[0]["reason"])
+        banned = entry("STATS_GOALS", [leg(
+            market="<script>Over/Under</script>",
+            specifier="total=2.5", outcome="Under")])
+        rows = native_booking.resolve_native_booking([banned], {})
+        self.assertEqual(rows[0]["state"], "held")
+        self.assertNotIn("<script>", rows[0]["reason"])
 
 
 if __name__ == "__main__":
