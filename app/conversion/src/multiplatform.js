@@ -127,16 +127,17 @@ function safeItems(arr) {
 // including shorthand, hex and single integer forms of six or
 // more unicode digits, one character final label hosts and numeric final
 // label hosts with a suffix remove too. Host labels allow unicode
-// letters, marks and digits, apostrophe, plus, hyphen and
-// underscore, so accented, homoglyph and internationalised labels
+// letters, marks and digits, apostrophe, plus, hyphen,
+// underscore, tilde and percent, so accented, homoglyph and internationalised labels
 // strip whole, and the final label allows letters, marks, digits,
 // hyphen and underscore. A numeric final label strips only when a
 // suffix follows, so honest dotted numbers stay. Empty labels
 // between dots strip when a suffix follows, and bracketed IPv6
 // hosts including an IPv4 tail with any number of numeric
 // segments of any length, an IPvFuture form and an optional zone
-// identifier, a zone run carrying a slash suffix inside the
-// brackets included, remove too, so a short hostile extra leg
+// identifier, a zone run or any suffix shape inside the
+// brackets included, and unicode digits in the bracketed and
+// hex forms, remove too, so a short hostile extra leg
 // cannot plant a tappable link or a direction override beside the
 // withheld result. On a bare host a punctuation or symbol
 // separator followed by non-space text counts as the suffix, so
@@ -157,10 +158,13 @@ function safeItems(arr) {
 // without a slash, such as sms:, stay by name. Text is folded
 // with unicode NFKC first, so fullwidth host letters and digits
 // read as the plain host a URL parser would see and strip the
-// same way, and percent encoded dot, slash, backslash, colon,
-// query, fragment and at sign separators read as the plain
-// separator, repeated encoding of those separators included, so
-// an encoded suffix cannot hide the host; honest percent text
+// same way, and percent encoded alphanumeric host characters
+// and percent encoded dot, slash, backslash, colon, query,
+// fragment, at sign, plus, semicolon, pipe, equals, ampersand,
+// hyphen, underscore and tilde separators read as the plain
+// character, repeated encoding included, so an encoded host or
+// suffix cannot hide; a repeated at sign in userinfo strips
+// with the credential and host; honest percent text
 // such as 50% off stays unchanged. The named dot lookalike
 // list folded to a plain dot before the URL pattern covers middle dot, dot above, Greek ano teleia,
 // Armenian, Syriac, Myanmar, Ethiopic, runic, Mongolian, bullet,
@@ -177,7 +181,7 @@ function safeItems(arr) {
 // already ran on the full values; this only shapes what is
 // handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\ufe00-\ufe0f\uffa0\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\uff0e]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\p{Nd}+)*|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[^\s\]]*|\/[^\s\]]*)?\]\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){3}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){1,2}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+@)?(?<![\p{L}\p{M}\p{Nd}_])(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\p{Nd}+)){0,3}|\p{Nd}{6,})\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+[\p{L}\p{M}\p{Nd}_-]\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|[^\s@]+@[\p{L}\p{M}\p{Nd}'+\-_]+(?!\.+[\p{L}\p{M}\p{Nd}'+\-_])\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+(?=[\p{L}\p{M}\p{Nd}_-]*[\p{L}\p{M}])[\p{L}\p{M}\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}\p{Nd}'+\-_]+\.+)+[\p{Nd}_-]{2,}\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+(?:@+[^\s@]+)*@+)?\[(?:[0-9a-f\p{Nd}]*:[^\s\]]*|[0-9a-f\p{Nd}]+(?:\.[0-9a-f\p{Nd}]+)*|v[0-9a-f\p{Nd}]+\.[a-z0-9._~-]+)\]\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){3}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){1,2}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])(?:0x[0-9a-f\p{Nd}]+(?:\.(?:0x[0-9a-f\p{Nd}]+|\p{Nd}+)){0,3}|\p{Nd}{6,})\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|[^\s@]+(?:@+[^\s@]+)*@+[\p{L}\p{M}\p{Nd}'+\-_~%]+(?!\.+[\p{L}\p{M}\p{Nd}'+\-_~%])\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+(?=[\p{L}\p{M}\p{Nd}_-]*[\p{L}\p{M}])[\p{L}\p{M}\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{Nd}_-]{2,}\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.slice(0, MAX_ECHO_INPUT)
@@ -185,7 +189,10 @@ function echoLeg(leg) {
       .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .normalize('NFKC')
-      .replace(/%(?:25)*(2e|2f|5c|3a|3f|23|40)/gi, (m, code) => ({ '2e': '.', '2f': '/', '5c': '\\', '3a': ':', '3f': '?', '23': '#', '40': '@' })[code.toLowerCase()])
+      .replace(/%(?:25)*([0-9a-f]{2})/gi, (m, code) => {
+        const ch = String.fromCharCode(parseInt(code, 16));
+        return /[0-9a-z.+;|=&_~\/\\:?#@-]/i.test(ch) ? ch : m;
+      })
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')
