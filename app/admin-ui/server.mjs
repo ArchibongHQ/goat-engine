@@ -20,10 +20,12 @@
 // admin never reads a smaller exclusion count than the truth.
 import { createServer } from 'node:http';
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
+  closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync,
+  readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync,
+  writeFileSync, writeSync,
 } from 'node:fs';
-import { homedir, loadavg } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, hostname, loadavg } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildIdentity } from '../build-identity.mjs';
@@ -2277,7 +2279,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // an empty queue claim. Each write re-reads the file first and
   // writes it back whole, so other collections are not clobbered;
   // the database adapter replaces this file seam at deploy.
-  const supportStorePath = adminStorage ? null : env.GOAT_LOCAL_DB || null;
+  const supportStorePath = adminStorage ? null : env.GOAT_LOCAL_DB ? (() => {
+    const canonical = (candidate) => {
+      try { return realpathSync(candidate); } catch { /* may not exist yet */ }
+      try {
+        if (lstatSync(candidate).isSymbolicLink()) {
+          return canonical(resolve(dirname(resolve(candidate)),
+            readlinkSync(candidate)));
+        }
+      } catch { /* not a link */ }
+      try {
+        return join(realpathSync(dirname(resolve(candidate))), basename(candidate));
+      } catch { return resolve(candidate); }
+    };
+    return canonical(env.GOAT_LOCAL_DB);
+  })() : null;
   class SupportStoreCorrupt extends Error {}
   const readSupportStore = () => {
     if (adminStorage) {
@@ -2298,7 +2314,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     data.supportThreads = data.supportThreads || [];
     return { data, threads: data.supportThreads };
   };
-  const writeSupportStore = (data) => {
+  const writeSupportStore = (data, changedIds = null) => {
     if (adminStorage) {
       if (data !== joinedLocalDb) {
         for (const key of Object.keys(joinedLocalDb)) delete joinedLocalDb[key];
@@ -2308,9 +2324,102 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       return;
     }
     mkdirSync(dirname(supportStorePath), { recursive: true });
-    const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2));
-    renameSync(tmp, supportStorePath);
+    // Same short save lock the public app takes on every local
+    // database save. Under the lock, re-read the fresh file and
+    // replace only the collections admin mutates, so a referral
+    // settlement or account write that landed after the admin read
+    // is never overwritten by an older whole file copy.
+    const lockPath = `${supportStorePath}.save.lock`;
+    const token = randomBytes(16).toString('hex');
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      try {
+        const fd = openSync(lockPath, 'wx', 0o600);
+        try {
+          writeSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(),
+            token, createdAt: new Date().toISOString() }));
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        let ageMs = 0;
+        let owner = null;
+        try {
+          owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+          ageMs = Date.now() - statSync(lockPath).mtimeMs;
+        } catch { /* gone or malformed */ }
+        const ownerPid = Number(owner?.pid);
+        let ownerAlive = false;
+        if (owner?.hostname === hostname() && Number.isInteger(ownerPid)
+          && ownerPid > 0 && ownerPid !== process.pid) {
+          try { process.kill(ownerPid, 0); ownerAlive = true; }
+          catch (err) { ownerAlive = err.code === 'EPERM'; }
+        }
+        if (ageMs > 10000 && !ownerAlive
+          && !(ownerPid === process.pid && ageMs <= 30000)) {
+          const stalePath = `${lockPath}.stale-${token}`;
+          try {
+            renameSync(lockPath, stalePath);
+            const moved = JSON.parse(readFileSync(stalePath, 'utf8'));
+            let movedAgeMs = Infinity;
+      try { movedAgeMs = Date.now() - statSync(stalePath).mtimeMs; } catch { /* gone */ }
+      if ((owner?.token && moved?.token !== owner.token)
+        || (!moved?.token && movedAgeMs <= 10000)) {
+              try { linkSync(stalePath, lockPath); } catch { /* another owner won */ }
+            }
+            try { unlinkSync(stalePath); } catch { /* gone */ }
+            continue;
+          } catch { /* another contender won */ }
+        }
+        if (Date.now() >= deadline) {
+          const err = new Error('local_db_locked: another writer owns the local database save lock');
+          err.code = 'local_db_locked';
+          throw err;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try {
+      let fresh = {};
+      if (existsSync(supportStorePath)) {
+        try { fresh = JSON.parse(readFileSync(supportStorePath, 'utf8')); }
+        catch { throw new SupportStoreCorrupt('support store is not readable JSON'); }
+        if (!fresh || typeof fresh !== 'object' || Array.isArray(fresh)) {
+          throw new SupportStoreCorrupt('support store shape is wrong');
+        }
+      }
+      for (const key of ['supportThreads', 'codeHubEntries', 'challengeEntries']) {
+        if (!Array.isArray(data[key])) continue;
+        if (!changedIds) { fresh[key] = data[key]; continue; }
+        const merged = Array.isArray(fresh[key]) ? [...fresh[key]] : [];
+        for (const record of data[key]) {
+          if (!changedIds.includes(record?.id)) continue;
+          const index = merged.findIndex((row) => row?.id === record.id);
+          if (index >= 0) merged[index] = record;
+          else merged.push(record);
+        }
+        fresh[key] = merged;
+      }
+      const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(fresh, null, 2));
+      let lockOwner = null;
+      try { lockOwner = JSON.parse(readFileSync(lockPath, 'utf8')); } catch { /* lost */ }
+      let hardlinked = false;
+      try { hardlinked = statSync(supportStorePath).nlink > 1; } catch { /* new file */ }
+      if (lockOwner?.token !== token || hardlinked) {
+        try { unlinkSync(tmp); } catch { /* gone */ }
+        const err = new Error('local_db_locked: another writer owns the local database save lock');
+        err.code = 'local_db_locked';
+        throw err;
+      }
+      renameSync(tmp, supportStorePath);
+    } finally {
+      try {
+        const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+        if (owner.token === token) unlinkSync(lockPath);
+      } catch { /* missing or replaced lock is not ours */ }
+    }
   };
   // Referenced user threads join the queue, and so do cancellation
   // records. New cancellations open as referenced threads in the
@@ -2429,7 +2538,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       thread.approvedByRole = item.approvedByRole || null;
       thread.preparedBy = item.preparedBy || null;
       thread.updatedAt = now().toISOString();
-      writeSupportStore(store.data);
+      writeSupportStore(store.data, [thread.id]);
     };
     return { item, thread, persist };
   };
@@ -5673,7 +5782,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               entry.moderatedBy = session.account.id; entry.moderatedAt = at;
               entry.moderationHistory = [...(entry.moderationHistory || []),
                 { decision: body.decision, by: session.account.id, at, reason }];
-              writeSupportStore(store.data);
+              writeSupportStore(store.data, [entry.id]);
               const auditEntry = audit(session, action, entry.id, reason, { decision: body.decision });
               return json(res, 200, { ok: true, item: view(entry), auditId: auditEntry.id });
             }

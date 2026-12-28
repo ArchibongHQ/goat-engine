@@ -260,7 +260,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('email', { queued: false }); if (gated) return gated;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
           return invalid('email', { queued: false });
-        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
+        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text, from: from || null, idempotencyKey: idempotencyKey || null }); return placeholder('resend', { queued: true }); }
         if (!from || /example\.invalid/i.test(from))
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {
