@@ -1,0 +1,215 @@
+"""Agent-agnostic owner job for daily AI Mode cloud shard acquisition.
+
+Purpose: one saved job per board date and generation covers every fixture
+and every field routed through the cloud shard path, expected goals first.
+Any available OddxG agent can claim the job under a lease, heartbeat while
+working, and drive it to completion before analysis begins. When an owner
+stops, dies, or hits a usage limit, the next available agent takes over the
+expired lease and resumes the same pending tasks. No agent product or model
+name is baked into the state machine, so the same job works in the daily
+pipeline now and in a launched service worker later.
+
+Inputs are plain task records with exact fixture identity, field, side and
+query. Outputs are claim results, paced batches, a census by field and
+state, and an analysis gate that waits with named pending tasks until every
+task is consumed, unavailable with a named reason, or expired with a named
+reason. Answered is never counted as consumed.
+"""
+
+TERMINAL_STATES = frozenset({"consumed", "unavailable_named", "expired"})
+STATES = frozenset(
+    {
+        "pending",
+        "claimed",
+        "answered",
+        "accepted",
+        "joined",
+        "consumed",
+        "unavailable_named",
+        "expired",
+    }
+)
+# Expected goals first, then the fields analysis needs most, then the rest.
+FIELD_ORDER = {"xg": 0, "referee": 1, "injuries": 2, "stats": 3}
+
+
+class AcquisitionJob:
+    """Saved acquisition state one owner drives at a time under a lease."""
+
+    def __init__(
+        self,
+        board_date,
+        generation_id,
+        tasks,
+        batch_size=6,
+        pace_seconds=60,
+        lease_seconds=300,
+    ):
+        if not board_date or not generation_id:
+            raise ValueError("board_date and generation_id are required")
+        if batch_size < 1 or pace_seconds < 0 or lease_seconds < 1:
+            raise ValueError("batch_size, pace_seconds and lease_seconds out of range")
+        self.board_date = board_date
+        self.generation_id = generation_id
+        self.batch_size = batch_size
+        self.pace_seconds = pace_seconds
+        self.lease_seconds = lease_seconds
+        self.owner = None
+        self.lease_expires_at = None
+        self.last_heartbeat_at = None
+        self.next_allowed_at = None
+        self.stop_reason = None
+        self.tasks = {}
+        for raw in tasks:
+            task_id = raw.get("task_id")
+            if not task_id or task_id in self.tasks:
+                raise ValueError("duplicate or missing task_id: %r" % (task_id,))
+            if not raw.get("event_id") or not raw.get("field") or not raw.get("query"):
+                raise ValueError("task needs event_id, field and query: %r" % (task_id,))
+            self.tasks[task_id] = {
+                "task_id": task_id,
+                "event_id": raw["event_id"],
+                "field": raw["field"],
+                "side": raw.get("side"),
+                "query": raw["query"],
+                "state": "pending",
+                "attempts": 0,
+                "last_owner": None,
+                "reason": None,
+            }
+
+    def _lease_live(self, now):
+        return self.owner is not None and now < self.lease_expires_at
+
+    def claim(self, agent_id, now):
+        """Claim or take over the lease. Any agent identity is accepted."""
+        if not agent_id:
+            raise ValueError("agent_id is required")
+        if self._lease_live(now) and self.owner != agent_id:
+            return {
+                "claimed": False,
+                "owner": self.owner,
+                "lease_expires_at": self.lease_expires_at,
+                "resumed": False,
+            }
+        resumed = self.owner is not None and self.owner != agent_id
+        if resumed:
+            # The previous owner is gone, so its claimed tasks resume as
+            # pending instead of staying claimed by nobody.
+            for task in self.tasks.values():
+                if task["state"] == "claimed":
+                    task["state"] = "pending"
+        self.owner = agent_id
+        self.last_heartbeat_at = now
+        self.lease_expires_at = now + self.lease_seconds
+        return {
+            "claimed": True,
+            "owner": agent_id,
+            "lease_expires_at": self.lease_expires_at,
+            "resumed": resumed,
+        }
+
+    def _require_owner(self, agent_id, now):
+        if self.owner != agent_id or not self._lease_live(now):
+            raise ValueError("agent does not hold a live lease: %r" % (agent_id,))
+
+    def heartbeat(self, agent_id, now):
+        """Extend the lease while the owner is actively driving the job."""
+        self._require_owner(agent_id, now)
+        self.last_heartbeat_at = now
+        self.lease_expires_at = now + self.lease_seconds
+        return {"owner": agent_id, "lease_expires_at": self.lease_expires_at}
+
+    def next_batch(self, agent_id, now):
+        """Return the next paced batch, expected goals first."""
+        self._require_owner(agent_id, now)
+        if self.next_allowed_at is not None and now < self.next_allowed_at:
+            return {"tasks": [], "next_allowed_at": self.next_allowed_at}
+        pending = [t for t in self.tasks.values() if t["state"] == "pending"]
+        # Stable sort keeps queue order inside one field.
+        pending.sort(key=lambda t: FIELD_ORDER.get(t["field"], 9))
+        batch = pending[: self.batch_size]
+        for task in batch:
+            task["state"] = "claimed"
+            task["attempts"] += 1
+            task["last_owner"] = agent_id
+        if batch:
+            self.next_allowed_at = now + self.pace_seconds
+            self.stop_reason = None
+        return {
+            "tasks": [dict(t) for t in batch],
+            "next_allowed_at": self.next_allowed_at,
+        }
+
+    def record(self, agent_id, task_id, state, now, reason=None):
+        """Record one task result. Terminal states need a named reason
+        unless the task was consumed."""
+        self._require_owner(agent_id, now)
+        if state not in STATES:
+            raise ValueError("unknown state: %r" % (state,))
+        task = self.tasks.get(task_id)
+        if task is None:
+            raise ValueError("unknown task_id: %r" % (task_id,))
+        if state in ("unavailable_named", "expired") and not reason:
+            raise ValueError("state %s needs a named reason" % state)
+        task["state"] = state
+        task["reason"] = reason
+        task["last_owner"] = agent_id
+        return dict(task)
+
+    def stop_shard(self, agent_id, reason, now):
+        """Return claimed tasks to pending when a shard stops, for example
+        on a usage limit, so no task disappears with the shard."""
+        self._require_owner(agent_id, now)
+        if not reason:
+            raise ValueError("stop reason is required")
+        for task in self.tasks.values():
+            if task["state"] == "claimed":
+                task["state"] = "pending"
+        self.stop_reason = reason
+        return self.census()
+
+    def census(self):
+        """Count tasks by state and field, expected goals named apart."""
+        by_state = {state: 0 for state in sorted(STATES)}
+        by_field = {}
+        for task in self.tasks.values():
+            by_state[task["state"]] += 1
+            field_counts = by_field.setdefault(task["field"], {"total": 0})
+            field_counts["total"] += 1
+            field_counts[task["state"]] = field_counts.get(task["state"], 0) + 1
+        return {
+            "board_date": self.board_date,
+            "generation_id": self.generation_id,
+            "total": len(self.tasks),
+            "by_state": by_state,
+            "by_field": by_field,
+            "xg": by_field.get("xg", {"total": 0}),
+            "owner": self.owner,
+            "lease_expires_at": self.lease_expires_at,
+            "stop_reason": self.stop_reason,
+        }
+
+    def analysis_gate(self, now):
+        """Analysis waits until every task reaches a terminal state.
+        The wait result names the pending tasks, owner and lease."""
+        pending = [
+            t["task_id"]
+            for t in sorted(self.tasks.values(), key=lambda t: t["task_id"])
+            if t["state"] not in TERMINAL_STATES
+        ]
+        return {
+            "state": "ready" if not pending else "wait",
+            "pending_task_ids": pending,
+            "pending_by_field": {
+                field: sum(
+                    1
+                    for t in self.tasks.values()
+                    if t["field"] == field and t["state"] not in TERMINAL_STATES
+                )
+                for field in sorted({t["field"] for t in self.tasks.values()})
+            },
+            "owner": self.owner if self._lease_live(now) else None,
+            "lease_expires_at": self.lease_expires_at,
+            "census": self.census(),
+        }
