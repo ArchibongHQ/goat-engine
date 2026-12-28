@@ -314,6 +314,13 @@ const readField = (row, field) => {
   try { return row && typeof row === 'object' ? row[field] : null; }
   catch { return null; }
 };
+// Lane 4806: the in check itself can throw on a proxy has
+// trap, so presence reads through the same fail closed rule
+// as field reads. A throwing trap reads as absent.
+const hasField = (row, field) => {
+  try { return Boolean(row && typeof row === 'object' && field in row); }
+  catch { return false; }
+};
 
 // Lane 4771 allowlist rebuild: a served row is built field by
 // field, never spread. Alias code fields, recorded links, and
@@ -431,8 +438,15 @@ export function mergeUnknownRows(existing, found) {
 // never enter a signed bundle payload. Signed documents (codes,
 // verdicts), selections, and the early report are rebuilt field
 // by field with bounded values. Hostile getters read as null.
+// Lane 4806: retained text refuses script scheme spellings,
+// javascript, data, and vbscript, including whitespace and
+// control character obfuscation, so a scheme never echoes
+// verbatim in a pick, rationale, market, or specifier field.
+const scriptScheme = (value) => /(?:javascript|data|vbscript)\s*:/i
+  .test(value.replace(/[\x00-\x20\x7f]/g, ''));
 const boundText = (value, max = 240) => typeof value === 'string'
-  && value.length <= max && !/[<>]/.test(value) ? value : null;
+  && value.length <= max && !/[<>]/.test(value)
+  && !scriptScheme(value) ? value : null;
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 const boundId = (value) => typeof value === 'string'
@@ -446,7 +460,7 @@ export function cleanSelection(selection) {
   if (!selection || typeof selection !== 'object') return null;
   const out = {};
   const put = (field, value) => {
-    if (field in selection) out[field] = value;
+    if (hasField(selection, field)) out[field] = value;
   };
   put('fixtureId', boundId(readField(selection, 'fixtureId')));
   put('id', boundId(readField(selection, 'id')));
@@ -487,12 +501,14 @@ function cleanCodesDoc(doc) {
   const codes = {};
   const rawCodes = readField(doc, 'codes');
   if (rawCodes && typeof rawCodes === 'object' && !Array.isArray(rawCodes)) {
-    for (const key of Object.keys(rawCodes).slice(0, 128)) {
+    let codeKeys = [];
+    try { codeKeys = Object.keys(rawCodes); } catch { codeKeys = []; }
+    for (const key of codeKeys.slice(0, 128)) {
       const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
       if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
       let value = null;
       try { value = validBookingCode(rawCodes[key]); } catch { value = null; }
-      if (value && !(def[0] in codes)) codes[def[0]] = value;
+      if (value && !hasField(codes, def[0])) codes[def[0]] = value;
     }
   }
   const slips = [];
@@ -568,12 +584,12 @@ export function sanitizeBoardPayload(payload) {
   // unknown field are dropped, never cloned raw; consumers
   // recompute derived views per tier from the fenced rows.
   const out = {};
-  if ('date' in payload) out.date = boundDate(readField(payload, 'date'));
-  if ('generatedAt' in payload) {
+  if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
+  if (hasField(payload, 'generatedAt')) {
     out.generatedAt = boundText(readField(payload, 'generatedAt'), 64);
   }
-  if ('synthetic' in payload) out.synthetic = readField(payload, 'synthetic') === true;
-  if ('codeLabel' in payload) {
+  if (hasField(payload, 'synthetic')) out.synthetic = readField(payload, 'synthetic') === true;
+  if (hasField(payload, 'codeLabel')) {
     out.codeLabel = boundLabel(readField(payload, 'codeLabel'), null);
   }
   const categoryVersion = readField(payload, 'categoryVersion');
@@ -581,16 +597,16 @@ export function sanitizeBoardPayload(payload) {
     && /^[A-Za-z0-9._-]{1,64}$/.test(categoryVersion)) {
     out.categoryVersion = categoryVersion;
   }
-  if ('selections' in payload) {
+  if (hasField(payload, 'selections')) {
     out.selections = (Array.isArray(readField(payload, 'selections'))
       ? readField(payload, 'selections') : [])
       .slice(0, 2000).map(cleanSelection).filter(Boolean);
   }
-  if ('earlyReport' in payload) {
+  if (hasField(payload, 'earlyReport')) {
     out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
   }
-  if ('codes' in payload) out.codes = cleanCodesDoc(readField(payload, 'codes'));
-  if ('verdicts' in payload) {
+  if (hasField(payload, 'codes')) out.codes = cleanCodesDoc(readField(payload, 'codes'));
+  if (hasField(payload, 'verdicts')) {
     out.verdicts = cleanVerdictsDoc(readField(payload, 'verdicts'));
   }
   const seen = new Set();
@@ -621,7 +637,7 @@ export function sanitizeBoardPayload(payload) {
     categories.push(cleanRow);
   });
   out.categories = categories;
-  if ('slips' in payload) {
+  if (hasField(payload, 'slips')) {
     const slips = [];
     const slipSeen = new Set();
     fenceRows(readField(payload, 'slips'), (cleanRow) => {
@@ -641,7 +657,7 @@ export function sanitizeBoardPayload(payload) {
     out.freeTrialSlip = cleanServedRow(trial,
       { category: 'three_odds', name: '3 odds' });
   }
-  if ('feelingLucky' in payload) {
+  if (hasField(payload, 'feelingLucky')) {
     out.feelingLucky = cleanFeelingLucky(readField(payload, 'feelingLucky'));
   }
   out.unknownRows = mergeUnknownRows(readField(payload, 'unknownRows'), unknown);

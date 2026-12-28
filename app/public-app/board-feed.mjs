@@ -62,8 +62,14 @@ const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') :
 export function explainPick(f) {
   const probabilityPct = num(f?.confidencePct);
   const lowerBoundEv = num(f?.lbEv);
-  const story = clean(f?.rationale || null);
-  const alternative = clean(f?.runnerUp || null);
+  // Lane 4806: a script scheme story reads as absent, named
+  // in missing, never echoed verbatim.
+  const storyText = clean(f?.rationale || null);
+  const story = typeof storyText === 'string'
+    && !scriptScheme(storyText) ? storyText : null;
+  const altText = clean(f?.runnerUp || null);
+  const alternative = typeof altText === 'string'
+    && !scriptScheme(altText) ? altText : null;
   const missing = [
     ...(probabilityPct === null ? ['probability'] : []),
     ...(lowerBoundEv === null ? ['lowerBoundEv'] : []),
@@ -495,8 +501,15 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
 // coverage, and the free trial claim are rebuilt from allowlists,
 // never carried raw from a hand built board. A hostile code,
 // link, or markup value in any of them has no field to ride in.
+// Lane 4806: retained feed text refuses script scheme
+// spellings, javascript, data, and vbscript, including
+// whitespace and control character obfuscation, so a scheme
+// never echoes in a fixture rationale or coverage issue.
+const scriptScheme = (value) => /(?:javascript|data|vbscript)\s*:/i
+  .test(value.replace(/[\x00-\x20\x7f]/g, ''));
 const boundFeedText = (value, max = 240) => typeof value === 'string'
-  && value.length <= max && !/[<>]/.test(value) ? value : null;
+  && value.length <= max && !/[<>]/.test(value)
+  && !scriptScheme(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : null;
 function cleanFixture(f) {
@@ -603,7 +616,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   });
   const boundText = (value, fallback) => {
     const t = typeof value === 'string' ? clean(value).trim() : '';
-    return t && t.length <= 240 && !/[<>]/.test(t) ? t : fallback;
+    return t && t.length <= 240 && !/[<>]/.test(t)
+      && !scriptScheme(t) ? t : fallback;
   };
   const boundDate = (value) => typeof value === 'string'
     && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
