@@ -279,8 +279,13 @@ class Lane246IncidentTest(RehydrationTest):
                 (lambda p: p["summary"].update(authoritative=True),
                  "summary_basis"),
                 (lambda p: p.update(schema="other-v9"), "pack_schema"),
+                # Lane 5362 migration: a doctored matrix hash also
+                # breaks the recorded binding, and the check now
+                # stops before hashing pack named files, so the
+                # refusal is pack_hash_mismatch, never a hash
+                # answer leaked from an unbound pack.
                 (lambda p: p["matrix"].update(sha256="deadbeef"),
-                 "matrix_stale"),
+                 "pack_hash_mismatch"),
                 # Lane 320 migration: heads are bound by the recorded
                 # pack hash now, not an independent expected-heads
                 # value, so doctored heads refuse pack_hash_mismatch.
@@ -404,8 +409,11 @@ class Lane270IncidentTest(unittest.TestCase):
         result = check_plan(pack, plan,
                             expected_pack_sha256=self.pack["pack_sha256"])
         self.assertFalse(result["ok"])
-        self.assertIn("pack_row_mismatch", self.codes(result))
-        self.assertIn("missing_row", self.codes(result))
+        # Lane 5362 migration: doctored rows break the recorded
+        # binding, and the check stops before hashing pack named
+        # files, so no row re-derivation runs under an unbound
+        # pack. The binding refusal is the named refusal.
+        self.assertIn("pack_hash_mismatch", self.codes(result))
 
     def test_artefact_bytes_changed_after_pack_refuse_check_and_ack(self):
         ack = make_acknowledgement(self.pack, agent="lane 278")
@@ -969,3 +977,218 @@ class Lane313IncidentTest(Lane289IncidentTest):
                               self.codes(result), identity)
             else:
                 self.assertEqual(result["findings"], [], identity)
+
+
+class Lane5362SecurityFixTest(unittest.TestCase):
+    """Lane 5360 security review plus lane 5359 fresh review on
+    ba0a22a9: hostile shapes refuse by name, finding echo is
+    bounded and cleaned, resource bounds hold and binding failure
+    stops before pack named files are hashed, and word shape
+    evasions refuse while honest shapes keep passing."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_hostile_pack_shapes_refuse_by_name_not_crash(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        pack = json.loads(json.dumps(self.pack))
+        pack["registry_rows"] = 5
+        pack["matrix"] = {"path": "/nonexistent/matrix.json",
+                          "sha256": "0" * 64}
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        ack = make_acknowledgement(self.pack, agent="lane 302")
+        result = verify_acknowledgement(
+            pack, ack, expected_agent="lane 302", **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        circular = dict(self.pack)
+        circular["loop"] = circular
+        self.assertIsNone(pack_sha256(circular))
+        self.assertIn("malformed_pack", self.codes(
+            check_plan(circular, self.plan, **binding)))
+        for hostile in ({"x": {1, 2}}, {"x": b"bytes"},
+                        {1: "a", "b": 2}, {"x": float("nan")}):
+            self.assertIsNone(pack_sha256(hostile), hostile)
+        deep = current = {}
+        for _ in range(5000):
+            current["n"] = {}
+            current = current["n"]
+        plan = dict(self.plan, items=[{"kind": "task",
+                                       "registry_id": None,
+                                       "text": deep}])
+        result = check_plan(self.pack, plan, **binding)
+        self.assertIn("malformed_plan", self.codes(result))
+
+    def test_endless_iterable_and_bad_age_and_naive_now_refuse(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        pack = dict(self.pack)
+
+        def endless():
+            while True:
+                yield "D02"
+
+        pack["required_row_ids"] = endless()
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        for age in ("24", float("inf"), float("nan"), -1, True,
+                    1e308):
+            result = check_plan(self.pack, self.plan,
+                                max_age_hours=age, **binding)
+            self.assertIn("malformed_input", self.codes(result), age)
+        result = check_plan(self.pack, self.plan,
+                            now=datetime(2026, 12, 28, 12, 0), **binding)
+        self.assertNotIn("pack_stale", self.codes(result))
+
+    def test_cli_deep_nesting_and_oversize_file_exit_two(self):
+        pack_path = os.path.join(self.tmp.name, "pack.json")
+        plan_path = os.path.join(self.tmp.name, "plan.json")
+        with open(pack_path, "w") as fh:
+            json.dump(self.pack, fh)
+        with open(plan_path, "w") as fh:
+            fh.write('{"basis": "registry", "items": [{"text": '
+                     + "[" * 5000 + "]" * 5000 + "}]}")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["check", "--pack", pack_path,
+                         "--plan", plan_path,
+                         "--expected-pack-sha256",
+                         self.pack["pack_sha256"]])
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", out.getvalue())
+        with open(plan_path, "w") as fh:
+            fh.write('{"basis": "registry", "pad": "'
+                     + "x" * (9 * 1024 * 1024) + '"}')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["check", "--pack", pack_path,
+                         "--plan", plan_path,
+                         "--expected-pack-sha256",
+                         self.pack["pack_sha256"]])
+        self.assertEqual(code, 2)
+        self.assertIn("bound", out.getvalue())
+
+    def test_finding_echo_is_bounded_and_cleaned(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        hostile = "cap " + "x" * 5000 + "\x1b[31m\u202eevil\u202c"
+        plan = dict(self.plan, items=[{"kind": "task",
+                                       "registry_id": None,
+                                       "text": hostile}])
+        result = check_plan(self.pack, plan, **binding)
+        self.assertIn("orphan_rule", self.codes(result))
+        for finding in result["findings"]:
+            self.assertLess(len(finding["message"]), 700)
+            self.assertNotIn("\x1b", finding["message"])
+            self.assertNotIn("\u202e", finding["message"])
+        plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                "deferred_rows": [{
+                    "row_id": "D02", "owner": "y" * 5000 + "\x07",
+                    "reason": "Blocked on the gate landing.",
+                    "review_point": "2027-01-05"}],
+                "items": [], "artefact_fields_checked": self.checked}
+        result = check_plan(self.pack, plan, **binding)
+        for finding in result["findings"]:
+            self.assertLess(len(finding["message"]), 700)
+            self.assertNotIn("\x07", finding["message"])
+        pack = json.loads(json.dumps(self.pack))
+        pack["schema"] = "z" * 5000
+        result = check_plan(pack, self.plan, **binding)
+        for finding in result["findings"]:
+            self.assertLess(len(finding["message"]), 700)
+
+    def test_binding_failure_stops_before_hashing_pack_files(self):
+        import context_rehydration as module
+        calls = []
+        original = module._sha256_file
+
+        def counting(path):
+            calls.append(path)
+            return original(path)
+
+        module._sha256_file = counting
+        try:
+            result = check_plan(self.pack, self.plan)
+        finally:
+            module._sha256_file = original
+        self.assertIn("pack_binding_missing", self.codes(result))
+        self.assertEqual(calls, [])
+
+    def test_count_bounds_refuse_by_name(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        plan = dict(self.plan, items=[
+            {"kind": "task", "registry_id": "D02", "text": "Work."}
+        ] * 10001)
+        result = check_plan(self.pack, plan, **binding)
+        self.assertIn("malformed_plan", self.codes(result))
+        pack = json.loads(json.dumps(self.pack))
+        pack["registry_rows"] = [
+            {"id": "R%05d" % i, "status": "proven"}
+            for i in range(10001)]
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        pack = json.loads(json.dumps(self.pack))
+        pack["artefacts"] = [
+            {"path": "/nonexistent/%d" % i, "exists": True,
+             "sha256": "0" * 64} for i in range(1001)]
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+
+    def test_placeholder_evasions_refuse_honest_owners_pass(self):
+        for owner in ("t.b.d.", "t/b/d", "t\u200bbd",
+                      "\uff54\uff42\uff44", "unknowns owner",
+                      "placeholders owner", "somebody",
+                      "anybody owner", "whoever", "the team",
+                      "the owner", "unkn\u043ewn owner",
+                      "owner t.b.c.", "UNKN\u041eWN owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Peter Archibong", "catalogue owner",
+                      "team lead", "Xavier owner",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
+
+    def test_restriction_inflections_and_evasions_are_orphans(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("Legs capped at two per league.",
+                     "This limits each league to two legs.",
+                     "It excludes thin leagues.",
+                     "It blocks thin leagues.",
+                     "It drops thin leagues.",
+                     "An upper bound of two legs per league.",
+                     "Ca\u200bp each league at two legs.",
+                     "\uff23\uff41\uff50 each league at two legs."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        plan = dict(self.plan, items=[{"kind": "task",
+                                       "registry_id": None,
+                                       "text": "Write the census "
+                                               "beside the slips."}])
+        result = check_plan(self.pack, plan, **binding)
+        self.assertNotIn("orphan_rule", self.codes(result))

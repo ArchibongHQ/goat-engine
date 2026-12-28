@@ -18,7 +18,7 @@ Manifest truth: the checker is a coordinator tool and stays out of
 the gate modules manifest while no run-folder caller imports it. If
 gate wiring enters the release path, it joins core modules and the
 manifest is recounted by name from the integrated tree, expected core
-52 plus import closure 341 equals 393 unique names, never forced.
+54 plus import closure 350 equals 404 unique names, never forced.
 
 ## The failure this closes
 

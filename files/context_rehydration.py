@@ -20,13 +20,21 @@ match the pack hash, so stale bytes cannot pass as current truth.
 This module checks presence, tracing and freshness. It never judges
 whether a cited row is truly satisfied. That judgement stays with the
 compliance matrix gate and the artefact itself.
+
+Hostile shapes refuse by name, never crash: one bounded plain shape
+guard runs before hashing and scanning, finding messages echo hostile
+text only through one bounded clean echo helper, input sizes and
+counts are capped by name, and a missing or mismatched recorded pack
+hash stops the check before any pack named file is hashed.
 """
 import argparse
 import hashlib
+import math
 import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -39,15 +47,18 @@ SUMMARY_LABEL = (
 # Words that mark a restriction. A restriction with no registry row is
 # the invented-rule class: caps, filters, demotions, watchlists, gates.
 RESTRICTION_WORDS = re.compile(
-    r"\b(cap|limit|filter|exclude|exclusion|demot\w*|watchlist|fence|"
-    r"block|ban|threshold|ceiling|floor|maximum|max|never|only|"
-    r"drop|skip|quota|restrict\w*|trim|shrink|omit|remove|"
-    r"discard\w*|reject\w*|ineligible|cutoff|blacklist\w*|"
-    r"disallow\w*|veto)\b"
-    r"|\b(at most|no more than|at least)\b",
+    r"\b(caps?|capped|capping|limits?|limited|limiting|"
+    r"filters?|filtered|filtering|excludes?|excluded|excluding|"
+    r"exclusions?|demot\w*|watchlists?|fences?|fenced|"
+    r"blocks?|blocked|blocking|bans?|banned|thresholds?|"
+    r"ceilings?|floors?|maximum|max|never|only|"
+    r"drops?|dropped|dropping|skips?|skipped|quotas?|"
+    r"restrict\w*|trims?|trimmed|shrinks?|shrunk|omits?|omitted|"
+    r"removes?|removed|discard\w*|reject\w*|ineligible|cutoffs?|"
+    r"blacklist\w*|disallow\w*|vetoes?|vetoed)\b"
+    r"|\b(at most|no more than|at least|upper bound|lower bound)\b",
     re.IGNORECASE,
 )
-KNOWN_STATUSES = ("violated", "unproven", "proven")
 # A deferral reason must name what it waits on. "Later" is a dropped
 # directive wearing a reason costume.
 # Shape only: the reason must name a dependency or proof in a phrase,
@@ -60,13 +71,129 @@ DEFERRAL_REASON_WORDS = re.compile(
 )
 UNKNOWN_VERBATIM = "unknown verbatim"
 DEFAULT_MAX_PACK_AGE_HOURS = 24
+# Resource bounds, named so a refusal can cite the bound it hit.
+# A pack, plan, matrix or registry beyond these shapes is hostile
+# or broken, never a bigger truth to process slowly.
+MAX_INPUT_BYTES = 8 * 1024 * 1024
+MAX_ARTEFACT_BYTES = 64 * 1024 * 1024
+MAX_ROWS = 10000
+MAX_ITEMS = 10000
+MAX_ARTEFACTS = 1000
+MAX_STRING = 100000
+MAX_DEPTH = 64
+MAX_NODES = 200000
+ECHO_CAP = 160
+MESSAGE_CAP = 600
+# Cyrillic and Greek letters that read as Latin letters. Folding
+# them before the owner and restriction scans stops a lookalike
+# spelling hiding a placeholder or a restriction word. The fold
+# judges shape only; recorded identity still matches exactly.
+HOMOGLYPHS = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0445": "x", "\u0443": "y", "\u0456": "i",
+    "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m",
+    "\u043d": "h", "\u0442": "t", "\u0432": "b", "\u0454": "e",
+    "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p",
+    "\u03c4": "t", "\u03c7": "x", "\u03ba": "k", "\u03bd": "v",
+    "\u03b9": "i", "\u03c5": "u",
+})
+
+
+def _fold_text(text):
+    """Unicode fold for shape scans: fullwidth forms become plain,
+    default ignorable and format characters drop out, combining
+    marks drop out, and homoglyph letters read as Latin. Honest
+    names keep their letters; only the scan copy changes."""
+    folded = unicodedata.normalize("NFKC", str(text))
+    folded = "".join(
+        ch for ch in folded
+        if unicodedata.category(ch) not in ("Cf", "Mn", "Me"))
+    return folded.translate(HOMOGLYPHS)
+
+
+def _echo(value, cap=ECHO_CAP):
+    """One bounded clean echo for every finding message. Hostile
+    text is cleaned of control, format, bidi, separator and
+    surrogate characters and capped in length, so a finding can
+    never flood a log or spoof report text. Short honest values
+    stay readable and named rows stay named."""
+    text = value if isinstance(value, str) else repr(value)
+    cleaned = "".join(
+        ch if unicodedata.category(ch) not in
+        ("Cc", "Cf", "Cs", "Zl", "Zp") else " "
+        for ch in text)
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) > cap:
+        marker = "...[truncated]"
+        cleaned = cleaned[:cap - len(marker)] + marker
+    return cleaned
+
+
+def _plain_shape_ok(value, depth=0, budget=None):
+    """True only for bounded plain JSON shapes: string keys,
+    finite numbers, capped depth, node count and string length.
+    Circular, set, bytes, generator and mixed key shapes refuse
+    here, by name at the caller, instead of raising in hashing
+    or scanning."""
+    if budget is None:
+        budget = [MAX_NODES]
+    budget[0] -= 1
+    if budget[0] < 0 or depth > MAX_DEPTH:
+        return False
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, str):
+        return len(value) <= MAX_STRING
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(
+            isinstance(key, str) and len(key) <= MAX_STRING
+            and _plain_shape_ok(item, depth + 1, budget)
+            for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return all(_plain_shape_ok(item, depth + 1, budget)
+                   for item in value)
+    return False
+
+
+def _coerce_now(now):
+    """A usable aware now. A naive value reads as Nigerian time,
+    the zone every pack stamp carries; a non-datetime falls back
+    to the current Nigerian time and _check_pack names it."""
+    if not isinstance(now, datetime):
+        return datetime.now(LAGOS)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=LAGOS)
+    return now
+
+
+def _valid_max_age(value):
+    """A finite non-negative hour limit, or None for junk shapes
+    such as text, infinity, not-a-number, negative, boolean or
+    beyond ten years, which would overflow the time arithmetic."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0 or value > 87600:
+        return None
+    return value
 
 
 def _now_wat():
     return datetime.now(LAGOS).isoformat(timespec="seconds")
 
 
-def _sha256_file(path):
+def _sha256_file(path, max_bytes=MAX_ARTEFACT_BYTES):
+    """Hash a file within a named size bound. An oversize file
+    refuses by bound name instead of turning a check into slow
+    disk work over bytes nobody froze."""
+    size = os.path.getsize(path)
+    if size > max_bytes:
+        raise ValueError(
+            "input_bound %s is %s bytes, over the %s byte bound"
+            % (_echo(path), size, max_bytes))
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
@@ -74,22 +201,41 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
-
 def _load_rows(path):
+    """Rows from a bounded plain JSON file. Oversize, deeply
+    nested or non-plain files refuse by bound name."""
+    if os.path.getsize(path) > MAX_INPUT_BYTES:
+        raise ValueError(
+            "input_bound %s is over the %s byte bound"
+            % (_echo(path), MAX_INPUT_BYTES))
     with open(path) as fh:
-        data = json.load(fh)
+        try:
+            data = json.load(fh)
+        except RecursionError:
+            raise ValueError(
+                "input_bound %s nests deeper than the %s depth "
+                "bound" % (_echo(path), MAX_DEPTH))
+    if not _plain_shape_ok(data):
+        raise ValueError(
+            "malformed_row %s is not a bounded plain shape"
+            % _echo(path))
     rows = data.get("rows") if isinstance(data, dict) else data
     if not isinstance(rows, list) or not rows:
-        raise ValueError("malformed_row no rows list in %s" % path)
+        raise ValueError("malformed_row no rows list in %s"
+                         % _echo(path))
+    if len(rows) > MAX_ROWS:
+        raise ValueError(
+            "input_bound %s carries over the %s row bound"
+            % (_echo(path), MAX_ROWS))
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ValueError(
                 "malformed_row row %s in %s is not an object"
-                % (index, path))
+                % (index, _echo(path)))
         if not isinstance(row.get("id"), str) or not row["id"].strip():
             raise ValueError(
                 "malformed_row row %s in %s has no usable id"
-                % (index, path))
+                % (index, _echo(path)))
     return data, rows
 
 
@@ -100,12 +246,12 @@ def _refuse_duplicates(rows, source):
             raise ValueError(
                 "duplicate_row %s in %s. One row id, one truth; a "
                 "second entry cannot quietly overwrite the first."
-                % (row["id"], source))
+                % (_echo(row["id"]), _echo(source)))
         seen.add(row["id"])
 
 
 def _is_unknown_verbatim(text):
-    return not text or UNKNOWN_VERBATIM in str(text).lower()
+    return not text or UNKNOWN_VERBATIM in _fold_text(str(text).lower())
 
 
 def _derive_rows(matrix_rows, registry_rows):
@@ -171,7 +317,12 @@ def pack_sha256(pack):
     pack_binding_missing without a well-shaped expected pack hash.
     The recorded hash is what makes the pack trustworthy; the
     embedded hash alone proves only that nobody edited it carelessly.
+    An unhashable shape, circular, set, bytes, mixed keys, deep
+    nesting or non-finite numbers, returns no hash, and callers
+    refuse it by name instead of crashing.
     """
+    if not isinstance(pack, dict) or not _plain_shape_ok(pack):
+        return None
     body = {k: v for k, v in pack.items() if k != "pack_sha256"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"),
                            ensure_ascii=False)
@@ -191,27 +342,70 @@ def _binding_hash(value):
 
 
 def _str_set(value):
-    """Set of strings, or None when the shape is malformed. Guards
-    set membership against unhashable doctored values."""
-    if value is None:
+    """Set of strings, or None when the shape is malformed. Only
+    bounded list, tuple and set shapes read; a generator or any
+    other iterable refuses instead of materialising without
+    bound, and membership stays safe against unhashable values."""
+    if not isinstance(value, (list, tuple, set, frozenset)):
         return None
-    if isinstance(value, (str, bytes)) or not hasattr(value, "__iter__"):
+    if len(value) > MAX_ROWS:
         return None
-    items = list(value)
-    if not all(isinstance(item, str) for item in items):
+    if not all(isinstance(item, str) and len(item) <= MAX_STRING
+               for item in value):
         return None
-    return set(items)
+    return set(value)
 
 
-PLACEHOLDER_OWNER_TOKEN = re.compile(
-    r"(?<![A-Za-z])(x+|tbd|tbc|unknown|none|n[./]?a|placeholder|"
-    r"unassigned|someone|anyone|pending|awaiting assignment|"
-    r"awaiting confirmation|not yet assigned|not assigned|"
-    r"to be named|vacant|to confirm|to be decided)(?![A-Za-z])",
-    re.IGNORECASE)
-PLACEHOLDER_OWNER_WHOLE = re.compile(
-    r"^(owner|lane|team)$", re.IGNORECASE)
-LANE_ONLY_OWNER = re.compile(r"^lane\s*\d+$", re.IGNORECASE)
+def _safe_rows(pack):
+    """Pack registry rows as a bounded list of row objects, or an
+    empty list for every other shape. Iterating a doctored
+    registry_rows value directly crashed the check; this reader
+    is the one safe path."""
+    rows = pack.get("registry_rows") if isinstance(pack, dict) else None
+    if not isinstance(rows, list) or len(rows) > MAX_ROWS:
+        return []
+    return [row for row in rows
+            if isinstance(row, dict)
+            and isinstance(row.get("id"), str)]
+
+
+PLACEHOLDER_OWNER_TOKENS = frozenset({
+    "tbd", "tbc", "unknown", "none", "na", "placeholder",
+    "unassigned", "someone", "anyone", "somebody", "anybody",
+    "whoever", "pending", "vacant",
+})
+PLACEHOLDER_OWNER_PHRASES = (
+    "awaiting assignment", "awaiting confirmation",
+    "not yet assigned", "not assigned", "to be named",
+    "to be decided", "to confirm",
+)
+BARE_ROLE_OWNERS = frozenset({
+    "owner", "lane", "team", "the owner", "the lane", "the team",
+    "a owner", "a lane", "a team", "an owner", "an lane", "an team",
+})
+LANE_ONLY_OWNER = re.compile(r"^lane\s*\d+$")
+
+
+def _owner_tokens(text):
+    """Owner words after the unicode fold, with separators read
+    as spaces and runs of single letters joined, so t.b.d. and
+    t/b/d judge as the token they spell. A digit suffix on a
+    token does not rescue it, so tbd123 still reads tbd."""
+    folded = _fold_text(str(text).lower())
+    words = re.findall(r"[a-z]+|\d+", folded)
+    tokens = []
+    run = []
+    for word in words:
+        if len(word) == 1 and word.isalpha():
+            run.append(word)
+            continue
+        if run:
+            tokens.append("".join(run))
+            run = []
+        tokens.append(word)
+    if run:
+        tokens.append("".join(run))
+    return tokens
 
 
 def _answerable_owner(owner):
@@ -219,27 +413,49 @@ def _answerable_owner(owner):
     A placeholder token anywhere is still a placeholder, so
     TBD (Peter), unknown owner and catalogue owner pending all
     refuse: moving the placeholder after a role word names nobody.
-    A lane reference alone, such as lane 999, names nobody once the lane closes and refuses
-    unless a person or standing role is also named, as in catalogue
-    owner or a real name. Placeholder shapes refuse even when a
-    matrix row or a doctored pack records them. Underscore, hyphen
-    and repeated whitespace spellings judge the same as spaces, and
-    a digit after a listed token does not rescue it. Synonym
-    coverage is a bounded shape limit: this check judges identity
-    shape, never truth, and the coordinator still verifies that a
-    recorded role is real."""
-    if not isinstance(owner, str):
+    A lane reference alone, such as lane 999, names nobody once
+    the lane closes and refuses unless a person or standing role
+    is also named, as in catalogue owner or a real name. Bare role
+    phrases, the team or the owner, name nobody either.
+    Placeholder shapes refuse even when a matrix row or a doctored
+    pack records them. Unicode folds first, so zero width,
+    fullwidth and homoglyph spellings, dotted or slashed single
+    letters, plural inflections and synonyms such as somebody,
+    anybody and whoever judge as the placeholder they spell.
+    Honest shapes keep passing: Peter Archibong, catalogue owner,
+    team lead, Xavier owner, pendingford owner, unknownson owner.
+    Synonym coverage is a bounded shape limit: this check judges
+    identity shape, never truth, and the coordinator still
+    verifies that a recorded role is real."""
+    if not isinstance(owner, str) or len(owner) > MAX_STRING:
         return False
-    text = owner.strip()
-    if len(text) < 3:
+    if len(owner.strip()) < 3:
         return False
-    normalized = re.sub(r"[\s_-]+", " ", text)
-    if PLACEHOLDER_OWNER_TOKEN.search(normalized):
+    tokens = _owner_tokens(owner)
+    if not tokens:
+        # A name in a script with no Latin letters names somebody
+        # as surely as a Latin name; only shape is judged here.
+        return any(ch.isalpha() for ch in _fold_text(owner))
+    joined = " ".join(tokens)
+    if joined in BARE_ROLE_OWNERS:
         return False
-    if PLACEHOLDER_OWNER_WHOLE.match(normalized):
+    if LANE_ONLY_OWNER.match(joined):
         return False
-    if LANE_ONLY_OWNER.match(normalized):
-        return False
+    for phrase in PLACEHOLDER_OWNER_PHRASES:
+        if phrase in joined:
+            return False
+    for token in tokens:
+        base = token.rstrip("0123456789")
+        if base and set(base) == {"x"}:
+            return False
+        if base in PLACEHOLDER_OWNER_TOKENS:
+            return False
+        if base.endswith("s") and \
+                base[:-1] in PLACEHOLDER_OWNER_TOKENS:
+            return False
+        if base.endswith("es") and \
+                base[:-2] in PLACEHOLDER_OWNER_TOKENS:
+            return False
     return True
 
 
@@ -258,6 +474,27 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     hash recorded outside agent-writable files binds them; editing
     either list and rehashing fails that recorded hash.
     """
+    if not isinstance(artefact_paths, (list, tuple)) \
+            or len(artefact_paths) > MAX_ARTEFACTS:
+        raise ValueError(
+            "input_bound artefact count is over the %s bound"
+            % MAX_ARTEFACTS)
+    owners = _str_set(list(recorded_owners)) \
+        if isinstance(recorded_owners, (list, tuple, set)) else None
+    coordinators = _str_set(list(recorded_coordinators)) \
+        if isinstance(recorded_coordinators, (list, tuple, set)) \
+        else None
+    if owners is None or coordinators is None:
+        raise ValueError(
+            "malformed_pack recorded owners and coordinators must "
+            "be bounded lists of identity strings")
+    if not isinstance(summary_text, str) \
+            or len(summary_text) > MAX_STRING \
+            or not _plain_shape_ok(heads or {}) \
+            or not _plain_shape_ok(generation_state or {}):
+        raise ValueError(
+            "malformed_pack summary, heads and generation state "
+            "must be bounded plain shapes")
     matrix, matrix_rows = _load_rows(matrix_path)
     _refuse_duplicates(matrix_rows, matrix_path)
     registry_rows = []
@@ -265,15 +502,16 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     if registry_path:
         _, registry_rows = _load_rows(registry_path)
         _refuse_duplicates(registry_rows, registry_path)
-        registry_record = {"path": registry_path,
-                           "sha256": _sha256_file(registry_path)}
+        registry_record = {
+            "path": registry_path,
+            "sha256": _sha256_file(registry_path, MAX_INPUT_BYTES)}
     rows, registry_conflicts = _derive_rows(matrix_rows, registry_rows)
     artefacts = []
     for path in artefact_paths:
-        if not os.path.isfile(path):
+        if not isinstance(path, str) or not os.path.isfile(path):
             raise ValueError(
                 "artefact_missing %s. Refusing to build a pack over "
-                "bytes that do not exist." % path)
+                "bytes that do not exist." % _echo(path))
         artefacts.append({
             "path": path,
             "exists": True,
@@ -287,15 +525,15 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
                     "label": SUMMARY_LABEL},
         "matrix": {
             "path": matrix_path,
-            "sha256": _sha256_file(matrix_path),
+            "sha256": _sha256_file(matrix_path, MAX_INPUT_BYTES),
             "generation_checked": matrix.get("generation_checked"),
             "gate_rule": matrix.get("gate_rule", ""),
             "status_counts": matrix.get("status_counts", {}),
         },
         "registry": registry_record,
         "registry_conflicts": registry_conflicts,
-        "recorded_owners": sorted(set(recorded_owners)),
-        "recorded_coordinators": sorted(set(recorded_coordinators)),
+        "recorded_owners": sorted(owners),
+        "recorded_coordinators": sorted(coordinators),
         "registry_rows": rows,
         # Unknown status is required, fail-closed. Only a row proven
         # in so many words leaves the required set; a typo cannot
@@ -311,9 +549,11 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
 
 
 def _finding(code, message, row_id=None):
-    finding = {"code": code, "message": message}
+    """One finding, bounded and cleaned at the shared root, so no
+    message path can echo hostile text without a cap."""
+    finding = {"code": code, "message": _echo(message, MESSAGE_CAP)}
     if row_id:
-        finding["row_id"] = row_id
+        finding["row_id"] = _echo(row_id, 120)
     return finding
 
 
@@ -330,13 +570,14 @@ def _parse_wat(value):
 def _required_ids(pack):
     """Required rows recomputed from row status, never trusted from
     the pack list alone. A doctored empty list cannot empty the set,
-    and an unknown status counts as required."""
-    computed = {r["id"] for r in pack.get("registry_rows", [])
-                if isinstance(r, dict) and isinstance(r.get("id"), str)
-                and r.get("status") != "proven"}
-    listed = _str_set(pack.get("required_row_ids") or [])
+    and an unknown status counts as required. A doctored
+    registry_rows shape reads through the safe row reader and
+    refuses by name in _check_pack, never crashes here."""
+    computed = {r["id"] for r in _safe_rows(pack)
+                if r.get("status") != "proven"}
+    listed = _str_set(pack.get("required_row_ids") or []) \
+        if isinstance(pack, dict) else None
     return computed | (listed or set())
-
 
 
 def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
@@ -346,30 +587,57 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
     Returns (findings, derived_rows). Derived rows are re-derived
     from the verified matrix and registry files, never trusted from
     the pack copy, so editing pack rows to proven cannot empty the
-    required set while the matrix hash still verifies.
+    required set while the matrix hash still verifies. Hostile
+    shapes refuse by name: the plain shape guard runs first, count
+    bounds are named, and when the recorded pack hash is missing
+    or mismatched the check stops before hashing any matrix,
+    registry or artefact path named inside the untrusted pack, so
+    a doctored pack cannot force disk work or leak hash answers.
     """
     findings = []
     if not isinstance(pack, dict):
         return [_finding("malformed_pack",
                          "Pack is not an object. Rebuild it.")], None
-    now = now or datetime.now(LAGOS)
+    if now is not None and not isinstance(now, datetime):
+        findings.append(_finding(
+            "malformed_input",
+            "Check time is not a datetime. Supply a Nigerian time."))
+    now = _coerce_now(now)
+    age_limit = _valid_max_age(max_age_hours)
+    if age_limit is None:
+        findings.append(_finding(
+            "malformed_input",
+            "Pack age limit %s is not a finite non-negative hour "
+            "count." % _echo(max_age_hours)))
+        age_limit = DEFAULT_MAX_PACK_AGE_HOURS
+    if not _plain_shape_ok(pack):
+        findings.append(_finding(
+            "malformed_pack",
+            "Pack is not a bounded plain shape. Circular, set, "
+            "bytes, mixed key, deeply nested, oversize string or "
+            "non-finite values refuse by name. Rebuild the pack."))
+        return findings, None
     if pack.get("schema") != SCHEMA:
         findings.append(_finding(
             "pack_schema",
-            "Pack schema is %r, not %s. Rebuild the pack with the "
-            "current checker." % (pack.get("schema"), SCHEMA)))
+            "Pack schema is %s, not %s. Rebuild the pack with the "
+            "current checker." % (_echo(pack.get("schema")), SCHEMA)))
     computed_hash = pack_sha256(pack)
+    embedded_ok = bool(pack.get("pack_sha256")) and \
+        pack.get("pack_sha256") == computed_hash
     if not pack.get("pack_sha256"):
         findings.append(_finding(
             "pack_hash_missing",
             "Pack carries no pack hash. Rebuild it; an unbound pack "
             "can be edited field by field."))
-    elif pack.get("pack_sha256") != computed_hash:
+    elif not embedded_ok:
         findings.append(_finding(
             "pack_hash_mismatch",
             "Pack contents changed after build. The embedded hash "
             "does not match the pack body. Rebuild the pack."))
     binding_hash = _binding_hash(expected_pack_sha256)
+    binding_ok = binding_hash is not None and \
+        binding_hash == computed_hash
     if binding_hash is None:
         findings.append(_finding(
             "pack_binding_missing",
@@ -381,12 +649,16 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             "the pack and pass, including refreshing its generation "
             "time, enriching registry words or updating artefact "
             "hashes after changing the bytes."))
-    elif binding_hash != computed_hash:
+    elif not binding_ok:
         findings.append(_finding(
             "pack_hash_mismatch",
             "Pack hash does not match the coordinator-supplied "
             "expected pack hash recorded outside agent-writable "
             "files. This is not the pack the coordinator froze."))
+    # Pack named files are hashed only under a binding that
+    # verifies. Structural shape checks below still run, so a
+    # malformed artefact record refuses by name either way.
+    hash_pack_files = embedded_ok and binding_ok
     summary = pack.get("summary")
     if not isinstance(summary, dict) or summary.get("authoritative") is not False:
         findings.append(_finding(
@@ -403,19 +675,35 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
         findings.append(_finding(
             "pack_stale",
             "Pack generation time %s is in the future. Rebuild it."
-            % pack.get("generated_at_wat")))
-    elif now - generated > timedelta(hours=max_age_hours):
+            % _echo(pack.get("generated_at_wat"))))
+    elif now - generated > timedelta(hours=age_limit):
         findings.append(_finding(
             "pack_stale",
             "Pack was generated %s, older than the named %s hour "
             "limit. The coordinator rebuilds the pack at every "
             "compaction handoff and generation change."
-            % (pack.get("generated_at_wat"), max_age_hours)))
+            % (_echo(pack.get("generated_at_wat")), age_limit)))
     pack_rows = pack.get("registry_rows")
     if not isinstance(pack_rows, list):
         findings.append(_finding(
             "malformed_pack", "Pack registry_rows is not a list."))
         pack_rows = []
+    elif len(pack_rows) > MAX_ROWS:
+        findings.append(_finding(
+            "malformed_pack",
+            "Pack registry_rows is over the %s row bound."
+            % MAX_ROWS))
+        pack_rows = []
+    for field, bound in (("artefacts", MAX_ARTEFACTS),
+                         ("required_row_ids", MAX_ROWS),
+                         ("recorded_owners", MAX_ROWS),
+                         ("recorded_coordinators", MAX_ROWS)):
+        value = pack.get(field)
+        if isinstance(value, list) and len(value) > bound:
+            findings.append(_finding(
+                "malformed_pack",
+                "Pack %s is over the %s count bound."
+                % (field, bound)))
     seen = set()
     for row in pack_rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
@@ -427,31 +715,44 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             findings.append(_finding(
                 "duplicate_row",
                 "Pack carries row %s twice. One row id, one truth."
-                % row["id"], row["id"]))
+                % _echo(row["id"]), row["id"]))
         seen.add(row["id"])
     matrix = pack.get("matrix") if isinstance(pack.get("matrix"), dict) else {}
     matrix_ok = False
-    if matrix.get("path"):
+    if not hash_pack_files:
+        pass
+    elif matrix.get("path"):
         if not isinstance(matrix["path"], str) or not os.path.isfile(
                 matrix["path"]):
             findings.append(_finding(
                 "matrix_stale",
                 "Matrix file %s in the pack no longer exists. "
-                "Rebuild the pack." % matrix["path"]))
-        elif _sha256_file(matrix["path"]) != matrix.get("sha256"):
-            findings.append(_finding(
-                "matrix_stale",
-                "Matrix file %s changed after the pack was built. "
-                "Rebuild the pack from current bytes."
-                % matrix["path"]))
+                "Rebuild the pack." % _echo(matrix["path"])))
         else:
-            matrix_ok = True
+            try:
+                matrix_hash = _sha256_file(
+                    matrix["path"], MAX_INPUT_BYTES)
+            except (OSError, ValueError) as exc:
+                matrix_hash = None
+                findings.append(_finding(
+                    "matrix_stale",
+                    "Matrix file %s cannot be verified: %s"
+                    % (_echo(matrix["path"]), _echo(exc))))
+            if matrix_hash is not None and \
+                    matrix_hash != matrix.get("sha256"):
+                findings.append(_finding(
+                    "matrix_stale",
+                    "Matrix file %s changed after the pack was "
+                    "built. Rebuild the pack from current bytes."
+                    % _echo(matrix["path"])))
+            elif matrix_hash is not None:
+                matrix_ok = True
     else:
         findings.append(_finding(
             "matrix_stale", "Pack names no matrix file to verify."))
     registry = pack.get("registry")
     registry_ok = True
-    if registry:
+    if registry and hash_pack_files:
         if not isinstance(registry, dict) or not isinstance(
                 registry.get("path"), str) or not os.path.isfile(
                 registry.get("path", "")):
@@ -460,14 +761,27 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                 "registry_conflict",
                 "Registry file %s in the pack no longer exists. "
                 "Rebuild the pack."
-                % (registry.get("path") if isinstance(registry, dict)
-                   else registry)))
-        elif _sha256_file(registry["path"]) != registry.get("sha256"):
-            registry_ok = False
-            findings.append(_finding(
-                "registry_conflict",
-                "Registry file %s changed after the pack was built. "
-                "Rebuild the pack." % registry["path"]))
+                % _echo(registry.get("path")
+                        if isinstance(registry, dict) else registry)))
+        else:
+            try:
+                registry_hash = _sha256_file(
+                    registry["path"], MAX_INPUT_BYTES)
+            except (OSError, ValueError) as exc:
+                registry_hash = None
+                registry_ok = False
+                findings.append(_finding(
+                    "registry_conflict",
+                    "Registry file %s cannot be verified: %s"
+                    % (_echo(registry["path"]), _echo(exc))))
+            if registry_hash is not None and \
+                    registry_hash != registry.get("sha256"):
+                registry_ok = False
+                findings.append(_finding(
+                    "registry_conflict",
+                    "Registry file %s changed after the pack was "
+                    "built. Rebuild the pack."
+                    % _echo(registry["path"])))
     derived_rows = None
     if matrix_ok and registry_ok:
         try:
@@ -483,7 +797,7 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             findings.append(_finding(
                 "pack_row_mismatch",
                 "Matrix or registry rows cannot be re-derived from "
-                "the verified files: %s" % exc))
+                "the verified files: %s" % _echo(exc)))
             derived_rows = None
     if derived_rows is not None:
         derived_by_id = {r["id"]: r for r in derived_rows}
@@ -498,7 +812,7 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                     "pack_row_mismatch",
                     "Pack row %s does not match the rows re-derived "
                     "from the verified matrix and registry files."
-                    % row_id, row_id))
+                    % _echo(row_id), row_id))
                 continue
             for field in ("directive", "exact_peter_words",
                           "date_source", "status", "owner", "scope",
@@ -506,11 +820,12 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                 if packed.get(field, "") != derived.get(field, ""):
                     findings.append(_finding(
                         "pack_row_mismatch",
-                        "Pack row %s field %s is %r, but the verified "
-                        "matrix and registry files derive %r. The "
-                        "pack copy was edited after build."
-                        % (row_id, field, packed.get(field, ""),
-                           derived.get(field, "")), row_id))
+                        "Pack row %s field %s is %s, but the "
+                        "verified matrix and registry files derive "
+                        "%s. The pack copy was edited after build."
+                        % (_echo(row_id), field,
+                           _echo(packed.get(field, "")),
+                           _echo(derived.get(field, ""))), row_id))
         derived_required = {r["id"] for r in derived_rows
                             if r.get("status") != "proven"}
         if _str_set(pack.get("required_row_ids") or []) \
@@ -530,18 +845,33 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                 "Registry and matrix carry different exact words "
                 "for row %s. Settle which record is Peter's words "
                 "before continuing; neither overwrites the other "
-                "silently." % conflict.get("row_id"),
+                "silently." % _echo(conflict.get("row_id")),
                 conflict.get("row_id")))
     return findings, derived_rows
 
 
+def _binding_ok(pack, expected_pack_sha256):
+    """True only when embedded and recorded hashes both verify
+    against the pack body. Pure computation over the pack shape,
+    touches no pack named file."""
+    if not isinstance(pack, dict) or not _plain_shape_ok(pack):
+        return False
+    computed = pack_sha256(pack)
+    return bool(pack.get("pack_sha256")) and \
+        pack.get("pack_sha256") == computed and \
+        _binding_hash(expected_pack_sha256) == computed
 
-def _check_artefacts(pack, checked):
+
+def _check_artefacts(pack, checked, hash_files=True):
     """Artefact freshness is byte checking, not string matching.
 
     The current file is hashed in both check and acknowledgement
     paths. Changed bytes refuse artefact_stale even when the plan
     repeats the pack hash; a gone file refuses artefact_missing.
+    When the recorded pack hash does not verify, hash_files is
+    false: structural shape still refuses by name, but no pack
+    named file is touched, so a doctored pack cannot force disk
+    work or leak whether a named file matches a chosen hash.
     """
     findings = []
     if checked is not None and not isinstance(checked, list):
@@ -549,6 +879,11 @@ def _check_artefacts(pack, checked):
             "malformed_plan",
             "Artefact fields checked is not a list of path and "
             "hash records.")]
+    if isinstance(checked, list) and len(checked) > MAX_ARTEFACTS:
+        return [_finding(
+            "malformed_plan",
+            "Artefact fields checked is over the %s count bound."
+            % MAX_ARTEFACTS)]
     checked_by_path = {}
     for entry in checked or []:
         if not isinstance(entry, dict) or not isinstance(
@@ -564,6 +899,12 @@ def _check_artefacts(pack, checked):
         findings.append(_finding(
             "malformed_pack", "Pack artefacts is not a list."))
         pack_artefacts = []
+    elif len(pack_artefacts) > MAX_ARTEFACTS:
+        findings.append(_finding(
+            "malformed_pack",
+            "Pack artefacts is over the %s count bound."
+            % MAX_ARTEFACTS))
+        pack_artefacts = []
     for artefact in pack_artefacts:
         if not isinstance(artefact, dict) or not isinstance(
                 artefact.get("path"), str) or not artefact.get("path"):
@@ -578,31 +919,43 @@ def _check_artefacts(pack, checked):
                 "artefact_missing",
                 "Artefact %s is missing in the pack, with no hash. "
                 "Null matching null proves nothing; rebuild the pack "
-                "over bytes that exist." % path))
+                "over bytes that exist." % _echo(path)))
+        elif not hash_files:
+            continue
         elif not os.path.isfile(path):
             findings.append(_finding(
                 "artefact_missing",
                 "Artefact %s no longer exists on disk. The pack "
-                "froze bytes that are gone; rebuild it." % path))
-        elif _sha256_file(path) != artefact.get("sha256"):
-            findings.append(_finding(
-                "artefact_stale",
-                "Artefact %s changed on disk after the pack was "
-                "built. Current bytes do not match the pack hash, "
-                "whatever hash the plan repeats." % path))
-        elif path not in checked_by_path:
-            findings.append(_finding(
-                "artefact_not_checked",
-                "Artefact %s was not checked against the pack hash. "
-                "Done-so-far state must be read from bytes, not memory."
-                % path))
-        elif artefact.get("sha256") != checked_by_path[path]:
-            findings.append(_finding(
-                "artefact_stale",
-                "Artefact %s hash does not match the pack. The plan "
-                "read stale bytes or different bytes." % path))
+                "froze bytes that are gone; rebuild it."
+                % _echo(path)))
+        else:
+            try:
+                current_hash = _sha256_file(path)
+            except (OSError, ValueError) as exc:
+                findings.append(_finding(
+                    "artefact_stale",
+                    "Artefact %s cannot be verified: %s"
+                    % (_echo(path), _echo(exc))))
+                continue
+            if current_hash != artefact.get("sha256"):
+                findings.append(_finding(
+                    "artefact_stale",
+                    "Artefact %s changed on disk after the pack was "
+                    "built. Current bytes do not match the pack hash, "
+                    "whatever hash the plan repeats." % _echo(path)))
+            elif path not in checked_by_path:
+                findings.append(_finding(
+                    "artefact_not_checked",
+                    "Artefact %s was not checked against the pack "
+                    "hash. Done-so-far state must be read from "
+                    "bytes, not memory." % _echo(path)))
+            elif artefact.get("sha256") != checked_by_path[path]:
+                findings.append(_finding(
+                    "artefact_stale",
+                    "Artefact %s hash does not match the pack. The "
+                    "plan read stale bytes or different bytes."
+                    % _echo(path)))
     return findings
-
 
 
 def _deferral_problems(pack, entry, row):
@@ -620,8 +973,9 @@ def _deferral_problems(pack, entry, row):
     if row and _answerable_owner(row.get("owner")):
         recorded.add(row["owner"])
     if not _answerable_owner(owner) or owner not in recorded:
-        problems.append("owner %r is not an answerable recorded "
-                        "owner; placeholder owners refuse" % (owner,))
+        problems.append("owner %s is not an answerable recorded "
+                        "owner; placeholder owners refuse"
+                        % _echo(owner))
     reason = entry.get("reason") or ""
     if (len(str(reason).split()) < 3
             or not DEFERRAL_REASON_WORDS.search(str(reason))):
@@ -636,7 +990,7 @@ def _deferral_problems(pack, entry, row):
     if review_date is None:
         problems.append("no review point date")
     elif review_date < datetime.now(LAGOS).date():
-        problems.append("review point %s is already past" % review)
+        problems.append("review point %s is already past" % _echo(review))
     return problems
 
 
@@ -646,17 +1000,38 @@ def _item_strings(value):
     maximum_two_legs_per_league is still a restriction; scanning
     one field only was the bypass. Numeric-only and plain-quantity
     caps carry no restriction word and are S4 structural territory,
-    a named limit of this word scan."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if isinstance(key, str) and key != "registry_id":
-                yield key
-            yield from _item_strings(item)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _item_strings(item)
+    a named limit of this word scan. The walk is iterative and
+    bounded by depth and node count, so a deeply nested item
+    refuses by bound at the shape guard instead of recursing
+    without limit here."""
+    stack = [(value, 0)]
+    budget = MAX_NODES
+    while stack:
+        current, depth = stack.pop()
+        budget -= 1
+        if budget < 0 or depth > MAX_DEPTH:
+            return
+        if isinstance(current, str):
+            yield current
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str) and key != "registry_id":
+                    yield key
+                stack.append((item, depth + 1))
+        elif isinstance(current, (list, tuple)):
+            for item in current:
+                stack.append((item, depth + 1))
+
+
+def _restriction_hit(text):
+    """True when folded item text states a restriction. The
+    unicode fold runs first, separators read as spaces, and
+    inflections judge as their stem, so capped, limits, excludes,
+    blocks, drops and upper bound refuse untraced, and zero width
+    or fullwidth spellings cannot hide the word."""
+    folded = _fold_text(str(text).lower())
+    folded = re.sub(r"[_\-./\\]+", " ", folded)
+    return bool(RESTRICTION_WORDS.search(folded))
 
 
 def check_plan(pack, plan, now=None,
@@ -674,7 +1049,7 @@ def check_plan(pack, plan, now=None,
     territory until that detector is wired; this word scan does
     not claim them.
     """
-    now = now or datetime.now(LAGOS)
+    now = _coerce_now(now)
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
         expected_pack_sha256=expected_pack_sha256)
@@ -686,11 +1061,17 @@ def check_plan(pack, plan, now=None,
             "malformed_plan", "Continuation plan is not an object."))
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
+    if not _plain_shape_ok(plan):
+        findings.append(_finding(
+            "malformed_plan",
+            "Continuation plan is not a bounded plain shape. "
+            "Circular, set, bytes, mixed key, deeply nested, "
+            "oversize string or non-finite values refuse by name."))
+        return {"ok": False, "findings": findings,
+                "checked_at_wat": _now_wat()}
     source_rows = derived_rows
     if source_rows is None:
-        source_rows = [r for r in pack.get("registry_rows", [])
-                       if isinstance(r, dict)
-                       and isinstance(r.get("id"), str)]
+        source_rows = _safe_rows(pack)
     rows_by_id = {}
     for row in source_rows:
         rows_by_id.setdefault(row["id"], row)
@@ -698,10 +1079,16 @@ def check_plan(pack, plan, now=None,
     if plan.get("basis") != "registry":
         findings.append(_finding(
             "summary_basis",
-            "Plan basis is %r, not the registry. A summary is an "
+            "Plan basis is %s, not the registry. A summary is an "
             "interpretation and cannot authorise continuation."
-            % plan.get("basis")))
+            % _echo(plan.get("basis"))))
     cited_raw = plan.get("cited_row_ids") or []
+    if isinstance(cited_raw, list) and len(cited_raw) > MAX_ROWS:
+        findings.append(_finding(
+            "malformed_plan",
+            "Plan cited_row_ids is over the %s count bound."
+            % MAX_ROWS))
+        cited_raw = []
     if not isinstance(cited_raw, list) or not all(
             isinstance(r, str) for r in cited_raw):
         findings.append(_finding(
@@ -714,9 +1101,16 @@ def check_plan(pack, plan, now=None,
         findings.append(_finding(
             "unknown_row",
             "Plan cites row %s, which is not in the registry pack."
-            % row_id, row_id))
+            % _echo(row_id), row_id))
     deferred = {}
     deferred_raw = plan.get("deferred_rows") or []
+    if isinstance(deferred_raw, list) \
+            and len(deferred_raw) > MAX_ROWS:
+        findings.append(_finding(
+            "malformed_plan",
+            "Plan deferred_rows is over the %s count bound."
+            % MAX_ROWS))
+        deferred_raw = []
     if not isinstance(deferred_raw, list):
         findings.append(_finding(
             "malformed_plan", "Plan deferred_rows is not a list."))
@@ -725,21 +1119,22 @@ def check_plan(pack, plan, now=None,
         if not isinstance(entry, dict):
             findings.append(_finding(
                 "malformed_plan",
-                "Deferred row entry %r is not an object naming "
-                "row_id, owner, reason and review point." % (entry,)))
+                "Deferred row entry %s is not an object naming "
+                "row_id, owner, reason and review point."
+                % _echo(entry)))
             continue
         row_id = entry.get("row_id")
         if not isinstance(row_id, str) or not row_id:
             findings.append(_finding(
                 "malformed_plan",
-                "Deferred row entry row_id %r is not a row id "
-                "string." % (row_id,)))
+                "Deferred row entry row_id %s is not a row id "
+                "string." % _echo(row_id)))
             continue
         if row_id not in known_ids:
             findings.append(_finding(
                 "unknown_row",
                 "Plan defers row %s, which is not in the registry pack."
-                % row_id, row_id))
+                % _echo(row_id), row_id))
             continue
         problems = _deferral_problems(
             pack, entry, rows_by_id[row_id])
@@ -748,7 +1143,7 @@ def check_plan(pack, plan, now=None,
                 "deferral_incomplete",
                 "Row %s deferral is incomplete: %s. A silent or "
                 "placeholder deferral is a dropped directive."
-                % (row_id, "; ".join(problems)), row_id))
+                % (_echo(row_id), "; ".join(problems)), row_id))
         else:
             deferred[row_id] = entry
     if derived_rows is not None:
@@ -763,7 +1158,7 @@ def check_plan(pack, plan, now=None,
                 "Row %s is violated, unproven or unknown-status and "
                 "the plan neither cites it nor defers it to a "
                 "recorded owner. The plan drifted from the registry."
-                % row_id, row_id))
+                % _echo(row_id), row_id))
     if required and not (required & cited) and required <= set(deferred):
         countersign = plan.get("deferral_countersign")
         coordinators = _str_set(
@@ -775,8 +1170,9 @@ def check_plan(pack, plan, now=None,
         if not _answerable_owner(countersign.get("by")) or \
                 countersign.get("by") not in coordinators:
             problems.append(
-                "countersign identity %r is not a recorded "
-                "coordinator identity" % countersign.get("by"))
+                "countersign identity %s is not a recorded "
+                "coordinator identity"
+                % _echo(countersign.get("by")))
         signed_at = _parse_wat(countersign.get("at_wat"))
         if signed_at is None:
             problems.append("countersign carries no readable "
@@ -796,6 +1192,11 @@ def check_plan(pack, plan, now=None,
                 "%s. Or the plan cites and works a row instead of "
                 "parking the whole registry." % "; ".join(problems)))
     items_raw = plan.get("items") or []
+    if isinstance(items_raw, list) and len(items_raw) > MAX_ITEMS:
+        findings.append(_finding(
+            "malformed_plan",
+            "Plan items is over the %s count bound." % MAX_ITEMS))
+        items_raw = []
     if not isinstance(items_raw, list):
         findings.append(_finding(
             "malformed_plan", "Plan items is not a list."))
@@ -804,24 +1205,24 @@ def check_plan(pack, plan, now=None,
         if not isinstance(item, dict):
             findings.append(_finding(
                 "malformed_plan",
-                "Plan item %r is not an object." % (item,)))
+                "Plan item %s is not an object." % _echo(item)))
             continue
         registry_id = item.get("registry_id")
         text = " ".join(_item_strings(item))
-        scan_text = re.sub(r"[_\-]+", " ", text)
         if registry_id is not None and not isinstance(registry_id, str):
             findings.append(_finding(
                 "malformed_plan",
-                "Plan item registry_id %r is not a row id string."
-                % (registry_id,)))
+                "Plan item registry_id %s is not a row id string."
+                % _echo(registry_id)))
         elif registry_id and registry_id not in known_ids:
             findings.append(_finding(
                 "unknown_row",
                 "Plan item traces to row %s, which is not in the "
-                "registry pack: %s" % (registry_id, text), registry_id))
+                "registry pack: %s"
+                % (_echo(registry_id), _echo(text)), registry_id))
         elif not registry_id and (
                 item.get("kind") == "rule"
-                or RESTRICTION_WORDS.search(scan_text)):
+                or _restriction_hit(text)):
             # Invented rules arrive as task steps and title fields,
             # not only as rules. Every string value is scanned. The
             # escape is tracing the item to a registry row, never a
@@ -834,9 +1235,10 @@ def check_plan(pack, plan, now=None,
                 "behind it: %s An untraced restriction is an "
                 "invented rule until Peter approves it by name. "
                 "Trace it to a registry row to pass; there is no "
-                "waiver." % text))
+                "waiver." % _echo(text)))
     findings.extend(_check_artefacts(
-        pack, plan.get("artefact_fields_checked")))
+        pack, plan.get("artefact_fields_checked"),
+        hash_files=_binding_ok(pack, expected_pack_sha256)))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
@@ -846,17 +1248,22 @@ def make_acknowledgement(pack, agent):
     if not isinstance(pack, dict):
         raise ValueError(
             "malformed_pack acknowledgement needs a pack object")
-    if not isinstance(agent, str) or not agent.strip():
+    if not isinstance(agent, str) or not agent.strip() \
+            or len(agent) > MAX_STRING:
         raise ValueError(
             "malformed_plan acknowledgement needs an agent identity")
+    if not _plain_shape_ok(pack):
+        raise ValueError(
+            "malformed_pack pack is not a bounded plain shape")
     artefacts = pack.get("artefacts") or []
-    if not isinstance(artefacts, list) or not all(
+    if not isinstance(artefacts, list) \
+            or len(artefacts) > MAX_ARTEFACTS or not all(
             isinstance(a, dict) and isinstance(a.get("path"), str)
             for a in artefacts):
         raise ValueError(
             "malformed_pack pack artefacts are not path records")
     rows = pack.get("registry_rows") or []
-    if not isinstance(rows, list) or not all(
+    if not isinstance(rows, list) or len(rows) > MAX_ROWS or not all(
             isinstance(r, dict) and isinstance(r.get("id"), str)
             for r in rows):
         raise ValueError(
@@ -894,16 +1301,17 @@ def verify_acknowledgement(pack, ack, now=None,
     copied the pack fields, not that it read or understood the rows.
     The drift check on the continuation plan is the real control.
     """
-    now = now or datetime.now(LAGOS)
+    now = _coerce_now(now)
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
         expected_pack_sha256=expected_pack_sha256)
     if not isinstance(pack, dict):
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
-    if not isinstance(ack, dict):
+    if not isinstance(ack, dict) or not _plain_shape_ok(ack):
         findings.append(_finding(
-            "malformed_plan", "Acknowledgement is not an object."))
+            "malformed_plan",
+            "Acknowledgement is not a bounded plain object."))
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
     if ack.get("summary_authoritative") is not False:
@@ -923,6 +1331,12 @@ def verify_acknowledgement(pack, ack, now=None,
     else:
         required = _required_ids(pack)
     read_raw = ack.get("row_ids_read") or []
+    if isinstance(read_raw, list) and len(read_raw) > MAX_ROWS:
+        findings.append(_finding(
+            "malformed_plan",
+            "Acknowledgement row_ids_read is over the %s count "
+            "bound." % MAX_ROWS))
+        read_raw = []
     if not isinstance(read_raw, list):
         findings.append(_finding(
             "malformed_plan",
@@ -933,7 +1347,8 @@ def verify_acknowledgement(pack, ack, now=None,
         if row_id not in read:
             findings.append(_finding(
                 "missing_row",
-                "Acknowledgement never read required row %s." % row_id,
+                "Acknowledgement never read required row %s."
+                % _echo(row_id),
                 row_id))
     if not isinstance(expected_agent, str) or not expected_agent.strip():
         findings.append(_finding(
@@ -948,8 +1363,9 @@ def verify_acknowledgement(pack, ack, now=None,
     elif expected_agent and ack.get("agent") != expected_agent:
         findings.append(_finding(
             "ack_incomplete",
-            "Acknowledgement agent %r is not the dispatched lane "
-            "identity %r." % (ack.get("agent"), expected_agent)))
+            "Acknowledgement agent %s is not the dispatched lane "
+            "identity %s."
+            % (_echo(ack.get("agent")), _echo(expected_agent))))
     if ack.get("pack_generated_at_wat") != pack.get("generated_at_wat"):
         findings.append(_finding(
             "ack_incomplete",
@@ -982,7 +1398,8 @@ def verify_acknowledgement(pack, ack, now=None,
             "Acknowledgement time is before the pack was generated. "
             "Nobody reads a pack before it exists."))
     findings.extend(_check_artefacts(
-        pack, ack.get("artefact_fields_checked")))
+        pack, ack.get("artefact_fields_checked"),
+        hash_files=_binding_ok(pack, expected_pack_sha256)))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
@@ -1042,11 +1459,29 @@ def main(argv=None):
     try:
         return _run(args)
     except (OSError, ValueError, TypeError, AttributeError,
-            KeyError) as exc:
+            KeyError, RecursionError) as exc:
         print(json.dumps({"ok": False, "findings": [
-            {"code": "malformed_input", "message": str(exc)}]},
+            {"code": "malformed_input",
+             "message": _echo(exc, MESSAGE_CAP)}]},
             indent=2))
         return 2
+
+
+def _load_json_bounded(path):
+    """One bounded JSON file read for the command line. Oversize
+    and deeply nested files refuse by bound name at exit 2,
+    never a traceback."""
+    if os.path.getsize(path) > MAX_INPUT_BYTES:
+        raise ValueError(
+            "input_bound %s is over the %s byte bound"
+            % (_echo(path), MAX_INPUT_BYTES))
+    with open(path) as fh:
+        try:
+            return json.load(fh)
+        except RecursionError:
+            raise ValueError(
+                "input_bound %s nests deeper than the %s depth "
+                "bound" % (_echo(path), MAX_DEPTH))
 
 
 def _run(args):
@@ -1054,6 +1489,10 @@ def _run(args):
         heads = dict(pair.split("=", 1) for pair in args.head)
         summary = ""
         if args.summary_file:
+            if os.path.getsize(args.summary_file) > MAX_INPUT_BYTES:
+                raise ValueError(
+                    "input_bound summary file is over the %s byte "
+                    "bound" % MAX_INPUT_BYTES)
             with open(args.summary_file) as fh:
                 summary = fh.read()
         pack = build_pack(args.matrix, args.artefact, heads,
@@ -1068,17 +1507,15 @@ def _run(args):
               % (len(pack["registry_rows"]),
                  len(pack["required_row_ids"]), pack["pack_sha256"]))
         return 0
-    with open(args.pack) as fh:
-        pack = json.load(fh)
+    pack = _load_json_bounded(args.pack)
     if args.command == "ack":
         ack = make_acknowledgement(pack, args.agent)
         with open(args.out, "w") as fh:
             json.dump(ack, fh, indent=2)
-        print("acknowledgement written for %s" % args.agent)
+        print("acknowledgement written for %s" % _echo(args.agent))
         return 0
     target = args.plan if args.command == "check" else args.ack
-    with open(target) as fh:
-        payload = json.load(fh)
+    payload = _load_json_bounded(target)
     checker = check_plan if args.command == "check" \
         else verify_acknowledgement
     kwargs = dict(
