@@ -32,6 +32,7 @@ import {
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
+import { buildReconciliationReport } from '../payments/payments.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
 import {
@@ -2498,6 +2499,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const unattachedMismatches = records.mismatchQueue
           .filter((mismatch) => !mismatch.reference || !attachedMismatchReferences.has(mismatch.reference))
           .length;
+        // One report definition with the payments module, over
+        // joined real records only. Placeholder seed rows stay in
+        // the screen total above and never count toward the gate,
+        // and an unjoined store never reads as a false zero.
+        const report = {
+          ...buildReconciliationReport({
+            payments: records.payments,
+            entitlements: records.entitlements,
+            mismatches: records.mismatchQueue,
+            atMs: now().getTime(),
+          }),
+          scope: 'joined_records',
+          placeholderExcluded: payments.length - records.payments.length,
+        };
+        const gatePassed = records.joined && records.billingJoined && report.zeroUnexplained;
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
           note: records.note, payments: maskIdentity(payments, session), identityHidden: !isOwner(session.account.role),
@@ -2505,6 +2521,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             total: payments.length, byStatus,
             mismatches: payments.filter((p) => p.reconciled === false).length + unattachedMismatches,
             mismatchQueue: maskIdentity(records.mismatchQueue, session),
+            report: maskIdentity(report, session),
+            gatePassed,
+            gateState: !records.joined || !records.billingJoined
+              ? 'not_joined'
+              : gatePassed ? 'zero_unexplained' : 'unexplained_difference',
             rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
           },
         });

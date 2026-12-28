@@ -37,6 +37,129 @@ export function fxGuard({ rate, referenceRate } = {}) {
   return { ok: true, movePct, priceReviewDue: movePct >= 10 };
 }
 
+// Q33 reconciliation, one definition for the payments store and
+// the admin screen. Input is plain rows: payments with reference
+// or id, userId, status and amountMinor (or amount in naira),
+// entitlements with reference, userId and source or
+// entitlementSource, and mismatch rows with a reference. Pending
+// and underpaid rows are explained as awaiting the provider, and
+// refunded, disputed and failed rows are terminal. Everything
+// else that cannot be matched is unexplained, counted once per
+// reference, and zero unexplained is the gate before live money.
+const SETTLED_STATUSES = new Set(['paid', 'success', 'successful']);
+const EXPLAINED_STATUSES = new Set([
+  ...SETTLED_STATUSES, 'pending', 'underpaid', 'refunded', 'disputed', 'failed',
+]);
+export function buildReconciliationReport({
+  payments = [], entitlements = [], mismatches = [], atMs = null,
+} = {}) {
+  const rows = Array.isArray(payments) ? payments : [];
+  const grants = Array.isArray(entitlements) ? entitlements : [];
+  const queue = Array.isArray(mismatches) ? mismatches : [];
+  const referenceOf = (row) => (typeof row?.reference === 'string' && row.reference
+    ? row.reference
+    : typeof row?.id === 'string' && row.id ? row.id : null);
+  const amountMinorOf = (row) => (row?.amountMinor !== undefined && row?.amountMinor !== null
+    ? (Number.isInteger(row.amountMinor) && row.amountMinor >= 0 ? row.amountMinor : null)
+    : Number.isFinite(row?.amount) && row.amount >= 0 ? Math.round(row.amount * 100) : null);
+  const userOf = (row) => (typeof row?.userId === 'string' && row.userId ? row.userId : null);
+
+  const byStatus = {};
+  const seenReferences = new Set();
+  const duplicateReferences = new Set();
+  const invalidAmountReferences = new Set();
+  const unexplainedRowReferences = new Set();
+  let missingReferenceRows = 0;
+  const settledKeys = new Set();
+  let paidMinor = 0;
+  const count = (status) => rows.filter((row) => row?.status === status).length;
+  for (const row of rows) {
+    const status = typeof row?.status === 'string' && row.status ? row.status : 'unknown';
+    byStatus[status] = (byStatus[status] || 0) + 1;
+    const reference = referenceOf(row);
+    if (!reference) {
+      missingReferenceRows += 1;
+      continue;
+    }
+    if (!userOf(row)) unexplainedRowReferences.add(reference);
+    if (seenReferences.has(reference)) duplicateReferences.add(reference);
+    seenReferences.add(reference);
+    const amountMinor = amountMinorOf(row);
+    if (amountMinor === null) invalidAmountReferences.add(reference);
+    if (!EXPLAINED_STATUSES.has(status)) unexplainedRowReferences.add(reference);
+    if (SETTLED_STATUSES.has(status) && userOf(row)) {
+      settledKeys.add(`${row.userId}|${reference}`);
+    }
+    if (SETTLED_STATUSES.has(status)) paidMinor += amountMinor || 0;
+  }
+
+  // Only provider-sourced grants must match a settled payment.
+  // Admin and trial grants are decisions, not money, so they are
+  // never orphans. Contribution references explain stacked and
+  // converted passes whose primary reference is a later checkout.
+  const grantKeys = new Set();
+  const orphanEntitlements = new Set();
+  for (const grant of grants) {
+    const source = grant?.entitlementSource || grant?.source;
+    if (source !== 'webhook' && source !== 'poller') continue;
+    const reference = referenceOf(grant);
+    if (!reference || !userOf(grant)) {
+      missingReferenceRows += 1;
+      continue;
+    }
+    grantKeys.add(`${grant.userId}|${reference}`);
+    const contributions = [
+      ...(Array.isArray(grant.contributionReferences) ? grant.contributionReferences : []),
+      ...(Array.isArray(grant.contributions)
+        ? grant.contributions.map((entry) => entry?.reference) : []),
+    ];
+    for (const extra of contributions) {
+      if (typeof extra === 'string' && extra) grantKeys.add(`${grant.userId}|${extra}`);
+    }
+    if (!settledKeys.has(`${grant.userId}|${reference}`)) {
+      orphanEntitlements.add(reference);
+    }
+  }
+  const orphanPayments = new Set(rows
+    .filter((row) => SETTLED_STATUSES.has(row?.status) && referenceOf(row)
+      && !(userOf(row) && grantKeys.has(`${row.userId}|${referenceOf(row)}`)))
+    .map((row) => referenceOf(row)));
+
+  const mismatchReferences = new Set();
+  let unreferencedMismatches = 0;
+  for (const mismatch of queue) {
+    const reference = referenceOf(mismatch);
+    if (reference) mismatchReferences.add(reference);
+    else unreferencedMismatches += 1;
+  }
+  const unexplainedReferences = [...new Set([
+    ...orphanPayments, ...orphanEntitlements, ...mismatchReferences,
+    ...duplicateReferences, ...invalidAmountReferences, ...unexplainedRowReferences,
+  ])].sort();
+  const unexplainedCount = unexplainedReferences.length + unreferencedMismatches + missingReferenceRows;
+  return {
+    atMs,
+    total: rows.length,
+    byStatus,
+    paidMinor,
+    paidCount: rows.filter((row) => SETTLED_STATUSES.has(row?.status)).length,
+    pendingCount: count('pending'),
+    underpaidCount: count('underpaid'),
+    refundedCount: count('refunded'),
+    disputedCount: count('disputed'),
+    failedCount: count('failed'),
+    mismatchCount: queue.length,
+    orphanPayments: [...orphanPayments].sort(),
+    orphanEntitlements: [...orphanEntitlements].sort(),
+    duplicateReferences: [...duplicateReferences].sort(),
+    unexplainedReferences,
+    unreferencedMismatches,
+    missingReferenceRows,
+    unexplainedCount,
+    zeroUnexplained: unexplainedCount === 0,
+  };
+}
+
 const sha256 = (v) => createHash('sha256').update(v).digest('hex');
 // Canonical JSON so confirm-card payloads hash the same whatever key
 // order the caller built them in.
@@ -664,29 +787,18 @@ export function createPayments({
 
     // Q33 revenue ops: daily payment to entitlement reconciliation.
     reconciliationReport() {
-      const rows = [...checkouts.values()];
-      const paid = rows.filter((c) => c.status === 'paid');
-      const paidRefs = new Set(paid.map((c) => c.reference));
-      const orphanPayments = paid.filter((c) => {
-        const e = entitlements.get(c.userId);
-        return !e || !chainRefs(e).includes(c.reference);
-      }).map((c) => c.reference);
-      const orphanEntitlements = [...entitlements.values()]
+      // Same builder the admin route reads, with contribution
+      // references from each pass chain so stacked and converted
+      // checkouts explain themselves.
+      const grants = [...entitlements.values()]
         .flatMap((e) => { const passes = []; for (let p = e; p; p = p.queued) passes.push(p); return passes; })
-        .filter((e) => e.source === 'webhook' || e.source === 'poller')
-        .filter((e) => !paidRefs.has(e.reference))
-        .map((e) => e.reference);
-      return {
+        .map((e) => ({ ...e, contributionReferences: chainRefs(e) }));
+      return buildReconciliationReport({
+        payments: [...checkouts.values()],
+        entitlements: grants,
+        mismatches,
         atMs: now(),
-        paidMinor: paid.reduce((s, c) => s + c.amountMinor, 0),
-        paidCount: paid.length,
-        pendingCount: rows.filter((c) => c.status === 'pending').length,
-        underpaidCount: rows.filter((c) => c.status === 'underpaid').length,
-        refundedCount: rows.filter((c) => c.status === 'refunded').length,
-        disputedCount: rows.filter((c) => c.status === 'disputed').length,
-        mismatchCount: mismatches.length,
-        orphanPayments, orphanEntitlements,
-      };
+      });
     },
 
     consume(userId, kind) {
