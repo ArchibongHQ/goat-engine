@@ -23,8 +23,31 @@ an unlabelled board.
 """
 import html
 import re
+import unicodedata
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9]{4,10}$")
+
+# Default ignorable code points (Unicode DerivedCoreProperties):
+# assigned shapes that render as nothing, so a slip name holding
+# one can hide planted text in the plain revised note. Named as
+# ranges so the whole set is refused at once (lane 4857), not
+# shape by shape as each review finds the next one. Unassigned,
+# private use and surrogate code points are refused by category
+# in parse_old_codes beside this table.
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D182),
+    (0xE0000, 0xE0FFF),
+)
+
+
+def _is_default_ignorable(ch):
+    """True when ch renders as nothing by default."""
+    return any(lo <= ord(ch) <= hi
+               for lo, hi in _DEFAULT_IGNORABLE_RANGES)
 
 
 def parse_old_codes(specs):
@@ -42,6 +65,38 @@ def parse_old_codes(specs):
         if not sep or not name or not code:
             raise ValueError(
                 f"--old-code must be 'Slip name=CODE', got {spec!r}")
+        # The name prints verbatim in the plain revised note
+        # (lane 4805): a control character such as a newline
+        # could inject a planted instruction line into the
+        # do-not-place safety text, so refuse it at parse.
+        # C1 controls and the unicode line and paragraph
+        # separators count too (lane 4827): some renderers
+        # honour them as a new line inside the safety text.
+        # Unicode format characters, category Cf, count too
+        # (lane 4836): a bidi override such as U+202E can
+        # visually reverse the text after it inside the
+        # safety note, and zero width characters can hide
+        # planted text in plain sight. Invisible shapes in
+        # other categories count too (lane 4849): unassigned
+        # (Cn), private use (Co) and surrogate (Cs) code
+        # points print as nothing and can hide planted text
+        # the same way. The full default ignorable set counts
+        # too (lane 4857): the Khmer inherent vowels U+17B4
+        # and U+17B5 and the Mongolian free variation
+        # selectors U+180B to U+180F are category Mn, so a
+        # category check alone missed them. The range table
+        # above names the whole set at once. Honest accented
+        # and right-to-left script names carry none of these
+        # and parse unchanged.
+        if any(ord(ch) < 32 or 127 <= ord(ch) <= 159
+               or ord(ch) in (0x2028, 0x2029)
+               or _is_default_ignorable(ch)
+               or unicodedata.category(ch) in ("Cf", "Cn",
+                                               "Co", "Cs")
+               for ch in name):
+            raise ValueError(
+                "--old-code name must not hold control, "
+                "format or invisible characters")
         if "feeling lucky" in name.lower():
             raise ValueError(
                 "the Feeling Lucky code is never listed in board "
@@ -50,10 +105,12 @@ def parse_old_codes(specs):
             raise ValueError(
                 f"--old-code code {code!r} is not a share code "
                 "(4-10 letters/digits)")
-        if name.lower() in seen_names or code in seen_codes:
+        # One code in two cases is one code (lane 4773): the
+        # cancelled list must never name it twice.
+        if name.lower() in seen_names or code.upper() in seen_codes:
             raise ValueError(f"duplicate --old-code entry: {spec!r}")
         seen_names.add(name.lower())
-        seen_codes.add(code)
+        seen_codes.add(code.upper())
         pairs.append((name, code))
     return pairs
 
@@ -70,10 +127,37 @@ def require_old_codes(pairs):
 
 def assert_disjoint(pairs, new_codes):
     """An old code that is also a new code means the coordinator
-    passed the wrong list (or the re-booking did not happen)."""
-    new = {str(c).strip() for c in new_codes or []
-           if isinstance(c, str) and c.strip()}
-    clash = [code for _name, code in pairs if code in new]
+    passed the wrong list (or the re-booking did not happen).
+
+    One code in two cases is one code (lane 4773), and a new
+    code value may be comma-joined, so both sides compare by
+    upper-case part. A cancelled code can never ride again as
+    a new code in another case or inside a joined value. A
+    plain string new_codes is one code value (lane 4805),
+    never a list of characters to walk past the guard.
+    A non-string entry such as bytes or a nested list
+    refuses by name (lane 4827) instead of walking past
+    the guard unseen. None and empty entries stay lawful,
+    as existing callers pass them for codeless slips.
+    """
+    if isinstance(new_codes, (bytes, bytearray)):
+        raise ValueError(
+            "new board codes must be strings, got "
+            f"{type(new_codes).__name__} - refusing to label")
+    if isinstance(new_codes, str):
+        new_codes = [new_codes]
+    new = set()
+    for c in new_codes or []:
+        if c is None or (isinstance(c, str) and not c.strip()):
+            continue
+        if not isinstance(c, str):
+            raise ValueError(
+                "new board codes must be strings, got "
+                f"{type(c).__name__} - refusing to label")
+        if c.strip():
+            new.update(part.strip().upper()
+                       for part in c.split(",") if part.strip())
+    clash = [code for _name, code in pairs if code.upper() in new]
     if clash:
         raise ValueError(
             "superseded --old-code(s) also appear as new board "

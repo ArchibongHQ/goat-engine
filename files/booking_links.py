@@ -88,10 +88,24 @@ def canonical_market_name(market, specifier="", home="", away=""):
 
 
 def split_codes(code):
-    """Booked codes from a codes.json value (comma-joined parts)."""
+    """Booked codes from a codes.json value (comma-joined parts).
+
+    One code listed twice, in any case mix, is one code: dedupe
+    case insensitively, first spelling and order kept, matching
+    cancelled-code matching. Every caller (report links, copy
+    buttons, basket metric, telegram, whatsapp, feeling lucky)
+    then renders and counts the code once (lane 4737).
+    """
     if not isinstance(code, str):
         return []
-    return [part.strip() for part in code.split(",") if part.strip()]
+    parts = []
+    seen = set()
+    for part in code.split(","):
+        part = part.strip()
+        if part and part.upper() not in seen:
+            seen.add(part.upper())
+            parts.append(part)
+    return parts
 
 
 def _code_shape(code):
@@ -181,6 +195,68 @@ def validated_code_info(data):
     data = data if isinstance(data, dict) else {}
     code = validate_share_code(data.get("shareCode"))
     return code, load_url(code, data.get("shareURL"))
+
+
+def partition_code_parts(code, exclude_upper=None):
+    """(valid_parts, invalid_count) for a recorded code value.
+
+    Recorded codes are data, not a fresh booking response, so
+    one corrupt part must never crash a report or message
+    through link validation (lane 4956). Valid parts dedupe
+    case insensitively, first spelling and order kept, matching
+    split_codes. Invalid parts are distinct parts after that
+    case insensitive dedupe, named by shape only by callers,
+    never echoed or linked. Excluded parts (cancelled codes)
+    drop silently.
+    """
+    valid = []
+    seen = set()
+    invalid = set()
+    exclude = exclude_upper or set()
+    for part in split_codes(code):
+        if part.upper() in exclude:
+            continue
+        try:
+            validate_share_code(part)
+        except ValueError:
+            invalid.add(part)
+            continue
+        if part.upper() not in seen:
+            seen.add(part.upper())
+            valid.append(part)
+    return valid, len(invalid)
+
+
+def numbered_basket_values(codes):
+    """Singles Basket numbered code values in numeric order.
+
+    Numbered keys sort on their numeric tail, so 2 comes
+    before 10 in copy buttons, links and telegram lines
+    (lane 4956). Duplicate values keep first position.
+    A tail counts only as bounded ASCII digits: isdigit also
+    accepts shapes int refuses, such as a superscript, and a
+    huge digit tail passes the int conversion limit, so one
+    corrupt key crashed the whole report (lane 4983). Corrupt
+    tails drop here, honest numbering sits far below the bound.
+    """
+    numbered = []
+    for key in codes or {}:
+        if not codes.get(key):
+            continue
+        text = str(key)
+        if text.startswith("Singles Basket "):
+            tail = text.rsplit(" ", 1)[-1]
+        elif text.startswith("singles_basket_"):
+            tail = text.rsplit("_", 1)[-1]
+        else:
+            continue
+        if tail.isascii() and tail.isdigit() and len(tail) <= 6:
+            numbered.append((int(tail), text, codes[key]))
+    values = []
+    for _number, _key, value in sorted(numbered):
+        if value not in values:
+            values.append(value)
+    return values
 
 
 def code_text(code, recorded=None):

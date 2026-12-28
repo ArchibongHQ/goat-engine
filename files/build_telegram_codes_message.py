@@ -46,7 +46,9 @@ appear, nowhere else). The file carries share codes, never stakes.
 import argparse
 import json
 import os
+import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -131,6 +133,96 @@ BOOKING_KEYS = {
 
 def utf16_len(text):
     return len(text.encode("utf-16-le")) // 2
+
+
+# A recorded category name or alias disclosure is data, not a
+# heading or a disclosure to trust at any length: a huge value
+# echoed verbatim bloats the one telegram message past its
+# limit (lanes 4983 and 5011), and a short hostile value can
+# forge a second line or carry a tappable evil URL beside the
+# real code and link (lane 5063). Honest names and the
+# producer alias disclosure sentence sit at or under 120
+# characters and carry none of the refused shapes below, so
+# anything longer, empty, not text, or not clean reads as the
+# shape-only fallback and the code still survives beside it.
+_RECORDED_TEXT_LIMIT = 120
+_ALIAS_DISCLOSURE_FALLBACK = (
+    "Alias disclosure only. This category has the identical "
+    "leg set as the canonical category and is not a separate "
+    "category claim.")
+# Categories that never print as honest recorded text: control,
+# format (zero width, bidi controls), surrogate, private use,
+# unassigned, and line or paragraph separators. Combining
+# marks stay lawful, so a decomposed accented name is honest.
+_REFUSED_TEXT_CATEGORIES = frozenset(
+    ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+# Default ignorable code points outside the format category,
+# such as the soft hyphen and variation selectors, print as
+# nothing and only serve to hide or split recorded text.
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF))
+# A recorded name or disclosure never needs a URL: a scheme,
+# a www host, a bare host, or markup brackets in recorded
+# text only serve to plant a tappable link or fake markup
+# beside the real one. Telegram clients auto-link bare
+# domains, so a label dot label token whose final label is
+# alphabetic and at least two characters reads as a host
+# (lane 5087), with or without a port, path, query, or
+# fragment, protocol-relative, or after a user at sign, and
+# wherever the token starts, so one prefix character cannot
+# hide the host from this check while a client linkifier
+# still finds it (lane 5122). A decimal such as 3.0, a
+# period and space, and a thousands comma carry no such
+# token, so honest dotted names stay.
+_RECORDED_URL_RE = re.compile(
+    r"(?i)(?:\b[a-z][a-z0-9+.-]*://"
+    r"|\b(?:https?|ftp|file|javascript|data|mailto|tel|tg|"
+    r"whatsapp):|\bwww\."
+    r"|(?:[^\W_](?:[\w-]*[^\W_])?\.)+"
+    r"[^\W\d_]{2,}(?![\w-])"
+    r"|\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")
+
+
+def _is_clean_recorded_text(value):
+    """True when recorded text prints as itself, nothing hidden.
+
+    Input: text already known to be a string. Output: False
+    for markup brackets, a URL shape, or any character in a
+    refused category or default ignorable range, else True.
+    """
+    if "<" in value or ">" in value:
+        return False
+    if _RECORDED_URL_RE.search(value):
+        return False
+    for ch in value:
+        if unicodedata.category(ch) in _REFUSED_TEXT_CATEGORIES:
+            return False
+        code = ord(ch)
+        for low, high in _DEFAULT_IGNORABLE_RANGES:
+            if low <= code <= high:
+                return False
+    return True
+
+
+def _bounded_recorded_text(value, fallback):
+    """Clean recorded text at honest length, else the fallback.
+
+    Inputs: a recorded value of any shape and the fixed
+    fallback text. Output: the value unchanged when it is
+    non-empty clean text of at most 120 characters, else the
+    fallback. Never raises on a corrupt recorded shape.
+    """
+    if isinstance(value, str) and value.strip() \
+            and len(value) <= _RECORDED_TEXT_LIMIT \
+            and _is_clean_recorded_text(value):
+        return value
+    return fallback
 
 
 def _norm_key(name):
@@ -421,8 +513,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
 
     note, revised_old_codes = _revised(
         old_code_specs, header_date,
-                    [part.strip() for c in codes.values()
-                     if isinstance(c, str) for part in c.split(",")]
+                    [part for c in codes.values()
+                     if isinstance(c, str)
+                     for part in booking_links.split_codes(c)]
                     + [s.get("code") for s in codes_slips
                        if isinstance(s, dict)])
     top5 = strongest_five(verdicts_data, verdicts, build_time)
@@ -529,18 +622,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
         if not raw_code:
             _sl = slips_by_name.get(name) or {}
             if _sl.get("category") == "singles_basket":
-                _numbered = []
-                for _k in sorted(codes):
-                    _tail = str(_k).rsplit(" ", 1)[-1]
-                    _itail = str(_k).rsplit("_", 1)[-1]
-                    if codes.get(_k) and (
-                            (str(_k).startswith("Singles Basket")
-                             and _tail.isdigit())
-                            or (str(_k).startswith("singles_basket_")
-                                and _itail.isdigit())):
-                        if codes[_k] not in _numbered:
-                            _numbered.append(codes[_k])
-                raw_code = ", ".join(_numbered)
+                raw_code = ", ".join(
+                    str(value) for value in
+                    booking_links.numbered_basket_values(codes))
             elif _sl.get("category"):
                 raw_code = codes.get(_sl["category"])
         code = raw_code.strip() if isinstance(raw_code, str) else ""
@@ -563,27 +647,37 @@ def build(run_dir, date, old_code_specs=None, now=None):
             and str(category).startswith("singles_basket")]
         if _basket_aliases and not code:
             _heading = board_presentation.plain_slip_heading(
-                board_presentation.slip_display_name(slip_cat, name))
+                board_presentation.slip_display_name(
+                    slip_cat, _bounded_recorded_text(
+                        name,
+                        "Recorded alias, corrupt "
+                        "category name")))
             empty_entries.append((
                 board_presentation.slip_order_key(
                     slip_cat, _heading, has_code=False, is_empty=True),
                 _heading,
-                " ".join(str(entry.get("alias_disclosure") or "")
-                         for entry in _basket_aliases)))
+                " ".join(_bounded_recorded_text(
+                    entry.get("alias_disclosure"),
+                    _ALIAS_DISCLOSURE_FALLBACK)
+                    for entry in _basket_aliases)))
             continue
         if slip_cat in alias_by_cat:
             _alias = alias_by_cat[slip_cat]
             _heading = board_presentation.plain_slip_heading(
                 board_presentation.slip_display_name(
-                    slip_cat, _alias.get("display_name") or name))
+                    slip_cat, _bounded_recorded_text(
+                        _alias.get("display_name"),
+                        _bounded_recorded_text(
+                            name,
+                            "Recorded alias, corrupt "
+                            "category name"))))
             empty_entries.append((
                 board_presentation.slip_order_key(
                     slip_cat, _heading, has_code=False, is_empty=True),
                 _heading,
-                _alias.get("alias_disclosure")
-                or "Alias disclosure only. This category has the "
-                   "identical leg set as the canonical category and "
-                   "is not a separate category claim."))
+                _bounded_recorded_text(
+                    _alias.get("alias_disclosure"),
+                    _ALIAS_DISCLOSURE_FALLBACK)))
             continue
         booked_key = (slip_cat if isinstance(slip_cat, str) and slip_cat
                       else BOOKING_KEYS.get(name) or _norm_key(name))
@@ -601,8 +695,10 @@ def build(run_dir, date, old_code_specs=None, now=None):
             _sources.append(("booking file", booked.get("booked")))
             _booked_code = booked.get("code")
             if code and isinstance(_booked_code, str) \
-                    and _booked_code.strip() and _booked_code.strip() \
-                    not in [c.strip() for c in code.split(",")]:
+                    and _booked_code.strip() \
+                    and _booked_code.strip().upper() not in [
+                        c.upper()
+                        for c in booking_links.split_codes(code)]:
                 raise SystemExit(
                     "%s booking file code %s does not match codes.json "
                     "code %s; refusing a stale leg count"
@@ -645,8 +741,15 @@ def build(run_dir, date, old_code_specs=None, now=None):
         _entry = booked_entry_by_cat.get(slip_cat) or {}
         # D1/D4: a stale booked name never drops the provisional
         # label, and P4 prints as Short 5, never Top 5.
+        # A corrupt recorded category name is data, not a
+        # heading: a huge name echoed verbatim bloats the one
+        # telegram message past its limit (lane 4983). The code
+        # still survives below, under a shape-only heading.
+        _raw_heading = _bounded_recorded_text(
+            _entry.get("display_name") or name,
+            "Recorded code, corrupt category name")
         heading = board_presentation.slip_display_name(
-            slip_cat, _entry.get("display_name") or name)
+            slip_cat, _raw_heading)
         if "Slip Score" in heading:
             seen_slip_score = True
         # One name, one code, one line: a code already emitted is
@@ -654,17 +757,34 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # renamed slip keeps its achieved name in slips.json while
         # codes.json still carries the target name, so the alias
         # line must drop even though its heading differs.
-        _code_parts = [c.strip() for c in code.split(",") if c.strip()]
-        if code and _code_parts and all(
-                c in _emitted_codes for c in _code_parts):
+        # split_codes dedupes case insensitively (lane 4743);
+        # the emitted set holds upper-case keys so a second
+        # category carrying the same code in another case is
+        # suppressed as the same code (lane 4751). A category
+        # sharing only some emitted codes keeps its new parts
+        # and drops the emitted ones, first spelling and order
+        # kept, so no code renders twice (lane 4773).
+        # Recorded code parts partition valid from corrupt
+        # (lane 4956): valid parts keep exact links, corrupt
+        # parts count for a shape-only note in the block and
+        # never crash code_text or echo into the message.
+        _all_code_parts, _invalid_code_count = \
+            booking_links.partition_code_parts(code)
+        _code_parts = [c for c in _all_code_parts
+                       if c.upper() not in _emitted_codes]
+        if code and _all_code_parts and not _code_parts \
+                and not _invalid_code_count:
             continue
-        if code and (heading, code) in _emitted_heading_codes:
+        if code and (heading, tuple(
+                c.upper() for c in _code_parts)) \
+                in _emitted_heading_codes:
             continue
         if is_lottery and heading not in lottery_names:
             lottery_names.append(heading)
         if code:
-            _emitted_codes.update(_code_parts)
-            _emitted_heading_codes.add((heading, code))
+            _emitted_codes.update(c.upper() for c in _code_parts)
+            _emitted_heading_codes.add((heading, tuple(
+                c.upper() for c in _code_parts)))
         plain_heading = board_presentation.plain_slip_heading(
             heading, legs=n_legs, odds=odds)
         if board_presentation.slip_label_lines(slip_cat, heading):
@@ -672,6 +792,20 @@ def build(run_dir, date, old_code_specs=None, now=None):
                    board_presentation.slip_label_lines(slip_cat, heading)):
                 if plain_heading not in trial_names:
                     trial_names.append(plain_heading)
+        if not _code_parts and _invalid_code_count:
+            _heading = board_presentation.plain_slip_heading(
+                heading, legs=n_legs, odds=odds)
+            empty_entries.append((
+                board_presentation.slip_order_key(
+                    slip_cat or BOOKING_KEYS.get(name)
+                    or _norm_key(name),
+                    _heading, has_code=False, is_empty=True),
+                _heading,
+                "No code. %d recorded code%s not a valid booking "
+                "code shape and not linked."
+                % (_invalid_code_count,
+                   "s are" if _invalid_code_count != 1 else " is")))
+            continue
         if not code:
             # F-267: an explicitly unbooked slip renders its reason
             # instead of refusing. Empty slips are grouped at the
@@ -723,17 +857,33 @@ def build(run_dir, date, old_code_specs=None, now=None):
             for _index, _part in enumerate(_code_parts, 1):
                 block.append("%d. %s" % (
                     _index, booking_links.code_text(_part)))
+        if _invalid_code_count:
+            block.append(
+                "%d recorded code%s not a valid booking code "
+                "shape and not linked."
+                % (_invalid_code_count,
+                   "s are" if _invalid_code_count != 1 else " is"))
         for _basket_alias in _basket_aliases:
             if _basket_alias.get("alias_disclosure"):
-                block.append(_basket_alias["alias_disclosure"])
-        for _alias_category in (_entry.get("alias_categories") or []):
+                block.append(_bounded_recorded_text(
+                    _basket_alias["alias_disclosure"],
+                    _ALIAS_DISCLOSURE_FALLBACK))
+        _alias_categories = _entry.get("alias_categories")
+        if not isinstance(_alias_categories, (list, tuple)):
+            _alias_categories = []
+        for _alias_category in _alias_categories:
+            if not isinstance(_alias_category, str):
+                continue
             _alias = alias_by_cat.get(_alias_category) or {}
-            _alias_name = (_alias.get("display_name")
-                           or _alias_category)
+            _alias_name = _bounded_recorded_text(
+                _alias.get("display_name"),
+                _bounded_recorded_text(
+                    _alias_category,
+                    "Recorded alias, corrupt category name"))
             block.append(
                 "Alias disclosure: %s has the identical leg set and "
                 "same code %s. It is not a separate category claim."
-                % (_alias_name, code))
+                % (_alias_name, ", ".join(_code_parts)))
         if slip_cat == "singles_basket" and n_intended and len(_code_parts) != n_intended:
             block.append(
                 "Count check: %d codes are listed. The slip record "
@@ -865,22 +1015,41 @@ def build(run_dir, date, old_code_specs=None, now=None):
     # Unbooked markers are dicts, not codes — they carry no code to
     # survive, so only string codes are checked.
     missing = []
-    # Peter, 15 Dec 2026: a code without its SportyBet load link
-    # beside it is a lost delivery element, same class as a lost code.
+    # One code in two cases across categories is one code,
+    # emitted once under its first spelling (lane 4751): the
+    # safety check judges each distinct code once, first
+    # spelling in codes order, or a suppressed alias variant
+    # would read as a lost code.
+    _safety_parts = []
+    _safety_seen = set()
     for name, code in codes.items():
         if not isinstance(code, str) or not code:
             continue
         for part in booking_links.split_codes(code):
-            if booking_links.code_text(part) not in text and \
-                    ("%s %s" % (part, booking_links.load_url(part))) \
-                    not in text:
-                missing.append(part + " (SportyBet load link)")
-    for name, code in codes.items():
-        if not isinstance(code, str) or not code:
-            continue
-        for part in [c.strip() for c in str(code).split(",") if c.strip()]:
-            if part not in text:
-                missing.append(part)
+            if part.upper() not in _safety_seen:
+                _safety_seen.add(part.upper())
+                _safety_parts.append(part)
+    # Peter, 15 Dec 2026: a code without its SportyBet load link
+    # beside it is a lost delivery element, same class as a lost code.
+    _safety_valid, _safety_invalid = \
+        booking_links.partition_code_parts(
+            ", ".join(_safety_parts))
+    for part in _safety_valid:
+        if booking_links.code_text(part) not in text and \
+                ("%s %s" % (part, booking_links.load_url(part))) \
+                not in text:
+            missing.append(part + " (SportyBet load link)")
+    for part in _safety_valid:
+        if part not in text:
+            missing.append(part)
+    # Corrupt recorded parts are accounted by the shape-only
+    # note in the message (lane 4956), never by echoing the
+    # corrupt value. No note means the part was lost silently.
+    if _safety_invalid and \
+            "not a valid booking code shape" not in text:
+        missing.append(
+            "%d recorded code(s) not a valid booking code shape"
+            % _safety_invalid)
     if missing:
         raise SystemExit("codes lost while building the message: %s"
                          % ", ".join(missing))
