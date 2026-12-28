@@ -4,6 +4,10 @@
 // Time only enters through an injected clock (`now`) or explicit
 // millisecond timestamps, so every decision is reproducible in tests.
 //
+// This TIERS table is the one governing quota table for every public quota
+// statement. Web copy, the dashboard table and tests read or agree with it
+// tier for tier; no number changes without Peter exact words at the slot.
+//
 // Policy (15 Dec 2026):
 //   Free Trial  no chat, next day 3 odds code once, visible 24 hours
 //   JJC         chat after a 60 second delay, support within 24 hours
