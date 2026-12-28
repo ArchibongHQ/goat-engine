@@ -288,3 +288,90 @@ test('unconfigured cache in explicit local mode is a placeholder, zero network',
   assert.deepEqual([q.ok, q.mode, q.allowed], [true, 'local-placeholder', true]);
   assert.equal(calls.length, 0);
 });
+
+// Lane 4560, from lane 4554 slice A. One atomic script over every
+// identity key, so a request denied on one dimension spends nothing
+// on the others. Injected fakes only, no network. The fake replies
+// in the script shape; the script text assertions prove the read
+// before increment order and expiry set only where absent.
+test('cache multi-key allowed increments every deduped key in one call', async () => {
+  const { v, calls } = scriptClient([{ result: [1, 7, 0, 42000] }]);
+  const r = await v.cache.rateLimitAll({
+    keys: ['write:aaa', 'write:bbb', 'write:aaa'], limit: 10, windowMs: 60000 });
+  assert.deepEqual([r.ok, r.allowed, r.limit, r.remaining, r.retryAfterSec],
+    [true, true, 10, 7, 0]);
+  assert.ok(r.resetAt > Date.now() && r.resetAt <= Date.now() + 42000);
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0].opts.body);
+  assert.equal(body[0], 'EVAL');
+  assert.equal(body[2], '2');
+  assert.deepEqual(body.slice(3), ['write:aaa', 'write:bbb', '10', '60']);
+  // Every count is read before any increment, and expiry is set
+  // only for a fresh or expiry-less counter, never extended.
+  assert.ok(body[1].indexOf("redis.call('GET'") < body[1].indexOf("redis.call('INCR'"));
+  assert.match(body[1], /PTTL/);
+  assert.match(body[1], /if c == 1 or ttls\[i\] == -1 then redis\.call\('EXPIRE'/);
+});
+
+test('cache multi-key denied spends nothing and reports the longest retry', async () => {
+  const { v, calls } = scriptClient([{ result: [0, 0, 45, 45000] }]);
+  const r = await v.cache.rateLimitAll({
+    keys: ['write:aaa', 'write:bbb'], limit: 10, windowMs: 60000 });
+  assert.deepEqual([r.ok, r.allowed, r.remaining, r.retryAfterSec], [true, false, 0, 45]);
+  assert.ok(r.resetAt > Date.now() + 44000 && r.resetAt <= Date.now() + 45000);
+  assert.equal(calls.length, 1);
+  const script = JSON.parse(calls[0].opts.body)[1];
+  // The denied return sits before the increment loop in the script,
+  // so no sibling key is spent on a denied request.
+  assert.ok(script.indexOf('return {0, 0') < script.indexOf("redis.call('INCR'"));
+});
+
+test('cache multi-key malformed replies fail closed, never allowed', async () => {
+  for (const body of [{ error: 'ERR script failed' }, { result: [1, 7, 0] },
+    { result: [2, 7, 0, 1000] }, { result: [1, 10, 0, 1000] },
+    { result: [1, 7, 5, 1000] }, { result: [1, 7, 0, 61000] },
+    { result: [0, 3, 45, 45000] }, { result: [0, 0, 0, 45000] },
+    { result: [0, 0, 44, 45000] }, { result: 'x' }, {}, null]) {
+    const { v } = scriptClient([body]);
+    const r = await v.cache.rateLimitAll({
+      keys: ['write:aaa'], limit: 10, windowMs: 60000 });
+    assert.deepEqual([r.ok, r.allowed, r.remaining], [false, false, 0], JSON.stringify(body));
+  }
+});
+
+test('cache multi-key non-divisible window refuses by name, zero network', async () => {
+  const { v, calls } = scriptClient([{ result: [1, 9, 0, 1000] }]);
+  const r = await v.cache.rateLimitAll({
+    keys: ['write:aaa'], limit: 10, windowMs: 60500 });
+  assert.deepEqual([r.ok, r.allowed, r.reason], [false, false, 'window_not_whole_seconds']);
+  assert.equal(calls.length, 0);
+});
+
+test('cache multi-key invalid input denies, zero network', async () => {
+  const { v, calls } = scriptClient([{ result: [1, 9, 0, 1000] }]);
+  for (const input of [{ keys: [], limit: 10, windowMs: 60000 },
+    { keys: [''], limit: 10, windowMs: 60000 },
+    { keys: [42], limit: 10, windowMs: 60000 },
+    { keys: ['write:aaa'], limit: 0, windowMs: 60000 },
+    { keys: ['write:aaa'], limit: 10, windowMs: 0 },
+    { keys: Array.from({ length: 17 }, (_, i) => `write:${i}`), limit: 10, windowMs: 60000 }]) {
+    const r = await v.cache.rateLimitAll(input);
+    assert.deepEqual([r.ok, r.allowed, r.reason], [false, false, 'invalid_input'], JSON.stringify(input));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('cache multi-key unconfigured denies without explicit local, placeholder with it', async () => {
+  const calls = [];
+  const bare = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
+  const denied = await bare.cache.rateLimitAll({
+    keys: ['write:aaa'], limit: 10, windowMs: 60000 });
+  assert.deepEqual([denied.ok, denied.allowed, denied.reason],
+    [false, false, 'vendor_not_configured']);
+  const local = createVendorClients({ env: { GOAT_ENV: 'local' }, fetchImpl: mockFetch(calls) });
+  const allowed = await local.cache.rateLimitAll({
+    keys: ['write:aaa', 'write:bbb'], limit: 10, windowMs: 60000 });
+  assert.deepEqual([allowed.ok, allowed.mode, allowed.allowed, allowed.remaining],
+    [true, 'local-placeholder', true, 9]);
+  assert.equal(calls.length, 0);
+});

@@ -152,9 +152,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     + "local c = redis.call('INCRBY', KEYS[1], ARGV[1]) "
     + "if c == tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[3]) end "
     + "return {1, c}";
-  const cacheScript = async (base, headers, script, key, args) => {
+  const cacheScript = async (base, headers, script, keys, args) => {
     const data = await call(base, { headers, timeoutKind: 'cache',
-      body: ['EVAL', script, '1', key, ...args.map(String)] });
+      body: ['EVAL', script, String(keys.length), ...keys, ...args.map(String)] });
     if (!data || typeof data !== 'object' || 'error' in data || !('result' in data))
       throw new Error('upstash_bad_reply');
     return data.result;
@@ -173,6 +173,48 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       || (allowed === 1 && count < amount)
       || (allowed === 0 && count + amount <= limit)) bad();
     return { allowed: allowed === 1, count };
+  };
+  // Lane 4560, from lane 4554 slice A. Every identity dimension is
+  // checked and spent in one Lua script: all counts and expiries
+  // are read first, a denied request spends nothing on any key,
+  // and an allowed request increments every key once. Expiry is
+  // set only for a fresh counter or one that lost its expiry, so
+  // an existing window is never extended. Calling the single-key
+  // limiter once per identity would spend sibling buckets on a
+  // denied request, which breaks the local limiter contract.
+  const RATE_LIMIT_ALL_SCRIPT = "local limit = tonumber(ARGV[1]) "
+    + "local window = tonumber(ARGV[2]) local counts = {} local ttls = {} "
+    + "local retry = 0 local denied = 0 "
+    + "for i = 1, #KEYS do local c = tonumber(redis.call('GET', KEYS[i]) or '0') "
+    + "counts[i] = c local ttl = redis.call('PTTL', KEYS[i]) ttls[i] = ttl "
+    + "if c >= limit then denied = 1 local r = ttl "
+    + "if r < 0 then r = window * 1000 end "
+    + "if r > retry then retry = r end end end "
+    + "if denied == 1 then return {0, 0, math.ceil(retry / 1000), retry} end "
+    + "local remaining = limit local reset = window * 1000 "
+    + "for i = 1, #KEYS do local c = redis.call('INCR', KEYS[i]) "
+    + "if c == 1 or ttls[i] == -1 then redis.call('EXPIRE', KEYS[i], window) "
+    + "ttls[i] = window * 1000 end "
+    + "local rem = limit - c if rem < remaining then remaining = rem end "
+    + "local ttl = ttls[i] if ttl < 0 then ttl = window * 1000 end "
+    + "if ttl < reset then reset = ttl end end "
+    + "return {1, remaining, 0, reset}";
+  // The script reply is checked whole: exact shape, safe integers,
+  // and values that agree with each other. Anything else fails
+  // closed as a vendor error, never allowed.
+  const cacheRateAll = (result, limit, windowMs) => {
+    const bad = () => { throw new Error('upstash_bad_reply'); };
+    if (!Array.isArray(result) || result.length !== 4) bad();
+    const [allowed, remaining, retryAfterSec, resetMs] = result;
+    if ((allowed !== 0 && allowed !== 1)
+      || !Number.isSafeInteger(remaining) || remaining < 0
+      || !Number.isSafeInteger(retryAfterSec) || retryAfterSec < 0
+      || !Number.isSafeInteger(resetMs) || resetMs < 1) bad();
+    if (allowed === 1 && (remaining > limit - 1 || retryAfterSec !== 0
+      || resetMs > windowMs)) bad();
+    if (allowed === 0 && (remaining !== 0 || retryAfterSec < 1
+      || retryAfterSec !== Math.ceil(resetMs / 1000))) bad();
+    return { allowed: allowed === 1, remaining, retryAfterSec, resetMs };
   };
   const production = isProductionEnv(env);
   const validation = validateVendorEnv(env);
@@ -341,11 +383,60 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
           const count = cacheRateCount(
-            await cacheScript(base, headers, RATE_LIMIT_SCRIPT, key, [windowSec]));
+            await cacheScript(base, headers, RATE_LIMIT_SCRIPT, [key], [windowSec]));
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
         } catch {
           // A rate limiter that cannot count must not wave traffic through.
           return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
+        }
+      },
+      // Multi-key rate limit for the request gate: address,
+      // account and API key dimensions spent as one step, with
+      // the local limiter reply shape so headers and the 429
+      // body stay unchanged when slice B wires this in. Keys
+      // arrive already hashed by the caller, never raw
+      // identities. The window must divide into whole seconds:
+      // rounding a policy window would silently change it, so a
+      // non-divisible window refuses by name with zero network.
+      async rateLimitAll({ keys, limit, windowMs } = {}) {
+        const deniedShape = (reason, retryAfterSec, resetAt) => ({
+          ok: false, mode: 'vendor-error', vendor: 'cache', reason,
+          allowed: false, limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 0,
+          remaining: 0, retryAfterSec, resetAt });
+        const gated = gate('cache', { allowed: false, remaining: 0,
+          limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 0,
+          retryAfterSec: 60, resetAt: Date.now() + 60000 });
+        if (gated) return gated;
+        if (!Array.isArray(keys) || keys.length === 0 || keys.length > 16
+          || keys.some((k) => typeof k !== 'string' || k.length === 0)
+          || !Number.isSafeInteger(limit) || limit <= 0
+          || !Number.isSafeInteger(windowMs) || windowMs <= 0)
+          return deniedShape('invalid_input', 60, Date.now() + 60000);
+        if (windowMs % 1000 !== 0)
+          return deniedShape('window_not_whole_seconds',
+            Math.ceil(windowMs / 1000), Date.now() + windowMs);
+        const uniqueKeys = [...new Set(keys)];
+        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
+          if (explicitLocal)
+            return { ...placeholder('upstash', { allowed: true, limit,
+              remaining: limit - 1, retryAfterSec: 0,
+              resetAt: Date.now() + windowMs }) };
+          return deniedShape('vendor_not_configured',
+            windowMs / 1000, Date.now() + windowMs);
+        }
+        const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
+        const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
+        try {
+          const verdict = cacheRateAll(
+            await cacheScript(base, headers, RATE_LIMIT_ALL_SCRIPT,
+              uniqueKeys, [limit, windowMs / 1000]), limit, windowMs);
+          return { ok: true, mode: 'vendor', allowed: verdict.allowed,
+            limit, remaining: verdict.remaining,
+            retryAfterSec: verdict.retryAfterSec,
+            resetAt: Date.now() + verdict.resetMs };
+        } catch {
+          // A rate limiter that cannot count must not wave traffic through.
+          return deniedShape('vendor_unavailable', 60, Date.now() + 60000);
         }
       },
       // Tier quota charge: one atomic script checks the limit,
@@ -365,7 +456,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
           const { allowed, count } = cacheCharge(
-            await cacheScript(base, headers, CHARGE_QUOTA_SCRIPT, key,
+            await cacheScript(base, headers, CHARGE_QUOTA_SCRIPT, [key],
               [amount, limit, windowSec]), amount, limit);
           return { ok: true, mode: 'vendor', allowed, remaining: limit - count };
         } catch {
