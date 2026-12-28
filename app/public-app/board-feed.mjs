@@ -738,7 +738,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         ? 'Your one Free Trial code has already been shown. It is not shown again.'
         : revealState === 'trial_expired'
           ? 'Your one Free Trial code has had its 24 hours and is gone.'
-          : 'No 3 odds code to send today. Your one Free Trial code is not used up, and nothing is padded.',
+          : 'No 3 odds code to send today, so this day does not use the reveal. The next coded day is the one reveal day. Nothing is padded.',
     board51: surfaceFor('free-trial', revealed),
     dailyReport: dailyReport(view, 'free-trial', [], revealed,
       surfaceFor('free-trial', revealed)),
