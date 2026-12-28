@@ -30,6 +30,8 @@ import json
 import math
 import os
 import random
+import stat
+import tempfile
 
 try:
     import slip_honesty as _sh
@@ -563,10 +565,15 @@ def refit_day_effect(runs_root, out_path, env=None, now=None):
     document at out_path, preserving its other sections (promotion
     bars, xG coverage, APWin). An insufficient refit never clobbers a
     previous measured fit: the old fit stays and the attempt is
-    recorded under "refit". Atomic write (tmp + replace). Fail-open:
-    returns a summary dict, raises only on a write error the caller
-    is expected to swallow (morning_scoring does). Kill switch
-    GOAT_P2_JOINT_HONESTY=0 writes nothing.
+    recorded under "refit". Atomic write through an exclusive
+    mkstemp inode in the target folder, so a planted link at the old
+    fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits masked,
+    a new file gets 0o644, and a failed write removes only its own
+    temp, keeps the old target, and re-raises. The parent folder is
+    not created. Fail-open: returns a summary dict, raises only on a
+    write error the caller is expected to swallow (morning_scoring
+    does). Kill switch GOAT_P2_JOINT_HONESTY=0 writes nothing.
     """
     if not enabled(JOINT_ENV, env):
         return {"enabled": False, "status": "disabled"}
@@ -599,10 +606,27 @@ def refit_day_effect(runs_root, out_path, env=None, now=None):
                     "status": "kept_previous" if kept else fit["status"],
                     "n_rows": fit.get("n_rows"),
                     "n_days": fit.get("n_days")}
-    tmp = out_path + ".tmp"
-    with open(tmp, "w") as fh:
-        fh.write(json.dumps(doc, indent=1) + "\n")
-    os.replace(tmp, out_path)
+    folder = os.path.dirname(os.path.abspath(out_path))
+    try:
+        st = os.lstat(out_path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".p2-day-effect-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(doc, indent=1) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, out_path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return {"enabled": True, "status": doc["refit"]["status"],
             "rho": (doc.get("day_effect") or {}).get("rho"),
             "day_sd": (doc.get("day_effect") or {}).get("day_sd"),
