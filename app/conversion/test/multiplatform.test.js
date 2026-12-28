@@ -600,3 +600,35 @@ test('check leg echo strips backslash protocol-relative and numeric IP forms, ho
   assert.equal(r.check.extra[0].market, 'Over 1.5');
   assert.equal(r.check.extra[0].specifier, 'type:3;param:0');
 });
+
+test('check leg echo strips numeric hosts with a trailing dot, honest text unchanged', async () => {
+  const hostiles = ['2130706433./evil','0x7f.1./evil','127.1./evil','127.0.0.1./evil','evil.a./evil','user@127.1./evil'];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('2130706433'), text);
+    assert.ok(!text.includes('0x7f'), text);
+    assert.ok(!text.includes('127'), text);
+    assert.ok(!text.includes('user@'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'Version 1.2.3', Opp2: 'Attendance 12345', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'Version 1.2.3 - Attendance 12345');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});

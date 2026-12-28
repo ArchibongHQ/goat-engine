@@ -114,19 +114,23 @@ function safeItems(arr) {
 // whole non-space token, and user at a single label, dotted,
 // IPv4 or bracketed host, bare host with an alphabetic final
 // label, bare IPv4 including shorthand, hex and single integer
-// forms and one character final label hosts with a suffix, and
-// bracketed IPv6 hosts with an optional zone identifier remove
-// too, so a
-// short hostile extra leg cannot plant a tappable link or a
+// forms of six or more digits and one character final label
+// hosts with a suffix, each allowing one trailing dot before
+// the suffix, and bracketed IPv6 hosts with an optional zone
+// identifier remove too, so a short hostile extra leg cannot
+// plant a tappable link or a
 // direction override beside the withheld result. Honest dotted
 // text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3
 // and Over 1.5 stays unchanged, as do the type:3;param:0
-// specifier and a 15:00 clock time. Unknown scheme tokens
-// without a slash, such as sms:, stay by name.
+// specifier and a 15:00 clock time. A single integer host of
+// fewer than six digits, such as 12345/evil, stays by name as
+// a stated limit, so honest fraction text is never stripped.
+// Unknown scheme tokens without a slash, such as sms:, stay
+// by name.
 // Identity comparison already ran on the full values; this only
 // shapes what is handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u3002\uff0e\uff61]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}[:/?#][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})[:/?#\\][^\s]*|(?:[^\s@]+@)?[a-z0-9-]+\.[a-z][:/?#][^\s]*|[^\s@]+@[a-z0-9-]+(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\[[0-9a-f:]+(?:%(?:25)?[a-z0-9._~-]*)?\](?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.?(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.?[:/?#][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.?[:/?#\\][^\s]*|(?:[^\s@]+@)?[a-z0-9-]+\.[a-z]\.?[:/?#][^\s]*|[^\s@]+@[a-z0-9-]+(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\[[0-9a-f:]+(?:%(?:25)?[a-z0-9._~-]*)?\](?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.replace(/[\u0000-\u001f\u007f]/g, ' ')
