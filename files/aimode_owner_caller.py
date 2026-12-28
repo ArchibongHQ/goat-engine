@@ -29,7 +29,8 @@ import tempfile
 import time
 
 from aimode_acquisition_owner import AcquisitionJob
-from aimode_owner_pipeline import load_job, run_owner_stage, save_job
+from aimode_owner_pipeline import claim_job_file, load_job
+from aimode_owner_pipeline import run_owner_stage, save_job_file
 from aimode_owner_pipeline import tasks_from_tiers
 
 JOB_NAME = "aimode_owner_job.json"
@@ -113,6 +114,36 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
     return load_job(record), union
 
 
+def _check_pack_provenance(pack, board_date, generation_id, tasks):
+    """Refuse an unproven empty pack, lane 4671 round 4 blocker.
+
+    Empty tasks open the analysis gate, so empty is lawful only
+    when the pack producer stamp proves a seen fixture universe
+    with no query remaining, for this date and generation. A stamp
+    naming another date or generation refuses on any pack, so a
+    stale pack file can never drive today's job. Packs with tasks
+    and no stamp stay lawful: their tasks gate analysis by state.
+    """
+    stamp = pack.get("producer") if isinstance(pack, dict) else None
+    if stamp is not None:
+        if not isinstance(stamp, dict) or (
+                stamp.get("board_date") != board_date
+                or stamp.get("generation") != generation_id):
+            raise ValueError(
+                "pack provenance stamp does not match board date "
+                "%r generation %r" % (board_date, generation_id))
+    if tasks:
+        return
+    if not stamp or stamp.get("proven_empty") is not True or not (
+            isinstance(stamp.get("fixture_count"), int)
+            and stamp["fixture_count"] > 0) or (
+            stamp.get("total_queries") != 0):
+        raise ValueError(
+            "empty pack has no producer provenance proving empty: "
+            "proven_empty stamp with fixture_count above zero and "
+            "total_queries zero is required before the gate opens")
+
+
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
@@ -120,21 +151,41 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
-    ingest runs unpaced; pacing belongs to the shard batches. A
-    live lease held by another agent returns exit code 3 and leaves
-    the saved record byte for byte untouched.
+    ingest runs unpaced; pacing belongs to the shard batches. The
+    claim runs against the saved record under the atomic file
+    lease, never on a copy this process loaded earlier, so two
+    agents cannot both claim and the last save cannot erase the
+    first agent work. A live lease or a held lock returns exit
+    code 3 and leaves the saved record byte for byte untouched.
+    The final save is fenced by the claimed lease epoch.
     """
     if now is None:
         now = time.time()
     if not agent_id:
         raise ValueError("agent_id is required")
     evidence = dict(evidence or {})
-    job, tasks = _job_for(run_dir, board_date, generation_id, pack,
-                          batch_size, lease_seconds)
+    # Read-only validation first: wrong date or a pack task whose
+    # identity changed raises before any claim is written. The
+    # claim itself reloads under the lock, so this copy is never
+    # the one that gets saved.
+    _preview, tasks = _job_for(run_dir, board_date, generation_id,
+                               pack, batch_size, lease_seconds)
+    _check_pack_provenance(pack, board_date, generation_id, tasks)
     known_queries = {t["query"] for t in tasks}
     refused = sorted(q for q in evidence if q not in known_queries)
     usable = {q: text for q, text in evidence.items()
               if q in known_queries}
+    # Saved verbatim answers stay usable on resume or takeover, so
+    # an answered task is never re-driven back to pending just
+    # because this run brought no new evidence for it.
+    answers_path = os.path.join(run_dir, ANSWERS_NAME)
+    merged_answers = {}
+    if os.path.exists(answers_path):
+        with open(answers_path, encoding="utf-8") as handle:
+            merged_answers = json.load(handle)
+    for query, text in merged_answers.items():
+        if query in known_queries:
+            usable.setdefault(query, text)
 
     def runner(queries):
         return {q: usable[q] for q in queries if q in usable}
@@ -146,6 +197,24 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     # and repeated no-evidence runs can never terminalise a task
     # unavailable or open the gate with zero consumed.
     max_batches = max(1, -(-len(tasks) // batch_size))
+    job_path = os.path.join(run_dir, JOB_NAME)
+    claim = claim_job_file(job_path, pack, board_date, generation_id,
+                           agent_id, now, pace_seconds=0,
+                           batch_size=batch_size,
+                           lease_seconds=lease_seconds)
+    if not claim["claimed"]:
+        job = claim.get("job") or _preview
+        return {"exit_code": 3, "claimed": False,
+                "owner": claim["owner"],
+                "lease_expires_at": claim["lease_expires_at"],
+                "lease_epoch": claim.get("lease_epoch", 0),
+                "resumed": False, "answers": {},
+                "carried_from_generation": job.census()[
+                    "carried_from_generation"],
+                "refused_unknown_queries": refused,
+                "census": job.census(),
+                "gate": job.analysis_gate(now)}
+    job = claim["job"]
     result = run_owner_stage(pack, board_date, generation_id,
                              agent_id, runner, now,
                              pace_seconds=0, batch_size=batch_size,
@@ -162,16 +231,12 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         return {"exit_code": 3, "claimed": False,
                 "owner": result["owner"],
                 "lease_expires_at": result["lease_expires_at"],
+                "lease_epoch": claim["lease_epoch"],
                 "resumed": False, "answers": {},
                 "carried_from_generation": job.census()[
                     "carried_from_generation"],
                 "refused_unknown_queries": refused,
                 "census": result["census"], "gate": result["gate"]}
-    answers_path = os.path.join(run_dir, ANSWERS_NAME)
-    merged_answers = {}
-    if os.path.exists(answers_path):
-        with open(answers_path, encoding="utf-8") as handle:
-            merged_answers = json.load(handle)
     merged_answers.update(result["answers"])
     try:
         # Funnel order: accepted and joined from validator and apply
@@ -181,20 +246,23 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         if joined_ids:
             _record_stage(job, agent_id, joined_ids, "joined", now)
         if consumed_ids:
-            _record_consumed(job, agent_id, consumed_ids, now)
+            _record_consumed(job, agent_id, consumed_ids, now,
+                             accepted_ids, joined_ids)
         if affected_ids:
             _record_stage(job, agent_id, affected_ids, "affected", now)
     finally:
         # Answered state and verbatim answers are truth even when a
         # consumed record is refused, so persist before raising.
+        # The fenced save goes first: a stale epoch refuses by name
+        # and neither record is overwritten by the stale copy.
+        save_job_file(job, job_path, claim["lease_epoch"], now=now)
         _write_json_atomic(answers_path, merged_answers)
-        _write_json_atomic(os.path.join(run_dir, JOB_NAME),
-                           save_job(job))
     gate = job.analysis_gate(now)
     return {"exit_code": 0 if gate["state"] == "ready" else 2, "claimed": True,
             "owner": agent_id,
             "lease_expires_at": job.lease_expires_at,
-            "resumed": result["resumed"],
+            "lease_epoch": claim["lease_epoch"],
+            "resumed": claim["resumed"] or result["resumed"],
             "carried_from_generation": job.census()[
                 "carried_from_generation"],
             "answers": result["answers"],
@@ -202,13 +270,19 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
             "census": job.census(), "gate": gate}
 
 
-def _record_consumed(job, agent_id, consumed_ids, now):
+def _record_consumed(job, agent_id, consumed_ids, now,
+                     accepted_ids=None, joined_ids=None):
     """Mark consumption only from the apply path record, all or none.
 
     An unknown task id, or a task still pending or claimed, raises
     naming it and marks nothing, so a bad record cannot open the
-    analysis gate on data analysis never received.
+    analysis gate on data analysis never received. Lane 4671: a
+    bare consumed record also refuses. Each task needs accepted
+    and joined proof, already recorded as milestones or supplied
+    in this same call, before consumed can open the gate.
     """
+    accepted = set(accepted_ids or ())
+    joined = set(joined_ids or ())
     for task_id in consumed_ids:
         task = job.tasks.get(task_id)
         if task is None:
@@ -218,6 +292,15 @@ def _record_consumed(job, agent_id, consumed_ids, now):
             raise ValueError(
                 "consumed record names task %r in state %r, not "
                 "answered" % (task_id, task["state"]))
+        milestones = set(task.get("milestones") or ())
+        if task["state"] != "consumed" and not (
+                ("accepted" in milestones or task_id in accepted)
+                and ("joined" in milestones
+                     or task_id in joined)):
+            raise ValueError(
+                "consumed record names task %r without accepted "
+                "and joined proof: a bare consumed record cannot "
+                "open the analysis gate" % (task_id,))
     for task_id in consumed_ids:
         if job.tasks[task_id]["state"] != "consumed":
             job.record(agent_id, task_id, "consumed", now)

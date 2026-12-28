@@ -102,8 +102,12 @@ class EfficiencyMeasureTest(unittest.TestCase):
         ids = [t["task_id"] for t in
                json.load(open(os.path.join(
                    run_dir, "aimode_owner_job.json")))["tasks"]]
+        # Lane 4688 single head: consumed carries accepted and
+        # joined proof, a bare consumed record refuses by name.
         second = run_caller(run_dir, "2026-12-28", "main", pack,
-                            "agent-one", {}, consumed_ids=ids, now=1005.0)
+                            "agent-one", {}, consumed_ids=ids,
+                            accepted_ids=ids, joined_ids=ids,
+                            now=1005.0)
         eff = second["census"]["efficiency"]
         self.assertEqual(eff["consumed_tasks"], 1)
         # Consumed with no recorded cloud spend: ratio unknown, the

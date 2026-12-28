@@ -83,8 +83,11 @@ class AnsweredCarryTest(unittest.TestCase):
         # Main generation, different agent, no evidence re-supplied:
         # the verbatim answer already persisted, so the consumed
         # record closes the task and the gate opens.
+        # Lane 4688 single head: consumed carries accepted and
+        # joined proof, a bare consumed record refuses by name.
         main = run_caller(run_dir, "2026-12-28", "main", pack(),
                           "agent-two", {}, consumed_ids=ids,
+                          accepted_ids=ids, joined_ids=ids,
                           now=2000.0)
         self.assertEqual(main["carried_from_generation"], "early")
         self.assertEqual(main["exit_code"], 0)

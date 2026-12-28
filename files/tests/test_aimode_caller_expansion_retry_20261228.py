@@ -43,8 +43,11 @@ class CallerExpansionRetryTest(unittest.TestCase):
                             "agent-one", {"xg A": "1.40"}, now=1000.0)
         self.assertEqual(result["exit_code"], 2)
         ids = [t["task_id"] for t in self.record()["tasks"]]
+        # Lane 4688 single head: consumed carries accepted and
+        # joined proof, a bare consumed record refuses by name.
         result = run_caller(self.dir, "2026-12-28", "main", first,
                             "agent-one", {}, consumed_ids=ids,
+                            accepted_ids=ids, joined_ids=ids,
                             now=1010.0)
         self.assertEqual(result["exit_code"], 0)
         grown = pack([entry("e1", "xg A"), entry("e2", "xg C")])
@@ -71,9 +74,12 @@ class CallerExpansionRetryTest(unittest.TestCase):
                          ("unavailable_named", "no_market"))
         ids = [t["task_id"] for t in self.record()["tasks"]
                if t["event_id"] == "e1"]
+        # Lane 4688 single head: consumed carries accepted and
+        # joined proof, a bare consumed record refuses by name.
         result = run_caller(self.dir, "2026-12-28", "main",
                             with_excluded, "agent-one", {},
-                            consumed_ids=ids, now=1020.0)
+                            consumed_ids=ids, accepted_ids=ids,
+                            joined_ids=ids, now=1020.0)
         self.assertEqual(result["exit_code"], 0)
 
     def test_no_evidence_runs_never_terminalise_or_open_gate(self):

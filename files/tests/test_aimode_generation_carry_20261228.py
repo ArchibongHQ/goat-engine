@@ -60,8 +60,11 @@ class GenerationCarryTest(unittest.TestCase):
         run_caller(self.dir, "2026-12-28", "early", pack(),
                    "agent-one", {"xg A": "1.40"}, now=1000.0)
         ids = [t["task_id"] for t in self.record()["tasks"]]
+        # Lane 4688 single head: consumed carries accepted and
+        # joined proof, a bare consumed record refuses by name.
         run_caller(self.dir, "2026-12-28", "early", pack(),
-                   "agent-one", {}, consumed_ids=ids, now=1005.0)
+                   "agent-one", {}, consumed_ids=ids,
+                   accepted_ids=ids, joined_ids=ids, now=1005.0)
         main = run_caller(self.dir, "2026-12-28", "main", pack(),
                           "agent-two", {}, now=2000.0)
         self.assertEqual(main["exit_code"], 0)
