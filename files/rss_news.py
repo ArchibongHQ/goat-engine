@@ -30,6 +30,10 @@ Usage:
 Delta mode: re-fetches, diffs by guid -> sha256 (ORACLE feed_state
 pattern), writes rss_news_<date>_delta.json with only new/changed items
 plus the full rss_news_<date>.json.
+
+Output JSON is written atomically through an exclusive temp inode in
+the target folder, moved onto the target with os.replace, so a name
+planted at the old fixed temp path is never written through.
 """
 
 import argparse
@@ -38,7 +42,9 @@ import html
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -496,10 +502,36 @@ def _row_hash(row):
 
 
 def _atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write data as JSON to path atomically.
+
+    Inputs: target path and JSON-ready data. Output: none. Failure:
+    any write or replace error propagates, the old target is kept,
+    and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".rss-news-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def fetch_feeds(run_dir, date, fixtures_name="fixtures.json", delta_from=None):
