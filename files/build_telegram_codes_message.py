@@ -660,10 +660,14 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # split_codes dedupes case insensitively (lane 4743);
         # the emitted set holds upper-case keys so a second
         # category carrying the same code in another case is
-        # suppressed as the same code (lane 4751).
-        _code_parts = booking_links.split_codes(code)
-        if code and _code_parts and all(
-                c.upper() in _emitted_codes for c in _code_parts):
+        # suppressed as the same code (lane 4751). A category
+        # sharing only some emitted codes keeps its new parts
+        # and drops the emitted ones, first spelling and order
+        # kept, so no code renders twice (lane 4773).
+        _all_code_parts = booking_links.split_codes(code)
+        _code_parts = [c for c in _all_code_parts
+                       if c.upper() not in _emitted_codes]
+        if code and _all_code_parts and not _code_parts:
             continue
         if code and (heading, tuple(
                 c.upper() for c in _code_parts)) \

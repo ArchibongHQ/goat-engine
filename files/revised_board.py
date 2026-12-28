@@ -50,10 +50,12 @@ def parse_old_codes(specs):
             raise ValueError(
                 f"--old-code code {code!r} is not a share code "
                 "(4-10 letters/digits)")
-        if name.lower() in seen_names or code in seen_codes:
+        # One code in two cases is one code (lane 4773): the
+        # cancelled list must never name it twice.
+        if name.lower() in seen_names or code.upper() in seen_codes:
             raise ValueError(f"duplicate --old-code entry: {spec!r}")
         seen_names.add(name.lower())
-        seen_codes.add(code)
+        seen_codes.add(code.upper())
         pairs.append((name, code))
     return pairs
 
@@ -70,10 +72,19 @@ def require_old_codes(pairs):
 
 def assert_disjoint(pairs, new_codes):
     """An old code that is also a new code means the coordinator
-    passed the wrong list (or the re-booking did not happen)."""
-    new = {str(c).strip() for c in new_codes or []
-           if isinstance(c, str) and c.strip()}
-    clash = [code for _name, code in pairs if code in new]
+    passed the wrong list (or the re-booking did not happen).
+
+    One code in two cases is one code (lane 4773), and a new
+    code value may be comma-joined, so both sides compare by
+    upper-case part. A cancelled code can never ride again as
+    a new code in another case or inside a joined value.
+    """
+    new = set()
+    for c in new_codes or []:
+        if isinstance(c, str) and c.strip():
+            new.update(part.strip().upper()
+                       for part in c.split(",") if part.strip())
+    clash = [code for _name, code in pairs if code.upper() in new]
     if clash:
         raise ValueError(
             "superseded --old-code(s) also appear as new board "
