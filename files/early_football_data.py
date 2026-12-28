@@ -1,15 +1,55 @@
 #!/usr/bin/env python3
-"""Football-data step for the GOAT AI 2 Dec 2026 early pass.
+"""Football-data step for the GOAT AI early pass.
 
-Runs football_data_loader.load_football_data for run date 2026-12-05
+Runs football_data_loader.run_refresh for the run date below
 against early_events_enriched.json, writes early_football_data.json,
 and attaches each fixture's block into early_events_enriched.json
 (ev["football_data"]). Never fails the run: a refresh failure is
 logged and the v2 outputs stand.
 Run: python3 early_football_data.py
 """
-import json, os, sys
+import json, os, stat, sys, tempfile
 from datetime import datetime
+
+
+def atomic_write_json(path, data, ensure_ascii=True):
+    """Write data as JSON to path through an exclusive temp inode.
+
+    Inputs: target path, JSON serialisable data, and the ensure_ascii
+    flag the caller used before. Outputs: none. Failure behaviour:
+    data is serialised first, so unserialisable data raises before
+    the target folder is touched. The temp is an exclusive mkstemp
+    inode in the target folder, so a planted link at the old fixed
+    temp name or at the target is never written through. Existing
+    permission bits are preserved with special bits masked, a new
+    file gets 0o644, and a failed write removes only its own temp,
+    keeps the old target, and re-raises. No folder is created, so a
+    missing target folder raises as the old open did. Bytes are
+    json.dump with indent 1 and the given ensure_ascii, exactly as
+    before.
+    """
+    text = json.dumps(data, ensure_ascii=ensure_ascii, indent=1)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".early-football-data-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
 sys.path.insert(0, WORK)
@@ -34,8 +74,7 @@ payload = {
     "coverage": result.get("coverage"),
     "blocks": result.get("blocks", {}),
 }
-with open(os.path.join(WORK, "early_football_data.json"), "w") as f:
-    json.dump(payload, f, indent=1)
+atomic_write_json(os.path.join(WORK, "early_football_data.json"), payload)
 
 # attach blocks into early_events_enriched.json (same contract as the
 # loader's attach_to_events, but against the early events file)
@@ -52,10 +91,7 @@ for ev in events:
     attached += 1
     if block.get("covered"):
         covered += 1
-tmp = events_path + ".fd_tmp"
-with open(tmp, "w") as f:
-    json.dump(events, f, ensure_ascii=False, indent=1)
-os.replace(tmp, events_path)
+atomic_write_json(events_path, events, ensure_ascii=False)
 print(f"attached {attached} blocks into early_events_enriched.json "
       f"({covered} covered)", flush=True)
 print("DONE early_football_data", flush=True)
