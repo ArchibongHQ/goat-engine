@@ -495,3 +495,78 @@ test('throwing getter grant row drops by shape and valid alert escalates', async
   assert.equal(result.ok, true);
   assert.deepEqual(result.escalated, ['alert-9', 'alert-10']);
 });
+
+test('non-string alert ids stay distinct and each invalid row is named', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const past = new Date(at - 1000).toISOString();
+  const ids = [111, 222, { x: 1 }, { y: 2 }, true, 'true', null]
+    .map((id) => lockScreenPayload({ id, severity: 'cosmetic', at: past }).alertId);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.match(id, /^unknown-[0-9a-f]{16}$/);
+  const stored = (id) => ({ id, severity: 'bogus', source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: past, escalations: 0, at: past });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored(111), stored(222)] } });
+  const first = await router.escalateOverdue();
+  assert.equal(first.deadLettered.length, 2);
+  assert.notEqual(first.deadLettered[0], first.deadLettered[1]);
+  await router.escalateOverdue();
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
+});
+
+test('sound recipient never echoes raw stored user id', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const evil = `SECRETVALUE\nhttps://evil.example/${'x'.repeat(100000)}`;
+  const stored = (soundUsers) => ({ id: 'alert-9',
+    severity: 'board_blocking', source: 'x', section: 'users',
+    soundUsers, acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: new Date(at).toISOString() });
+  const deadRouter = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored([{ id: evil, role: 'owner' }])] } });
+  await deadRouter.escalateOverdue();
+  const dead = deadRouter.state().deadLetters
+    .find((d) => d.channel === 'sound');
+  assert.match(dead.recipient, /^unknown-[0-9a-f]{16}$/);
+  assert.equal(JSON.stringify(dead).includes('SECRETVALUE'), false);
+  assert.ok(JSON.stringify(dead).length < 1000);
+  const calls = [];
+  const liveRouter = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }),
+      sound: async (call) => { calls.push(call);
+        return { receiptId: 's1' }; } }, now: () => at,
+    initialState: { alerts: [stored([{ id: evil, role: 'owner' },
+      { id: 'accounts-user', role: 'owner' }])] } });
+  await liveRouter.escalateOverdue();
+  const recipients = liveRouter.state().receipts
+    .filter((r) => r.channel === 'sound').map((r) => r.recipient);
+  assert.match(recipients[0], /^unknown-[0-9a-f]{16}$/);
+  assert.equal(recipients[1], 'accounts-user');
+  assert.equal(JSON.stringify(calls).includes('SECRETVALUE'), false);
+  assert.ok(JSON.stringify(calls).length < 2000);
+});
+
+test('tool receipt id reads bounded clean text or null', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const evil = `SECRETVALUE https://evil.example/${'x'.repeat(100000)}`;
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: evil }),
+      sound: async () => ({ receiptId: evil }) }, now: () => at });
+  const result = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'users',
+    soundUsers: [{ id: 'accounts-user', role: 'owner' }] });
+  assert.equal(result.delivered, true);
+  assert.deepEqual(result.receipts.map((r) => r.receiptId), [null, null]);
+  assert.equal(JSON.stringify(router.state().receipts)
+    .includes('SECRETVALUE'), false);
+  const honest = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'receipt-slack.1' }) },
+    now: () => at });
+  const honestResult = await honest.route({ severity: 'board_blocking',
+    source: 'board' });
+  assert.equal(honestResult.receipts[0].receiptId, 'receipt-slack.1');
+});

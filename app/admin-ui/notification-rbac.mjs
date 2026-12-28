@@ -102,11 +102,66 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
 // works, and the raw text, which can carry a secret or a link,
 // never rides a payload, a dead letter or a sweep result. A
 // parseable time reads normalised, anything else reads unknown.
+// Hash input for a corrupt id. Plain scalars carry type and
+// value, so numeric 111 and 222, and true and the text true,
+// never collide. Objects carry a bounded canonical form of
+// their first entries, read inside guards, so distinct stored
+// rows stay distinct without any raw text riding the record.
+const canonicalIdInput = (value, depth = 0) => {
+  try {
+    if (typeof value === 'string') {
+      return depth ? `string:${value.slice(0, 512)}` : `string:${value}`;
+    }
+    if (value === null || value === undefined) return String(value);
+    if (['number', 'boolean', 'bigint'].includes(typeof value)) {
+      return `${typeof value}:${String(value).slice(0, 64)}`;
+    }
+    if (typeof value !== 'object' || depth > 1) return typeof value;
+    const entries = Array.isArray(value)
+      ? value.slice(0, 16).map((item, index) => [index, item])
+      : Object.keys(value).sort().slice(0, 16)
+        .map((key) => [key.slice(0, 64), value[key]]);
+    return `${Array.isArray(value) ? 'array' : 'object'}:{${entries
+      .map(([key, item]) => `${key}=${canonicalIdInput(item, depth + 1)}`)
+      .join(',').slice(0, 512)}}`;
+  } catch { return typeof value; }
+};
+const unknownName = (value) => `unknown-${createHash('sha256')
+  .update(canonicalIdInput(value)).digest('hex').slice(0, 16)}`;
 const safeAlertId = (id) => (typeof id === 'string'
-  && /^alert-[0-9]{1,15}$/.test(id) ? id
-  : `unknown-${createHash('sha256')
-    .update(typeof id === 'string' ? id : typeof id)
-    .digest('hex').slice(0, 16)}`);
+  && /^alert-[0-9]{1,15}$/.test(id) ? id : unknownName(id));
+// Stored sound user identity is corrupt state until it matches
+// a bounded honest id shape. Any other recipient reads a
+// bounded unknown name, so a secret or a link stored as a user
+// id never rides a dead letter, a receipt or a sent result.
+const safeRecipient = (value) => {
+  try {
+    if (typeof value === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(value);
+    }
+    return unknownName(value);
+  } catch { return unknownName(null); }
+};
+const recipientOf = (user) => {
+  try { return safeRecipient(user?.id || user?.userId); }
+  catch { return unknownName(null); }
+};
+// Tool result text is untrusted, like tool error text. A
+// receipt id reads bounded clean text or null, so a secret or
+// a link returned by a tool never rides a receipt record.
+const receiptIdOf = (result) => {
+  try {
+    const value = result?.receiptId;
+    if (typeof value === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(value);
+    }
+    return null;
+  } catch { return null; }
+};
 const alertIdOf = (alert) => {
   try { return safeAlertId(alert?.id); } catch { return safeAlertId(null); }
 };
@@ -269,7 +324,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
           credentialRef: entry.credentialRef, payload });
         const receipt = { alertId: alertIdOf(alert), channel, at: new Date(now()).toISOString(),
-          receiptId: result?.receiptId || null, state: 'delivered' };
+          receiptId: receiptIdOf(result), state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
       } catch {
         // Tool error text never rides the result or the dead
@@ -285,7 +340,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     // no permission for this section hears nothing.
     if (!quiet) {
       for (const user of soundEligibleUsers(alert.section, alert.soundUsers, at)) {
-        const recipient = user.id || user.userId;
+        const recipient = recipientOf(user);
         const payload = { ...lockScreenPayload(alert), section: alert.section };
         if (typeof tools.sound !== 'function') {
           const dead = { alertId: alertIdOf(alert), channel: 'sound', recipient,
@@ -302,7 +357,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             payload });
           const receipt = { alertId: alertIdOf(alert), channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
-            receiptId: result?.receiptId || null, state: 'delivered' };
+            receiptId: receiptIdOf(result), state: 'delivered' };
           receipts.push(receipt);
           sent.push({ channel: 'sound', recipient, section: alert.section,
             state: 'delivered', receiptId: receipt.receiptId });
@@ -396,7 +451,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
             escalation: alert.escalations });
           receipts.push({ alertId, channel, at: new Date(now()).toISOString(),
-            receiptId: result?.receiptId || null, state: 'escalated' });
+            receiptId: receiptIdOf(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId, channel,
           at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
@@ -404,7 +459,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       }
       for (const user of soundEligibleUsers(alert.section,
         alert.soundUsers || [], at)) {
-        const recipient = user.id || user.userId;
+        const recipient = recipientOf(user);
         if (typeof tools.sound !== 'function') {
           deadLetters.push({ alertId, channel: 'sound', recipient,
             section: alert.section, at: new Date(at).toISOString(),
@@ -419,7 +474,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             escalation: alert.escalations });
           receipts.push({ alertId, channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
-            receiptId: result?.receiptId || null, state: 'escalated' });
+            receiptId: receiptIdOf(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId, channel: 'sound',
           recipient, section: alert.section,
