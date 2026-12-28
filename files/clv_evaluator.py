@@ -217,6 +217,11 @@ def check_hash_table(expected, contents):
 
 
 def _flatten(table, prefix, cells, depth):
+    """Cells keyed by the exact path segment tuple. Each segment
+    carries its kind, so a dotted key, an integer key, a boolean
+    key and a list index never collide with a nested path or with
+    each other. Joining segments with dots happens only when a
+    disagreement path is printed."""
     if depth > MAX_DEPTH:
         raise ValueError("table_too_deep_to_compare")
     if isinstance(table, dict):
@@ -225,18 +230,22 @@ def _flatten(table, prefix, cells, depth):
         for name in sorted(table, key=str):
             if depth == 0 and name == "summary":
                 continue
-            _flatten(table[name], "%s.%s" % (prefix, name) if prefix
-                     else str(name), cells, depth + 1)
+            segment = (type(name).__name__, name)
+            _flatten(table[name], prefix + (segment,), cells, depth + 1)
     elif isinstance(table, (list, tuple)):
         if not table:
             cells[prefix] = list(table)
         for index, item in enumerate(table):
-            _flatten(item, "%s.%d" % (prefix, index), cells, depth + 1)
+            _flatten(item, prefix + (("index", index),), cells, depth + 1)
     else:
         cells[prefix] = table
     if len(cells) > MAX_CELLS:
         raise ValueError("table_too_large_to_compare")
     return cells
+
+
+def _display_path(path):
+    return ".".join(str(segment[1]) for segment in path)
 
 
 def _cells_agree(left, right):
@@ -257,19 +266,21 @@ def compare_tables(evaluator_tables, producer_tables):
     status that lets a claim proceed."""
     if not isinstance(evaluator_tables, dict):
         raise ValueError("evaluator_tables_must_be_a_table")
-    mine = _flatten(evaluator_tables, "", {}, 0)
-    theirs = _flatten(producer_tables, "", {}, 0) \
-        if isinstance(producer_tables, dict) else {"": producer_tables}
+    mine = _flatten(evaluator_tables, (), {}, 0)
+    theirs = _flatten(producer_tables, (), {}, 0) \
+        if isinstance(producer_tables, dict) else {(): producer_tables}
     disagreements = []
-    for path in sorted(set(mine) | set(theirs)):
+    for path in sorted(set(mine) | set(theirs),
+                       key=lambda p: (_display_path(p), repr(p))):
+        shown = _display_path(path)
         if path not in theirs:
-            disagreements.append({"path": path, "evaluator": mine[path],
+            disagreements.append({"path": shown, "evaluator": mine[path],
                                   "producer": None, "kind": "missing"})
         elif path not in mine:
-            disagreements.append({"path": path, "evaluator": None,
+            disagreements.append({"path": shown, "evaluator": None,
                                   "producer": theirs[path], "kind": "extra"})
         elif not _cells_agree(mine[path], theirs[path]):
-            disagreements.append({"path": path, "evaluator": mine[path],
+            disagreements.append({"path": shown, "evaluator": mine[path],
                                   "producer": theirs[path],
                                   "kind": "value"})
     compared = len(set(mine) | set(theirs))

@@ -138,6 +138,24 @@ class EvaluatorTest(unittest.TestCase):
         self.assertIn("pooled", result)
         self.assertNotIn("pooled", self.evaluate("B"))
 
+    def test_dotted_keys_do_not_false_agree(self):
+        # Lane 5015 blocker: a nested table and a flat table whose
+        # keys carry dots are different tables and must disagree,
+        # even when every value matches under the joined path.
+        verdict = clv_evaluator.compare_tables(
+            {"a": {"b": 1, "c": 2}}, {"a.b": 1, "a.c": 2})
+        self.assertEqual(verdict["status"], "disagree")
+        self.assertEqual(verdict["cells_compared"], 4)
+        self.assertEqual(verdict["cells_agreed"], 0)
+        # Same root: an integer key is not its string spelling.
+        verdict = clv_evaluator.compare_tables(
+            {"a": {1: "x"}}, {"a": {"1": "x"}})
+        self.assertEqual(verdict["status"], "disagree")
+        # Honest dotted keys on both sides still agree.
+        verdict = clv_evaluator.compare_tables(
+            {"a.b": 1}, {"a.b": 1})
+        self.assertEqual(verdict["status"], "agree")
+
     def test_hostile_producer_shapes_do_not_crash(self):
         for hostile in (None, [], "x", {"per_day": []},
                         {"a": {"b": {"c": 1}}}):
