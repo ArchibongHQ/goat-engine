@@ -1088,7 +1088,7 @@ for ev in today:
     }
     events.append(rec)
 
-# Restored endpoint families (owner order, 21 Dec 2026): the sixteen
+# Restored endpoint families (owner order, 21 Dec 2026): the thirteen
 # families an earlier audit marked do not import are restored through
 # lawful routes before acquisition completes. Lawful producers write
 # restored_endpoint_records.json in the run folder. Identity is the
