@@ -440,8 +440,13 @@ export function boundLegs(value) {
   return Number.isFinite(value) && value >= 0
     ? Math.min(Math.floor(value), MAX_SERVED_COUNT) : 0;
 }
+// Lane 4877: odds carry a named upper cap on every served
+// path. A 50 leg slip cannot honestly price past it, and the
+// cap keeps downstream stake and payout maths finite.
+export const MAX_SERVED_ODDS = 1e12;
 export function boundOdds(value) {
-  return Number.isFinite(value) && value > 0 ? value : null;
+  return Number.isFinite(value) && value > 0
+    && value <= MAX_SERVED_ODDS ? value : null;
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
@@ -601,6 +606,22 @@ const boundStrings = (value, max = 20) => Array.isArray(value)
   ? snapshotRows(value, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
 const boundIds = (value) => Array.isArray(value)
   ? snapshotRows(value, 2000).map(boundId).filter(Boolean) : null;
+// Lane 4877: own keys read with an early stop, never a full
+// Object.keys enumeration sliced after the fact. Excess keys
+// are named by the caller, never a silent shrink of the
+// booked surface, and a hostile ownKeys or descriptor trap
+// fails closed to no keys.
+const boundedOwnKeys = (obj, cap) => {
+  const keys = [];
+  try {
+    for (const key in obj) {
+      if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+      if (keys.length >= cap) return { keys, excess: true };
+      keys.push(key);
+    }
+  } catch { return { keys: [], excess: false }; }
+  return { keys, excess: false };
+};
 export function cleanSelection(selection) {
   if (!selection || typeof selection !== 'object') return null;
   const out = {};
@@ -646,9 +667,9 @@ function cleanCodesDoc(doc) {
   const codes = {};
   const rawCodes = readField(doc, 'codes');
   if (rawCodes && typeof rawCodes === 'object' && !Array.isArray(rawCodes)) {
-    let codeKeys = [];
-    try { codeKeys = Object.keys(rawCodes); } catch { codeKeys = []; }
-    for (const key of codeKeys.slice(0, 128)) {
+    const { keys: codeKeys, excess } = boundedOwnKeys(rawCodes, 128);
+    if (excess) return null;
+    for (const key of codeKeys) {
       const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
       if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
       let value = null;
@@ -819,9 +840,14 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   // Lane 4859: date and codes read through the guarded field
   // reader, so a throwing getter gives the named refusal
   // below, never its own trap error.
-  const date = readField(codesJson, 'date');
+  // Lane 4877: date bounded like every other served date, so
+  // markup, huge, or object dates refuse by name instead of
+  // echoing into the board and the freshness label. An array
+  // codes value refuses by name too, never unknown rows.
+  const date = boundDate(readField(codesJson, 'date'));
   const codes = readField(codesJson, 'codes');
-  if (!date || !codes || typeof codes !== 'object') {
+  if (!date || !codes || typeof codes !== 'object'
+      || Array.isArray(codes)) {
     throw new Error('codesJson with date and codes required');
   }
   const slipById = new Map();
@@ -838,9 +864,13 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   // Lane 4859: codes entries read by guarded keys, capped like
   // every served container. An ownKeys trap fails closed to no
   // map codes, slips still serve, and one throwing value
-  // getter drops only its own entry.
-  let codeKeys = [];
-  try { codeKeys = Object.keys(codes).slice(0, 512); } catch { codeKeys = []; }
+  // getter drops only its own entry. Lane 4877: keys past the
+  // cap refuse by name, never a silent codeless shrink.
+  const { keys: codeKeys, excess: codesExcess } =
+    boundedOwnKeys(codes, 512);
+  if (codesExcess) {
+    throw new Error('codesJson has too many codes entries');
+  }
   for (const key of codeKeys) {
     const code = readField(codes, key);
     if (key.trim() === 'NONSENIOR') { unknown.push({ category: key, name: key }); continue; }
@@ -876,7 +906,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   const synthetic = readField(codesJson, 'synthetic') === true;
   return {
-    date, generatedAt: readField(codesJson, 'generated_at_utc') ?? null,
+    date, generatedAt: boundText(
+      readField(codesJson, 'generated_at_utc'), 64),
     synthetic,
     codeLabel: synthetic
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
@@ -966,7 +997,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
-          combinedOdds: Number.isFinite(odds) ? odds : null,
+          combinedOdds: boundOdds(odds),
           label: boundLabel(readField(source, 'label'),
             def.category === 'lottery_ticket'
               ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.') };
