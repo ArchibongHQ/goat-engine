@@ -16,8 +16,10 @@ Logs: repair_s4.log ; summary: repair_s4_summary.json
 """
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -68,12 +70,88 @@ def good_response(js):
     return isinstance(data.get("markets"), list)
 
 
+def _target_mode(path):
+    """Permission bits a replacement for path should carry.
+
+    Inputs: target path. Outputs: existing regular file bits, else
+    0o644. Failure behaviour: a missing or non-regular target,
+    including a planted symlink, reads as a new file.
+    """
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 0o644
+    return st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+
+
+def _exclusive_temp(path):
+    """Create an exclusive temp file beside path and return its name.
+
+    Inputs: target path. Outputs: temp path in the same folder,
+    created with mkstemp so no planted hardlink or symlink at a
+    predictable name is ever opened. Failure behaviour: OSError
+    propagates and nothing is written.
+    """
+    folder = os.path.dirname(path) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=folder, prefix=".repair-s4-",
+                                    suffix=".tmp")
+    os.close(fd)
+    return tmp_path
+
+
+def _promote_temp(tmp_path, path):
+    """Replace path with the temp file, keeping target mode.
+
+    Inputs: temp path from _exclusive_temp and target path.
+    Outputs: none. Failure behaviour: the temp is discarded and
+    the error re-raises, so the old target survives.
+    """
+    try:
+        os.chmod(tmp_path, _target_mode(path))
+        os.replace(tmp_path, path)
+    except BaseException:
+        _discard_temp(tmp_path)
+        raise
+
+
+def _discard_temp(tmp_path):
+    """Remove a temp this run created, ignoring absence.
+
+    Inputs: temp path. Outputs: none. Failure behaviour: a temp
+    already promoted or removed is not an error.
+    """
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+
+
+def _atomic_write_json(path, obj):
+    """Write obj as JSON through an exclusive temp plus replace.
+
+    Inputs: target path and a JSON serialisable object. Outputs:
+    none, the target holds indent 1, ensure_ascii False bytes with
+    no trailing newline, exactly what the old fixed temp writer
+    produced. Failure behaviour: a planted link at the old fixed
+    name or at the target is never written through, the old target
+    survives, the temp is removed, and the error re-raises.
+    """
+    tmp_path = _exclusive_temp(path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, ensure_ascii=False, indent=1)
+    except BaseException:
+        _discard_temp(tmp_path)
+        raise
+    _promote_temp(tmp_path, path)
+
+
 def fetch_one(event_id, raw_path):
     """Fetch S4 for one fixture. Returns (status, detail) where status is
     'ok' | 'failed' and detail describes the outcome. Writes raw_path only
     on a verified-good response (atomic tmp + replace)."""
     url = SB.format(quote(event_id, safe=""))
-    tmp_path = raw_path + ".repair_tmp"
+    tmp_path = _exclusive_temp(raw_path)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             r = subprocess.run(
@@ -87,7 +165,7 @@ def fetch_one(event_id, raw_path):
         code = (r.stdout or "").strip()
         js = load_json(tmp_path) if r.returncode == 0 and code == "200" else None
         if js is not None and good_response(js):
-            os.replace(tmp_path, raw_path)
+            _promote_temp(tmp_path, raw_path)
             return "ok", f"markets={len(js['data']['markets'])}"
         # Failure: classify for backoff. Never write the tmp file into the cache.
         biz = js.get("bizCode") if isinstance(js, dict) else None
@@ -97,13 +175,16 @@ def fetch_one(event_id, raw_path):
                 log(f"  {event_id}: bizCode 19411 (attempt {attempt}) — backoff {wait}s")
                 time.sleep(wait)
                 continue
+            _discard_temp(tmp_path)
             return "failed", "bizCode 19411 after 5 attempts"
         detail = f"bizCode={biz}" if biz is not None else (
             f"curl exit={r.returncode} http={code or '?'}")
         if attempt < MAX_ATTEMPTS:
             time.sleep(5)
             continue
+        _discard_temp(tmp_path)
         return "failed", detail
+    _discard_temp(tmp_path)
     return "failed", "attempts exhausted"
 
 
@@ -185,10 +266,7 @@ def rebuild_events_odds(run_dir, repaired_ids):
         sc["odds_present"] = bool(len(flat))
         updated.append(eid)
     if updated:
-        tmp_path = events_path + ".repair_tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(events, f, ensure_ascii=False, indent=1)
-        os.replace(tmp_path, events_path)
+        _atomic_write_json(events_path, events)
     return {"updated": updated, "skipped": skipped, "error": None}
 
 

@@ -84,7 +84,6 @@ FROZEN_COUNTS = {
     "recut_early_board.py": 1,
     "refetch_s4.py": 1,
     "release_gates.py": 1,
-    "repair_s4.py": 2,
     "rss_news.py": 1,
     "run-archive/fix_no_bet_codes.py": 1,
     "scored_share.py": 1,
