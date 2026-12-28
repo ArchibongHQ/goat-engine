@@ -33,6 +33,14 @@
 // text field. Dotted and format character secret shapes refuse,
 // deep nesting refuses by name instead of throwing, and the
 // error list is capped.
+//
+// Lane 4675, from the lane 4669 round 2 review: readiness and step
+// results prove only on positive vocabulary, never on absence from
+// a negative list. Reference is a lowercase digit carrying token
+// and missing names carry a known service prefix, so a joined
+// personal name refuses. Ping and key registration dates after
+// the record contradict it, like step dates. Separator free key
+// and colon bearer shapes refuse.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -61,8 +69,8 @@ const NESTED_FIELDS = {
 // whole record; the value itself is never copied into the error.
 const SECRET_SHAPES = [
   /\b[sp]k_(live|test)_[A-Za-z0-9]{8,}/, // provider secret or public key
-  /\b[sp]k[._\-\s]+(live|test)[._\-\s]+[A-Za-z0-9]{8,}/i, // split or dotted key
-  /\bBearer\s+[A-Za-z0-9._-]{12,}/i, // bearer token
+  /\b[sp]k[._\-\s]*(live|test)[._\-\s]+[A-Za-z0-9]{8,}/i, // split, dotted or joined key
+  /\bBearer[\s:]+[A-Za-z0-9._-]{12,}/i, // bearer token
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email address
   /(?:\d[ .-]?){12,}\d/, // card or account digit run, dotted too
   /(?:^|\D)\d{10}(?:\D|$)/, // standalone 10 digit account run
@@ -75,7 +83,15 @@ const isText = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_T
 // Kept text is token shaped only, no spaces, so a customer name or
 // address cannot ride into the record through a free text field.
 const isToken = (v) => isText(v) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
-const isEnvName = (v) => isText(v) && /^[A-Z][A-Z0-9_]*$/.test(v);
+// Missing names name a service setting, never a person: a known
+// service prefix is required, so an env shaped personal name refuses.
+const isEnvName = (v) => isText(v)
+  && /^(PAYSTACK|RESEND|CLERK|NEON|DATABASE|UPSTASH|SENTRY|R2|GEMINI|CLOUDFLARE|TELEGRAM|WHATSAPP|APP|ADMIN|SESSION|JWT|WEBHOOK|PUBLIC)_[A-Z0-9_]+$/.test(v);
+// A reference is our own lowercase token carrying a digit, segments
+// joined by dash or underscore only. A dotted or capitalised name
+// and address cannot take that shape.
+const isReference = (v) => isText(v) && /\d/.test(v)
+  && /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/.test(v);
 // The builder reads no clock by design, so future dates are caught
 // by a deterministic sanity bound instead of a now comparison.
 const isDateText = (v) => {
@@ -175,7 +191,7 @@ export function buildPaystackProofRecord(input) {
       || !Array.isArray(readiness.missingNames)
       || !readiness.missingNames.every(isEnvName)) errors.push('readiness_invalid');
   }
-  if (!isToken(input.reference)) errors.push('reference_invalid');
+  if (!isReference(input.reference)) errors.push('reference_invalid');
   if (input.tier !== undefined && !isToken(input.tier)) errors.push('tier_invalid');
   if (!Number.isInteger(input.amountKobo) || input.amountKobo <= 0) {
     errors.push('amount_kobo_invalid');
@@ -268,10 +284,10 @@ export function buildPaystackProofRecord(input) {
   if (input.ping !== undefined
     && (!input.ping.ok || input.ping.status < 200 || input.ping.status >= 300
       || input.ping.count < 1)) verdictReasons.push('ping_not_ok');
+  // Positive vocabulary only: a state nobody named good never proves.
   if (input.readiness !== undefined
     && (input.readiness.missingNames.length > 0
-      || ['not_ready', 'unconfigured', 'not_configured', 'missing']
-        .includes(input.readiness.state))) {
+      || !['ready', 'configured'].includes(input.readiness.state))) {
     verdictReasons.push('readiness_not_ready');
   }
   const replaySafe = ['granted_nothing_twice', 'no_double_grant', 'refused',
@@ -283,8 +299,20 @@ export function buildPaystackProofRecord(input) {
   if (input.forgeryResult !== undefined && !forgerySafe.includes(input.forgeryResult)) {
     verdictReasons.push('forgery_not_refused');
   }
-  if (steps.some((step) => /fail|error|reject|denied|refused/i.test(step.result))) {
+  // A step proves only on a positive outcome token with no negative
+  // word inside; timeout, not_passed and kin read not proven.
+  const stepGood = (result) => !/(fail|error|timeout|incomplete|unsuccess|pending|queued|unknown|not_|denied|abort|cancel|missing|broken)/i.test(result)
+    && /^(passed|ok|success|complete|completed|verified)$|_(success|passed|ok|complete|completed|verified|named|granted|refused|rejected|deduped)$/.test(result);
+  if (steps.some((step) => !stepGood(step.result))) {
     verdictReasons.push('steps_failed');
+  }
+  const afterRecorded = (at) => Date.parse(at)
+    > Date.parse(input.recordedAt) + 7 * 24 * 60 * 60 * 1000;
+  if (input.ping !== undefined && afterRecorded(input.ping.at)) {
+    verdictReasons.push('ping_after_recorded');
+  }
+  if (input.keyRegisteredAt !== undefined && afterRecorded(input.keyRegisteredAt)) {
+    verdictReasons.push('key_registered_after_recorded');
   }
   if (steps.some((step) => Date.parse(step.at)
     > Date.parse(input.recordedAt) + 7 * 24 * 60 * 60 * 1000)) {
