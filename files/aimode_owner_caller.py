@@ -1,0 +1,274 @@
+"""Deterministic caller for the agent-agnostic AI Mode owner job.
+
+Purpose: lane 4591 critical 2 found cron prose naming an owner step
+with no code a pipeline can invoke. This module is that caller. The
+cron step runs it after acquisition and enrichment and before
+analysis, for every missing field in the cloud query pack, expected
+goals first, not expected goals alone.
+
+Inputs: run folder, board date, generation, the real pack dict from
+build_cloud_query_pack, the identity string of whichever agent is
+active, an evidence map of exact query to verbatim answer text
+written by the agent that drove cloud shards, and optionally the
+consumed record from the validator and apply path naming task ids
+that joined the events packet analysis reads.
+
+Outputs: the saved job record and verbatim answers file in the run
+folder, a census per field, and an exit code the pipeline enforces:
+0 only when the analysis gate is ready, 2 while waiting with pending
+tasks named, 3 when another agent holds a live lease. Answered is
+never consumed. Storage is the run folder on this machine or the
+deployed server; the object bucket stays backup only. No agent
+product or model name is baked in.
+"""
+
+import argparse
+import json
+import os
+import tempfile
+import time
+
+from aimode_acquisition_owner import AcquisitionJob
+from aimode_owner_pipeline import load_job, run_owner_stage, save_job
+from aimode_owner_pipeline import tasks_from_tiers
+
+JOB_NAME = "aimode_owner_job.json"
+ANSWERS_NAME = "aimode_owner_answers.json"
+CONSUMABLE_STATES = frozenset({"answered", "accepted", "joined",
+                               "consumed"})
+
+
+def _write_json_atomic(path, payload):
+    """Write JSON through an exclusive temp inode plus replace.
+
+    A planted hardlink or symlink at a fixed temp name is never
+    written through, and a failure keeps the old record intact.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".aimode-owner-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, sort_keys=True)
+            handle.write("\n")
+        if os.path.exists(path):
+            os.chmod(tmp, os.stat(path).st_mode & 0o777)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _load_record(run_dir):
+    path = os.path.join(run_dir, JOB_NAME)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _job_for(run_dir, board_date, generation_id, pack, batch_size,
+             lease_seconds):
+    """Create the daily job, or resume the saved one exactly.
+
+    A saved record for another date or generation, or whose task
+    identity set no longer matches the pack, raises by name instead
+    of silently rebuilding and losing acquisition state.
+    """
+    tasks = tasks_from_tiers(pack)
+    record = _load_record(run_dir)
+    if record is None:
+        return AcquisitionJob(board_date, generation_id, tasks,
+                              batch_size=batch_size, pace_seconds=0,
+                              lease_seconds=lease_seconds), tasks
+    if (record.get("board_date") != board_date
+            or record.get("generation_id") != generation_id):
+        raise ValueError(
+            "saved owner job is for %r %r, not %r %r" % (
+                record.get("board_date"), record.get("generation_id"),
+                board_date, generation_id))
+    saved_ids = {t["task_id"] for t in record["tasks"]}
+    pack_ids = {t["task_id"] for t in tasks}
+    if saved_ids != pack_ids:
+        raise ValueError(
+            "pack tasks do not match saved owner job: only in pack "
+            "%r, only in job %r" % (sorted(pack_ids - saved_ids),
+                                    sorted(saved_ids - pack_ids)))
+    return load_job(record), tasks
+
+
+def run_caller(run_dir, board_date, generation_id, pack, agent_id,
+               evidence, consumed_ids=None, now=None, batch_size=50,
+               lease_seconds=300):
+    """Claim, ingest evidence verbatim, record consumption, persist.
+
+    Evidence is already gathered by the shard-driving agent, so
+    ingest runs unpaced; pacing belongs to the shard batches. A
+    live lease held by another agent returns exit code 3 and leaves
+    the saved record byte for byte untouched.
+    """
+    if now is None:
+        now = time.time()
+    if not agent_id:
+        raise ValueError("agent_id is required")
+    evidence = dict(evidence or {})
+    job, tasks = _job_for(run_dir, board_date, generation_id, pack,
+                          batch_size, lease_seconds)
+    known_queries = {t["query"] for t in tasks}
+    refused = sorted(q for q in evidence if q not in known_queries)
+    usable = {q: text for q, text in evidence.items()
+              if q in known_queries}
+
+    def runner(queries):
+        return {q: usable[q] for q in queries if q in usable}
+
+    # One attempt per task per caller run: a task with no evidence
+    # returns to pending by name and waits for the next run, it is
+    # never retried inside this call until the day runs out.
+    max_batches = max(1, -(-len(tasks) // batch_size))
+    result = run_owner_stage(pack, board_date, generation_id,
+                             agent_id, runner, now,
+                             pace_seconds=0, batch_size=batch_size,
+                             lease_seconds=lease_seconds,
+                             max_batches=max_batches, job=job)
+    if not result["claimed"]:
+        return {"exit_code": 3, "claimed": False,
+                "owner": result["owner"],
+                "lease_expires_at": result["lease_expires_at"],
+                "resumed": False, "answers": {},
+                "refused_unknown_queries": refused,
+                "census": result["census"], "gate": result["gate"]}
+    answers_path = os.path.join(run_dir, ANSWERS_NAME)
+    merged_answers = {}
+    if os.path.exists(answers_path):
+        with open(answers_path, encoding="utf-8") as handle:
+            merged_answers = json.load(handle)
+    merged_answers.update(result["answers"])
+    try:
+        if consumed_ids:
+            _record_consumed(job, agent_id, consumed_ids, now)
+    finally:
+        # Answered state and verbatim answers are truth even when a
+        # consumed record is refused, so persist before raising.
+        _write_json_atomic(answers_path, merged_answers)
+        _write_json_atomic(os.path.join(run_dir, JOB_NAME),
+                           save_job(job))
+    gate = job.analysis_gate(now)
+    return {"exit_code": 0 if gate["state"] == "ready" else 2, "claimed": True,
+            "owner": agent_id,
+            "lease_expires_at": job.lease_expires_at,
+            "resumed": result["resumed"],
+            "answers": result["answers"],
+            "refused_unknown_queries": refused,
+            "census": job.census(), "gate": gate}
+
+
+def _record_consumed(job, agent_id, consumed_ids, now):
+    """Mark consumption only from the apply path record, all or none.
+
+    An unknown task id, or a task still pending or claimed, raises
+    naming it and marks nothing, so a bad record cannot open the
+    analysis gate on data analysis never received.
+    """
+    for task_id in consumed_ids:
+        task = job.tasks.get(task_id)
+        if task is None:
+            raise ValueError("consumed record names unknown task_id: "
+                             "%r" % (task_id,))
+        if task["state"] not in CONSUMABLE_STATES:
+            raise ValueError(
+                "consumed record names task %r in state %r, not "
+                "answered" % (task_id, task["state"]))
+    for task_id in consumed_ids:
+        if job.tasks[task_id]["state"] != "consumed":
+            job.record(agent_id, task_id, "consumed", now)
+
+
+def gate_only(run_dir, now=None):
+    """Enforce the gate without claiming or driving anything.
+
+    An analysis step runs this first: exit 0 ready, exit 2 waiting
+    with pending tasks named. No saved job raises, never ready.
+    """
+    if now is None:
+        now = time.time()
+    record = _load_record(run_dir)
+    if record is None:
+        raise ValueError("no saved owner job in run folder: %r"
+                         % (run_dir,))
+    job = load_job(record)
+    gate = job.analysis_gate(now)
+    return {"exit_code": 0 if gate["state"] == "ready" else 2,
+            "owner": job.owner,
+            "lease_expires_at": job.lease_expires_at,
+            "census": job.census(), "gate": gate}
+
+
+def _print_result(result):
+    census = result["census"]
+    for field in sorted(census["by_field"]):
+        counts = census["by_field"][field]
+        print("field %s: %s" % (field, " ".join(
+            "%s=%d" % (state, counts.get(state, 0))
+            for state in ("pending", "claimed", "answered",
+                          "accepted", "joined", "consumed",
+                          "unavailable_named", "expired"))))
+    gate = result["gate"]
+    if gate["state"] == "ready":
+        print("analysis gate ready: every owner task terminal")
+    else:
+        print("analysis gate waiting: pending %r owner %r "
+              "lease_expires_at %r" % (gate["pending_task_ids"],
+                                       gate.get("owner"),
+                                       gate.get("lease_expires_at")))
+
+
+def main(argv=None):
+    """Command line entry the cron owner step invokes."""
+    parser = argparse.ArgumentParser(
+        description="Drive the AI Mode acquisition owner job.")
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument("--date")
+    parser.add_argument("--generation")
+    parser.add_argument("--pack")
+    parser.add_argument("--agent")
+    parser.add_argument("--evidence")
+    parser.add_argument("--consumed")
+    parser.add_argument("--now", type=float)
+    parser.add_argument("--gate-only", action="store_true")
+    args = parser.parse_args(argv)
+    if args.gate_only:
+        result = gate_only(args.run_dir, now=args.now)
+        _print_result(result)
+        return result["exit_code"]
+    for name in ("date", "generation", "pack", "agent"):
+        if not getattr(args, name):
+            parser.error("--%s is required unless --gate-only"
+                         % name.replace("_", "-"))
+    with open(args.pack, encoding="utf-8") as handle:
+        pack = json.load(handle)
+    evidence = {}
+    if args.evidence:
+        with open(args.evidence, encoding="utf-8") as handle:
+            evidence = json.load(handle)
+    consumed_ids = None
+    if args.consumed:
+        with open(args.consumed, encoding="utf-8") as handle:
+            record = json.load(handle)
+        consumed_ids = (record.get("consumed_task_ids")
+                        if isinstance(record, dict) else record)
+    result = run_caller(args.run_dir, args.date, args.generation,
+                        pack, args.agent, evidence,
+                        consumed_ids=consumed_ids, now=args.now)
+    _print_result(result)
+    if result["refused_unknown_queries"]:
+        print("refused unknown evidence queries: %r"
+              % (result["refused_unknown_queries"],))
+    return result["exit_code"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
