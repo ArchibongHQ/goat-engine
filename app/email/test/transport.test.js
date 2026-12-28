@@ -7,7 +7,7 @@ import { createAccountEmailTransport } from '../src/transport.js';
 
 const MSG = { to: 'user@example.com', subject: 'Defter support: a reply is waiting in the app',
   text: 'Support replied in the app.', idempotencyKey: 'support_reply:SUP-20261228-0001:1' };
-const ENV = { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: 'Defter <hello@verified.example>' };
+const ENV = { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: 'Defter <hello@mail.verified-domain.co>' };
 
 test('missing key or sender fails closed, no fetch, never queued', async () => {
   let calls = 0;
@@ -19,6 +19,18 @@ test('missing key or sender fails closed, no fetch, never queued', async () => {
     const out = await send(MSG);
     assert.equal(out.status, 'unavailable');
     assert.ok(out.reason);
+  }
+  assert.equal(calls, 0);
+});
+
+test('placeholder sender shapes fail closed, no fetch, never queued', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; throw new Error('must not fetch'); };
+  for (const from of ['hello@example.com', 'hello@sub.example.org', 'hello@oddxg.example',
+    'hello@domain.local', 'hello@domain.test', 'hello@localhost']) {
+    const send = createAccountEmailTransport({
+      env: { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: from }, fetchImpl });
+    assert.equal((await send(MSG)).status, 'unavailable', from);
   }
   assert.equal(calls, 0);
 });

@@ -20,13 +20,26 @@ function senderAddress(from) {
   return match ? match[1].trim() : String(from ?? '').trim();
 }
 
+// Reserved placeholder domains never prove a real sender: the
+// example domains and the reserved endings .example, .invalid,
+// .test, .local and .localhost, plus bare localhost. One rule here,
+// imported by the deploy plug, so the two checks cannot drift.
+export function isPlaceholderSender(from) {
+  const domain = senderAddress(from).split('@').pop().toLowerCase()
+    .replace(/\.+$/, '');
+  return domain === 'localhost' || domain === 'example.com'
+    || domain === 'example.net' || domain === 'example.org'
+    || domain.endsWith('.example.com') || domain.endsWith('.example.net')
+    || domain.endsWith('.example.org') || /\.(example|invalid|test|local|localhost)$/.test(domain);
+}
+
 export function createAccountEmailTransport({ env = {}, fetchImpl = globalThis.fetch } = {}) {
   return async function sendAccountEmail({ to, subject, text, idempotencyKey } = {}) {
     if (!ADDRESS.test(to ?? '') || !subject || !text || !idempotencyKey)
       return { status: 'invalid' };
     const key = String(env.RESEND_API_KEY ?? '').trim();
     const from = String(env.RESEND_FROM ?? '').trim();
-    if (!key || !ADDRESS.test(senderAddress(from)) || /example\.invalid/i.test(from))
+    if (!key || !ADDRESS.test(senderAddress(from)) || isPlaceholderSender(from))
       return { status: 'unavailable',
         reason: 'sender domain proof blocked until the domain is bought and verified' };
     const res = await fetchImpl('https://api.resend.com/emails', {

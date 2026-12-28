@@ -12,18 +12,18 @@
 // queued and an unavailable transport must never read that way.
 // Queued means the provider took the message, never receipt.
 // Wired is not delivered: domain sender proof stays a Peter gate.
-import { createAccountEmailTransport } from '../email/src/transport.js';
+import { createAccountEmailTransport, isPlaceholderSender } from '../email/src/transport.js';
 
 const ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-// Mirror of the transport sender check: display name allowed, the
-// address inside the brackets is what must be real.
+// Same sender check as the transport, one shared placeholder rule:
+// display name allowed, the address inside the brackets must be real.
 function configured(env) {
   const key = String(env?.RESEND_API_KEY ?? '').trim();
   const from = String(env?.RESEND_FROM ?? '').trim();
   const match = /<([^<>]+)>$/.exec(from);
   const address = match ? match[1].trim() : from;
-  return Boolean(key) && ADDRESS.test(address) && !/example\.invalid/i.test(from);
+  return Boolean(key) && ADDRESS.test(address) && !isPlaceholderSender(from);
 }
 
 // Build the createApp seam options for the deploy entry. Returns

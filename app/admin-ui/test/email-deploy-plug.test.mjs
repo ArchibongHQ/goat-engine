@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createAdminEmailSeams } from '../email-deploy-plug.mjs';
 
-const ENV = { RESEND_API_KEY: 'test-key', RESEND_FROM: 'OddxG <hello@oddxg.example>' };
+const ENV = { RESEND_API_KEY: 'test-key', RESEND_FROM: 'OddxG <hello@mail.oddxg.co>' };
 const MSG = { to: 'user@example.com', subject: 'Support replied',
   text: 'Support replied in the app.', idempotencyKey: 'support_reply:SUP-1:1' };
 
@@ -18,6 +18,21 @@ test('unconfigured deploy leaves both seams null and never fetches', async () =>
     const seams = createAdminEmailSeams({ env, fetchImpl });
     assert.equal(seams.supportReplyEmail, null);
     assert.equal(seams.selfExclusionEmail, null);
+  }
+  assert.equal(calls, 0);
+});
+
+test('placeholder sender shapes stay gated, never fetch', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; throw new Error('must not fetch'); };
+  for (const from of ['hello@example.com', 'hello@sub.example.org', 'hello@EXAMPLE.NET',
+    'Name <hello@example.com>', 'hello@oddxg.example', 'hello@domain.local',
+    'hello@domain.test', 'hello@domain.invalid', 'hello@localhost',
+    'hello@host.localhost', 'hello@example.com.']) {
+    const seams = createAdminEmailSeams({
+      env: { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: from }, fetchImpl });
+    assert.equal(seams.supportReplyEmail, null, from);
+    assert.equal(seams.selfExclusionEmail, null, from);
   }
   assert.equal(calls, 0);
 });

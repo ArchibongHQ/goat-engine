@@ -1896,8 +1896,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // never rides the mail. Stable key from thread reference plus
   // support message count, the registry basis. A failure never
   // blocks the reply and the result is never read as receipt.
-  // Wired is not delivered: domain sender proof and deploy
-  // transport wiring stay named gates.
+  // Wired is not delivered: the deploy entry plugs the transport
+  // in, domain sender proof stays the named gate.
   const sendSupportReplyEmail = async (thread, store) => {
     if (typeof supportReplyEmail !== 'function') return 'gated';
     const row = (store?.data?.users || []).find((u) => u.id === thread.userId);
@@ -1924,8 +1924,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // date is the persisted exclusion end, date part only. Stable
   // key from account id plus exclusion start date, the registry
   // basis. A failure never blocks the exclusion and the result
-  // is never read as receipt. Wired is not delivered: domain
-  // sender proof and deploy transport wiring stay named gates.
+  // is never read as receipt. Wired is not delivered: the deploy
+  // entry plugs the transport in, domain sender proof stays the
+  // named gate.
   const sendSelfExclusionEmail = async (user, exclusion) => {
     if (typeof selfExclusionEmail !== 'function') return 'gated';
     if (!user?.email) return 'no_email';
