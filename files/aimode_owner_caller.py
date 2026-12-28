@@ -74,7 +74,9 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
              lease_seconds):
     """Create the daily job, or resume the saved one and expand it.
 
-    A saved record for another date or generation raises by name.
+    A saved record for another date raises by name. A later
+    generation of the same date carries: early pending tasks reach
+    the main pass in the same saved job, never redone or lost.
     Fixture expansion between early and main passes is lawful: new
     pack tasks merge pending through expand_job in run_owner_stage,
     saved tasks absent from the pack are retained and still gate,
@@ -90,8 +92,7 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
         return AcquisitionJob(board_date, generation_id, tasks,
                               batch_size=batch_size, pace_seconds=0,
                               lease_seconds=lease_seconds), tasks
-    if (record.get("board_date") != board_date
-            or record.get("generation_id") != generation_id):
+    if record.get("board_date") != board_date:
         raise ValueError(
             "saved owner job is for %r %r, not %r %r" % (
                 record.get("board_date"), record.get("generation_id"),
@@ -157,6 +158,8 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                 "owner": result["owner"],
                 "lease_expires_at": result["lease_expires_at"],
                 "resumed": False, "answers": {},
+                "carried_from_generation": job.census()[
+                    "carried_from_generation"],
                 "refused_unknown_queries": refused,
                 "census": result["census"], "gate": result["gate"]}
     answers_path = os.path.join(run_dir, ANSWERS_NAME)
@@ -187,6 +190,8 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
             "owner": agent_id,
             "lease_expires_at": job.lease_expires_at,
             "resumed": result["resumed"],
+            "carried_from_generation": job.census()[
+                "carried_from_generation"],
             "answers": result["answers"],
             "refused_unknown_queries": refused,
             "census": job.census(), "gate": gate}
