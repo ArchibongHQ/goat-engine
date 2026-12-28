@@ -13,14 +13,19 @@ data is reported beside live data and never counted as live.
 
 Usage: python3 producer_health.py <run-dir> --date YYYY-MM-DD
 Writes producer_health.json in the run folder and prints one line
-per source. Exit 2 when any source is dead, else 0.
+per source. Exit 2 when any source is dead, else 0. The file is
+written through an exclusive temp inode in the run folder and moved
+onto its target with os.replace, so a name planted at the old fixed
+temp path is never written through.
 """
 import argparse
 import collections
 import gzip
 import json
 import os
+import stat
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from data_coverage_counts import coverage_counts  # noqa: E402
@@ -738,11 +743,31 @@ def main(argv=None):
     args = ap.parse_args(argv)
     report = build_report(args.run_dir, args.date)
     out = os.path.join(args.run_dir, "producer_health.json")
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(report, fh, indent=1, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, out)
+    folder = os.path.dirname(os.path.abspath(out))
+    try:
+        mode = stat.S_IMODE(os.lstat(out).st_mode) & 0o777
+        if os.path.islink(out):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".producer-health-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, out)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     for source in report["sources"]:
         print("%s: %d of %d %s" % (
             source["name"], source["fixtures_covered"],
