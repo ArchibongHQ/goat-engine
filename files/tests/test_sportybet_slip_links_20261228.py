@@ -376,6 +376,22 @@ class SportyBetSlipLinksTest(unittest.TestCase):
                     [f"{honest}=AAA111"]),
                 [(honest, "AAA111")])
 
+    def test_revised_parse_old_codes_default_ignorable_refuses(self):
+        # Lane 4857 blocker: six default ignorable code points
+        # in category Mn parsed clean and printed as nothing
+        # in the plain revised note, hiding planted text.
+        for inv in ("\u17b4", "\u17b5", "\u180b", "\u180c",
+                    "\u180d", "\u180f"):
+            with self.assertRaises(ValueError):
+                revised_board.parse_old_codes(
+                    [f"Steady{inv}5=AAA111"])
+        for honest in ("Steady 5", "Café 5", "שלום 5", "سلام 5",
+                       "한국 5", "中文 5", "Ελληνικά 5"):
+            self.assertEqual(
+                revised_board.parse_old_codes(
+                    [f"{honest}=AAA111"]),
+                [(honest, "AAA111")])
+
     def test_revised_disjoint_non_string_new_codes_refuses(self):
         # Lane 4827 blocker 2: bytes and a nested list walked
         # past the guard unseen, so a cancelled code passed
