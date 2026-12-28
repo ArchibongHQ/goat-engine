@@ -418,7 +418,149 @@ def _print_result(result):
 CONSUMED_PROVENANCE_NAME = "aimode_owner_consumed_provenance.json"
 
 
-def _bound_consumed_record(consumed_path, pack_raw):
+def _bound_file(folder, sidecar, file_key, digest_key, label):
+    """Digest bound sidecar file bytes, refusing by name.
+
+    The sidecar names a basename in the consumed record folder and
+    its sha256. A path escaping the folder, a missing file, or a
+    digest mismatch refuses, so re-derivation reads only the exact
+    apply and evidence bytes the producer bound.
+    """
+    name = sidecar.get(file_key)
+    if not isinstance(name, str) or not name or \
+            os.path.basename(name) != name:
+        raise ValueError(
+            "consumed record provenance %s file %r is not a plain "
+            "file name: authenticity cannot be re-derived"
+            % (label, name))
+    path = os.path.join(folder, name)
+    if not os.path.exists(path):
+        raise ValueError(
+            "consumed record provenance %s file %r missing: a "
+            "record without its apply and evidence files cannot "
+            "open the analysis gate" % (label, path))
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if sidecar.get(digest_key) != hashlib.sha256(raw).hexdigest():
+        raise ValueError(
+            "consumed record provenance %s digest does not match "
+            "the %s file bytes" % (label, label))
+    return raw
+
+
+def _rederive(consumed_path, sidecar, pack, lists):
+    """Refuse unless apply and evidence re-derive the record.
+
+    Lane 4726 authenticity: matching digests prove consistency,
+    not authenticity. The caller re-runs the producer derivation
+    on the digest bound apply records and evidence and requires
+    the exact same accepted, joined and consumed lists. Answered
+    therefore comes from evidence only, never invented from an
+    accepted claim. Empty lists with no apply file stay lawful:
+    the gate waits, it never opens by absence.
+    """
+    if not any(lists.values()):
+        return
+    from aimode_consumed_producer import derive_consumed
+    from aimode_consumed_producer import _records_from
+    folder = os.path.dirname(os.path.abspath(consumed_path))
+    if not sidecar.get("apply_sha256"):
+        raise ValueError(
+            "consumed record claims funnel progress with no apply "
+            "records digest in provenance: authenticity cannot be "
+            "re-derived from apply records")
+    apply_raw = _bound_file(folder, sidecar, "apply_file",
+                            "apply_sha256", "apply")
+    evidence_raw = _bound_file(folder, sidecar, "evidence_file",
+                               "evidence_sha256", "evidence")
+    try:
+        evidence = json.loads(evidence_raw.decode("utf-8"))
+        payload = json.loads(apply_raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "consumed record apply or evidence file malformed: %s"
+            % (error,)) from error
+    if not isinstance(evidence, dict):
+        raise ValueError(
+            "consumed record evidence file holds no answers dict")
+    records = _records_from(payload, sidecar.get("apply_file"))
+    if sidecar.get("apply_records") != len(records):
+        raise ValueError(
+            "consumed record provenance apply_records count does "
+            "not match the apply records file")
+    derived = derive_consumed(tasks_from_tiers(pack), evidence,
+                              records)
+    for stage in ("accepted", "joined", "consumed"):
+        if derived[stage] != lists[stage]:
+            raise ValueError(
+                "consumed record %s list does not match the "
+                "re-derived apply and evidence record: forged or "
+                "stale records cannot open the analysis gate"
+                % stage)
+
+
+def _verify_proven_empty(pack, run_dir, pack_path):
+    """Bind proven empty to the events packet, lane 4726.
+
+    A consistent stamp alone is forgeable. Empty opens only when
+    the stamp events file sits in the run or pack folder, its
+    digest matches the stamp, and a recount of fixture rows with
+    an event id equals fixture_count above zero.
+    """
+    stamp = pack.get("producer") if isinstance(pack, dict) else None
+    if tasks_from_tiers(pack):
+        return
+    if not stamp or stamp.get("proven_empty") is not True:
+        return  # _check_pack_provenance refuses by name
+    name = stamp.get("events_file")
+    if not isinstance(name, str) or not name or \
+            os.path.basename(name) != name or \
+            not stamp.get("events_sha256"):
+        raise ValueError(
+            "proven_empty stamp names no events file digest: an "
+            "unbound proven empty claim cannot open the gate")
+    raw = None
+    for folder in (run_dir, os.path.dirname(
+            os.path.abspath(pack_path))):
+        candidate = os.path.join(folder, name)
+        if os.path.exists(candidate):
+            with open(candidate, "rb") as handle:
+                raw = handle.read()
+            break
+    if raw is None:
+        raise ValueError(
+            "proven_empty events file %r missing: empty is not "
+            "proven against a seen fixture universe" % (name,))
+    if hashlib.sha256(raw).hexdigest() != stamp["events_sha256"]:
+        raise ValueError(
+            "proven_empty events digest does not match the events "
+            "file bytes")
+    try:
+        packet = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "proven_empty events file malformed: %s"
+            % (error,)) from error
+    events = packet.get("events") if isinstance(packet, dict) \
+        else packet
+    if isinstance(packet, dict) and events is None:
+        events = packet.get("fixtures")
+    if not isinstance(events, list):
+        raise ValueError(
+            "proven_empty events file holds no events list")
+    fixtures = [event for event in events
+                if isinstance(event, dict)
+                and (event.get("eventId")
+                     or event.get("event_id"))]
+    if len(fixtures) != stamp.get("fixture_count") or \
+            not fixtures:
+        raise ValueError(
+            "proven_empty fixture_count %r does not match %d "
+            "fixtures recounted in the events file"
+            % (stamp.get("fixture_count"), len(fixtures)))
+
+
+def _bound_consumed_record(consumed_path, pack_raw, pack=None):
     """Accepted, joined, consumed ids from the producer record.
 
     Lane 4708 cron seam: both cron bodies pass only --consumed,
@@ -472,6 +614,8 @@ def _bound_consumed_record(consumed_path, pack_raw):
                 "consumed record provenance %s count does not "
                 "match the record" % stage)
         lists[stage] = ids
+    if pack is not None:
+        _rederive(consumed_path, sidecar, pack, lists)
     if not set(lists["consumed"]) <= set(lists["joined"]) \
             or not set(lists["joined"]) <= set(lists["accepted"]):
         raise ValueError(
@@ -524,7 +668,8 @@ def main(argv=None):
     # supplied, must agree with that record or refuse by name.
     bound = {"accepted": None, "joined": None, "consumed": None}
     if args.consumed:
-        bound = _bound_consumed_record(args.consumed, pack_raw)
+        bound = _bound_consumed_record(args.consumed, pack_raw,
+                                       pack)
     elif args.accepted or args.joined:
         raise ValueError(
             "accepted or joined record without the provenance "
@@ -537,6 +682,7 @@ def main(argv=None):
                 "%s record does not match the provenance bound "
                 "consumed record" % stage)
 
+    _verify_proven_empty(pack, args.run_dir, args.pack)
     result = run_caller(
         args.run_dir, args.date, args.generation, pack, args.agent,
         evidence, consumed_ids=bound["consumed"],

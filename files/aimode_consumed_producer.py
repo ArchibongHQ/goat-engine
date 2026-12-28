@@ -115,32 +115,17 @@ def _matches(record, task):
     return True
 
 
-def produce_consumed(run_dir, pack_path, evidence_path=None,
-                     apply_path=None, out_path=None):
-    """Prove consumption from apply records, write the record.
+def derive_consumed(tasks, evidence, records):
+    """Accepted, joined, consumed ids derived from apply records.
 
-    Returns the provenance record plus exit_code 0. Every refusal
-    raises ValueError naming the fault and writes nothing, so the
-    cron step stops by name instead of opening the gate on
-    consumption analysis never received.
+    The one derivation both the producer and the caller use, lane
+    4726 authenticity: the caller re-derives from the digest bound
+    apply and evidence files and refuses any record that differs,
+    so a forged record with a forged sidecar cannot open the gate.
+    Consumed needs accepted, joined and consumed truthy on a record
+    matching the task and a verbatim answer for its exact query in
+    evidence. Refusals raise ValueError naming the fault.
     """
-    pack, pack_digest = _load_json(pack_path, "pack file")
-    tasks = tasks_from_tiers(pack)
-    if evidence_path is None:
-        evidence_path = os.path.join(run_dir, EVIDENCE_NAME)
-    evidence, evidence_digest = _load_json(evidence_path,
-                                           "evidence file")
-    if not isinstance(evidence, dict):
-        raise ValueError(
-            "evidence file %r holds no answers dict"
-            % (evidence_path,))
-    if apply_path is None:
-        apply_path = os.path.join(run_dir, APPLY_NAME)
-    records, apply_digest = [], None
-    if os.path.exists(apply_path):
-        payload, apply_digest = _load_json(apply_path,
-                                           "apply records file")
-        records = _records_from(payload, apply_path)
     consumed = []
     accepted = []
     joined = []
@@ -202,6 +187,44 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
              for index, task in enumerate(tasks)}
     for ids in (accepted, joined, consumed):
         ids.sort(key=lambda task_id: order[task_id])
+    return {"accepted": accepted, "joined": joined,
+            "consumed": consumed,
+            "duplicates_deduped": duplicates,
+            "joined_not_consumed": joined_not_consumed}
+
+
+def produce_consumed(run_dir, pack_path, evidence_path=None,
+                     apply_path=None, out_path=None):
+    """Prove consumption from apply records, write the record.
+
+    Returns the provenance record plus exit_code 0. Every refusal
+    raises ValueError naming the fault and writes nothing, so the
+    cron step stops by name instead of opening the gate on
+    consumption analysis never received.
+    """
+    pack, pack_digest = _load_json(pack_path, "pack file")
+    tasks = tasks_from_tiers(pack)
+    if evidence_path is None:
+        evidence_path = os.path.join(run_dir, EVIDENCE_NAME)
+    evidence, evidence_digest = _load_json(evidence_path,
+                                           "evidence file")
+    if not isinstance(evidence, dict):
+        raise ValueError(
+            "evidence file %r holds no answers dict"
+            % (evidence_path,))
+    if apply_path is None:
+        apply_path = os.path.join(run_dir, APPLY_NAME)
+    records, apply_digest = [], None
+    if os.path.exists(apply_path):
+        payload, apply_digest = _load_json(apply_path,
+                                           "apply records file")
+        records = _records_from(payload, apply_path)
+    derived = derive_consumed(tasks, evidence, records)
+    accepted = derived["accepted"]
+    joined = derived["joined"]
+    consumed = derived["consumed"]
+    duplicates = derived["duplicates_deduped"]
+    joined_not_consumed = derived["joined_not_consumed"]
     record_payload = {"accepted_task_ids": accepted,
                       "joined_task_ids": joined,
                       "consumed_task_ids": consumed}

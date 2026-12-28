@@ -13,6 +13,7 @@ Inputs: temp run folders built in each test. Outputs: pass or fail.
 Failure behaviour: any contract drift fails by name.
 """
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -111,10 +112,18 @@ class CronSeamHybridTest(unittest.TestCase):
                 self.cron_call()
 
     def test_honest_proven_empty_stamp_opens(self):
+        # Lane 4732: honest empty binds the events packet digest
+        # and fixture recount, a bare consistent stamp refuses.
+        events_raw = json.dumps({"events": [
+            {"eventId": "e%d" % n} for n in range(5)]}).encode()
+        (self.run / "events.json").write_bytes(events_raw)
         pack = {"tiers": [], "producer": {
             "board_date": "2026-12-28", "generation": "main",
             "proven_empty": True, "fixture_count": 5,
-            "total_queries": 0, "task_count": 0}}
+            "total_queries": 0, "task_count": 0,
+            "events_file": "events.json",
+            "events_sha256": hashlib.sha256(
+                events_raw).hexdigest()}}
         self.pack_path.write_text(json.dumps(pack))
         (self.run / "aimode_owner_evidence.json").write_text("{}")
         produce_consumed(str(self.run), str(self.pack_path))
