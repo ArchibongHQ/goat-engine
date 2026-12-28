@@ -49,6 +49,14 @@
 // personal name behind a known prefix both refuse. Separator
 // free key and bearer underscore shapes refuse. Refund or
 // dispute evidence that reverses the payment reads not proven.
+//
+// Lane 4701, from the lane 4698 round 4 review: a contradicting
+// webhook event reads not proven whatever its grant count, an
+// orphan only reconciliation never proves, an outcome value
+// nobody named is kept only as unrecognised so a joined personal
+// name cannot ride in, and the input is snapshotted once at
+// entry so a getter cannot change its answer between the scan
+// and the clone.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -192,8 +200,39 @@ function checkNested(value, field, errors) {
 
 // Build one proof record, or refuse with named errors. Optional legs
 // may be absent, and absence reads in the verdict, never as a pass.
-export function buildPaystackProofRecord(input) {
+export function buildPaystackProofRecord(rawInput) {
   const errors = [];
+  if (!isObject(rawInput)) return { ok: false, errors: ['record_not_an_object'] };
+  // Snapshot once at entry: scan, checks, verdict and clone all
+  // read the snapshot, so a getter that answers safely on scan
+  // reads and with a secret shaped value on the clone read has
+  // only its first answer judged and kept. The walk is depth
+  // capped, so deep nesting and cycles refuse by name instead
+  // of throwing or overflowing the stack.
+  const snapshot = (value, path, seen, depth) => {
+    if (depth > MAX_DEPTH) {
+      errors.push(`input_too_deep:${path}`);
+      return null;
+    }
+    if (Array.isArray(value) || isObject(value)) {
+      if (seen.has(value)) {
+        errors.push(`cyclic_input_refused:${path}`);
+        return null;
+      }
+      seen.add(value);
+      if (Array.isArray(value)) {
+        return value.map((item, index) => snapshot(
+          item, `${path}[${index}]`, seen, depth + 1,
+        ));
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+        key,
+        snapshot(child, path ? `${path}.${safeName(key)}` : safeName(key), seen, depth + 1),
+      ]));
+    }
+    return value;
+  };
+  const input = snapshot(rawInput, '', new WeakSet(), 0);
   if (!isObject(input)) return { ok: false, errors: ['record_not_an_object'] };
   scan(input, '', errors);
   for (const key of Object.keys(input)) {
@@ -312,6 +351,24 @@ export function buildPaystackProofRecord(input) {
     if (granted !== input.entitlementGrantCount) {
       verdictReasons.push('webhook_grant_count_inconsistent');
     }
+    // A contradicting event present in the record reverses the
+    // story whatever its grant count, and only a charge success
+    // may carry the grant.
+    const contradicting = new Set([
+      'charge.failed', 'refund.processed', 'refund.success',
+      'charge.dispute.create', 'charge.dispute.remind', 'transfer.failed',
+    ]);
+    if (input.webhookEvents.some((event) => contradicting.has(event.type)
+      || (event.type !== 'charge.success' && event.grantCount > 0))) {
+      verdictReasons.push('webhook_contradicts_payment');
+    }
+  }
+  // Reconciliation present must show the payment joined, with no
+  // orphan rows left beside it; orphan only evidence proves
+  // nothing about this payment.
+  if (input.reconciliation !== undefined
+    && (input.reconciliation.joined < 1 || input.reconciliation.orphans !== 0)) {
+    verdictReasons.push('reconciliation_not_joined');
   }
   // Evidence present in the record must not contradict the verdict:
   // a failed ping, a not ready readiness, a replay that granted
@@ -371,12 +428,43 @@ export function buildPaystackProofRecord(input) {
     verdictReasons.push('step_after_recorded');
   }
 
+  // Kept outcome text passes only when named here, good or bad.
+  // An outcome nobody named still reads not proven above, and is
+  // kept only as unrecognised, so a joined personal name cannot
+  // ride into the record through a free outcome field. A new
+  // legitimate outcome is added here with a test.
+  const outcomeVocab = {
+    verifyStatus: new Set(['success', 'failed', 'abandoned', 'reversed',
+      'pending', 'processing', 'queued', 'initialized', 'authorized',
+      'ongoing', 'timeout']),
+    replayResult: new Set([...replaySafe, 'double_grant', 'granted_twice',
+      'accepted', 'granted']),
+    forgeryResult: new Set([...forgerySafe, 'accepted', 'granted']),
+    refundResult: new Set([...refundSafe, 'refunded_full', 'refunded_partial',
+      'processed', 'success', 'failed', 'pending']),
+    disputeResult: new Set([...disputeSafe, 'lost', 'chargeback', 'open',
+      'created', 'pending']),
+    readinessState: new Set(['ready', 'configured', 'not_ready', 'failed',
+      'broken', 'down', 'degraded', 'unknown']),
+    stepResult: new Set([...stepGood, 'failed', 'timeout', 'not_passed',
+      'unsuccessful', 'incomplete', 'pending', 'skipped', 'refused',
+      'rejected', 'error']),
+  };
+  const keptOutcome = (vocab, value) => (vocab.has(value) ? value : 'unrecognised');
   // Rebuild nested objects from allowlisted fields only, so nothing
   // unlisted can ride into the kept record even if a check is missed.
   const pick = (item, field) => Object.fromEntries(
     [...NESTED_FIELDS[field]]
       .filter((key) => item[key] !== undefined)
-      .map((key) => [key, structuredClone(item[key])]),
+      .map((key) => {
+        if (field === 'readiness' && key === 'state') {
+          return [key, keptOutcome(outcomeVocab.readinessState, item[key])];
+        }
+        if (field === 'steps' && key === 'result') {
+          return [key, keptOutcome(outcomeVocab.stepResult, item[key])];
+        }
+        return [key, structuredClone(item[key])];
+      }),
   );
   const record = { schema: 'paystack-proof-record-v1' };
   for (const field of TOP_FIELDS) {
@@ -385,6 +473,8 @@ export function buildPaystackProofRecord(input) {
       record[field] = Array.isArray(input[field])
         ? input[field].map((item) => pick(item, field))
         : pick(input[field], field);
+    } else if (field in outcomeVocab) {
+      record[field] = keptOutcome(outcomeVocab[field], input[field]);
     } else {
       record[field] = structuredClone(input[field]);
     }
