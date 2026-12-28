@@ -215,13 +215,25 @@ function codeShaped(v) {
     const t = tokens[i];
     const letters = (t.match(/[A-Za-z]/g) ?? []).length;
     const digits = (t.match(/\d/g) ?? []).length;
-    if (letters >= 1 && digits >= 2 && t.length >= 5) return true;
+    // Short mixed tokens are codes too, A123 and AB12, not only
+    // length five and up. Honest short forms carry one digit,
+    // xG 10 resolves in the contract, U21 stays a name.
+    if (letters >= 1 && digits >= 2 && t.length >= 4) return true;
     if (/^\d{4,}$/.test(t)) return true;
-    // Separator form: short letter segment then a long digit
-    // segment, ABC-1234, ABC 1234. Honest ids keep digits short,
-    // corners_10, and honest names keep numbers short, Top 20.
+    // Separator form: short letter segment then a digit segment,
+    // ABC-1234, ABC 1234, and the short forms AB.12 and ABC 12.
+    // A two digit segment refuses when the letter segment is
+    // short all caps, or ends the value after a letter segment
+    // of three or fewer, abc_12. Honest names keep longer words
+    // or numbers mid name, Top 20 Fans and xG Fans 10, and
+    // contract names resolve before this guard is reached.
     const next = tokens[i + 1];
     if (/^[A-Za-z]{1,4}$/.test(t) && next && /^\d{3,}$/.test(next)) return true;
+    if (next && /^\d{2}$/.test(next)
+      && (/^[A-Z]{1,4}$/.test(t)
+        || (/^[A-Za-z]{1,3}$/.test(t) && i + 1 === tokens.length - 1))) {
+      return true;
+    }
   }
   return false;
 }

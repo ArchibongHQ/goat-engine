@@ -241,3 +241,17 @@ test('huge values bounded before norm, distinct unknown ids stay distinct', () =
   assert.ok(rows.every((r) => r.name.length <= 80
     && (r.category === null || r.category.length <= 64)));
 });
+
+// Lane 4720: lane 4717 fresh review round 3 blocker. Short code
+// shaped tokens leaked through kept category and name fields.
+test('short code shaped tokens in kept fields are not echoed', () => {
+  const bad = ['A123', 'AB12', 'AB.12', 'ABC 12', 'code-AB12',
+    'Code A123 here', 'abc_12', 'AB-12'];
+  for (const value of bad) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: value, code: 'LEAK2' }]);
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes(value), value);
+    assert.ok(rows.every((r) => r.code === null), value);
+  }
+});
