@@ -287,3 +287,31 @@ test('9. checkout sheet prints no limit absent from governing table and JJC rule
     for (const n of nums) assert.ok(allowed.has(n), `${name} prints ${n}, absent from governing table`);
   }
 });
+
+test('10. standalone terms page and its source print governing quota numbers per day, no Bachs crypto line (lane 4412 fix)', () => {
+  const surfaces = [
+    ['terms.html', readFileSync(join(here, '..', 'terms.html'), 'utf8')],
+    ['TERMS-DRAFT.md', readFileSync(join(appDir, 'legal', 'TERMS-DRAFT.md'), 'utf8')],
+  ];
+  for (const [name, text] of surfaces) {
+    const low = deaccent(text);
+    assert.ok(!low.includes('bachs'), `${name} still names Bachs`);
+    assert.ok(!/supported crypto/.test(low), `${name} still offers supported crypto payment`);
+    assert.ok(!low.includes('quotas are stated per tier'), `${name} states quotas with no numbers`);
+    for (const id of TIER_IDS) {
+      const seg = tierSegments(low, TIER_LABELS[id]).join(' ');
+      assert.ok(seg, `${name} omits ${id}`);
+      assert.ok(seg.includes(`${GOV[id].quotas.queriesPerDay} queries per day`), `${name} ${id} queries number wrong or missing`);
+      assert.ok(seg.includes(`${GOV[id].quotas.conversionsPerDay} conversion`), `${name} ${id} conversions number wrong or missing`);
+      assert.ok(/conversions? per day/.test(seg), `${name} ${id} conversions lack per day`);
+    }
+  }
+});
+
+test('11. JJC seven day rule prints as its own pass sentence, never as a conversion limit (lane 4412 fix)', () => {
+  for (const [name, clause] of [['terms', termsClause], ...faqClauses.map((c, i) => [`faq${i}`, c])]) {
+    const low = deaccent(clause);
+    assert.ok(!/conversion per day, once per identity/.test(low), `${name} reads the seven day rule as a conversion limit`);
+    assert.match(low, /jjc pass can be bought once per identity per 7 days/, `${name} omits the JJC pass sentence`);
+  }
+});
