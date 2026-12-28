@@ -268,15 +268,49 @@ function safeName(v) {
   if (!t || t.length > 80 || codeShaped(t)) return null;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
 }
+const upperDigitCount = (v) => (v?.match(/[A-Z0-9]/g) ?? []).length;
 export function unknownCategoryRow(entry) {
   const row = snapRow(entry);
   const def51 = resolve51(row);
-  const numbered = row.category
-    && /^singles_basket_\d+$/.test(row.category.trim())
-    ? row.category.trim() : null;
+  // A numbered singles basket row keeps its number only
+  // inside the category bound with a suffix of fewer than
+  // six digits, singles_basket_01 and singles_basket_02.
+  // A suffix of six or more digits, or a category past the
+  // bound, names the basket contract row instead, so a
+  // strict six digit suffix never prints whole and the
+  // printed category never passes the bound.
+  const rawCategory = row.category?.trim() ?? '';
+  const numbered = rawCategory.length <= 64
+    && /^singles_basket_\d{1,5}$/.test(rawCategory)
+    ? rawCategory : null;
   const category = numbered ?? def51?.category ?? safeCategory(row.category);
-  const name = def51?.name ?? safeName(row.display_name ?? row.name)
-    ?? safeName(row.category) ?? 'Unnamed category';
+  const explicitName = safeName(row.display_name ?? row.name);
+  const derivedName = explicitName ?? safeName(row.category);
+  // Cross field total: outside the contract, the kept
+  // category and the kept name are judged together, so
+  // code pieces split across the two fields, ABC beside
+  // DEF, cannot print back in order. A name derived from
+  // the category is counted once. An unknown row whose
+  // two kept fields together carry six or more uppercase
+  // letters or digits loses its printed name, which fails
+  // closed on a row never shown with a code. Contract
+  // rows and honest numbered rows resolve before this
+  // guard and keep their contract name.
+  // A digit run in the category that repeats in the name
+  // is the same honest number printed twice, top_20_fans
+  // beside Top 20 Fans, and counts in the name only. Any
+  // other category digit is a fresh code piece, AB1
+  // beside CD2, and counts with the category letters.
+  const categoryCount = explicitName && category
+    ? upperDigitCount(category.replace(/\d+/g,
+      (run) => (derivedName.includes(run) ? '' : run)))
+    : 0;
+  const crossField = !def51 && category && derivedName
+    && categoryCount
+      + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
+  const name = def51?.name
+    ?? (crossField ? 'Unnamed category' : derivedName)
+    ?? 'Unnamed category';
   return {
     category, name, layer: def51?.layer ?? null, code: null, legs: 0,
     status: 'unknown-stripped',

@@ -379,3 +379,81 @@ test('honest names beside filler shapes still named, contract resolves first', (
     ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
   ]);
 });
+
+// Lane 5918: lane 5916 fresh and lane 5917 security reaffirm
+// blockers. The total count judged one kept value at a time,
+// so code pieces split across the category and name fields
+// of one unknown row printed back in order.
+test('cross field split strict six codes in unknown rows are not echoed', () => {
+  const bad = [
+    { category: 'ABC', name: 'DEF' },
+    { category: 'AB', name: 'CDEF' },
+    { category: 'ABCDE', name: 'F' },
+    { category: 'A1B', name: 'C2D3' },
+    { category: 'ABC', display_name: 'DEF' },
+    { category: 'AB1', name: 'CD2' },
+    { category: 'ABC', name: 'ABC' },
+  ];
+  for (const row of bad) {
+    const rows = mergeUnknownRows([], [{ ...row, code: 'LEAK6' }]);
+    const joined = rows.map((r) => `${r.category ?? ''}${r.name ?? ''}`)
+      .join('').replace(/[^A-Z0-9]/g, '');
+    assert.ok(!joined.includes('ABCDEF'), JSON.stringify(row));
+    assert.ok(!joined.includes('A1BC2D3'), JSON.stringify(row));
+    assert.ok(!joined.includes('AB1CD2'), JSON.stringify(row));
+    assert.ok(!joined.includes('ABCABC'), JSON.stringify(row));
+    assert.ok(rows.every((r) => r.code === null), JSON.stringify(row));
+  }
+});
+
+test('honest rows beside cross field shapes still named, derived name counted once', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'mystery', name: 'Mystery' },
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'goat_fans', name: 'GOAT Fans' },
+    { category: 'ai_mode_fans', name: 'AI Mode Fans' },
+    { category: 'u21_fans', name: 'U21 Fans' },
+    { category: 'AB', name: 'CDE' },
+    { category: 'ABC' },
+    { category: 'double_pick', name: 'Double Pick' },
+    { category: 'NONSENIOR', name: 'NONSENIOR' },
+    { category: 'x_row', name: 'Oracle and GOAT Best 40' },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.category, r.name]), [
+    ['mystery', 'Mystery'],
+    ['top_20_fans', 'Top 20 Fans'],
+    ['goat_fans', 'GOAT Fans'],
+    ['ai_mode_fans', 'AI Mode Fans'],
+    ['u21_fans', 'U21 Fans'],
+    ['AB', 'CDE'],
+    ['ABC', 'ABC'],
+    ['steady_2', 'Double Pick'],
+    ['NONSENIOR', "Women's, youth & reserve"],
+    ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
+  ]);
+});
+
+// Lane 5918: lane 5917 security second blocker. A numbered
+// singles basket category was kept verbatim with no bound,
+// so a six digit suffix printed whole and a long suffix
+// printed a category far past the category bound.
+test('numbered singles basket suffix is bounded, honest numbers keep', () => {
+  const honest = mergeUnknownRows([], [
+    { category: 'singles_basket_01', name: 'Singles Basket', code: 'SB1' },
+    { category: 'singles_basket_02', name: 'Singles Basket', code: 'SB2' },
+  ]);
+  assert.deepEqual(honest.map((r) => [r.category, r.name, r.code]), [
+    ['singles_basket_01', 'Singles Basket', null],
+    ['singles_basket_02', 'Singles Basket', null],
+  ]);
+  for (const value of ['singles_basket_123456',
+    'singles_basket_123456789012', `singles_basket_${'9'.repeat(200)}`]) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: 'Singles Basket', code: 'LEAK6' }]);
+    assert.ok((rows[0]?.category?.length ?? 0) <= 64, value.slice(0, 40));
+    assert.ok(!JSON.stringify(rows).includes('123456'), value.slice(0, 40));
+    assert.equal(rows[0]?.category, 'singles_basket');
+    assert.equal(rows[0]?.name, 'Singles Basket');
+    assert.ok(rows.every((r) => r.code === null));
+  }
+});
