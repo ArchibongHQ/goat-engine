@@ -365,14 +365,22 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     storage: {
       // R2 is S3-compatible: real SigV4 signed PUT and GET when
       // configured, so a put then get round trip proves the route.
-      // Unconfigured records metadata only, never file contents.
+      // Configured storage requires R2_KEY_PREFIX: with no prefix
+      // every key in the bucket was in scope, including backup
+      // keys, so a bundles token pointed at the backup bucket
+      // could overwrite a backup object. The reserved goat-backup/
+      // prefix refuses by scope even when configured, because this
+      // adapter is never the backup route. Bodies pass through as
+      // exact bytes and the payload hash covers those bytes, so
+      // binary files survive. Unconfigured put refuses outside an
+      // explicit local mode, never a placeholder success.
       async _signed(method, key, body, contentType) {
         const host = new URL(env.R2_ENDPOINT).host;
         const path = `/${env.R2_BUCKET}/${String(key).split('/').map(encodeURIComponent).join('/')}`;
         const now = new Date();
         const amzDate = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
         const date = amzDate.slice(0, 8);
-        const payloadHash = createHash('sha256').update(String(body)).digest('hex');
+        const payloadHash = createHash('sha256').update(body).digest('hex');
         const canonical = [method, path, '', `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`,
           'host;x-amz-content-sha256;x-amz-date', payloadHash].join('\n');
         const scope = `${date}/auto/s3/aws4_request`;
@@ -383,54 +391,93 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return fetchImpl(`https://${host}${path}`, { method,
           headers: { 'content-type': contentType, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate,
             authorization: `AWS4-HMAC-SHA256 Credential=${env.R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}` },
-          body: method === 'PUT' ? String(body) : undefined,
+          body: method === 'PUT' ? body : undefined,
           signal: AbortSignal.timeout(budget('storage')) });
       },
       _keyOk(key) {
         return typeof key === 'string' && key.length > 0 && !key.startsWith('/')
           && !key.split('/').includes('..') && !key.includes('\\');
       },
-      // Scoped token, scoped keys: when R2_KEY_PREFIX is set the
-      // adapter refuses keys outside it, zero network.
-      _keyInScope(key) {
-        const prefix = env.R2_KEY_PREFIX || '';
-        return !prefix || (typeof key === 'string' && key.startsWith(prefix));
+      // One scope decision for put and get, zero network on every
+      // refusal. Returns a refusal shape or null when in scope.
+      _scopeRefusal(key, detail) {
+        const prefix = env.R2_KEY_PREFIX;
+        if (!prefix) return { ok: false, mode: 'vendor-error', vendor: 'storage',
+          reason: 'storage_prefix_not_configured', key, ...detail };
+        if (typeof prefix !== 'string' || !prefix.endsWith('/')
+          || prefix.startsWith('/') || prefix.split('/').includes('..')
+          || prefix.includes('\\'))
+          return { ok: false, mode: 'vendor-error', vendor: 'storage',
+            reason: 'storage_prefix_malformed', key, ...detail };
+        if (key.startsWith('goat-backup/') || !key.startsWith(prefix))
+          return { ok: false, mode: 'vendor-error', vendor: 'storage',
+            reason: 'key_outside_scope', key, ...detail };
+        return null;
+      },
+      _configured() {
+        return Boolean(env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY
+          && env.R2_BUCKET && env.R2_ENDPOINT);
+      },
+      // Exact bytes for string, Buffer, Uint8Array and ArrayBuffer
+      // bodies. Anything else is invalid input, never stringified.
+      _bodyBytes(body) {
+        if (typeof body === 'string') return Buffer.from(body, 'utf8');
+        if (Buffer.isBuffer(body)) return body;
+        if (body instanceof Uint8Array)
+          return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+        if (body instanceof ArrayBuffer) return Buffer.from(body);
+        return null;
       },
       async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
         const gated = gate('storage', { key, stored: null }); if (gated) return gated;
         if (!this._keyOk(key)) return invalid('storage', { key, stored: null });
-        if (!this._keyInScope(key)) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'key_outside_scope', key, stored: null };
-        const size = bytes ?? Buffer.byteLength(String(body));
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
-          outbox.objects.push({ key, contentType, bytes: size });
+        const data = this._bodyBytes(body);
+        if (!data || (bytes !== undefined && bytes !== data.length))
+          return invalid('storage', { key, stored: null });
+        if (!this._configured()) {
+          // Placeholder success by absence is closed. Only an
+          // explicit local mode records metadata, and production
+          // always wins over that label.
+          const local = !production
+            && (env.GOAT_ENV === 'local' || env.NODE_ENV === 'local');
+          if (!local) return { ok: false, mode: 'vendor-error', vendor: 'storage',
+            reason: 'vendor_not_configured', key, stored: null };
+          outbox.objects.push({ key, contentType, bytes: data.length });
           return placeholder('r2', { key, stored: 'metadata-only' });
         }
+        const refusal = this._scopeRefusal(key, { stored: null });
+        if (refusal) return refusal;
         try {
-          const res = await this._signed('PUT', key, body, contentType);
+          const res = await this._signed('PUT', key, data, contentType);
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, stored: null };
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, stored: null };
         }
-        return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: size };
+        return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: data.length };
       },
       async getObject({ key } = {}) {
         const gated = gate('storage', { key, body: null }); if (gated) return gated;
         if (!this._keyOk(key)) return invalid('storage', { key, body: null });
-        if (!this._keyInScope(key)) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'key_outside_scope', key, body: null };
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT)
+        if (!this._configured())
           return { ok: false, mode: 'local-placeholder', kind: 'r2', key, body: null, reason: 'vendor_not_configured' };
+        const refusal = this._scopeRefusal(key, { body: null });
+        if (refusal) return refusal;
         try {
-          const res = await this._signed('GET', key, '', 'application/octet-stream');
+          const res = await this._signed('GET', key, Buffer.alloc(0), 'application/octet-stream');
           if (res.status === 404) return { ok: false, mode: 'vendor', vendor: 'storage', reason: 'not_found', key, body: null };
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, body: null };
-          const body = await res.text();
-          return { ok: true, mode: 'vendor', key, body, bytes: Buffer.byteLength(body) };
+          // data is the exact bytes. body stays the text view for
+          // existing callers, bytes stays the byte count.
+          const data = typeof res.arrayBuffer === 'function'
+            ? Buffer.from(await res.arrayBuffer())
+            : Buffer.from(await res.text(), 'utf8');
+          return { ok: true, mode: 'vendor', key, body: data.toString('utf8'),
+            data, bytes: data.length };
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, body: null };
         }
       },
     },
-
     analytics: {
       async track({ name, data = {}, consent = false, url = '/' } = {}) {
         if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });

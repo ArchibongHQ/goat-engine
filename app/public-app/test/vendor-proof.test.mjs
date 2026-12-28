@@ -108,8 +108,12 @@ test('Resend, Upstash, Sentry, Umami configured shapes and failures', async () =
 test('R2 signed put then get round trip against a fake store', async () => {
   const store = new Map(); const calls = [];
   const v = createVendorClients({
+    // Test change reason, lane 4514: configured storage now requires
+    // R2_KEY_PREFIX, so this fixture names its backups/ scope.
+    // Assertions below are unchanged.
     env: { R2_ACCESS_KEY_ID: 'testkey', R2_SECRET_ACCESS_KEY: 'testsecret',
-      R2_BUCKET: 'bkt', R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com' },
+      R2_BUCKET: 'bkt', R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+      R2_KEY_PREFIX: 'backups/' },
     fetchImpl: fake(calls, (url, opts) => {
       const key = new URL(url).pathname;
       if (opts.method === 'PUT') { store.set(key, opts.body); return jsonRes({}); }
@@ -128,6 +132,98 @@ test('R2 signed put then get round trip against a fake store', async () => {
   assert.doesNotMatch(JSON.stringify([put, got]), /testsecret/);
   assert.equal((await v.storage.getObject({ key: 'backups/missing.json' })).reason, 'not_found');
   assert.equal((await v.storage.putObject({ key: '../escape', body: 'x' })).reason, 'invalid_input');
+});
+
+test('R2 configured storage requires a key prefix, backup keys refused', async () => {
+  const base = { R2_ACCESS_KEY_ID: 'testkey', R2_SECRET_ACCESS_KEY: 'testsecret',
+    R2_BUCKET: 'bkt', R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com' };
+  const noPrefix = createVendorClients({ env: base, fetchImpl: noNetwork });
+  const put = await noPrefix.storage.putObject({ key: 'bundles/x.bin', body: 'x' });
+  assert.equal(put.ok, false);
+  assert.equal(put.reason, 'storage_prefix_not_configured');
+  assert.equal(put.stored, null);
+  const got = await noPrefix.storage.getObject({ key: 'bundles/x.bin' });
+  assert.equal(got.ok, false);
+  assert.equal(got.reason, 'storage_prefix_not_configured');
+  assert.equal(got.body, null);
+  for (const prefix of ['bundles', '/bundles/', '../bundles/', 'bundles\\x/']) {
+    const v = createVendorClients({ env: { ...base, R2_KEY_PREFIX: prefix },
+      fetchImpl: noNetwork });
+    const r = await v.storage.putObject({ key: 'bundles/x.bin', body: 'x' });
+    assert.equal(r.ok, false, prefix);
+    assert.equal(r.reason, 'storage_prefix_malformed', prefix);
+  }
+  const scoped = createVendorClients({ env: { ...base, R2_KEY_PREFIX: 'bundles/' },
+    fetchImpl: noNetwork });
+  const outside = await scoped.storage.putObject({ key: 'goat-backup/x.bin', body: 'x' });
+  assert.equal(outside.ok, false);
+  assert.equal(outside.reason, 'key_outside_scope');
+  const backupScoped = createVendorClients(
+    { env: { ...base, R2_KEY_PREFIX: 'goat-backup/' }, fetchImpl: noNetwork });
+  const reserved = await backupScoped.storage.putObject(
+    { key: 'goat-backup/x.bin', body: 'x' });
+  assert.equal(reserved.ok, false);
+  assert.equal(reserved.reason, 'key_outside_scope');
+});
+
+test('R2 binary bytes round trip exact, hash over exact bytes', async () => {
+  const store = new Map(); const calls = [];
+  const payload = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x61, 0xc3, 0x28, 0x00]);
+  const v = createVendorClients({
+    env: { R2_ACCESS_KEY_ID: 'testkey', R2_SECRET_ACCESS_KEY: 'testsecret',
+      R2_BUCKET: 'bkt', R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+      R2_KEY_PREFIX: 'bundles/' },
+    fetchImpl: fake(calls, (url, opts) => {
+      const key = new URL(url).pathname;
+      if (opts.method === 'PUT') { store.set(key, opts.body); return jsonRes({}); }
+      if (!store.has(key)) return jsonRes({}, 404);
+      const data = store.get(key);
+      return { ok: true, status: 200,
+        arrayBuffer: async () => data.buffer.slice(
+          data.byteOffset, data.byteOffset + data.byteLength),
+        text: async () => data.toString('utf8'), json: async () => ({}) };
+    }),
+  });
+  const put = await v.storage.putObject({ key: 'bundles/blob.bin', body: payload,
+    contentType: 'application/octet-stream' });
+  assert.equal(put.ok, true);
+  assert.equal(put.bytes, payload.length);
+  assert.ok(Buffer.isBuffer(calls[0].opts.body));
+  assert.deepEqual(calls[0].opts.body, payload);
+  const { createHash } = await import('node:crypto');
+  assert.equal(calls[0].opts.headers['x-amz-content-sha256'],
+    createHash('sha256').update(payload).digest('hex'));
+  const got = await v.storage.getObject({ key: 'bundles/blob.bin' });
+  assert.equal(got.ok, true);
+  assert.deepEqual(got.data, payload);
+  assert.equal(got.bytes, payload.length);
+  const lying = await v.storage.putObject(
+    { key: 'bundles/blob.bin', body: payload, bytes: 999 });
+  assert.equal(lying.ok, false);
+  assert.equal(lying.reason, 'invalid_input');
+});
+
+test('R2 unconfigured put refuses outside explicit local mode', async () => {
+  const plain = createVendorClients({ env: {}, fetchImpl: noNetwork });
+  const refused = await plain.storage.putObject({ key: 'bundles/x.bin', body: 'x' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'vendor_not_configured');
+  assert.equal(refused.stored, null);
+  assert.equal(plain.outbox.objects.length, 0);
+  const local = createVendorClients({ env: { GOAT_ENV: 'local' },
+    fetchImpl: noNetwork });
+  const placeholder = await local.storage.putObject(
+    { key: 'bundles/x.bin', body: 'x' });
+  assert.equal(placeholder.ok, true);
+  assert.equal(placeholder.mode, 'local-placeholder');
+  assert.equal(placeholder.stored, 'metadata-only');
+  assert.equal(local.outbox.objects.length, 1);
+  const production = createVendorClients(
+    { env: { NODE_ENV: 'production', GOAT_ENV: 'local' }, fetchImpl: noNetwork });
+  const gated = await production.storage.putObject(
+    { key: 'bundles/x.bin', body: 'x' });
+  assert.equal(gated.ok, false);
+  assert.equal(production.outbox.objects.length, 0);
 });
 
 test('Paystack test unpaid never grants, live key gated on verify too', async () => {
