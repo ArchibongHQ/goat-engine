@@ -49,6 +49,30 @@ function constantTimeEqual(a, b) {
   return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
 }
 
+
+// One Bachs readiness definition. Names and codes only, values never
+// leave. Staged off wins first, because written terms gate the rail
+// before any key matters. Enabled but missing any slot, including
+// the webhook secret, is misconfigured, never configured. A live
+// shaped key is live gated. Only flag on, every slot present, https
+// URL and a non-live key reads configured.
+export function bachsReadiness(env = {}) {
+  const slots = ['BACHS_API_KEY', 'BACHS_API_URL', 'BACHS_WEBHOOK_SECRET'];
+  const missing = slots.filter((name) => !env[name]);
+  if (env.BACHS_STAGED_ENABLED !== '1') {
+    return { state: 'staged-off', configured: false, reason: 'bachs_staged_gated', missing };
+  }
+  if (String(env.BACHS_API_KEY || '').startsWith('sk_live_')) {
+    return { state: 'live-gated', configured: false, reason: 'live_money_gated', missing };
+  }
+  let https = false;
+  try { https = new URL(env.BACHS_API_URL).protocol === 'https:'; } catch { https = false; }
+  if (missing.length || !https) {
+    return { state: 'misconfigured', configured: false, reason: 'bachs_misconfigured', missing, malformed: https ? [] : ['BACHS_API_URL'] };
+  }
+  return { state: 'configured', configured: true, reason: null, missing: [] };
+}
+
 export function createPayments({
   now = () => Date.now(),
   env = {},
@@ -308,6 +332,15 @@ export function createPayments({
     };
   }
 
+
+  // Effective Bachs env for the one readiness definition: the staged
+  // flag and API URL arrive through the bachs option, the rest by name.
+  const bachsReady = () => bachsReadiness({
+    ...env,
+    BACHS_STAGED_ENABLED: bachs.enabled ? '1' : '0',
+    BACHS_API_URL: bachs.apiUrl || env.BACHS_API_URL,
+  });
+
   // Provider adapters, test-mode ready behind config. Mock is the
   // default and makes no network call. A live key fails closed.
   async function providerInitialize(provider, checkout, email) {
@@ -329,9 +362,9 @@ export function createPayments({
       return { ok: true, mode: 'test', hostedCheckoutUrl: data.data.authorization_url };
     }
     if (provider === 'bachs') {
+      const ready = bachsReady();
+      if (!ready.configured) return { ok: false, reason: ready.reason, missing: ready.missing };
       const key = env.BACHS_API_KEY || '';
-      if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
-      if (!key || !bachs.apiUrl) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
       let res;
       try {
         res = await fetchImpl(`${bachs.apiUrl.replace(/\/$/, '')}/checkouts`, {
@@ -503,7 +536,13 @@ export function createPayments({
         && c.tier === 'jjc' && c.status !== 'failed' && now() - c.createdAtMs < 7 * DAY_MS);
       if (jjcBlocked()) return { ok: false, reason: 'jjc_once_per_7_days' };
       if (provider === 'bachs') {
-        if (!bachs.enabled) return { ok: false, reason: 'bachs_staged_gated' };
+        const ready = bachsReady();
+        // Staged and live gated refuse before FX. Misconfigured is
+        // refused in providerInitialize, after the FX guard, before
+        // any network call.
+        if (ready.state === 'staged-off' || ready.state === 'live-gated') {
+          return { ok: false, reason: ready.reason, missing: ready.missing };
+        }
         if (!fx || !(fx.rate > 0) || !Number.isFinite(fx.quotedAtMs)) return { ok: false, reason: 'fx_quote_missing' };
         if (t - fx.quotedAtMs > 15 * 60e3) return { ok: false, reason: 'fx_quote_stale' };
         if (fxReferenceRate && fxGuard({ rate: fx.rate, referenceRate: fxReferenceRate }).priceReviewDue) {
