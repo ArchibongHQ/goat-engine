@@ -155,3 +155,69 @@ test('app slip cards render escaped SportyBet link, reason when codeless', () =>
   assert.ok(app.includes('d.board51'));
   assert.ok(app.includes('b.board51'));
 });
+
+// Lane 4755: only a shape valid code counts as booked, on every
+// path. A hostile non code strips to no code, no link, honest
+// reason, and never rides verbatim to a consumer.
+const BAD = '<img src=x onerror=alert(1)>';
+const badBoard = () => ({ date: '2026-12-28', selections: [],
+  categories: [
+    { category: 'bold_10', code: BAD, legs: 10, status: 'booked' },
+    { category: 'steady_5', code: 'STEADY5', legs: 5, status: 'booked' },
+  ],
+  freeTrialSlip: { category: 'three_odds', code: BAD, legs: 3 },
+  earlyOvernight: { category: 'overnight', code: BAD, legs: 3 } });
+
+test('invalid code strips in surface, sanitize and tier slips', () => {
+  const row = dashboard51Surface(badBoard(), { tier: 'jjc' })
+    .find((r) => r.category === 'bold_10');
+  assert.equal(row.code, null);
+  assert.equal(row.loadUrl, null);
+  assert.notEqual(row.status, 'booked');
+  assert.match(row.label, /invalid/i);
+  const clean = sanitizeBoardPayload(badBoard());
+  const cat = clean.categories.find((r) => r.category === 'bold_10');
+  assert.equal(cat.code, null);
+  assert.equal(cat.loadUrl, null);
+  assert.notEqual(cat.status, 'booked');
+  assert.equal(clean.freeTrialSlip.code, null);
+  assert.equal(clean.earlyOvernight.code, null);
+  const rm = tierReadModel(badBoard(), 'odogwu',
+    { now: '2026-12-28T08:00:00.000Z' });
+  assert.ok(!JSON.stringify(rm).includes(BAD));
+  assert.ok(rm.slips.every((s) => s.loadUrl));
+  const trial = tierReadModel(badBoard(), 'free-trial',
+    { now: '2026-12-28T08:00:00.000Z',
+      freeTrialSlip: { category: 'three_odds', code: BAD, legs: 3 } });
+  assert.deepEqual(trial.slips, []);
+  assert.ok(!JSON.stringify(trial).includes(BAD));
+});
+
+test('invalid code strips in boardFromCodes and feed paths', () => {
+  const built = boardFromCodes({ date: '2026-12-28',
+    codes: { bold_10: BAD, steady_5: 'STEADY5' },
+    slips: [{ category: 'bold_10', code: BAD, legs: 10 }] });
+  const cat = built.categories.find((r) => r.category === 'bold_10');
+  assert.equal(cat.code, null);
+  assert.equal(cat.loadUrl, null);
+  assert.equal(cat.status, 'empty');
+  const view = boardForTier({ status: 'published', date: '2026-12-28',
+    slips: [{ category: 'bold_10', name: 'Bold 10', code: BAD, legs: 10, status: 'booked' },
+      { category: 'steady_5', name: 'Steady 5', code: 'STEADY5', legs: 5, status: 'booked' }],
+    fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 2 },
+    freeTrialSlip: { category: 'three_odds', code: BAD, legs: 3 },
+    earlyOvernight: { category: 'overnight', code: BAD, legs: 3 } },
+  'odogwu');
+  assert.ok(!JSON.stringify(view).includes(BAD));
+  assert.ok(view.slips.filter((s) => s.code).every((s) => s.loadUrl));
+  const reportCat = view.dailyReport.categories
+    .find((r) => r.category === 'bold_10');
+  assert.equal(reportCat.code, null);
+  assert.equal(reportCat.loadUrl, null);
+  const trial = boardForTier({ status: 'published', date: '2026-12-28',
+    slips: [], fixtures: [], counts: {},
+    freeTrialSlip: { category: 'three_odds', code: BAD, legs: 3 } },
+  'free-trial', { freeTrialSlip: { category: 'three_odds', code: BAD, legs: 3 } });
+  assert.deepEqual(trial.slips, []);
+  assert.ok(!JSON.stringify(trial).includes(BAD));
+});
