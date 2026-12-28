@@ -26,6 +26,8 @@ import hashlib
 import json
 import os
 import tempfile
+import time
+import uuid
 
 from aimode_acquisition_owner import AcquisitionJob
 from aimode_cloud_dispatch import dispatch_cloud_shards
@@ -314,22 +316,119 @@ def load_job(record):
     return job
 
 
-def _acquire_lock(path):
-    """Exclusive lock file beside the job record, or None when held.
+LOCK_STALE_AFTER_SECONDS = 120
+
+
+def _lock_record(lock_path):
+    """Lock holder record and its creation time, or (None, None).
+
+    Recorded locks carry token and created_at. Legacy empty or
+    unreadable locks left by a crashed older holder fall back to
+    file modification time with no token, so they stay recoverable.
+    """
+    try:
+        with open(lock_path) as handle:
+            record = json.load(handle)
+        return record, float(record["created_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            return None, os.path.getmtime(lock_path)
+        except OSError:
+            return None, None
+
+
+def _break_stale_lock(lock_path, stale_record, stale_created_at):
+    """Atomically move a stale lock aside, verified by identity.
+
+    Rename is the atomic test: only one breaker moves the lock.
+    The moved file must still be the stale record read, by token
+    or by modification time for legacy locks. A mismatch means a
+    fresh successor lock was moved, so it is restored by hard
+    link where possible and the break refuses. Returns True only
+    when the stale lock was removed.
+    """
+    tombstone = "%s.stale-%s" % (lock_path, uuid.uuid4().hex)
+    try:
+        os.rename(lock_path, tombstone)
+    except OSError:
+        return False
+    record, created_at = _lock_record(tombstone)
+    same = (
+        record is not None and stale_record is not None
+        and record.get("token") == stale_record.get("token")
+    ) or (
+        record is None and stale_record is None
+        and created_at == stale_created_at
+    )
+    if not same:
+        try:
+            os.link(tombstone, lock_path)
+        except OSError:
+            pass
+        try:
+            os.unlink(tombstone)
+        except OSError:
+            pass
+        return False
+    try:
+        os.unlink(tombstone)
+    except OSError:
+        pass
+    return True
+
+
+def _acquire_lock(path, now=None,
+                  stale_after_seconds=LOCK_STALE_AFTER_SECONDS):
+    """Exclusive lock beside the job record, or None when held.
 
     O_CREAT with O_EXCL is the atomic test and set: exactly one
     claimant creates the lock, every other claimant sees it exists.
-    A crashed holder leaves the lock behind, which refuses claims by
-    name instead of allowing a second owner; removing a stale lock
-    is an operator act, never guessed here.
+    The lock is held only for short file operations, so a lock
+    older than stale_after_seconds belongs to a crashed or hung
+    holder and is broken by verified rename, letting any available
+    agent resume instead of bricking the job until a human deletes
+    a file. A fresh lock refuses exactly as before. Returns a
+    (lock_path, token) pair the holder releases by token.
     """
+    if now is None:
+        now = time.time()
     lock_path = path + ".lock"
+    for _attempt in range(2):
+        token = uuid.uuid4().hex
+        try:
+            fd = os.open(lock_path,
+                         os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            record, created_at = _lock_record(lock_path)
+            if created_at is None or now - created_at <= stale_after_seconds:
+                return None
+            if not _break_stale_lock(lock_path, record, created_at):
+                return None
+            continue
+        with os.fdopen(fd, "w") as handle:
+            json.dump({"token": token, "created_at": now,
+                       "pid": os.getpid()}, handle)
+        return (lock_path, token)
+    return None
+
+
+def _release_lock(held):
+    """Unlink the lock only while it still carries our token.
+
+    A holder that hung past the stale bound, woke after a
+    successor recovered the lock, and then released must never
+    delete the successor lock and admit a third owner.
+    """
+    if not held:
+        return
+    lock_path, token = held
+    record, _created_at = _lock_record(lock_path)
+    if record is None or record.get("token") != token:
+        return
     try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        return None
-    os.close(fd)
-    return lock_path
+        os.unlink(lock_path)
+    except OSError:
+        pass
 
 
 def _write_record_atomic(path, record):
@@ -365,7 +464,8 @@ def _read_record(path):
 
 
 def claim_job_file(path, pack, board_date, generation_id, agent_id, now,
-                   pace_seconds=60, batch_size=6, lease_seconds=300):
+                   pace_seconds=60, batch_size=6, lease_seconds=300,
+                   stale_after_seconds=LOCK_STALE_AFTER_SECONDS):
     """Atomically claim the saved owner job for one agent.
 
     The whole load, expand, claim and save runs under an exclusive
@@ -376,8 +476,9 @@ def claim_job_file(path, pack, board_date, generation_id, agent_id, now,
     the fencing epoch, which later refuses stale owner saves.
     Returns the claim result plus job and lease_epoch.
     """
-    lock_path = _acquire_lock(path)
-    if lock_path is None:
+    held = _acquire_lock(path, now=now,
+                         stale_after_seconds=stale_after_seconds)
+    if held is None:
         record = _read_record(path) or {}
         return {"claimed": False, "reason": "lease_lock_held",
                 "owner": record.get("owner"),
@@ -413,10 +514,11 @@ def claim_job_file(path, pack, board_date, generation_id, agent_id, now,
                 "lease_epoch": job.lease_epoch,
                 "resumed": claim["resumed"], "job": job}
     finally:
-        os.unlink(lock_path)
+        _release_lock(held)
 
 
-def save_job_file(job, path, expected_epoch):
+def save_job_file(job, path, expected_epoch, now=None,
+                  stale_after_seconds=LOCK_STALE_AFTER_SECONDS):
     """Fenced atomic save: a stale owner copy cannot overwrite.
 
     Under the same exclusive lock, the epoch on disk must equal the
@@ -424,8 +526,9 @@ def save_job_file(job, path, expected_epoch):
     so the previous owner copy is refused by name and the disk
     record stays untouched. Returns the epoch saved under.
     """
-    lock_path = _acquire_lock(path)
-    if lock_path is None:
+    held = _acquire_lock(path, now=now,
+                         stale_after_seconds=stale_after_seconds)
+    if held is None:
         raise ValueError("lease lock held for %r" % (path,))
     try:
         record = _read_record(path)
@@ -438,13 +541,14 @@ def save_job_file(job, path, expected_epoch):
         _write_record_atomic(path, save_job(job))
         return expected_epoch
     finally:
-        os.unlink(lock_path)
+        _release_lock(held)
 
 
 def run_owner_stage_file(path, pack, board_date, generation_id,
                          agent_id, runner, now, pace_seconds=60,
                          batch_size=6, lease_seconds=300,
-                         max_batches=None):
+                         max_batches=None,
+                         stale_after_seconds=LOCK_STALE_AFTER_SECONDS):
     """File-backed owner stage: atomic claim, drive, fenced save.
 
     This is the caller lane 4610 fencing was built for. The claim
@@ -460,7 +564,8 @@ def run_owner_stage_file(path, pack, board_date, generation_id,
     claim = claim_job_file(path, pack, board_date, generation_id,
                            agent_id, now, pace_seconds=pace_seconds,
                            batch_size=batch_size,
-                           lease_seconds=lease_seconds)
+                           lease_seconds=lease_seconds,
+                           stale_after_seconds=stale_after_seconds)
     if not claim["claimed"]:
         job = claim.get("job")
         if job is None:
@@ -484,14 +589,16 @@ def run_owner_stage_file(path, pack, board_date, generation_id,
                              batch_size=batch_size,
                              lease_seconds=lease_seconds,
                              max_batches=max_batches, job=job)
-    save_job_file(job, path, claim["lease_epoch"])
+    save_job_file(job, path, claim["lease_epoch"], now=now,
+                  stale_after_seconds=stale_after_seconds)
     result["resumed"] = claim["resumed"]
     result["lease_epoch"] = claim["lease_epoch"]
     result["saved"] = True
     return result
 
 
-def mark_consumed_file(path, agent_id, task_ids, now, expected_epoch):
+def mark_consumed_file(path, agent_id, task_ids, now, expected_epoch,
+                       stale_after_seconds=LOCK_STALE_AFTER_SECONDS):
     """Record consumption on the saved job, fenced by lease epoch.
 
     The caller records consumed only after the validator and apply
@@ -510,5 +617,6 @@ def mark_consumed_file(path, agent_id, task_ids, now, expected_epoch):
             % (expected_epoch, record.get("lease_epoch", 0)))
     job = load_job(record)
     gate = mark_consumed(job, agent_id, task_ids, now)
-    save_job_file(job, path, expected_epoch)
+    save_job_file(job, path, expected_epoch, now=now,
+                  stale_after_seconds=stale_after_seconds)
     return gate
