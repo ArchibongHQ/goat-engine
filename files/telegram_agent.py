@@ -367,6 +367,17 @@ class LiveTransport:
             raise RuntimeError("getUpdates returned a non-list result")
         return result
 
+    def get_webhook_info(self):
+        """Read webhook state. Polling and a webhook cannot coexist:
+        getUpdates returns 409 while one is set, so the poller checks
+        this once at start and refuses by name instead of failing
+        inside the first poll."""
+        st = self._load()
+        allowance = st.setup_allowance_seconds()
+        return st.api_get(
+            "getWebhookInfo", timeout=allowance + 15,
+            connect_timeout=allowance)
+
     def send_message(self, chat_id, text):
         """Send one text (already split). Returns the message_id.
 
@@ -1254,7 +1265,43 @@ def process_update(ctx, transport, state, update):
     return (outcome.get("action", "handled"), True)
 
 
-def poll_once(transport, ctx, budget_seconds=None):
+def check_webhook_state(info):
+    """Refuse polling while a webhook is set, by name.
+
+    The webhook url is never printed: its path can carry a secret.
+    Malformed info refuses too, because unreadable state is not
+    proof that polling is safe.
+    """
+    if not isinstance(info, dict) or not isinstance(info.get("url"), str):
+        raise RuntimeError(
+            "webhook_state_unreadable: getWebhookInfo returned no "
+            "readable url field; refusing to poll")
+    pending = info.get("pending_update_count")
+    if not isinstance(pending, int) or isinstance(pending, bool) \
+            or pending < 0:
+        pending = None
+    if info["url"].strip():
+        raise RuntimeError(
+            "webhook_set_polling_refused: a webhook is set, so "
+            "getUpdates would return 409; delete the webhook or stop "
+            "polling (pending_update_count=%s)" % pending)
+    return {"webhook_set": False, "pending_update_count": pending}
+
+
+def _check_transport_webhook(transport):
+    """Check webhook state when the transport can read it.
+
+    The live transport always can. Fake transports in older tests
+    may not carry the read, and their shape stays unchanged.
+    """
+    reader = getattr(transport, "get_webhook_info", None)
+    if callable(reader):
+        return check_webhook_state(reader())
+    return None
+
+
+def poll_once(transport, ctx, budget_seconds=None,
+              check_webhook=False):
     """One getUpdates call + handling of the returned batch.
 
     Returns {"updates": n, "handled": n, "duplicates": n, "actions": []}.
@@ -1264,6 +1311,8 @@ def poll_once(transport, ctx, budget_seconds=None):
     system entry and the offset advances past that update, so the next
     poll moves on instead of re-fetching the same poison update.
     """
+    if check_webhook:
+        _check_transport_webhook(transport)
     state = load_state(ctx.state_path)
     state["last_poll_at_utc"] = _now_iso()
     updates = transport.get_updates(
@@ -1311,6 +1360,7 @@ def poll_window(transport, ctx, window_seconds=POLL_WINDOW_SECONDS,
     reporting a quiet success. Dedup on update_id makes every
     retried getUpdates safe; no reply can be sent twice.
     Returns the merged summary."""
+    _check_transport_webhook(transport)
     started = time.monotonic()
     deadline = started + window_seconds
     hard_deadline = deadline + POLL_HARD_OVERRUN_SECONDS
@@ -1439,7 +1489,7 @@ def _cmd_poll(args):
 def _cmd_poll_once(args):
     ctx = _build_ctx(args)
     transport = LiveTransport()
-    summary = poll_once(transport, ctx)
+    summary = poll_once(transport, ctx, check_webhook=True)
     print("telegram-agent poll-once: %(updates)d updates, %(handled)d "
           "handled, %(duplicates)d duplicates" % summary)
     return 0
