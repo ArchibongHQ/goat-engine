@@ -17,16 +17,15 @@ test('census covers every registry template exactly once', () => {
   assert(Object.isFrozen(UNWIRED_TEMPLATES));
 });
 
-// Test-change-reason, lane 4635: support_reply gained a real sender
-// caller in the admin server, where a staff reply is posted, so the
-// frozen unwired list shrinks from five to four in the same change,
-// as the census ratchet requires.
-test('unwired list is the frozen four, each with its registry event', () => {
+// Test-change-reason, lane 4647: self_exclusion_confirmed gained a
+// real sender caller in the admin server, where a self-exclusion is
+// set, so the frozen unwired list shrinks from four to three in the
+// same change, as the census ratchet requires.
+test('unwired list is the frozen three, each with its registry event', () => {
   assert.deepEqual(Object.keys(UNWIRED_TEMPLATES).sort(), [
     'account_deleted',
     'export_ready',
     'legal_notice',
-    'self_exclusion_confirmed',
   ]);
   for (const [name, event] of Object.entries(UNWIRED_TEMPLATES)) {
     assert.equal(event, TEMPLATE_REGISTRY[name].event, name);

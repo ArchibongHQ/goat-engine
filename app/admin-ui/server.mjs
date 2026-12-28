@@ -480,7 +480,7 @@ const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue',
 // happened and a silent revert would contradict that record.
 const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, supportReplyEmail = null } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, supportReplyEmail = null, selfExclusionEmail = null } = {}) {
   const state = createState(seed);
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
@@ -1907,6 +1907,32 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       await supportReplyEmail({ to: row.email,
         ...renderTemplate('support_reply', { threadRef: thread.reference }),
         idempotencyKey: `support_reply:${thread.reference}:${replyCount}` });
+      return 'queued';
+    } catch { return 'failed'; }
+  };
+  // Account email self exclusion sender, lane 4647: one sender
+  // for the registry self_exclusion_confirmed template, fired
+  // only after a self-exclusion really persists in the harm
+  // route. Already-self-excluded denials, invalid dates, unknown
+  // users and the reverse route send nothing. This server holds
+  // no vendor keys by design, so transport is the injected
+  // selfExclusionEmail seam, the same deploy plug shape as
+  // supportReplyEmail; absent, no mail is attempted and the
+  // audit note says email stays gated. The account email comes
+  // from the stored user row, never the request body. The until
+  // date is the persisted exclusion end, date part only. Stable
+  // key from account id plus exclusion start date, the registry
+  // basis. A failure never blocks the exclusion and the result
+  // is never read as receipt. Wired is not delivered: domain
+  // sender proof and deploy transport wiring stay named gates.
+  const sendSelfExclusionEmail = async (user, exclusion) => {
+    if (typeof selfExclusionEmail !== 'function') return 'gated';
+    if (!user?.email) return 'no_email';
+    try {
+      await selfExclusionEmail({ to: user.email,
+        ...renderTemplate('self_exclusion_confirmed',
+          { until: exclusion.endsAt.slice(0, 10) }),
+        idempotencyKey: `self_exclusion_confirmed:${user.id}:${exclusion.startedAt.slice(0, 10)}` });
       return 'queued';
     } catch { return 'failed'; }
   };
@@ -4460,8 +4486,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           };
           state.selfExclusions.push(exclusion);
           if (!commitRecords(res, () => { state.selfExclusions.pop(); state.seq -= 1; })) return;
-          const entry = audit(session, 'harm.self_exclusion_start', exclusion.id, reason, { userId: user.id, endsAt: exclusion.endsAt });
-          return json(res, 201, { ok: true, exclusion: maskIdentity(exclusion, session), auditId: entry.id });
+          const emailState = await sendSelfExclusionEmail(user, exclusion);
+          const entry = audit(session, 'harm.self_exclusion_start', exclusion.id, reason, { userId: user.id, endsAt: exclusion.endsAt, email: emailState });
+          return json(res, 201, { ok: true, exclusion: maskIdentity(exclusion, session), auditId: entry.id,
+            note: emailState === 'queued'
+              ? 'A self-exclusion confirmation email was queued; queued is not delivered.'
+              : emailState === 'failed'
+                ? 'The self-exclusion confirmation email failed to queue; the exclusion stands.'
+                : 'Email stays gated on the domain.' });
         }
         if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && seg[3] && seg[4] === 'reverse') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
