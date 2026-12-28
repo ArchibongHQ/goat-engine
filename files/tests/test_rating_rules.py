@@ -37,9 +37,9 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [(2155, "league_position"),
-                          (2158, "league_position")],
-                        # Test-change-reason: re-pinned 24 Dec 2026.
+    "story_selector.py": [(2166, "league_position"),
+                          (2169, "league_position")],
+                        # Test-change-reason: re-pinned 28 Dec 2026 selector slot, same reads, no new use.
                         # The same two livescore reads shifted from
                         # 1881 and 1884 to 1924 and 1927 as lines
                         # were added above them. Live and repo

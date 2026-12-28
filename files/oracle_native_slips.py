@@ -100,7 +100,9 @@ def _num(value):
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # A huge integer is corrupt data, not a crash: it reads
+        # as no number and the final is excluded by name.
         return None
     return number if math.isfinite(number) else None
 
@@ -215,6 +217,35 @@ def _confidence_fraction(v):
                   "must name confidence_unit fraction" % raw)
 
 
+def _push_fraction(v):
+    """(fraction, problem). Producer p_push is a fraction.
+
+    Absent means no push leg recorded and reads zero. A named
+    percent unit follows the confidence unit rule: above one
+    and at or below 100, divided by 100. Without a unit, a
+    value above one is ambiguous and never guessed as percent.
+    """
+    if "p_push" not in v or v.get("p_push") is None:
+        return 0.0, None
+    raw = _num(v.get("p_push"))
+    if raw is None:
+        return None, "p_push is not a finite number"
+    unit_raw = str(v.get("p_push_unit")
+                   or v.get("p_push_units") or "").strip().lower()
+    unit = "%" if unit_raw == "%" else _norm(unit_raw)
+    if unit in ("percent", "percentage", "%"):
+        if 1.0 < raw <= 100.0:
+            return raw / 100.0, None
+        return None, "p_push units percent but value %r" % raw
+    if unit and unit not in ("fraction", "probability", "proportion"):
+        return None, "p_push units %r are not recognised" % unit
+    if 0.0 <= raw <= 1.0:
+        return raw, None
+    return None, ("p_push %r outside fraction range 0 to 1; "
+                  "percent records must name p_push_unit percent"
+                  % raw)
+
+
 def chosen_from_arbiter_finals(verdicts):
     """Map Arbiter finals to the imported chosen-leg shape.
 
@@ -247,10 +278,28 @@ def chosen_from_arbiter_finals(verdicts):
                 "reason": "missing eventId; fixture identity is "
                           "unproven and never collapsed to None"})
             continue
-        book = v.get("bookAs") or {}
+        book = v.get("bookAs")
+        if not isinstance(book, dict):
+            # A non-record bookAs is absent, never a crash: the
+            # verdict market and outcome fields stand instead.
+            book = {}
         market = book.get("market_name") or v.get("market")
         outcome = book.get("selection_desc") or v.get("outcome")
         specifier = book.get("specifier") or v.get("specifier") or ""
+        # Exact booking identity is the triple market name,
+        # specifier, outcome (lane 4321). Market id is output
+        # only, never the key. A leg without market or outcome
+        # cannot book and is excluded by name, never guessed.
+        market = str(market).strip() if market is not None else ""
+        outcome = str(outcome).strip() if outcome is not None else ""
+        specifier = str(specifier).strip()
+        if not market or not outcome:
+            excluded.append({
+                "fixture": name,
+                "reason": "missing exact booking identity; "
+                          "market name and outcome are required, "
+                          "specifier may be empty"})
+            continue
         if banned_direction(market, outcome, specifier):
             excluded.append({"fixture": name,
                              "reason": "banned direction %s %s, "
@@ -284,9 +333,11 @@ def chosen_from_arbiter_finals(verdicts):
                                        % fam})
             continue
         chance = min(0.99, max(0.01, chance))
-        push = _num(v.get("p_push")) or 0.0
-        if push > 1.0:
-            push = push / 100.0
+        push, push_problem = _push_fraction(v)
+        if push is None:
+            excluded.append({"fixture": name,
+                             "reason": push_problem})
+            continue
         tier_raw = v.get("data_tier")
         if isinstance(tier_raw, bool) or tier_raw not in (0, 1, 2):
             tier, tier_why = 2, (
@@ -329,6 +380,9 @@ def chosen_from_arbiter_finals(verdicts):
             "book_as": {"market_name": market,
                         "specifier": specifier,
                         "selection_desc": outcome},
+            "booking_identity": {"market_name": market,
+                                 "specifier": specifier,
+                                 "selection_desc": outcome},
             "chance_provenance": "arbiter_final_confidence_mapped, "
                                  "not native stats story chance",
         })
