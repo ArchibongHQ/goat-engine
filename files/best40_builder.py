@@ -663,7 +663,8 @@ def _arbiter(final_picks):
     legs = _ranked_probability(legs)[:CAP]
     for leg in legs:
         chosen = leg.get("chosen_engine")
-        if chosen in census["chosen_engine_split"]:
+        if isinstance(chosen, str) \
+                and chosen in census["chosen_engine_split"]:
             census["chosen_engine_split"][chosen] += 1
     return _row("arbiter_best_40", legs, pool, census,
                 _shortfall("Arbiter Best 40", legs,

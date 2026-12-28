@@ -29,7 +29,11 @@ fixture rows carry it. Identity parts must be bounded text:
 an unhashable or oversized market, outcome, specifier, or
 event identity counts malformed and never echoes into the
 census. Non dict fixture and final rows count malformed
-beside the pools instead of dropping silently.
+beside the pools instead of dropping silently. An integer
+event identity is refused by magnitude before any text
+conversion, so a huge integer never raises in the bound
+check. An unhashable or oversized chosen_engine on a final
+is dropped before the builder, never crashing census.
 """
 import best40_builder
 
@@ -48,6 +52,23 @@ def _bounded_text(value, allow_empty=False):
             and (allow_empty or bool(value)))
 
 
+def _event_key(event):
+    """Bounded text key for an event identity, or None.
+
+    Text inside the bound passes as itself. An integer is
+    refused by magnitude first, because converting a huge
+    integer to text raises before any length check can run.
+    Bool, empty text, and every other shape read None.
+    """
+    if isinstance(event, str):
+        return event if _bounded_text(event) else None
+    if isinstance(event, bool) or not isinstance(event, int):
+        return None
+    if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
+        return None
+    return str(event)
+
+
 def _identity_ok(leg):
     """True where every leg identity part is bounded text.
 
@@ -57,10 +78,7 @@ def _identity_ok(leg):
     parts fail here so replay never raises hashing them and
     never echoes them into a report surface.
     """
-    event = leg.get("event_id")
-    if isinstance(event, bool) or not isinstance(event, (str, int)):
-        return False
-    if not _bounded_text(str(event)):
+    if _event_key(leg.get("event_id")) is None:
         return False
     specifier = leg.get("specifier")
     return (_bounded_text(leg.get("market"))
@@ -105,7 +123,8 @@ def _card_leg(card, fixture):
         return None
     leg = card.get("leg")
     if not isinstance(leg, dict) or not leg.get("market_name") \
-            or not leg.get("outcome") or not fixture.get("event_id"):
+            or not leg.get("outcome") \
+            or _event_key(fixture.get("event_id")) is None:
         # A pick was recorded but its identity is incomplete.
         # The marker counts malformed in the pools and is
         # refused by the builder, so it never reads as the
@@ -114,7 +133,7 @@ def _card_leg(card, fixture):
                 "malformed_pick_card": True}
     out = {
         "engine": card.get("engine"),
-        "event_id": str(fixture.get("event_id")),
+        "event_id": _event_key(fixture.get("event_id")),
         "market": leg.get("market_name"),
         "specifier": leg.get("specifier") or "",
         "outcome": leg.get("outcome"),
@@ -205,9 +224,8 @@ def _dedupe(rows):
     kept = []
     duplicates = 0
     for row in rows:
-        event = row.get("event_id")
-        if event:
-            key = str(event)
+        key = _event_key(row.get("event_id"))
+        if key is not None:
             if key in seen:
                 duplicates += 1
                 continue
@@ -338,11 +356,24 @@ def replay_best40(record, comparison_sets=None):
     finals, duplicate_finals = _dedupe(final_rows)
     # Finals pass the same identity bound before the builder
     # can echo a supplied market or outcome.
-    finals = [pick if _identity_ok(pick) else
-              {"source": pick.get("source")
-               if _bounded_text(pick.get("source")) else None,
-               "malformed_identity": True}
-              for pick in finals]
+    def bound_final(pick):
+        """Final with identity bound and chosen_engine bounded.
+
+        A final breaking the identity bound becomes a marker
+        with no echo. A lawful final keeps its fields, except
+        an unhashable or oversized chosen_engine drops here
+        so builder census never hashes or echoes it.
+        """
+        if not _identity_ok(pick):
+            return {"source": pick.get("source")
+                    if _bounded_text(pick.get("source")) else None,
+                    "malformed_identity": True}
+        if _bounded_text(pick.get("chosen_engine")):
+            return pick
+        return {name: value for name, value in pick.items()
+                if name != "chosen_engine"}
+
+    finals = [bound_final(pick) for pick in finals]
     engine_legs = [_fixture_legs(fixture) for fixture in fixtures]
     duplicate_leg_events = _dedupe_leg_events(engine_legs)
     built = best40_builder.build_best40(engine_legs, finals)
