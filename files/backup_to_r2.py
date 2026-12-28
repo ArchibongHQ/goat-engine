@@ -19,6 +19,11 @@ Layout in the bucket:
   goat-backup/goat_history.db.xz         latest DB snapshot, overwritten
   goat-backup/repo/<date>-<head>.tar.xz  daily git bundle plus dirty
                                          patch, untracked, live state
+  goat-backup/manifest-index/<date>.jsonl dated copy of the local
+                                         manifest index, uploaded on
+                                         every successful run so the
+                                         restore index survives losing
+                                         this machine (lane 4475)
 Files over PART bytes are split into <key>.partNNN objects plus a
 <key>.manifest.json object recording whole-file and per-part size and
 sha256. Restore joins the parts in order and verifies the hashes.
@@ -27,7 +32,8 @@ Verification, every upload: the worker response size must equal the
 local size, then the R2 object list must show every part and the
 manifest object with the same size and etag. A mismatch fails the run.
 --verify-only re-checks every local manifest entry against the live
-R2 list without minting or uploading anything.
+R2 list without minting or uploading anything, and names a missing
+manifest index object as a problem.
 
 Retention: nothing is pruned. When the goat-backup prefix reaches
 WARN_BYTES (8 GB of the 10 GB free tier) the run logs a WARN line and
@@ -863,6 +869,55 @@ def repo_bundle(repo, day):
     return man
 
 
+MANIFEST_INDEX_PREFIX = "goat-backup/manifest-index/"
+
+
+def upload_manifest_index(day=None):
+    """Upload the local manifest index as a dated bucket object.
+
+    The index is the restore map for unsplit files. Keeping the
+    only copy on this machine means losing the machine leaves a
+    bucket of dated archives with no index (lane 4475 gap 5).
+    The local bytes upload as-is through mint plus upload, never
+    upload_split, so the index gains no entry for itself and the
+    uploaded bytes hash match the local index exactly. Worker
+    size, then list size and etag, are verified like every other
+    upload. A missing local index refuses before minting.
+    """
+    if not MANIFEST.exists():
+        raise RuntimeError(
+            "manifest index upload refused: no local manifest index")
+    day = day or datetime.now(WAT).date().isoformat()
+    key = f"{MANIFEST_INDEX_PREFIX}{day}.jsonl"
+    size = MANIFEST.stat().st_size
+    sha = base.sha256_file(MANIFEST)
+    tokens = mint([key])
+    r = upload(MANIFEST, key, tokens[key])
+    if int(r["size"]) != size:
+        raise RuntimeError(
+            f"{key}: worker size {r['size']} != local {size}")
+    entry = {"key": key, "size": size, "sha256": sha,
+             "parts": [{"key": key, "size": size, "sha256": sha,
+                        "etag": _norm_etag(r["etag"])}]}
+    problems = verify_remote(entry, list_r2())
+    if problems:
+        raise RuntimeError(
+            "manifest index verify failed: " + "; ".join(problems))
+    log(f"verified manifest index {key} size={size} sha256={sha}")
+    return entry
+
+
+def _upload_index_or_fail():
+    """Index upload for a successful run path. Failure is named
+    and fails the run, never a silent gap in the restore map."""
+    try:
+        upload_manifest_index()
+        return True
+    except Exception as e:
+        log(f"FAIL manifest index: {_safe_error(e)}")
+        return False
+
+
 def verify_only():
     entries = manifest()
     if not entries:
@@ -879,6 +934,11 @@ def verify_only():
         else:
             log(f"verify ok {key} size={entry['size']} "
                 f"parts={len(entry.get('parts') or [])}")
+    if not any(o["key"].startswith(MANIFEST_INDEX_PREFIX)
+               for o in objects):
+        failed.append("manifest-index")
+        log("verify FAIL manifest index: no "
+            f"{MANIFEST_INDEX_PREFIX}<date>.jsonl object in R2 list")
     log(f"R2 goat-backup objects={len(objects)} total_bytes={total} "
         f"free_tier_bytes={FREE_TIER_BYTES}")
     if total >= WARN_BYTES:
@@ -953,13 +1013,13 @@ def main():
             return 1
         log(f"done engine snapshot key={man['key']} size={man['size']} "
             f"sha256={man['sha256']} repo_head_sha={man['repo_head_sha']}")
-        return 0
+        return 0 if _upload_index_or_fail() else 1
     if a.repo_bundle_only:
         try:
             man = repo_bundle(a.repo,
                               datetime.now(WAT).date().isoformat())
             log(f"done repo bundle {man['key'] if man else 'skipped'}")
-            return 0
+            return 0 if _upload_index_or_fail() else 1
         except Exception as e:
             log(f"FAIL repo bundle: {_safe_error(e)}")
             return 1
@@ -1038,6 +1098,8 @@ def main():
     except Exception as e:
         log(f"FAIL final R2 list: {_safe_error(e)}")
         failed.append("final-list")
+    if not failed and not _upload_index_or_fail():
+        failed.append("manifest-index")
     log(f"done uploaded={uploaded} failed={failed}")
     return 1 if failed else 0
 

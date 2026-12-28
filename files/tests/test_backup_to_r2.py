@@ -839,6 +839,13 @@ class PreflightAndLock(unittest.TestCase):
             mock.patch.object(r2, "upload_split",
                               lambda out, key: order.append("upload")),
             mock.patch.object(r2, "repo_bundle", lambda repo, day: None),
+            # Lane 4491: a successful run now uploads the manifest
+            # index last. Faked at the same worker boundary as
+            # upload_split above; the real index upload has its
+            # own ManifestIndex tests.
+            mock.patch.object(
+                r2, "upload_manifest_index",
+                lambda day=None: order.append("index")),
         ]
 
     def test_preflight_list_runs_before_compression(self):
@@ -853,6 +860,7 @@ class PreflightAndLock(unittest.TestCase):
                     mock.patch.stopall()
             self.assertEqual(rc, 0)
             self.assertLess(order.index("list"), order.index("compress"))
+            self.assertLess(order.index("upload"), order.index("index"))
 
     def test_preflight_failure_fails_before_compression(self):
         with tempfile.TemporaryDirectory() as td:
@@ -997,3 +1005,91 @@ class RestoreDownload(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManifestIndex(unittest.TestCase):
+    """Lane 4475 slice 2: the local manifest index is itself backed
+    up, so losing the machine does not lose the restore index."""
+
+    def _index_env(self, td):
+        td = Path(td)
+        manifest_path = td / "r2_backup_manifest.jsonl"
+        manifest_path.write_text(
+            json.dumps(entry()) + "\n"
+            + json.dumps({"key": "goat-backup/runs/x.tar.xz"}) + "\n")
+        uploaded = {}
+
+        def fake_upload(path, key, token):
+            blob = Path(path).read_bytes()
+            uploaded[key] = blob
+            return {"size": len(blob),
+                    "etag": hashlib.md5(blob).hexdigest()}
+
+        def fake_list():
+            return [{"key": k, "size": len(v),
+                     "etag": hashlib.md5(v).hexdigest()}
+                    for k, v in uploaded.items()]
+
+        patches = [
+            mock.patch.object(r2, "MANIFEST", manifest_path),
+            mock.patch.object(r2, "LOG", td / "r2.log"),
+            mock.patch.object(
+                r2, "mint", lambda keys: {k: "tok" for k in keys}),
+            mock.patch.object(r2, "upload", fake_upload),
+            mock.patch.object(r2, "list_r2", fake_list),
+        ]
+        return manifest_path, uploaded, patches
+
+    def test_index_object_bytes_hash_match_local_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            manifest_path, uploaded, patches = self._index_env(td)
+            for p in patches:
+                p.start()
+            try:
+                result = r2.upload_manifest_index(day="2026-12-28")
+            finally:
+                for p in patches:
+                    p.stop()
+            key = "goat-backup/manifest-index/2026-12-28.jsonl"
+            self.assertEqual(result["key"], key)
+            self.assertIn(key, uploaded)
+            self.assertEqual(
+                hashlib.sha256(uploaded[key]).hexdigest(),
+                hashlib.sha256(manifest_path.read_bytes()).hexdigest())
+            # The index gains no entry for itself.
+            self.assertNotIn(b"manifest-index", uploaded[key])
+
+    def test_missing_local_index_refuses_before_mint(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            minted = []
+            with mock.patch.object(r2, "MANIFEST", td / "absent.jsonl"), \
+                    mock.patch.object(r2, "LOG", td / "r2.log"), \
+                    mock.patch.object(
+                        r2, "mint",
+                        lambda keys: minted.append(keys) or {}):
+                with self.assertRaises(RuntimeError):
+                    r2.upload_manifest_index(day="2026-12-28")
+            self.assertEqual(minted, [])
+
+    def _verify_only(self, td, extra_objects):
+        td = Path(td)
+        manifest_path = td / "r2_backup_manifest.jsonl"
+        manifest_path.write_text(json.dumps(entry()) + "\n")
+        with mock.patch.object(r2, "MANIFEST", manifest_path), \
+                mock.patch.object(r2, "LOG", td / "r2.log"), \
+                mock.patch.object(
+                    r2, "list_r2",
+                    lambda: objects() + extra_objects):
+            return r2.verify_only()
+
+    def test_verify_only_names_missing_index_object(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self._verify_only(td, []), 1)
+
+    def test_verify_only_passes_with_index_object(self):
+        with tempfile.TemporaryDirectory() as td:
+            index = [{"key": "goat-backup/manifest-index/"
+                             "2026-12-28.jsonl",
+                      "size": 10, "etag": "ei"}]
+            self.assertEqual(self._verify_only(td, index), 0)
