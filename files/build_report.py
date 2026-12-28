@@ -24,7 +24,9 @@ import json
 import math
 import os
 import re
+import stat
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -3251,6 +3253,46 @@ def reaudit_stale_verdicts(verdicts, enrichment):
     return repaired.get("verdicts") or verdicts, stats
 
 
+def _atomic_write_json(path, doc, indent=2, ensure_ascii=True,
+                       trailing_newline=False):
+    """Atomic JSON write: readers never see a half written file.
+
+    Inputs: target path, the document, and the exact byte format
+    the caller wrote before. Outputs: none. Failure behaviour:
+    the temp is an exclusive mkstemp inode in the target folder,
+    so a planted link at a fixed or predictable temp name or at
+    the target is never written through. Existing permission bits
+    are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps
+    the old target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".build-report-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=ensure_ascii,
+                      indent=indent)
+            if trailing_newline:
+                fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def persist_repaired_verdicts(verdicts_data, verdicts, stats,
                               base=None):
     """Write re-audit repairs back to verdicts.json, atomically.
@@ -3271,11 +3313,9 @@ def persist_repaired_verdicts(verdicts_data, verdicts, stats,
     doc = dict(verdicts_data or {})
     doc["verdicts"] = verdicts
     path = os.path.join(base or BASE, "verdicts.json")
-    tmp = "%s.tmp.%d" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, ensure_ascii=False, indent=1)
-        fh.write("\n")
-    os.replace(tmp, path)
+    _atomic_write_json(
+        path, doc, indent=1, ensure_ascii=False,
+        trailing_newline=True)
     return True
 
 
@@ -5916,10 +5956,7 @@ def _write_oracle_native_held_artefact(verdicts_sorted,
     held = oracle_native_slips.build_held_artefact(
         verdicts_sorted, generation_id=generation_id)
     path = os.path.join(BASE, "oracle_native_categories.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(held, fh, indent=2)
-    os.replace(tmp, path)
+    _atomic_write_json(path, held)
     return path
 
 
