@@ -553,7 +553,13 @@ def audit_blocked(v):
     slip eligibility, slip admission, booking parity and the
     release gate already apply, so the card can never call a
     final watchlist while the slip builder admits it. A stale
-    audit and UNVERIFIABLE still fence every row here.
+    audit still fences every row here. UNVERIFIABLE fences
+    every row except the exact signed corners final, lane
+    5654: slip admission and the release gate already treat
+    that label as printed ranking evidence on a signed final,
+    so the card must not watchlist a signed corners pick the
+    builder admits. An unsigned corners leg still needs a
+    SUPPORTED audit in gate_pass below.
     Synthetic legs keep the audit fence only in the signed
     leg own market (A1 adopted 25 Dec 2026 under Peter
     delegated approval); cross-market legs are labelled
@@ -563,7 +569,7 @@ def audit_blocked(v):
         return True
     label = accepted_audit_label(v)
     if label == "UNVERIFIABLE":
-        return True
+        return not (arbiter_final(v) and _is_corners(v))
     if label == "NOT_SUPPORTED":
         return not arbiter_final(v)
     return False
@@ -662,10 +668,11 @@ def gate_pass(v, booking_time=None):
     0 slip-eligible while slips booked from the same pool).
     The rule is the slip builder clean-pool admission: a bookable
     SELECTION, not thin, not Under or GG-No, no audit bar
-    (NOT_SUPPORTED on an unsigned row, UNVERIFIABLE or stale
-    audit, fresh audit required; NOT_SUPPORTED on the exact
-    signed Arbiter final ranks behind cleaner legs and never
-    watchlists it, lane 229), not speculative-only, and
+    (NOT_SUPPORTED on an unsigned row, UNVERIFIABLE except on
+    the exact signed corners final, or stale audit, fresh
+    audit required; NOT_SUPPORTED on the exact signed Arbiter
+    final ranks behind cleaner legs and never watchlists it,
+    lane 229), not speculative-only, and
     leg_parity admission
     (coherence proven) with shippable probability proof.
     Ranking labels (negative EV, story disagreement, weak audit,
@@ -748,7 +755,8 @@ def watchlist_reason(v, booking_time=None):
                      "Arbiter signed it as the final selection, "
                      "so that label ranks it behind cleaner "
                      "legs and does not fence it")
-    elif label == "UNVERIFIABLE":
+    elif label == "UNVERIFIABLE" and not (
+            arbiter_final(v) and _is_corners(v)):
         parts.append("the evidence check could not verify it, so it is analysis only")
     if audit_stale(v):
         state = audit_state(v)
