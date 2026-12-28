@@ -157,8 +157,7 @@ const strippedRow = ([category, name, kind]) => ({
 });
 function mergeStripped(existing, found, kind) {
   const byId = new Map();
-  for (const row of [...(Array.isArray(existing) ? existing : []),
-    ...(Array.isArray(found) ? found : [])]) {
+  for (const row of [...snapshotRows(existing, 512), ...snapshotRows(found, 512)]) {
     const def = resolveDef(row);
     if (def && def[2] === kind && !byId.has(def[0])) byId.set(def[0], strippedRow(def));
   }
@@ -304,10 +303,27 @@ const recordedLink = (row) => {
 // Reason labels are bounded the same way, with room for a full
 // plain sentence. A label carrying markup or a code shaped token
 // falls back to the fixed reason for that row state.
+// Lane 4824: script scheme detector with a word boundary, so
+// honest Metadata: text passes while java script: obfuscation
+// and a scheme after punctuation still refuse.
+const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
+// Lane 4824: guarded array snapshot by index, never iterator
+// or slice, so proxy traps fail closed to the rows read so far.
+const snapshotRows = (value, max = 2000) => {
+  const out = [];
+  try {
+    if (!Array.isArray(value)) return out;
+    const len = Math.min(value.length, max);
+    for (let i = 0; i < len; i += 1) {
+      try { out.push(value[i]); } catch { out.push(null); }
+    }
+  } catch { return out; }
+  return out;
+};
 function boundLabel(value, fallback) {
   if (typeof value !== 'string') return fallback;
   const t = value.trim();
-  if (!t || t.length > 240 || codeShaped(t)) return fallback;
+  if (!t || t.length > 240 || codeShaped(t) || scriptScheme(t)) return fallback;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : fallback;
 }
 const readField = (row, field) => {
@@ -411,8 +427,7 @@ export function mergeUnknownRows(existing, found) {
   // Hostile shapes fail closed: a non-array existing value, a
   // non-object row, or a flood of rows names placeholders, capped,
   // and never throws or takes the board down.
-  const rows = [...(Array.isArray(existing) ? existing : []),
-    ...(Array.isArray(found) ? found : [])].slice(0, 128);
+  const rows = [...snapshotRows(existing, 128), ...snapshotRows(found, 128)].slice(0, 128);
   const byKey = new Map();
   for (const row of rows) {
     let named;
@@ -442,20 +457,19 @@ export function mergeUnknownRows(existing, found) {
 // javascript, data, and vbscript, including whitespace and
 // control character obfuscation, so a scheme never echoes
 // verbatim in a pick, rationale, market, or specifier field.
-const scriptScheme = (value) => /(?:javascript|data|vbscript)\s*:/i
-  .test(value.replace(/[\x00-\x20\x7f]/g, ''));
 const boundText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
   && !scriptScheme(value) ? value : null;
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 const boundId = (value) => typeof value === 'string'
-  && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : null;
+  && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
+  && !scriptScheme(value) ? value : null;
 const boundNum = (value) => Number.isFinite(value) ? value : null;
 const boundStrings = (value, max = 20) => Array.isArray(value)
-  ? value.slice(0, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
+  ? snapshotRows(value, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
 const boundIds = (value) => Array.isArray(value)
-  ? value.slice(0, 2000).map(boundId).filter(Boolean) : null;
+  ? snapshotRows(value, 2000).map(boundId).filter(Boolean) : null;
 export function cleanSelection(selection) {
   if (!selection || typeof selection !== 'object') return null;
   const out = {};
@@ -482,7 +496,7 @@ export function cleanEarlyReport(report) {
 }
 function cleanLegTuples(legs) {
   if (!Array.isArray(legs)) return null;
-  return legs.slice(0, 60).map((leg) => {
+  return snapshotRows(legs, 60).map((leg) => {
     const specifier = readField(leg, 'specifier');
     return {
       eventId: boundId(readField(leg, 'eventId')
@@ -513,8 +527,7 @@ function cleanCodesDoc(doc) {
   }
   const slips = [];
   const seen = new Set();
-  for (const slip of (Array.isArray(readField(doc, 'slips'))
-    ? readField(doc, 'slips') : []).slice(0, 128)) {
+  for (const slip of snapshotRows(readField(doc, 'slips'), 128)) {
     if (isOracleNonsenior(slip)) continue;
     const def = resolveDef(slip);
     if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
@@ -538,8 +551,7 @@ function cleanCodesDoc(doc) {
 }
 function cleanVerdictsDoc(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const verdicts = (Array.isArray(readField(doc, 'verdicts'))
-    ? readField(doc, 'verdicts') : []).slice(0, 2000).map((v) => ({
+  const verdicts = snapshotRows(readField(doc, 'verdicts'), 2000).map((v) => ({
     eventId: boundId(readField(v, 'eventId') ?? readField(v, 'event_id')),
     home: boundText(readField(v, 'home'), 120),
     away: boundText(readField(v, 'away'), 120),
@@ -598,9 +610,8 @@ export function sanitizeBoardPayload(payload) {
     out.categoryVersion = categoryVersion;
   }
   if (hasField(payload, 'selections')) {
-    out.selections = (Array.isArray(readField(payload, 'selections'))
-      ? readField(payload, 'selections') : [])
-      .slice(0, 2000).map(cleanSelection).filter(Boolean);
+    out.selections = snapshotRows(readField(payload, 'selections'), 2000)
+      .map(cleanSelection).filter(Boolean);
   }
   if (hasField(payload, 'earlyReport')) {
     out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
@@ -618,7 +629,7 @@ export function sanitizeBoardPayload(payload) {
   // approved rows rebuilt, shadow and retired stripped and
   // reported, unknown named with code stripped.
   const fenceRows = (rows, collect) => {
-    for (const row of Array.isArray(rows) ? rows : []) {
+    for (const row of snapshotRows(rows, 512)) {
       if (isOracleNonsenior(row)) { unknown.push(row); continue; }
       const def = resolveDef(row);
       if (!def) { unknown.push(row); continue; }

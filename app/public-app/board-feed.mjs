@@ -505,13 +505,15 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
 // spellings, javascript, data, and vbscript, including
 // whitespace and control character obfuscation, so a scheme
 // never echoes in a fixture rationale or coverage issue.
-const scriptScheme = (value) => /(?:javascript|data|vbscript)\s*:/i
-  .test(value.replace(/[\x00-\x20\x7f]/g, ''));
+// Lane 4824: scheme boundary, honest Metadata: passes,
+// java script: obfuscation refuses.
+const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
   && !scriptScheme(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
-  && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : null;
+  && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
+  && !scriptScheme(value) ? value : null;
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
   const explanation = field(f, 'explanation');
