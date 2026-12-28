@@ -36,7 +36,11 @@ Rules enforced here, in one place:
   identity: a non-text category, market, outcome or event
   identity, a non-scalar or unbounded specifier, unbounded odds,
   a corrupt journal or slips container, and a non-list entries
-  value. A ready row never mints beside a held identical row
+  value. Exact plain type is checked before any equality, length
+  or truthiness test, so a hostile value cannot raise through
+  the guard itself, and the key fallback obeys the same identity
+  bound as book_as. A ready row never mints beside a held
+  identical row
   whose journal record is corrupt, carries no code, or matches
   the leg set hash while its counts or category mismatch.
 - The journal leg identity hash binds booked odds, so it cannot
@@ -63,7 +67,23 @@ BOOKING_ELIGIBLE = tuple(
 
 
 def _text(value):
-    return " ".join(str(value or "").split())
+    """Whitespace-normalised exact text; callers check type."""
+    return " ".join(value.split())
+
+
+def _first(*values):
+    """First present field value, skipping absent and empty text.
+
+    A falsy hostile container is present, not absent: it must
+    reach the identity reader and hold by name instead of
+    masking the honest field behind it. No equality or
+    truthiness test runs on the value itself.
+    """
+    for value in values:
+        if value is not None and not (
+                type(value) is str and value == ""):
+            return value
+    return None
 
 
 def _identity_text(value, name):
@@ -72,9 +92,9 @@ def _identity_text(value, name):
     A container, boolean or number is never stringified into an
     invented market or outcome identity.
     """
-    if value is None or value == "":
+    if value is None:
         return ""
-    if not isinstance(value, str) or len(value) > 256:
+    if type(value) is not str or len(value) > 256:
         raise ValueError(
             "native leg %s is not plain bounded text" % name)
     return _text(value)
@@ -87,18 +107,14 @@ def _event_text(value):
     is checked before any text conversion, so a huge integer
     holds by name instead of raising on conversion.
     """
-    if value is None or value == "":
+    if value is None:
         return ""
-    if isinstance(value, bool) or not isinstance(
-            value, (str, int)):
-        raise ValueError(
-            "native leg eventId is not plain bounded text")
-    if isinstance(value, int):
+    if type(value) is int:
         if abs(value) > 10 ** 18:
             raise ValueError(
                 "native leg eventId is not plain bounded text")
         return str(value)
-    if len(value) > 256:
+    if type(value) is not str or len(value) > 256:
         raise ValueError(
             "native leg eventId is not plain bounded text")
     return _text(value)
@@ -106,7 +122,7 @@ def _event_text(value):
 
 def _safe_reason(value, fallback):
     """Bounded plain reason text, never raw markup or a scheme."""
-    if not isinstance(value, str):
+    if type(value) is not str:
         return fallback
     if "<" in value or ">" in value or re.search(
             r"(?i)\b(?:javascript|data|vbscript)\s*:", value):
@@ -124,38 +140,43 @@ def journal_leg(leg):
     Raises ValueError naming the missing part, never guessing a
     market from a fixture label.
     """
-    if not isinstance(leg, dict):
+    if type(leg) is not dict:
         raise ValueError("native leg is not a record")
     book = leg.get("book_as")
-    book = book if isinstance(book, dict) else {}
-    market = _identity_text(
-        book.get("market_name") or leg.get("market")
-        or leg.get("_market"), "market")
-    outcome = _identity_text(
-        book.get("selection_desc") or leg.get("outcome")
-        or leg.get("_outcome"), "outcome")
+    book = book if type(book) is dict else {}
+    market = _identity_text(_first(
+        book.get("market_name"), leg.get("market"),
+        leg.get("_market")), "market")
+    outcome = _identity_text(_first(
+        book.get("selection_desc"), leg.get("outcome"),
+        leg.get("_outcome")), "outcome")
     specifier = book.get("specifier")
     if specifier is None:
         specifier = leg.get("specifier")
-    if (not market or not outcome) and isinstance(leg.get("key"), str):
-        parts = str(leg["key"]).split("|")
+    if (not market or not outcome) and type(leg.get("key")) is str:
+        # The key fallback is the same identity as book_as, so
+        # every part obeys the same bound. An unbounded part
+        # holds by name instead of reaching the journal hash.
+        if len(leg["key"]) > 3 * 256 + 2:
+            raise ValueError(
+                "native leg key is not plain bounded text")
+        parts = leg["key"].split("|")
         if len(parts) == 3:
-            market = market or _text(parts[0])
+            market = market or _identity_text(parts[0], "market")
             specifier = parts[1] if specifier is None else specifier
-            outcome = outcome or _text(parts[2])
+            outcome = outcome or _identity_text(parts[2], "outcome")
     if specifier is not None and (
-            isinstance(specifier, bool)
-            or not isinstance(specifier, (str, int, float))
-            or (isinstance(specifier, str)
+            type(specifier) not in (str, int, float)
+            or (type(specifier) is str
                 and len(specifier) > 256)
-            or (isinstance(specifier, int)
+            or (type(specifier) is int
                 and abs(specifier) > 10 ** 18)
-            or (isinstance(specifier, float)
+            or (type(specifier) is float
                 and not math.isfinite(specifier))):
         raise ValueError(
             "native leg specifier is not a plain value")
-    event_id = _event_text(
-        leg.get("eventId") or leg.get("event_id"))
+    event_id = _event_text(_first(
+        leg.get("eventId"), leg.get("event_id")))
     missing = [name for name, value in (
         ("eventId", event_id), ("market", market),
         ("outcome", outcome)) if not value]
@@ -163,9 +184,9 @@ def journal_leg(leg):
         raise ValueError(
             "native leg identity is missing %s" % ", ".join(missing))
     odds = leg.get("odds")
-    if isinstance(odds, bool) or (
-            isinstance(odds, int) and abs(odds) > 10 ** 6) or (
-            isinstance(odds, str) and len(odds) > 32):
+    if type(odds) not in (str, int, float) or (
+            type(odds) is int and abs(odds) > 10 ** 6) or (
+            type(odds) is str and len(odds) > 32):
         odds = None
     try:
         odds = float(odds)
@@ -180,10 +201,12 @@ def journal_leg(leg):
         "specifier": "" if specifier is None else str(specifier),
         "outcome": outcome,
         "odds": odds,
-        "home": _text(leg.get("home")) if isinstance(
-            leg.get("home"), str) else "",
-        "away": _text(leg.get("away")) if isinstance(
-            leg.get("away"), str) else "",
+        "home": _text(leg.get("home")) if type(
+            leg.get("home")) is str
+            and len(leg.get("home")) <= 256 else "",
+        "away": _text(leg.get("away")) if type(
+            leg.get("away")) is str
+            and len(leg.get("away")) <= 256 else "",
     }
 
 
@@ -200,12 +223,18 @@ def _checked_legs(entry):
     raw_legs = entry.get("legs")
     if raw_legs is None:
         raw_legs = []
-    if not isinstance(raw_legs, (list, tuple)):
+    if type(raw_legs) not in (list, tuple):
         raise ValueError("native legs are not a list")
     legs = []
     seen = set()
     for raw in raw_legs:
-        if isinstance(raw, dict) and is_simulated_fixture(raw):
+        try:
+            simulated = type(raw) is dict and \
+                is_simulated_fixture(raw)
+        except Exception:
+            raise ValueError(
+                "native leg fixture shape is unreadable")
+        if simulated:
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
         leg = journal_leg(raw)
@@ -231,18 +260,22 @@ def journal_record_for(entry, code, reload_verified=False):
     code that fails shape, and writes the existing booking
     journal schema so validate_journal_entry accepts it as is.
     """
-    if not isinstance(entry, dict):
+    if type(entry) is not dict:
         raise ValueError("native entry is not a record")
     kind = entry.get("category")
-    if isinstance(kind, str) and kind in PRINT_ONLY:
+    if type(kind) is str and kind in PRINT_ONLY:
         raise ValueError(PRINT_ONLY[kind])
-    if not isinstance(kind, str) or kind not in BOOKING_ELIGIBLE:
+    if type(kind) is not str:
+        raise ValueError("native category is not text")
+    if kind not in BOOKING_ELIGIBLE:
         raise ValueError(
             "unknown native category (%s)"
             % booking_journal.safe_category_label(kind))
     legs = _checked_legs(entry)
     if not legs:
         raise ValueError("empty native category never books")
+    if type(code) is not str:
+        raise ValueError("not a booking code (shape only)")
     code = booking_links.validate_share_code(code)
     combined = 1.0
     for leg in legs:
@@ -265,10 +298,10 @@ def journal_record_for(entry, code, reload_verified=False):
 
 def _row(entry, state, reason, legs=None, code=None,
          reload_verified=False, reload_drift=None, alias_of=None):
-    if not isinstance(entry, dict):
+    if type(entry) is not dict:
         raise ValueError("native entry is not a record")
     kind = entry.get("category")
-    known = kind if isinstance(kind, str) and kind in DISPLAY \
+    known = kind if type(kind) is str and kind in DISPLAY \
         else None
     return {
         "category": known,
@@ -290,17 +323,19 @@ def _row(entry, state, reason, legs=None, code=None,
 
 def _reload_check(kind, legs, code, reload_legs):
     """(verified, reason, drift) for one claimed code."""
-    if not isinstance(reload_legs, dict):
+    if type(reload_legs) is not dict:
         return False, "reload proof missing for the journal code", []
     supplied = reload_legs.get(code)
     if supplied is None:
         return False, "reload proof missing for the journal code", []
-    if not isinstance(supplied, (list, tuple)):
+    if type(supplied) not in (list, tuple):
         return False, "reload legs are not a list", []
     try:
         reloaded = [journal_leg(leg) for leg in supplied]
-    except (ValueError, TypeError) as exc:
+    except ValueError as exc:
         return False, "reload legs unreadable: %s" % exc, []
+    except Exception:
+        return False, "reload legs unreadable", []
     if len(reloaded) != len(legs) or \
             booking_journal.leg_set_hash(reloaded, kind) != \
             booking_journal.leg_set_hash(legs, kind):
@@ -337,14 +372,14 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     hold the later row by name, never silently orphan a code.
     """
     container_corrupt = None
-    if not isinstance(journal, dict):
+    if type(journal) is not dict:
         container_corrupt = "journal container is corrupt"
         journal = {}
     slips = journal.get("slips", {})
-    if not isinstance(slips, dict):
+    if type(slips) is not dict:
         container_corrupt = "journal slips container is corrupt"
         slips = {}
-    if not isinstance(entries, (list, tuple)):
+    if type(entries) not in (list, tuple):
         return [_row(
             {}, "held",
             "native entries are not a list; held, never booked")]
@@ -353,14 +388,13 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     tombstoned = set()
     journal_blocked = set()
     for entry in entries:
-        entry = entry if isinstance(entry, dict) else {}
+        entry = entry if type(entry) is dict else {}
         kind = entry.get("category")
-        if not isinstance(kind, str):
+        if type(kind) is not str:
             rows.append(_row(
                 entry, "held",
-                "native category is not text (%s); held, never "
-                "booked"
-                % booking_journal.safe_category_label(kind)))
+                "native category is not text; held, never "
+                "booked"))
             identity_sets.append(None)
             continue
         if kind in PRINT_ONLY:
@@ -374,7 +408,10 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 % booking_journal.safe_category_label(kind)))
             identity_sets.append(None)
             continue
-        if not entry.get("legs"):
+        raw_legs = entry.get("legs")
+        if raw_legs is None or (
+                type(raw_legs) in (list, tuple)
+                and len(raw_legs) == 0):
             rows.append(_row(
                 entry, "empty",
                 _safe_reason(
@@ -388,6 +425,12 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             rows.append(_row(entry, "held", str(exc)))
             identity_sets.append(None)
             continue
+        except Exception:
+            rows.append(_row(
+                entry, "held",
+                "native legs are unreadable; held, never booked"))
+            identity_sets.append(None)
+            continue
         identity_sets.append(
             frozenset(_identity(leg) for leg in legs))
         if container_corrupt is not None:
@@ -399,7 +442,9 @@ def resolve_native_booking(entries, journal, reload_legs=None,
         leg_set = booking_journal.leg_set_hash(legs, kind)
         record = slips.get(kind)
         recorded_code = (record.get("code")
-                         if isinstance(record, dict) else None)
+                         if type(record) is dict else None)
+        if type(recorded_code) is not str:
+            recorded_code = None
         try:
             tombstone = booking_journal.tombstone_match(
                 journal, kind, generation_id, leg_set,
@@ -408,6 +453,11 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             rows.append(_row(
                 entry, "held",
                 "journal tombstones corrupt: %s" % exc, legs=legs))
+            continue
+        except Exception:
+            rows.append(_row(
+                entry, "held",
+                "journal tombstones corrupt", legs=legs))
             continue
         if tombstone is not None:
             tombstoned.add(len(rows))
@@ -424,13 +474,20 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         try:
             checked = booking_journal.validate_journal_entry(
-                kind, dict(record) if isinstance(record, dict)
+                kind, dict(record) if type(record) is dict
                 else record)
-        except (ValueError, TypeError) as exc:
+        except ValueError as exc:
             journal_blocked.add(len(rows))
             rows.append(_row(
                 entry, "held",
                 "journal entry corrupt, booking blocked: %s" % exc,
+                legs=legs))
+            continue
+        except Exception:
+            journal_blocked.add(len(rows))
+            rows.append(_row(
+                entry, "held",
+                "journal entry corrupt, booking blocked",
                 legs=legs))
             continue
         code = checked.get("code")
