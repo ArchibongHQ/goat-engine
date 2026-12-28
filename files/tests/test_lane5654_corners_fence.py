@@ -1763,6 +1763,128 @@ class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
             board_presentation.clean_dashes(["ab", "cd"]),
             str(["ab", "cd"]))
 
+    def test_full_invisible_separator_label_variants_read(self):
+        # Lanes 5906 and 5907: tag, shorthand, musical,
+        # specials and control characters, separator
+        # variants, fullwidth letters and combining marks
+        # evaded the known label readings.
+        import time
+        for ch in ("\U000e0061", "\U000e0001", "\u180b",
+                   "\U0001bca0", "\U0001d173", "\ufff0",
+                   "\x00", "\x7f", "\x1b"):
+            row = corners_row(
+                gate_labels=["evidence" + ch + "_audit_stale"])
+            self.assertTrue(
+                board_presentation.audit_stale(row), repr(ch))
+            row = corners_row(
+                evidence_verdict="NOT" + ch + "_SUPPORTED",
+                goal_verifier=None)
+            self.assertEqual(
+                board_presentation.accepted_audit_label(row),
+                "NOT_SUPPORTED", repr(ch))
+        for label in ("evidence-audit-stale",
+                      "evidence audit stale",
+                      "evidence.audit.stale"):
+            self.assertTrue(board_presentation.audit_stale(
+                corners_row(gate_labels=[label])), label)
+        for verdict in (
+                "\uff2e\uff2f\uff34_\uff33\uff35\uff30"
+                "\uff30\uff2f\uff32\uff34\uff25\uff24",
+                "NOT_SUPPORTE\u0301D", "NOT-SUPPORTED"):
+            row = corners_row(evidence_verdict=verdict,
+                              goal_verifier=None)
+            self.assertEqual(
+                board_presentation.accepted_audit_label(row),
+                "NOT_SUPPORTED", repr(verdict))
+        # A huge unknown label reads in bounded time, and
+        # honest labels stay exact beside the variants.
+        start = time.time()
+        board_presentation._labels(corners_row(
+            gate_labels=["Z" * 2000000] * 20))
+        self.assertLess(time.time() - start, 1.0)
+        self.assertEqual(
+            board_presentation._labels(corners_row(
+                gate_labels=["negative_ev", "custom_label"])),
+            ["negative_ev", "custom_label"])
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_nested_bytes_generator_label_shapes_read(self):
+        # Lanes 5906 and 5907: nested, bytes and
+        # generator label shapes, and list or bytes
+        # audit verdicts, evaded the fence.
+        for labels in ([["evidence_audit_stale"]],
+                       [("evidence_audit_stale",)],
+                       [b"evidence_audit_stale"],
+                       b"evidence_audit_stale",
+                       (x for x in ["evidence_audit_stale"])):
+            row = corners_row(gate_labels=labels)
+            self.assertTrue(
+                board_presentation.audit_stale(row),
+                type(labels).__name__)
+            if hasattr(labels, "__next__"):
+                # A generator is consumed by the first
+                # reading, so the gate check records a
+                # fresh generator with the same label.
+                row = corners_row(gate_labels=(
+                    x for x in ["evidence_audit_stale"]))
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW),
+                type(labels).__name__)
+        cyclic = []
+        cyclic.append(cyclic)
+        cyclic.append("evidence_audit_stale")
+        self.assertTrue(board_presentation.audit_stale(
+            corners_row(gate_labels=cyclic)))
+        for verdict in (["NOT_SUPPORTED"],
+                        b"NOT_SUPPORTED",
+                        [["NOT_SUPPORTED"]]):
+            row = corners_row(evidence_verdict=verdict,
+                              goal_verifier=None)
+            self.assertEqual(
+                board_presentation.accepted_audit_label(row),
+                "NOT_SUPPORTED", repr(verdict))
+        # Honest readings stay exact beside the shapes.
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row()), "UNVERIFIABLE")
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_array_deque_released_view_leaf_budget(self):
+        # Lanes 5906 and 5907: array leaves and deque
+        # containers printed whole past the bound, and a
+        # released memoryview raised.
+        import array
+        import collections
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                [array.array("B", b"x" * 20000)]), "")
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                [array.array("B", b"x" * 9000),
+                 array.array("B", b"y" * 9000)]), "")
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                collections.deque(
+                    ["x" * 9000, "y" * 9000])), "")
+        view = memoryview(bytearray(b"x" * 10))
+        view.release()
+        self.assertEqual(
+            board_presentation.clean_dashes([view]), "")
+        self.assertEqual(
+            board_presentation._safe_repr(view),
+            "not recorded")
+        # Honest small readings stay exact.
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                [array.array("B", b"ab")]),
+            str([array.array("B", b"ab")]))
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                collections.deque(["ab", "cd"])),
+            str(collections.deque(["ab", "cd"])))
+
 
 if __name__ == "__main__":
     unittest.main()
