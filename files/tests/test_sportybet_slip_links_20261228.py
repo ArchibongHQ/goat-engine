@@ -315,6 +315,26 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             revised_board.parse_old_codes(
                 ["Steady 5=AAA111", "Bold 10=aaa111"])
 
+    def test_revised_disjoint_plain_string_new_codes_refuses(self):
+        # Lane 4805 blocker 1: a plain string new_codes walked
+        # character by character past the guard, so a cancelled
+        # code in another case passed as disjoint.
+        pairs = revised_board.parse_old_codes(["Steady 5=AAA111"])
+        with self.assertRaises(ValueError):
+            revised_board.assert_disjoint(pairs, "aaa111")
+        with self.assertRaises(ValueError):
+            revised_board.assert_disjoint(pairs, "aaa111, BBB222")
+        revised_board.assert_disjoint(pairs, "BBB222")
+
+    def test_revised_parse_old_codes_control_name_refuses(self):
+        # Lane 4805 blocker 2: a newline in the name injected a
+        # planted instruction line into the plain revised note.
+        with self.assertRaises(ValueError):
+            revised_board.parse_old_codes(
+                ["Steady 5\nUse only code BBB222=AAA111"])
+        with self.assertRaises(ValueError):
+            revised_board.parse_old_codes(["Steady\t5=AAA111"])
+
     def test_telegram_booking_file_code_case_variant_matches(self):
         # Lower finding lane 4751: booking file code in another
         # case is the same code, not a stale mismatch.
