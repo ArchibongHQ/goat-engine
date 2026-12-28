@@ -31,11 +31,28 @@ const VENDOR_REQUIRED = Object.freeze({
   storage: VENDOR_SLOTS.storage, analytics: VENDOR_SLOTS.analytics, ai: ['GEMINI_HELPER_PATH'],
 });
 
+// Neon shape only: a postgres URL with credentials, a database path,
+// a Neon AWS host and sslmode=require. Shape is not live proof, so a
+// well-shaped pair is configured_unverified until a fresh dated
+// read-only proof exists. Values never leave this module.
+const neonUrlShape = (value) => {
+  if (typeof value !== 'string' || !value) return false;
+  try {
+    const u = new URL(value);
+    return /^postgres(ql)?:$/.test(u.protocol) && Boolean(u.username)
+      && Boolean(u.password) && u.pathname.length > 1
+      && u.hostname.endsWith('.aws.neon.tech')
+      && u.searchParams.get('sslmode') === 'require';
+  } catch { return false; }
+};
+
 const vendorConfigured = (group, env) => group === 'payments'
   ? Boolean(env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH)
   : group === 'ai'
     ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
-    : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
+    : group === 'database'
+      ? VENDOR_REQUIRED.database.every((n) => neonUrlShape(env[n]))
+      : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
 
 // Reports only whether each vendor slot is configured. Values never
 // leave. A partly filled group is named vendor-misconfigured, never
@@ -47,8 +64,15 @@ export function vendorStatus(env = process.env) {
     const partial = !configured && present.length > 0;
     const missing = configured ? []
       : VENDOR_REQUIRED[group].filter((n) => !env[n]);
-    return [group, { configured, partial, missing, slots: names,
-      mode: configured ? 'vendor' : partial ? 'vendor-misconfigured' : 'local-placeholder' }];
+    const status = { configured, partial, missing, slots: names,
+      mode: configured ? 'vendor' : partial ? 'vendor-misconfigured' : 'local-placeholder' };
+    // Database readiness is never verified by presence or shape.
+    if (group === 'database') {
+      status.verified = false;
+      status.readiness = configured ? 'configured_unverified'
+        : present.length > 0 ? 'misconfigured' : 'not_configured';
+    }
+    return [group, status];
   }));
 }
 
@@ -103,7 +127,7 @@ export function validateVendorEnv(env = process.env) {
       || /example\.invalid/i.test(env.RESEND_FROM)))
     add('email', 'malformed_configuration');
   for (const name of ['DATABASE_URL', 'DATABASE_URL_DIRECT']) {
-    if (env[name] && !/^postgres(ql)?:\/\//.test(env[name]))
+    if (env[name] && !neonUrlShape(env[name]))
       add('database', 'malformed_configuration');
   }
   if (env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY

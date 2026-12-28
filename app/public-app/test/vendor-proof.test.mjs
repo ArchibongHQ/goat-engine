@@ -248,3 +248,42 @@ test('umami track with a wrong host makes zero fetch calls', async () => {
     assert.equal(calls, 0, url);
   }
 });
+
+// Lane 4553: Neon status readiness. Presence and shape are not live
+// proof, and a malformed pair must never read as a configured database.
+test('neon status: malformed database pair reads misconfigured, never configured', () => {
+  const env = {
+    DATABASE_URL: 'postgres://u:p@db.example.invalid/neondb?sslmode=require',
+    DATABASE_URL_DIRECT: 'postgres://not-a-url',
+  };
+  const st = vendorStatus(env).database;
+  assert.equal(st.configured, false);
+  assert.equal(st.partial, true);
+  assert.equal(st.mode, 'vendor-misconfigured');
+  assert.equal(st.verified, false);
+  assert.equal(st.readiness, 'misconfigured');
+  assert.doesNotMatch(JSON.stringify(st), /example|not-a-url/);
+  const r = validateVendorEnv(env);
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => i.vendor === 'database'
+    && i.code === 'malformed_configuration'));
+  assert.doesNotMatch(JSON.stringify(r), /example|not-a-url/);
+});
+
+test('neon status: well-shaped pair is configured but never verified', () => {
+  const env = {
+    DATABASE_URL: 'postgres://u:p@ep-test-pooler.c-9.eu-central-1.aws.neon.tech/neondb?sslmode=require',
+    DATABASE_URL_DIRECT: 'postgres://u:p@ep-test.c-9.eu-central-1.aws.neon.tech/neondb?sslmode=require',
+  };
+  const st = vendorStatus(env).database;
+  assert.equal(st.configured, true);
+  assert.equal(st.mode, 'vendor');
+  assert.equal(st.verified, false);
+  assert.equal(st.readiness, 'configured_unverified');
+  assert.doesNotMatch(JSON.stringify(st), /ep-test|postgres/);
+  const absent = vendorStatus({}).database;
+  assert.equal(absent.configured, false);
+  assert.equal(absent.verified, false);
+  assert.equal(absent.readiness, 'not_configured');
+  assert.deepEqual(absent.missing, ['DATABASE_URL', 'DATABASE_URL_DIRECT']);
+});
