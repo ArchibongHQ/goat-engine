@@ -32,6 +32,11 @@ Rules enforced here, in one place:
 - Verified means exact reload identity in this call. A journal
   verified flag alone never verifies, because the flag is a claim
   and reload legs are the proof.
+- Hostile shapes hold by name, never crash and never invent an
+  identity: a non-text category, a non-scalar specifier, a corrupt
+  journal or slips container, and a non-list entries value. A
+  ready row never mints beside a held identical row whose journal
+  record is corrupt or carries no code for that same leg set.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -96,6 +101,13 @@ def journal_leg(leg):
             market = market or _text(parts[0])
             specifier = parts[1] if specifier is None else specifier
             outcome = outcome or _text(parts[2])
+    if specifier is not None and (
+            isinstance(specifier, bool)
+            or not isinstance(specifier, (str, int, float))
+            or (isinstance(specifier, float)
+                and not math.isfinite(specifier))):
+        raise ValueError(
+            "native leg specifier is not a plain value")
     event_id = _text(leg.get("eventId") or leg.get("event_id"))
     missing = [name for name, value in (
         ("eventId", event_id), ("market", market),
@@ -172,9 +184,9 @@ def journal_record_for(entry, code, reload_verified=False):
     if not isinstance(entry, dict):
         raise ValueError("native entry is not a record")
     kind = entry.get("category")
-    if kind in PRINT_ONLY:
+    if isinstance(kind, str) and kind in PRINT_ONLY:
         raise ValueError(PRINT_ONLY[kind])
-    if kind not in BOOKING_ELIGIBLE:
+    if not isinstance(kind, str) or kind not in BOOKING_ELIGIBLE:
         raise ValueError(
             "unknown native category (%s)"
             % booking_journal.safe_category_label(kind))
@@ -206,9 +218,11 @@ def _row(entry, state, reason, legs=None, code=None,
     if not isinstance(entry, dict):
         raise ValueError("native entry is not a record")
     kind = entry.get("category")
+    known = kind if isinstance(kind, str) and kind in DISPLAY \
+        else None
     return {
-        "category": kind if kind in DISPLAY else None,
-        "name": DISPLAY.get(kind),
+        "category": known,
+        "name": DISPLAY.get(known),
         "state": state,
         "reason": reason,
         "code": code,
@@ -272,17 +286,33 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     an alias. Two different minted codes for one identical set
     hold the later row by name, never silently orphan a code.
     """
-    journal = journal if isinstance(journal, dict) else {}
-    slips = journal.get("slips")
-    slips = slips if isinstance(slips, dict) else {}
+    container_corrupt = None
+    if not isinstance(journal, dict):
+        container_corrupt = "journal container is corrupt"
+        journal = {}
+    slips = journal.get("slips", {})
+    if not isinstance(slips, dict):
+        container_corrupt = "journal slips container is corrupt"
+        slips = {}
     if not isinstance(entries, (list, tuple)):
-        entries = []
+        return [_row(
+            {}, "held",
+            "native entries are not a list; held, never booked")]
     rows = []
     identity_sets = []
     tombstoned = set()
+    journal_blocked = set()
     for entry in entries:
         entry = entry if isinstance(entry, dict) else {}
         kind = entry.get("category")
+        if not isinstance(kind, str):
+            rows.append(_row(
+                entry, "held",
+                "native category is not text (%s); held, never "
+                "booked"
+                % booking_journal.safe_category_label(kind)))
+            identity_sets.append(None)
+            continue
         if kind in PRINT_ONLY:
             rows.append(_row(entry, "print_only", PRINT_ONLY[kind]))
             identity_sets.append(None)
@@ -310,6 +340,12 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         identity_sets.append(
             frozenset(_identity(leg) for leg in legs))
+        if container_corrupt is not None:
+            rows.append(_row(
+                entry, "held",
+                "%s; booking blocked, never re-minted beside it"
+                % container_corrupt, legs=legs))
+            continue
         leg_set = booking_journal.leg_set_hash(legs, kind)
         record = slips.get(kind)
         recorded_code = (record.get("code")
@@ -341,6 +377,7 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 kind, dict(record) if isinstance(record, dict)
                 else record)
         except (ValueError, TypeError) as exc:
+            journal_blocked.add(len(rows))
             rows.append(_row(
                 entry, "held",
                 "journal entry corrupt, booking blocked: %s" % exc,
@@ -348,6 +385,7 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         code = checked.get("code")
         if not code:
+            journal_blocked.add(len(rows))
             rows.append(_row(
                 entry, "held",
                 "journal entry carries no code; identity unproven, "
@@ -369,12 +407,21 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             "booked_verified" if verified else "booked_unverified",
             reason, legs=legs, code=code,
             reload_verified=verified, reload_drift=drift))
-    _apply_aliases(rows, identity_sets, tombstoned)
+    _apply_aliases(rows, identity_sets, tombstoned, journal_blocked)
     return rows
 
 
-def _apply_aliases(rows, identity_sets, tombstoned):
-    """One code per identical leg set, held rows untouched."""
+def _apply_aliases(rows, identity_sets, tombstoned,
+                   journal_blocked=()):
+    """One code per identical leg set, held rows untouched.
+
+    A ready row beside a tombstoned identical row holds, and so
+    does a ready row beside a held identical row whose journal
+    record is corrupt or carries no code: minting there would
+    book beside journal evidence for the same leg set. An honestly
+    booked identical row still aliases, because its code is the
+    one code for the set.
+    """
     groups = {}
     for index, identity_set in enumerate(identity_sets):
         if identity_set is not None:
@@ -403,16 +450,9 @@ def _apply_aliases(rows, identity_sets, tombstoned):
                  if rows[i]["state"] == "ready_to_book"]
         if canonical is None and ready:
             canonical = ready[0]
+        blocked = [i for i in indexes if i in journal_blocked]
         for index in ready:
-            if index == canonical:
-                if any(i in tombstoned for i in indexes):
-                    rows[index] = dict(
-                        rows[index], state="held",
-                        reason="identical leg set is tombstoned "
-                               "under another native category; "
-                               "never re-mints under this name")
-                continue
-            if rows[canonical]["code"]:
+            if rows[canonical]["code"] and index != canonical:
                 _alias_row(rows, index, canonical)
             elif any(i in tombstoned for i in indexes):
                 rows[index] = dict(
@@ -420,7 +460,14 @@ def _apply_aliases(rows, identity_sets, tombstoned):
                     reason="identical leg set is tombstoned under "
                            "another native category; never "
                            "re-mints under this name")
-            else:
+            elif blocked:
+                rows[index] = dict(
+                    rows[index], state="held",
+                    reason="identical leg set has a corrupt or "
+                           "codeless journal record under %s; "
+                           "never mints beside it"
+                           % rows[blocked[0]]["category"])
+            elif index != canonical:
                 _alias_row(rows, index, canonical)
 
 

@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819 fix: native booking resolver.
+"""Lane 4788 plus lane 4819 and lane 4844 fixes: resolver.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -313,6 +313,61 @@ class Lane4819FixTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "held")
         self.assertNotIn("<script>", rows[0]["reason"])
 
+
+
+class Lane4844FixTwoTests(unittest.TestCase):
+    """Lane 4838 probe shapes: fail closed, never crash."""
+
+    def test_non_text_category_holds_and_builder_refuses(self):
+        for kind in (["STATS_SHOTS"], {"x": 1}, 7, b"STATS_SHOTS"):
+            rows = native_booking.resolve_native_booking(
+                [{"category": kind, "legs": [leg()]}], {})
+            self.assertEqual(rows[0]["state"], "held", kind)
+            self.assertIsNone(rows[0]["category"], kind)
+            self.assertIsNone(rows[0]["code"], kind)
+            with self.assertRaises(ValueError):
+                native_booking.journal_record_for(
+                    {"category": kind, "legs": [leg()]}, "ABC123")
+
+    def test_non_scalar_specifier_never_invents_identity(self):
+        for specifier in (["<script>"], {"x": 1}, True, float("nan")):
+            odd = leg()
+            odd["book_as"] = dict(odd["book_as"], specifier=specifier)
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "held", specifier)
+            self.assertIsNone(rows[0]["code"], specifier)
+            self.assertNotIn("<script>", rows[0]["reason"])
+
+    def test_ready_twin_held_beside_corrupt_or_codeless_journal(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        goals = entry("STATS_GOALS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        codeless = dict(record)
+        codeless.pop("code")
+        for journal in ({"slips": {"STATS_SHOTS": "corrupt"}},
+                        {"slips": {"STATS_SHOTS": codeless}}):
+            rows = native_booking.resolve_native_booking(
+                [shots, goals], journal)
+            self.assertEqual([r["state"] for r in rows],
+                             ["held", "held"], journal)
+            self.assertIsNone(rows[1]["code"], journal)
+            self.assertIn("identical leg set", rows[1]["reason"])
+
+    def test_corrupt_containers_and_entries_hold_named(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        for journal in ("corrupt", {"slips": "corrupt"},
+                        {"slips": None}):
+            rows = native_booking.resolve_native_booking(
+                [shots], journal)
+            self.assertEqual(rows[0]["state"], "held", journal)
+            self.assertIsNone(rows[0]["code"], journal)
+            self.assertIn("corrupt", rows[0]["reason"], journal)
+        for entries in ("STATS_SHOTS", 123, {"category": "x"}):
+            rows = native_booking.resolve_native_booking(entries, {})
+            self.assertEqual(len(rows), 1, entries)
+            self.assertEqual(rows[0]["state"], "held", entries)
+            self.assertIsNone(rows[0]["code"], entries)
 
 if __name__ == "__main__":
     unittest.main()
