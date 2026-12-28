@@ -159,13 +159,19 @@ function safeItems(arr) {
 // with unicode NFKC first, so fullwidth host letters and digits
 // read as the plain host a URL parser would see and strip the
 // same way, and percent encoded alphanumeric host characters
-// and percent encoded dot, slash, backslash, colon, query,
-// fragment, at sign, plus, semicolon, pipe, equals, ampersand,
-// hyphen, underscore and tilde separators read as the plain
-// character, repeated encoding included, so an encoded host or
-// suffix cannot hide; a repeated at sign in userinfo strips
-// with the credential and host; honest percent text
-// such as 50% off stays unchanged. The named dot lookalike
+// and every percent encoded ASCII punctuation separator read
+// as the plain character, repeated encoding included, so an
+// encoded host or suffix cannot hide behind any separator
+// code; a repeated at sign in userinfo strips
+// with the credential and host. Percent encoded space, tab,
+// null, line feed, carriage return and delete read as a
+// suffix separator after a host shape, repeated encoding
+// included, so a suffix-required host cannot hide its suffix
+// behind whitespace or control codes. A percent encoded
+// percent sign is not folded, by name, so honest percent
+// text such as 50% off, Win 100% and 50%20off stays
+// unchanged; a host hiding behind that shape is a named
+// limit. The named dot lookalike
 // list folded to a plain dot before the URL pattern covers middle dot, dot above, Greek ano teleia,
 // Armenian, Syriac, Myanmar, Ethiopic, runic, Mongolian, bullet,
 // one dot leader, hyphenation point, word separator middle dot,
@@ -189,9 +195,10 @@ function echoLeg(leg) {
       .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .normalize('NFKC')
+      .replace(/(?<=(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])%(?:25)*(?:20|09|00|0a|0d|7f)(?=[\p{L}%])/giu, '/')
       .replace(/%(?:25)*([0-9a-f]{2})/gi, (m, code) => {
         const ch = String.fromCharCode(parseInt(code, 16));
-        return /[0-9a-z.+;|=&_~\/\\:?#@-]/i.test(ch) ? ch : m;
+        return /[0-9a-z!"#$&'()*+,.\/:;<=>?@\[\\\]^_`{|}~-]/i.test(ch) ? ch : m;
       })
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
