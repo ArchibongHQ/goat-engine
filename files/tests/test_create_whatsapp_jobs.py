@@ -24,6 +24,13 @@ DATE = "2026-12-10"
 
 class JobsCase(unittest.TestCase):
     def setUp(self):
+        # Test-change-reason (lane 4524): verify_jobs now requires a
+        # future fire time, so the fixture pins Nigerian time before
+        # the 06:10 and 07:15 jobs. Assertions are unchanged.
+        from datetime import datetime
+        self._real_now = getattr(cw, "_now_lagos", None)
+        cw._now_lagos = lambda: datetime(2026, 12, 10, 5, 0, 0)
+        self.addCleanup(setattr, cw, "_now_lagos", self._real_now)
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = os.path.join(self.tmp, DATE)
@@ -306,3 +313,84 @@ class TimingGuard(JobsCase):
     def test_feeling_lucky_body_has_no_timing_guard(self):
         body = cw.build_feeling_lucky_body(self.run, DATE)
         self.assertNotIn("Timing guard", body)
+
+
+class VerifyJobsContent(JobsCase):
+    """Lane 4524: verify_jobs reads content, not just filenames.
+
+    An empty file with the right name passed the wa-deliver check
+    before this slice. Each test breaks one named fact and expects
+    that job, and only that job, to read not ready.
+    """
+
+    def _paths(self):
+        board = os.path.join(
+            self.crons,
+            f"goat-board-whatsapp-{DATE}__runonce@2026-12-10T06:10:00.md")
+        fx = os.path.join(
+            self.crons,
+            f"goat-all-fixtures-whatsapp-{DATE}"
+            "__runonce@2026-12-10T07:15:00.md")
+        return board, fx
+
+    def _verify(self):
+        return cw.verify_jobs(self.crons, DATE, run_dir=self.run)
+
+    def test_empty_files_with_right_names_fail(self):
+        board, fx = self._paths()
+        open(board, "w").close()
+        open(fx, "w").close()
+        self.assertEqual(self._verify(), (False, False))
+        self.assertEqual(cw.main(self.args("--verify-only")), 1)
+
+    def test_created_jobs_verify_by_content(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        self.assertEqual(self._verify(), (True, True))
+        self.assertEqual(cw.main(self.args("--verify-only")), 0)
+
+    def test_wrong_chat_id_fails_board_only(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        board, _fx = self._paths()
+        text = open(board, encoding="utf-8").read()
+        with open(board, "w", encoding="utf-8") as f:
+            f.write(text.replace(cw.WHATSAPP_CHAT_ID,
+                                 "00000000-0000-4000-8000-000000000000"))
+        self.assertEqual(self._verify(), (False, True))
+
+    def test_disabled_job_fails(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        _board, fx = self._paths()
+        text = open(fx, encoding="utf-8").read()
+        with open(fx, "w", encoding="utf-8") as f:
+            f.write(text.replace("enabled: true", "enabled: false"))
+        self.assertEqual(self._verify(), (True, False))
+
+    def test_past_fire_time_fails_both(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        from datetime import datetime
+        cw._now_lagos = lambda: datetime(2026, 12, 10, 8, 0, 0)
+        self.assertEqual(self._verify(), (False, False))
+
+    def test_missing_board_code_in_specs_fails_board(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        specs_path = os.path.join(self.run, "whatsapp_job_specs.json")
+        specs = json.load(open(specs_path, encoding="utf-8"))
+        specs["jobs"][0]["delivery_text"] = specs["jobs"][0][
+            "delivery_text"].replace("J01G9U", "XXXXXX")
+        with open(specs_path, "w", encoding="utf-8") as f:
+            json.dump(specs, f)
+        self.assertEqual(self._verify(), (False, True))
+
+    def test_duplicate_board_file_fails_board(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        board, _fx = self._paths()
+        later = board.replace("T06:10:00", "T06:20:00")
+        shutil.copyfile(board, later)
+        self.assertEqual(self._verify(), (False, True))
+
+    def test_symlinked_job_file_fails(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        board, fx = self._paths()
+        os.unlink(fx)
+        os.symlink(board, fx)
+        self.assertEqual(self._verify(), (True, False))

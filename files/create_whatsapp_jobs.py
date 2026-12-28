@@ -69,7 +69,7 @@ import json
 import os
 import shutil
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -351,16 +351,132 @@ def write_job(crons_dir, job_id, at, title, body, force):
     return path
 
 
-def verify_jobs(crons_dir, date_str):
-    """(board_found, fixtures_found): the wa-deliver check, on disk."""
+def _now_lagos():
+    """Current Nigerian time as a naive datetime, matching job files.
+
+    Job fire times are written as naive Africa/Lagos wall time, so
+    the comparison clock uses the same wall time. Tests pin this
+    function instead of depending on the day they run.
+    """
+    lagos = timezone(timedelta(hours=1))
+    return datetime.now(lagos).replace(tzinfo=None)
+
+
+def _parse_job_file(path):
+    """Front matter fields and body of one job file, or None.
+
+    Only the flat fields render_job writes are read. Anything that
+    does not parse as that shape returns None and fails closed.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("---\n"):
+        return None
+    head, sep, body = text[4:].partition("\n---\n")
+    if not sep or not body.strip():
+        return None
+    fields = {}
+    for line in head.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            stripped = stripped[2:]
+        if ":" not in stripped:
+            continue
+        key, _, value = stripped.partition(":")
+        fields.setdefault(key.strip(), value.strip())
+    return fields, body
+
+
+def _verify_one_job(crons_dir, names, job_id, run_dir, now, is_board):
+    """True only when one job file and its spec agree in full.
+
+    A filename alone proved nothing: an empty file with the right
+    name passed wa-deliver before lane 4524. The file must be the
+    only one for this job id, a regular file and not a symlink,
+    enabled, addressed to the WhatsApp chat, timed in the future
+    at the time its filename claims, and matched by a spec entry
+    with the same id, time and chat. The board spec must also
+    carry every booked code recorded for this board.
+    """
+    prefix = job_id + "__runonce@"
+    matches = [n for n in names
+               if n.startswith(prefix) and n.endswith(".md")]
+    if len(matches) != 1:
+        return False
+    name = matches[0]
+    at = name[len(prefix):-len(".md")]
+    try:
+        fire_at = datetime.strptime(at, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return False
+    if fire_at <= now:
+        return False
+    path = os.path.join(crons_dir, name)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    parsed = _parse_job_file(path)
+    if parsed is None:
+        return False
+    fields, _body = parsed
+    if fields.get("id") != job_id:
+        return False
+    if fields.get("enabled") != "true":
+        return False
+    if fields.get("timezone") != "Africa/Lagos":
+        return False
+    if fields.get("at") != at:
+        return False
+    if fields.get("chat_id") != WHATSAPP_CHAT_ID:
+        return False
+    if not run_dir:
+        return False
+    try:
+        specs = load_json(os.path.join(run_dir, "whatsapp_job_specs.json"))
+        jobs = specs.get("jobs") if isinstance(specs, dict) else None
+    except (OSError, ValueError):
+        return False
+    if not isinstance(jobs, list):
+        return False
+    entries = [j for j in jobs
+               if isinstance(j, dict) and j.get("id") == job_id]
+    if len(entries) != 1:
+        return False
+    entry = entries[0]
+    if entry.get("at") != at:
+        return False
+    if entry.get("delivery_chat_id") != WHATSAPP_CHAT_ID:
+        return False
+    if not str(entry.get("delivery_text") or "").strip():
+        return False
+    if is_board:
+        delivery_text = str(entry.get("delivery_text") or "")
+        for code in _known_codes(run_dir):
+            if code not in delivery_text:
+                return False
+    return True
+
+
+def verify_jobs(crons_dir, date_str, run_dir=None, now=None):
+    """(board_ok, fixtures_ok): the wa-deliver check, by content.
+
+    Both job files are parsed and matched against the specs file
+    in the run folder. Registration with the scheduler is still a
+    separate step and is never claimed here.
+    """
     try:
         names = os.listdir(crons_dir)
     except OSError:
         return False, False
-    board = any(n.startswith(f"goat-board-whatsapp-{date_str}__runonce@")
-                for n in names)
-    fx = any(n.startswith(f"goat-all-fixtures-whatsapp-{date_str}__runonce@")
-             for n in names)
+    moment = now if now is not None else _now_lagos()
+    board = _verify_one_job(
+        crons_dir, names, f"goat-board-whatsapp-{date_str}",
+        run_dir, moment, is_board=True)
+    fx = _verify_one_job(
+        crons_dir, names, f"goat-all-fixtures-whatsapp-{date_str}",
+        run_dir, moment, is_board=False)
     return board, fx
 
 
@@ -1030,7 +1146,7 @@ def create(args):
               f"Re-run this script once the file exists (exit 2).",
               file=sys.stderr)
         write_job_specs(run_dir, date_str, specs)
-        board_ok, _ = verify_jobs(args.crons_dir, date_str)
+        board_ok, _ = verify_jobs(args.crons_dir, date_str, run_dir=run_dir)
         if not board_ok:
             print("create_whatsapp_jobs: verification FAILED — board job "
                   "not found after writing it", file=sys.stderr)
@@ -1079,7 +1195,7 @@ def create(args):
                   file=sys.stderr)
             return 1
     write_job_specs(run_dir, date_str, specs)
-    board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
+    board_ok, fx_ok = verify_jobs(args.crons_dir, date_str, run_dir=run_dir)
     if board_ok and fx_ok:
         print(f"create_whatsapp_jobs: job files written for {date_str} "
               f"but NOT registered with the scheduler — register each "
@@ -1152,7 +1268,8 @@ def main(argv=None):
         return create_feeling_lucky_only(args)
     if args.verify_only:
         date_str = args.date or os.path.basename(os.path.normpath(args.run_dir))
-        board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
+        board_ok, fx_ok = verify_jobs(
+            args.crons_dir, date_str, run_dir=args.run_dir)
         if board_ok and fx_ok:
             print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
                   f"for {date_str}")
