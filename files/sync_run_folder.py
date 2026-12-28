@@ -120,6 +120,13 @@ def sync(live_dir, run_dir, manifest_path, check_only=False,
                     with os.fdopen(fd, "wb") as out:
                         with open(src, "rb") as inp:
                             shutil.copyfileobj(inp, out)
+                    # mkstemp creates mode 0600, so without this the
+                    # synced copy loses the executable bit and the
+                    # wrapper and CLI entrypoints arrive correct but
+                    # not executable. Carry the source permission
+                    # bits across exactly, never widened beyond the
+                    # source mode, before the atomic replace.
+                    os.chmod(tmp, os.stat(src).st_mode & 0o7777)
                     os.replace(tmp, dst)
                 except BaseException:
                     try:

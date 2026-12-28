@@ -1,6 +1,7 @@
 """Tests for sync_run_folder.py (F-263 class: gate modules missing from the
 run folder). One test per failure mode; all fixtures are temp dirs — no
 live files, no run folders, no network."""
+import ast
 import hashlib
 import json
 import os
@@ -169,6 +170,96 @@ class SyncCase(unittest.TestCase):
             with open(os.path.join(FILES, name), "rb") as a, open(
                     os.path.join(self.run, name), "rb") as b:
                 self.assertEqual(a.read(), b.read(), name)
+
+    # Lane 4417, withheld manifest sync route (lane 4407 Option B).
+    # The withheld writers sync only if their entrypoints and the
+    # files those entrypoints import are manifest names, and only
+    # if the sync keeps the executable bit the wrapper and CLI
+    # need. Each test below is red on the pre-slice head.
+
+    def test_withheld_six_names_in_manifest_once_with_placement(self):
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as f:
+            data = json.load(f)
+        core = data.get("modules", [])
+        closure = data.get("import_closure", [])
+        for name in ("goat_verify", "run_verifier_agent.sh",
+                     "verifier_agent.py"):
+            self.assertEqual(core.count(name), 1, name)
+            self.assertNotIn(name, closure)
+        for name in ("verifier_agent_audit.py", "verifier_fixloop.py",
+                     "fix_config.json"):
+            self.assertEqual(closure.count(name), 1, name)
+            self.assertNotIn(name, core)
+
+    def test_withheld_entrypoint_local_imports_are_manifest_names(self):
+        names = set(sync_mod.load_manifest(
+            os.path.join(FILES, "gate_modules_manifest.json")))
+        for entry in ("goat_verify", "verifier_agent.py"):
+            with open(os.path.join(FILES, entry), encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=entry)
+            imported = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.update(a.name.split(".")[0]
+                                    for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module.split(".")[0])
+            for mod in sorted(imported):
+                # A local import is one whose module file sits beside
+                # the entrypoint. Stdlib names have no such file, so
+                # this derives the obligation from the code itself
+                # and a new local import cannot reopen the omission.
+                if os.path.isfile(os.path.join(FILES, mod + ".py")):
+                    self.assertIn(mod + ".py", names,
+                                  f"{entry} imports {mod} but "
+                                  f"{mod}.py is not a manifest name")
+
+    def test_sync_preserves_executable_and_plain_permission_bits(self):
+        self.write_live("tool.sh", "#!/bin/sh\ntrue\n")
+        os.chmod(os.path.join(self.live, "tool.sh"), 0o755)
+        self.write_live("plain.py", "x = 1\n")
+        os.chmod(os.path.join(self.live, "plain.py"), 0o644)
+        m = _manifest(self.tmp, ["tool.sh", "plain.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        for name, want_exec in (("tool.sh", True), ("plain.py", False)):
+            with open(os.path.join(self.live, name), "rb") as a, \
+                    open(os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
+            got_exec = bool(os.stat(os.path.join(self.run, name)).st_mode
+                            & 0o111)
+            self.assertEqual(got_exec, want_exec, name)
+
+    def test_sync_carries_withheld_six_byte_for_byte(self):
+        six = ["goat_verify", "run_verifier_agent.sh",
+               "verifier_agent.py", "verifier_agent_audit.py",
+               "verifier_fixloop.py", "fix_config.json"]
+        for name in six:
+            self.write_live(name, f"bytes of {name}\n")
+        os.chmod(os.path.join(self.live, "goat_verify"), 0o755)
+        os.chmod(os.path.join(self.live, "run_verifier_agent.sh"), 0o755)
+        m = _manifest(self.tmp, six)
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        for name in six:
+            self.assertIn(name, copied)
+            with open(os.path.join(self.live, name), "rb") as a, \
+                    open(os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
+        for name in ("goat_verify", "run_verifier_agent.sh"):
+            self.assertTrue(
+                os.stat(os.path.join(self.run, name)).st_mode & 0o111,
+                name)
+
+    def test_duplicate_manifest_names_still_refuse(self):
+        self.write_live("a.py")
+        m = _manifest(self.tmp, ["a.py", "a.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertTrue(any("duplicates" in f for f in failures),
+                        failures)
+
 
 
 if __name__ == "__main__":
