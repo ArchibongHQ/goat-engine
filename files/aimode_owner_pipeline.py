@@ -6,7 +6,8 @@ board could still run with nobody driving acquisition. This stage is
 the caller. It sits after fixture acquisition and enrichment and
 before analysis, beside the existing backfill apply path.
 
-Inputs: cloud query pack tiers from build_cloud_query_pack, board
+Inputs: the cloud query pack dict from build_cloud_query_pack
+(or its bare tiers list), board
 date, generation id, the identity string of whichever agent is
 active, an injected shard runner, and a clock value. Outputs: the
 verbatim answers map for the existing cloud_raw_text_ask ingest seam,
@@ -34,25 +35,67 @@ TIER_FIELDS = {
 FIELD_TIERS = {field: tier for tier, field in TIER_FIELDS.items()}
 
 
-def tasks_from_tiers(tiers):
+def _tiers_from_pack(pack):
+    """Tiers list from a real pack dict or a bare tiers list.
+
+    build_cloud_query_pack returns a dict with the tiers list
+    inside it. Anything else is a shape fault and raises, because
+    a malformed pack read as empty would open the analysis gate
+    with nobody acquiring anything. An empty job is ready only
+    when the pack proves empty: a tiers list present with every
+    tier holding no entries, or an explicit empty tiers list.
+    """
+    if isinstance(pack, dict):
+        if "tiers" not in pack:
+            raise ValueError(
+                "cloud query pack dict has no tiers list: keys %r"
+                % (sorted(pack),))
+        tiers = pack["tiers"]
+    else:
+        tiers = pack
+    if not isinstance(tiers, list):
+        raise ValueError(
+            "cloud query pack tiers must be a list, got %r"
+            % (type(tiers).__name__,))
+    return tiers
+
+
+def tasks_from_tiers(pack):
     """One owner task per pack entry, exact identity preserved.
 
-    Duplicate exact queries keep separate tasks, because two fixtures
-    can ask the same team question and each fixture needs its own
-    consumed record before analysis.
+    Accepts the real build_cloud_query_pack dict or a bare tiers
+    list. Malformed tiers or entries raise naming tier and index,
+    never skipped silently, so a dropped entry cannot hide as a
+    smaller job. Duplicate exact queries keep separate tasks,
+    because two fixtures can ask the same team question and each
+    fixture needs its own consumed record before analysis.
     """
     tasks = []
-    for tier in tiers or []:
+    for tier in _tiers_from_pack(pack):
         if not isinstance(tier, dict):
-            continue
+            raise ValueError("pack tier must be a dict, got %r"
+                             % (type(tier).__name__,))
         tier_name = str(tier.get("tier") or "")
-        for index, entry in enumerate(tier.get("entries") or []):
+        entries = tier.get("entries")
+        if not isinstance(entries, list):
+            raise ValueError(
+                "pack tier %r entries must be a list" % (tier_name,))
+        stated = tier.get("queries")
+        if stated is not None and stated != len(entries):
+            raise ValueError(
+                "pack tier %r states %r queries but holds %d entries"
+                % (tier_name, stated, len(entries)))
+        for index, entry in enumerate(entries):
             if not isinstance(entry, dict) or not entry.get("query"):
-                continue
+                raise ValueError(
+                    "pack tier %r entry %d has no query"
+                    % (tier_name, index))
             event_id = str(entry.get("eventId")
                            or entry.get("event_id") or "")
             if not event_id:
-                continue
+                raise ValueError(
+                    "pack tier %r entry %d has no eventId"
+                    % (tier_name, index))
             field = entry.get("field") or TIER_FIELDS.get(
                 tier_name, tier_name or "unknown")
             tasks.append({
