@@ -15,6 +15,10 @@ mismatch it re-commits the bundle (superseding visibly in the hash
 chain) and re-runs the checklist, then verifies again. Anything
 still stale is returned as problems and delivery withholds.
 
+The merged booking record is written through an exclusive temp inode
+in the run folder and moved onto its target with os.replace, so a
+name planted at the old fixed temp path is never written through.
+
 CLI (manual rebook path):
     python3 rebook_commit.py --run-dir <run folder> [--date YYYY-MM-DD]
     python3 rebook_commit.py --run-dir <run folder> --check-only
@@ -24,8 +28,10 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -297,10 +303,30 @@ def reconcile_booking(run_dir, date=None):
         "mint_instances": sum(1 for u in unmatched
                               if u.get("stage") == "mint"),
         "by_reason": by_reason}
-    tmp = booking_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(booking, f, indent=1)
-    os.replace(tmp, booking_path)
+    folder = os.path.dirname(os.path.abspath(booking_path))
+    try:
+        mode = stat.S_IMODE(os.lstat(booking_path).st_mode) & 0o777
+        if os.path.islink(booking_path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".rebook-booking-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(booking, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, booking_path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     return []
 
 
