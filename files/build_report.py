@@ -2896,11 +2896,15 @@ def slip_table(slips, codes, display=None, booked_names=None,
         crash the whole report table through codes_html
         validation (lane 4699). Valid parts keep their exact
         link, deduped in order so one exact code renders once
-        with count one. Invalid parts are counted and named by
+        with count one. Dedupe is case insensitive, first
+        spelling kept, because cancelled matching already
+        treats codes that way (lane 4724). Invalid parts are
+        counted and named by
         shape only in the card note, never echoed or linked.
         Cancelled parts stay unlinked, as live_code drops them.
         """
         valid = []
+        seen = set()
         invalid = 0
         for part in str(value or "").split(","):
             part = part.strip()
@@ -2911,7 +2915,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
             except ValueError:
                 invalid += 1
                 continue
-            if part not in valid:
+            if part.upper() not in seen:
+                seen.add(part.upper())
                 valid.append(part)
         return ", ".join(valid), invalid
 
