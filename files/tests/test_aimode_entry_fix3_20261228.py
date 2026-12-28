@@ -51,6 +51,12 @@ class MainCronOrderTest(unittest.TestCase):
                         text.index("AI MODE BACKFILL STEP"))
         self.assertLess(text.index("aimode_pack_producer.py"),
                         text.index("--mode backfill"))
+        self.assertLess(text.index("aimode_evidence_producer.py"),
+                        text.index("--mode backfill"))
+        self.assertLess(text.index("aimode_consumed_producer.py"),
+                        text.index("--mode backfill"))
+        self.assertLess(text.index("--mode backfill"),
+                        text.index("--gate-only"))
         self.assertIn("sole owner claim", text)
         self.assertNotIn(CALLER_CLAIM, text)
         self.assertNotIn("backfill stage above", text)
