@@ -631,6 +631,57 @@ class TestEspnConsumptionSecurityFixLane4908(unittest.TestCase):
                 self.assertEqual(
                     result["counts"]["affected"], 0, index)
 
+    def test_simulated_claim_survives_past_claim_scan_bound(self):
+        # Lane 4939: identity stored under a raising equality
+        # subclass key after 9000 plain fields must still claim,
+        # so the honest twin never counts in either order.
+        # Padding past the old claim text bound claims too.
+        class EvilStr(str):
+            def __eq__(self, other):
+                raise RuntimeError("eq boom")
+
+            __hash__ = str.__hash__
+
+        ablation = {EVENT_ID: verdict(market="Under 1.5",
+                                       probability=0.6)}
+        buried = {}
+        for i in range(9000):
+            buried["junk%d" % i] = i
+        buried.update(event(simulated=True))
+        buried.pop("eventId")
+        buried[EvilStr("eventId")] = EVENT_ID
+        shapes = [
+            buried,
+            event(eventId=" " * 200000 + EVENT_ID,
+                  simulated=True),
+            event(eventId=EvilStr(EVENT_ID + " " * 200000),
+                  simulated=True),
+        ]
+        for index, shape in enumerate(shapes):
+            for events in ([shape, event()], [event(), shape]):
+                result = census.census_espn(
+                    events, {EVENT_ID: verdict()}, ablation)
+                self.assertEqual(result["eligible"], 0, index)
+                self.assertEqual(
+                    result["refused_simulated"], 2, index)
+                self.assertEqual(
+                    result["counts"]["consumed"], 0, index)
+                self.assertEqual(
+                    result["counts"]["affected"], 0, index)
+        # Work bound: many buried rows claim in proportion to
+        # input already in memory, eligible stays zero.
+        rows = []
+        for _ in range(20):
+            row = {"junk%d" % i: i for i in range(9000)}
+            row.update(event(simulated=True))
+            row.pop("eventId")
+            row[EvilStr("eventId")] = EVENT_ID
+            rows.append(row)
+        result = census.census_espn(
+            rows + [event()], {EVENT_ID: verdict()}, ablation)
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+
     def test_work_budgets_refuse_by_name(self):
         big = {"sr:match:%08d" % i: None for i in range(60000)}
         result = census.census_espn([], big)

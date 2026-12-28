@@ -27,10 +27,12 @@ considered and the record whose inside identity matches wins
 over a wrong identity or null record. Truthy simulated shapes
 refuse and claim their identity so no second row with that
 identity counts. The claim scan reads identity and simulated
-evidence by direct lookup, so the record field budget and
-container, stored key, or identity subclass shapes never hide
-a claim, and identity padding inside the named claim text
-bound still claims the stripped core identity.
+evidence by direct lookup and a whole stored mapping scan
+with work proportional to input already in memory, so the
+record field budget and container, stored key, field count,
+or identity subclass shapes never hide a claim, and identity
+padding of any length still claims the stripped core identity
+without copying the padding.
 Empty top level container values read absent,
 and a malformed events, verdicts, or ablation container is a
 named refusal noted once up front, even when no fixture reaches
@@ -89,13 +91,9 @@ MAX_EVENTS = 10000
 MAX_INDEX_KEYS = 50000
 MAX_VALUE_NODES = 4096
 MAX_RECORD_FIELDS = 1024
-# Fallback scan bound for the simulated claim lookup, used only
-# when a direct lookup raises on a hostile stored key.
-MAX_CLAIM_SCAN = 8192
-# Claim identity text bound. Padding around an identity is
-# stripped before the core length check, so the bound must sit
-# above honest padding while still capping copy and strip work.
-MAX_CLAIM_ID_TEXT = 65536
+# The simulated claim scan reads the whole stored mapping.
+# Work is proportional to input already in memory, so no
+# field count bound can stop the scan before the identity.
 _CLAIM_FIELDS = frozenset({
     "eventId", "simulated", "is_simulated", "isSimulated",
     "home", "away", "league", "competition", "tournament_name",
@@ -151,17 +149,16 @@ def _plain_text(value, bound):
 
 
 def _claim_scan(mapping, key):
-    """Bounded scan for a claim field by underlying plain key.
+    """Whole mapping scan for a claim field by plain key.
 
     A stored text subclass key is read by its underlying plain
     text, so raising or lying subclass equality never hides
-    the field. Exact plain keys match the same way.
+    the field, however many plain fields precede it. Exact
+    plain keys match the same way. Work is proportional to
+    the stored mapping already in memory.
     """
     try:
-        for index, (stored_key, value) in \
-                enumerate(dict.items(mapping)):
-            if index >= MAX_CLAIM_SCAN:
-                break
+        for stored_key, value in dict.items(mapping):
             plain_key = _plain_text(stored_key, 256)
             if plain_key is not None and plain_key == key:
                 return value
@@ -180,10 +177,10 @@ def _claim_get(mapping, key):
     storage, bypassing subclass methods, so neither shape hides
     identity or simulated evidence. A hostile stored key whose
     equality raises, or a subclass stored key whose equality
-    lies, falls back to a bounded scan matching underlying
-    plain key text, and anything still unreadable returns a
-    sentinel the simulated check refuses on, never a silent
-    absent field.
+    lies, falls back to a whole stored mapping scan matching
+    underlying plain key text, and anything still unreadable
+    returns a sentinel the simulated check refuses on, never
+    a silent absent field.
     """
     if not isinstance(mapping, dict):
         return None
@@ -211,16 +208,42 @@ def _claim_get(mapping, key):
 def _claim_id_from_raw(raw):
     """Return the stripped core identity a raw value claims.
 
-    Padding is stripped before the core length check, inside
-    the named claim text bound, so a padded identity claims
-    the same identity normalisation would read unpadded. A
-    text subclass identity claims its underlying plain text.
+    Padding of any length is scanned from both ends in
+    bounded chunks, so a padded identity claims the same
+    identity normalisation would read unpadded and no whole
+    padded copy is made. A text subclass identity claims its
+    underlying plain text, read through base text methods so
+    subclass overrides never run. Work is proportional to
+    padding already in memory.
     """
-    plain = _plain_text(raw, MAX_CLAIM_ID_TEXT)
-    if plain is None:
+    if not isinstance(raw, str):
         return None
-    core = plain.strip()
-    return core if core and len(core) <= 256 else None
+    try:
+        length = str.__len__(raw)
+        start = 0
+        while start < length:
+            chunk = str.__getitem__(
+                raw, slice(start, min(start + 8192, length)))
+            stripped = chunk.lstrip()
+            if stripped:
+                start += len(chunk) - len(stripped)
+                break
+            start += len(chunk)
+        end = length
+        while end > start:
+            chunk_start = max(start, end - 8192)
+            chunk = str.__getitem__(raw, slice(chunk_start, end))
+            stripped = chunk.rstrip()
+            if stripped:
+                end = chunk_start + len(stripped)
+                break
+            end = chunk_start
+        if end - start == 0 or end - start > 256:
+            return None
+        core = str.__getitem__(raw, slice(start, end))
+    except Exception:
+        return None
+    return core if type(core) is str and core else None
 
 
 def _claim_id(event):
@@ -231,16 +254,15 @@ def _claim_id(event):
 def _subclass_claim_values(event):
     """Claim field values stored under text subclass keys.
 
-    One bounded scan collects every such value, so a plain
-    field beside a subclass field of the same name cannot
-    hide simulated evidence or a second claimed identity.
+    One whole stored mapping scan collects every such value,
+    however many plain fields precede it, so a plain field
+    beside a subclass field of the same name cannot hide
+    simulated evidence or a second claimed identity. Work is
+    proportional to input already in memory.
     """
     values = {}
     try:
-        for index, (stored_key, value) in \
-                enumerate(dict.items(event)):
-            if index >= MAX_CLAIM_SCAN:
-                break
+        for stored_key, value in dict.items(event):
             if type(stored_key) is str:
                 continue
             plain_key = _plain_text(stored_key, 256)
