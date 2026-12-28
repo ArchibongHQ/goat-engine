@@ -327,3 +327,35 @@ class WatchdogAlertTextAndLogTest(unittest.TestCase):
     def test_no_direct_target_writer_remains(self):
         self.assertNotIn('open(alert_path, "w"', SOURCE)
         self.assertNotIn('open(log_path, "a"', SOURCE)
+
+    def test_daily_log_hardlink_non_utf8_old_content_kept(self):
+        # Lane 4747 probe: the hardlink fallback decoded the old
+        # content as UTF-8, so non-UTF8 bytes raised and the alert
+        # line was lost after alerted state was already saved.
+        log_path = os.path.join(self.dir, "daily.md")
+        old = b"old \xff\xfe line\n"
+        with open(log_path, "wb") as fh:
+            fh.write(old)
+        os.link(log_path, self.outside + ".link")
+        watchdog.append_daily_log(log_path, "- alert line")
+        with open(self.outside + ".link", "rb") as fh:
+            self.assertEqual(fh.read(), old)
+        with open(log_path, "rb") as fh:
+            self.assertEqual(fh.read(), old + b"- alert line\n")
+
+    def test_daily_log_special_mode_non_utf8_old_content_kept(self):
+        # Same fallback serves special mode bits, same defect.
+        if os.name == "nt":
+            self.skipTest("special mode bits are POSIX only")
+        log_path = os.path.join(self.dir, "daily.md")
+        old = b"old \xff\xfe line\n"
+        with open(log_path, "wb") as fh:
+            fh.write(old)
+        os.chmod(log_path, 0o4755)
+        if stat.S_IMODE(os.stat(log_path).st_mode) != 0o4755:
+            self.skipTest("host drops special bits on chmod")
+        watchdog.append_daily_log(log_path, "- alert line")
+        self.assertEqual(
+            stat.S_IMODE(os.stat(log_path).st_mode), 0o755)
+        with open(log_path, "rb") as fh:
+            self.assertEqual(fh.read(), old + b"- alert line\n")

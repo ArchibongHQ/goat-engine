@@ -179,8 +179,8 @@ def load_state(run_dir):
         return {}
 
 
-def _write_text_exclusive(path, text):
-    """Save text through a fresh exclusive temp inode plus replace.
+def _write_bytes_exclusive(path, data):
+    """Save bytes through a fresh exclusive temp inode plus replace.
 
     A fixed temp name can be planted as a hardlink or symlink and
     opened for writing would truncate the outside file. mkstemp makes
@@ -188,15 +188,17 @@ def _write_text_exclusive(path, text):
     name itself, preserves the existing target permission bits when
     present (a symlink target gets 0o644, never the outside file
     mode, and setuid, setgid or sticky bits are never carried
-    over), and unlinks the temp on any failure.
+    over), and unlinks the temp on any failure. Bytes, never text,
+    so existing content that is not valid UTF-8 survives a rewrite
+    byte for byte instead of raising and losing the new content.
     """
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(
         dir=folder, prefix=".%s." % os.path.basename(path),
         suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         if os.path.islink(path) or not os.path.exists(path):
             # A symlink target must not pass the outside file mode to
             # the new file. os.stat follows the link, so guard first.
@@ -215,6 +217,11 @@ def _write_text_exclusive(path, text):
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+def _write_text_exclusive(path, text):
+    """Save text as UTF-8 through the exclusive bytes writer."""
+    _write_bytes_exclusive(path, text.encode("utf-8"))
 
 
 def _write_json_exclusive(path, payload):
@@ -253,8 +260,12 @@ def append_daily_log(log_path, line):
     writer, which swaps the name itself, keeps the outside file,
     and masks setuid, setgid and sticky. A symlink log starts
     fresh with this line, because its old content belongs to the
-    outside file. A hardlink log keeps its old content, read from
-    the regular file before the name is swapped.
+    outside file. A hardlink log keeps its old content, read as
+    bytes before the name is swapped, so non-UTF8 old content
+    cannot raise and lose the line. The old content is read
+    through a no-follow open whose inode must match the append
+    open, so a name swapped between the two opens is refused
+    instead of read.
     """
     os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
@@ -276,11 +287,30 @@ def append_daily_log(log_path, line):
             raise OSError("daily log is not a regular file: %s"
                           % log_path)
         if info.st_nlink > 1 or stat.S_IMODE(info.st_mode) & 0o7000:
-            with open(log_path, encoding="utf-8") as fh:
-                old = fh.read()
+            read_flags = os.O_RDONLY
+            read_flags |= getattr(os, "O_NOFOLLOW", 0)
+            read_flags |= getattr(os, "O_NONBLOCK", 0)
+            read_fd = os.open(log_path, read_flags)
+            try:
+                read_info = os.fstat(read_fd)
+                if (read_info.st_dev, read_info.st_ino) != (
+                        info.st_dev, info.st_ino):
+                    raise OSError(
+                        "daily log changed during append: %s"
+                        % log_path)
+                chunks = []
+                while True:
+                    chunk = os.read(read_fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                old = b"".join(chunks)
+            finally:
+                os.close(read_fd)
             os.close(fd)
             fd = None
-            _write_text_exclusive(log_path, old + line + "\n")
+            _write_bytes_exclusive(
+                log_path, old + (line + "\n").encode("utf-8"))
             return
         data = (line + "\n").encode("utf-8")
         while data:
