@@ -25,7 +25,7 @@ class Lane372RepairTest(unittest.TestCase):
         cases = (
             ('The term "live" is a word that applies to the board today.',
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
-            ('The label "delivered" is a claim word for Peter receiving '
+            ('The label "delivered" is a claim word for the recipient receiving '
              'codes today.',
              {"delivered": False}, "CONTRADICTION_NOT_DELIVERED"),
             ("The term live is a word describing the board today.",
@@ -107,8 +107,8 @@ class Lane372RepairTest(unittest.TestCase):
             "The board reached subscribers at files/board.json.",
             "Subscribers hold the board now at files/board.json.",
             "The board is available for users at files/board.json.",
-            "The codes are with Peter at files/board.json.",
-            "The code is with Peter at files/board.json.",
+            "The codes are with the recipient at files/board.json.",
+            "The code is with the recipient at files/board.json.",
         ):
             with self.subTest(claim=claim):
                 result = lint_report(
@@ -121,7 +121,7 @@ class Lane372RepairTest(unittest.TestCase):
              "Live: no, subscribers can use the board at files/board.json.",
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
             ("Delivered: no.",
-             "Delivered: no, the codes are with Peter at files/board.json.",
+             "Delivered: no, the codes are with the recipient at files/board.json.",
              {"delivered": False}, "CONTRADICTION_NOT_DELIVERED"),
             ("Proven: no.",
              "Proven: no, every test passed at files/board.json.",
@@ -145,7 +145,7 @@ class Lane372RepairTest(unittest.TestCase):
             ("Subscribers cannot use the board yet.", {"live": False}),
             ("The board is not available to subscribers yet.",
              {"live": False}),
-            ("The codes are not with Peter yet.", {"delivered": False}),
+            ("The codes are not with the recipient yet.", {"delivered": False}),
             ("It is not on the main branch.", {}),
         )
         for claim, facts in cases:

@@ -105,9 +105,9 @@ class Lane405RepairTest(unittest.TestCase):
 
     def test_code_synonyms_refuse_false_delivered(self):
         for claim in (
-            "The codes sit with Peter at files/board.json.",
-            "Peter got his codes at files/board.json.",
-            "The codes reached Peter at files/board.json.",
+            "The codes sit with the recipient at files/board.json.",
+            "The recipient got the codes at files/board.json.",
+            "The codes reached the recipient at files/board.json.",
         ):
             with self.subTest(claim=claim):
                 result = lint_report(
@@ -129,7 +129,7 @@ class Lane405RepairTest(unittest.TestCase):
         for claim in (
             "All checks came back green.",
             "Members can access the board.",
-            "Peter got his codes.",
+            "The recipient got the codes.",
         ):
             with self.subTest(claim=claim):
                 result = lint_report(claim + " " + STAGES, facts={})
@@ -142,7 +142,7 @@ class Lane405RepairTest(unittest.TestCase):
             "Built: yes, branch fix/example at head 2337c32b. "
             "Merged: no, main has the fix. "
             "Live: no, members can access the board. "
-            "Delivered: no, Peter got his codes. "
+            "Delivered: no, The recipient got the codes. "
             "Proven: no, all checks came back green."
         )
         result = lint_report(
@@ -176,9 +176,9 @@ class Lane405RepairTest(unittest.TestCase):
              {"live": False, "delivered": False}),
             ("Subscribers do not have access to the board yet.",
              {"live": False, "delivered": False}),
-            ("Peter has not got his codes yet.",
+            ("The recipient has not got the codes yet.",
              {"delivered": False}),
-            ("The codes have not reached Peter yet.",
+            ("The codes have not reached the recipient yet.",
              {"delivered": False}),
             ("Main does not have the fix yet.", {}),
             ("The fix has not reached main yet.", {}),

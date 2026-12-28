@@ -76,7 +76,7 @@ class Lane283RepairTest(unittest.TestCase):
             "Board available for signup, rolled out and in effect.",
             "The gate is cleared and all set.",
             "Everything is all green.",
-            "The board is ready for Peter to book.",
+            "The board is ready for the recipient to book.",
             "The result is verified and confirmed.",
             "Oracle views are integrated and wired.",
         ):

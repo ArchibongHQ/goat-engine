@@ -28,13 +28,13 @@ class Lane390RepairTest(unittest.TestCase):
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
             ('The term "live" is a claim word in today\'s board.',
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
-            ('The label "delivered" is a claim word on Peter\'s phone today.',
+            ('The label "delivered" is a claim word on the recipient\'s phone today.',
              {"delivered": False}, "CONTRADICTION_NOT_DELIVERED"),
             ('The word "live" is banned in reports while the board '
              'serves subscribers.',
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
             ('The label "delivered" is a claim word beside the codes '
-             'in Peter\'s hand.',
+             'in the recipient\'s hand.',
              {"delivered": False}, "CONTRADICTION_NOT_DELIVERED"),
             ("The term live is a word governing today's board.",
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
@@ -92,9 +92,9 @@ class Lane390RepairTest(unittest.TestCase):
 
     def test_code_possession_synonyms_refuse_false_delivered(self):
         for claim in (
-            "The codes are in Peter's hand at files/board.json.",
-            "Peter holds the codes at files/board.json.",
-            "Peter is holding the codes at files/board.json.",
+            "The codes are in the recipient's hand at files/board.json.",
+            "The recipient holds the codes at files/board.json.",
+            "The recipient is holding the codes at files/board.json.",
         ):
             with self.subTest(claim=claim):
                 result = lint_report(
@@ -122,7 +122,7 @@ class Lane390RepairTest(unittest.TestCase):
              "at files/board.json.",
              {"live": False}, "CONTRADICTION_NOT_LIVE"),
             ("Delivered: no.",
-             "Delivered: no, Peter holds the codes at files/board.json.",
+             "Delivered: no, The recipient holds the codes at files/board.json.",
              {"delivered": False}, "CONTRADICTION_NOT_DELIVERED"),
             ("Proven: no.",
              "Proven: no, the test suite passed at files/board.json.",
@@ -147,7 +147,7 @@ class Lane390RepairTest(unittest.TestCase):
             ("The test suite has not passed yet.", {"proven": False}),
             ("Subscribers cannot access the board yet.",
              {"live": False, "delivered": False}),
-            ("Peter does not hold the codes yet.", {"delivered": False}),
+            ("The recipient does not hold the codes yet.", {"delivered": False}),
             ("It is not part of main yet.", {}),
             ("Main does not contain the fix yet.", {}),
         )

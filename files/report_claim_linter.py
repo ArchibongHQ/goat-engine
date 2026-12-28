@@ -57,7 +57,9 @@ import argparse
 import functools
 import json
 import math
+import os
 import re
+import stat
 import sys
 import unicodedata
 
@@ -110,15 +112,17 @@ CLAIM_WORDS = (
 # start and standalone against false facts. Lane 372 added the
 # ordinary synonyms lane 346 probed: landed or sitting on main,
 # every test and checks all passed, board access for subscribers,
-# codes with Peter and subscribers holding the board. Lane 390
+# codes with the recipient and subscribers holding the board. Lane 390
 # added the lane 382 synonyms: all or every checks green, test
 # suite, suite all and gate passed, board accessible, subscribers
-# access, board in use, codes in Peter hand, Peter holds codes,
+# access, board in use, codes in the recipient hand, the
+# recipient holds codes,
 # main contains the fix and part of main. Lane 405 added the
 # lane 399 central synonyms: checks came back green, test, suite
 # and gate green, everything and CI passed, members board access,
 # subscribers have access, anyone with the link can view, codes
-# sit with Peter, Peter got his codes, codes reached Peter, main
+# sit with the recipient, the recipient got the codes, codes
+# reached the recipient, main
 # has, includes or carries the fix and the fix reached main.
 # Lane 416 added the last central shapes lane 413 named: tests
 # came back green beside checks, and main already has, includes
@@ -143,7 +147,7 @@ CLAIM_WORDS = (
 # branch remains evidence-bound by the earlier design.
 _STATE_CLAIM_PHRASES = (
     ("board possession",
-     r"\b(?:users?|customers?|subscribers?|members?|peter)\s+"
+     r"\b(?:users?|customers?|subscribers?|members?|owner|recipient)\s+"
      r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
      r"(?:the\s+|their\s+|his\s+|her\s+)?board\b"
      r"|\bboard\s+(?:is\s+)?available\s+(?:to|for)\s+(?:the\s+)?"
@@ -159,21 +163,21 @@ _STATE_CLAIM_PHRASES = (
      r"|\bboard\s+(?:is\s+)?accessible\s+(?:to|for)\s+(?:the\s+)?"
      r"(?:public|subscribers?|members?|users?|customers?|everyone)\b"
      r"|\bboard\s+is\s+in\s+use\s+by\s+(?:the\s+)?"
-     r"(?:subscribers?|members?|users?|customers?|everyone|peter)\b"
+     r"(?:subscribers?|members?|users?|customers?|everyone|owner|recipient)\b"
      r"|\bboard\s+reached\s+(?:the\s+)?"
-     r"(?:subscribers?|members?|users?|customers?|peter)\b"),
+     r"(?:subscribers?|members?|users?|customers?|owner|recipient)\b"),
     ("code possession",
-     r"\b(?:users?|customers?|subscribers?|members?|peter)\s+"
+     r"\b(?:users?|customers?|subscribers?|members?|owner|recipient)\s+"
      r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
      r"(?:the\s+|their\s+|his\s+|her\s+)?codes?\b"
      r"|\bcodes?\s+(?:is|are)\s+with\s+"
-     r"(?:peter|users?|customers?|subscribers?|members?)\b"
+     r"(?:the\s+)?(?:owner|recipient|users?|customers?|subscribers?|members?)\b"
      r"|\bcodes?\s+(?:sit|sits|sat)\s+with\s+"
-     r"(?:peter|users?|customers?|subscribers?|members?)\b"
+     r"(?:the\s+)?(?:owner|recipient|users?|customers?|subscribers?|members?)\b"
      r"|\bcodes?\s+reached\s+(?:the\s+)?"
-     r"(?:peter|users?|customers?|subscribers?|members?)\b"
-     r"|\bcodes?\s+(?:is|are)\s+in\s+peter['\u2019]s\s+hands?\b"
-     r"|\bpeter\s+(?:is\s+)?holding\s+(?:the\s+)?codes?\b"),
+     r"(?:the\s+)?(?:owner|recipient|users?|customers?|subscribers?|members?)\b"
+     r"|\bcodes?\s+(?:is|are)\s+in\s+(?:the\s+)?(?:owner|recipient)['\u2019]s\s+hands?\b"
+     r"|\b(?:owner|recipient)\s+(?:is\s+)?holding\s+(?:the\s+)?codes?\b"),
     ("using the board",
      r"\b(?:users?|customers?|subscribers?)\s+(?:are\s+|is\s+)?"
      r"using\s+(?:it|the\s+board|this\s+board)\b"),
@@ -250,7 +254,7 @@ CLAIM_PHRASES = (
     ("in production", r"\bin production\b"),
     ("ready", r"\bready\b(?!\s+(?:for\s+(?:review|decision|a\s+tap|"
               r"your\s+(?:review|decision|tap|approval)|"
-              r"peter\s+to\s+(?:review|decide|tap|approve))"
+              r"(?:the\s+)?(?:owner|recipient)\s+to\s+(?:review|decide|tap|approve))"
               r"(?![^.;]*\b(?:booking|sending|launch|delivery)\b)"
               r"|when\s+you))"),
     ("working", r"\b(?:is\s+working|working\s+(?:for|live|now|as\s+intended|end\s+to\s+end))\b"),
@@ -395,6 +399,30 @@ _BANNED_DASHES = {
     "\uff3f": "fullwidth low line",
     "\u00af": "macron",
     "\u02c9": "modifier macron",
+    # Lane 5429, lane 5426 blocker 3 and lane 5401 blocker 1:
+    # low macron, wave and wavy dash, fullwidth tilde, the low
+    # quote shapes, Armenian hyphen, Hebrew maqaf, heavy minus
+    # and fullwidth macron read as a dash or low line to a
+    # reader and passed the list above. This is a named list,
+    # never every dash-like shape in unicode; a shape outside
+    # the list is a named limit, and the hyphen-minus character
+    # stays lawful punctuation.
+    "\u02cd": "modifier low macron",
+    "\u301c": "wave dash",
+    "\u3030": "wavy dash",
+    "\uff5e": "fullwidth tilde",
+    "\u201e": "double low quote",
+    "\u201a": "single low quote",
+    "\u058a": "Armenian hyphen",
+    "\u05be": "Hebrew maqaf",
+    "\u2796": "heavy minus",
+    "\uffe3": "fullwidth macron",
+    "\u02dc": "small tilde",
+    "\ufe74": "small tilde form",
+    "\u203f": "undertie",
+    "\u2040": "character tie",
+    "\u201b": "single high reversed quote",
+    "\u201f": "double high reversed quote",
 }
 
 # Lane 5364 bounds, shared by the direct checker and its command
@@ -472,8 +500,30 @@ _IGNORABLE_DELETE = {
 # but each renders as blank or placeholder space, so a claim word
 # split by either reads whole to a reader. The scan copy joins
 # across them and the format refusal below names them.
-_BLANK_JOINER_CODES = frozenset((0x2800, 0xFFFC))
+# Lane 5429, lane 5426 blocker 1: the replacement character and
+# the noncharacters beside object replacement split a claim word
+# the same way and joined a code token clean, so the same blank
+# joiner class carries them in the scan copy, the format refusal
+# and the code boundary. Noncharacters are U+FDD0 to U+FDEF and
+# the last two codepoints of every plane.
+_NONCHARACTER_CODES = frozenset(
+    list(range(0xFDD0, 0xFDF0))
+    + [plane + tail
+       for plane in range(0, 0x110000, 0x10000)
+       for tail in (0xFFFE, 0xFFFF)])
+_BLANK_JOINER_CODES = frozenset(
+    (0x2800, 0xFFFC, 0xFFFD)) | _NONCHARACTER_CODES
 _IGNORABLE_DELETE.update({code: None for code in _BLANK_JOINER_CODES})
+# Lane 5429, lane 5401 blocker 1: a combining acute on a claim
+# letter passed while a reader still reads the claim. Combining
+# marks fold out of the scan copy only, after decomposition, so
+# an accented claim word reads as the claim it is and honest
+# accented text stays clean. The original text is never edited
+# and the format refusal does not name honest accents.
+_COMBINING_MARK_DELETE = {
+    code: None
+    for code in range(0x110000)
+    if unicodedata.category(chr(code)) in ("Mn", "Me")}
 
 
 def _scan_copy(text):
@@ -483,20 +533,28 @@ def _scan_copy(text):
     shapes, the homoglyph map folds lookalike letters, dash
     lookalikes read as the banned dash they resemble, and default
     ignorable characters come out so a split claim word reads
-    whole. Accented and decomposed honest text normalises to its
-    composed form and stays clean. Exact code matching never uses
+    whole. Combining marks fold out of this copy only, so an
+    accented claim word reads as the claim and honest accented
+    text stays clean. Exact code matching never uses
     this copy; codes read the original text byte for byte.
     """
     mapped = text.translate(_SCAN_TRANSLATE)
     normalised = unicodedata.normalize("NFKC", mapped)
-    return normalised.translate(_IGNORABLE_DELETE)
+    decomposed = unicodedata.normalize("NFD", normalised)
+    folded = decomposed.translate(_COMBINING_MARK_DELETE)
+    return folded.translate(_IGNORABLE_DELETE)
 
 
 # Hostile character classes, lane 5364 roots 7 and 9. Compiled
 # once so counting a near 1 megabyte draft stays one C level pass
 # per class. The zero width joiner and variation selectors stay
 # lawful inside emoji and sit outside the format class.
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# Lane 5429, lane 5401 blocker 2: the control class stopped at
+# C0 and DEL, so C1 controls including the CSI escape introducer
+# and NEL passed the pre-send gate whole. C1 refuses by class
+# with counts only, beside C0 and DEL. Tab, newline and carriage
+# return stay ordinary.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _BIDI_RE = re.compile(
     "[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # Built from _IGNORABLE_RANGES so refusal and scan copy share
@@ -578,6 +636,15 @@ def _sentences(text):
 
 
 def _has_evidence(segment):
+    # Lane 5429, lane 5401 blocker 4: the path arm of the
+    # evidence pattern backtracks over one long unbroken run, so
+    # a 20000 character stage segment took seconds. An evidence
+    # pointer is a short token, so overlong unbroken runs are
+    # truncated in the judged copy only; trigger words and
+    # ordinary pointers beside them still count.
+    if len(segment) > 4096:
+        segment = re.sub(
+            r"\S{257,}", lambda match: match.group(0)[:256], segment)
     return bool(_EVIDENCE_RE.search(segment))
 
 
@@ -593,10 +660,11 @@ def _mask_quoted_compute(sentence):
     stay visible. Lane 372 narrowed it once more after lane 346
     showed the talk predicate shielding what followed it: the term
     "live" is a word that applies to the board, and the label
-    "delivered" is a claim word for Peter receiving codes, both
+    "delivered" is a claim word for the recipient receiving codes, both
     stay visible. Lane 390 judged the whole remainder after lane
-    382 showed attached to the board, in today's board, on Peter
-    phone, board serves subscribers, beside codes in Peter hand
+    382 showed attached to the board, in today's board, on the
+    recipient phone, board serves subscribers, beside codes in
+    the recipient hand
     and governing today's board slipping through a verb list.
     Lane 405 added this product own places and audience after
     lane 399 showed the WhatsApp thread, visible in the app, on
@@ -606,7 +674,7 @@ def _mask_quoted_compute(sentence):
     span is masked only where the text after the span is a talk
     predicate, needs evidence, is banned, is a claim word, must
     not appear and their kin, and the whole remainder after that
-    predicate carries no applied board, codes, audience, Peter,
+    predicate carries no applied board, codes, audience, recipient,
     phone, hand, WhatsApp, app, website, service, members, inbox
     or release wording, no truth or reality applied wording and
     no applied location, service, possession or governing verb.
@@ -636,17 +704,30 @@ def _mask_quoted_compute(sentence):
         r"displayed|stamped|carried|sits|sitting|placed|written|"
         r"visible|matches|matching|became|true|send|sent)\b"
         r"|\b(?:board|codes?|subscribers?|members?|users?|customers?|"
-        r"peter|phone|hands?|public|everyone|everybody|anyone|"
+        r"recipient|owner|phone|hands?|public|everyone|everybody|anyone|"
         r"production|signup|sign-up|release|whatsapp|telegram|app|"
         r"website|service|inbox|thread|reality)\b",
         re.IGNORECASE,
     )
 
+    # Lane 5429, lane 5401 blocker 4: judging the whole remainder
+    # after every quoted span made masking quadratic in one
+    # sentence, so a quote dense draft inside the byte cap ran
+    # for hours. Judging is bounded per quoted span: only this
+    # window after the span is read, and a remainder running past
+    # the window is never masked, so an applied wording beyond
+    # the window stays visible instead of being read whole.
+    talk_window = 512
+
     def _talk_mention(after):
+        truncated = len(after) > talk_window
+        after = after[:talk_window]
         match = talk_predicate.match(after)
         if not match:
             return False
         remainder = re.split(r"[.!?\n]", after[match.end():], maxsplit=1)[0]
+        if truncated and len(remainder) >= talk_window - match.end():
+            return False
         # Channel reports names the discussion place, not the
         # board or the channel itself. Strip that phrase, then
         # judge what remains whole.
@@ -673,14 +754,15 @@ def _mask_quoted_compute(sentence):
     )
     for pattern in patterns:
         for match in re.finditer(pattern, sentence):
-            if not _talk_mention(sentence[match.end():]):
+            if not _talk_mention(
+                    sentence[match.end():match.end() + talk_window + 1]):
                 continue
             for index in range(match.start(), match.end()):
                 chars[index] = " "
     masked = "".join(chars)
 
     def _mask_mention(match):
-        if _talk_mention(masked[match.end():]):
+        if _talk_mention(masked[match.end():match.end() + talk_window + 1]):
             return match.group(1) + " " * len(match.group(2))
         return match.group(0)
 
@@ -820,6 +902,14 @@ _claimed_labels.cache_clear = _claimed_labels_cached.cache_clear
 
 
 def _finding(code, detail, sentence=""):
+    # Lane 5429, lane 5401 blocker 4: finding detail is bounded
+    # in the checker itself, not only at the gate after the
+    # work, so no caller prints a whole segment back. A detail
+    # past the bound is withheld by length only.
+    if len(detail) > 300:
+        detail = ("Finding detail withheld at length "
+                  + str(len(detail))
+                  + " (length only, value withheld).")
     return {"code": code, "detail": detail, "sentence": sentence[:240]}
 
 
@@ -839,7 +929,8 @@ def _stage_entries(text):
 # Affirmative state shapes that cannot hide behind a negative stage
 # start. Lane 299 probes: Live: no longer pending, users have the
 # board. Proven: not merely claimed, the result stands. Lane 321
-# widened the class: subscribers using it, Peter has the codes,
+# widened the class: subscribers using it, the recipient has
+# the codes,
 # every check passed, it sits in main. The shapes are the shared
 # _STATE_CLAIM_PHRASES list, judged negation-aware, so users do not
 # have the board and it is not in main stay honest negatives.
@@ -896,17 +987,21 @@ def _short_repr(value):
     Containers, long text and huge numbers are named by type and
     length; only short plain scalars are ever repr-ed.
     """
-    if isinstance(value, (list, tuple, dict, set, frozenset)):
+    # Lane 5429, lane 5401 blocker 5: a subclass whose repr
+    # raises crashed the refusal itself. Only exact plain types
+    # are ever repr-ed or measured; every other shape, subclass
+    # included, is named by type only and never repr-ed.
+    if type(value) in (list, tuple, dict, set, frozenset):
         return ("<" + type(value).__name__ + " of "
                 + str(len(value)) + " item(s)>")
-    if isinstance(value, str):
+    if type(value) is str:
         if len(value) > 60:
             return repr(value[:57]) + "..."
         return repr(value)
-    if isinstance(value, bool) or value is None \
-            or isinstance(value, float):
+    if type(value) is bool or value is None \
+            or type(value) is float:
         return repr(value)
-    if isinstance(value, int):
+    if type(value) is int:
         if value.bit_length() > 200:
             return "<int too large to print>"
         return repr(value)
@@ -927,8 +1022,18 @@ _STATE_FACTS = {
 _KNOWN_FACT_KEYS = frozenset((
     "three_odds_manifest", "merged_scope", "oracle_views",
     "expected_goals_consumed", "merged", "live", "delivered",
-    "proven",
+    "proven", "audience_names",
 ))
+# Configured audience names, lane 5429 rename decision: the
+# recipient name lives in the coordinator facts file, never in
+# this code. Generic roles are the built in default in the
+# patterns below. A supplied name folds to the generic recipient
+# token in the scan copy, so named recipient sentences flag
+# exactly as the generic shapes do. With no name supplied, a
+# named recipient sentence reads as generic text: that limit is
+# named here and in the packet, never silent.
+MAX_AUDIENCE_NAMES = 20
+MAX_AUDIENCE_NAME_CHARS = 64
 
 
 def _validate_facts(facts):
@@ -974,6 +1079,21 @@ def _validate_facts(facts):
                 + " or null, got " + _short_repr(facts[key])
                 + "; a mistyped state is refused by name, never read "
                 "as no truth")
+    if "audience_names" in facts:
+        names = facts["audience_names"]
+        if not isinstance(names, (list, tuple)) \
+                or len(names) > MAX_AUDIENCE_NAMES or any(
+                    not isinstance(name, str) or not name.strip()
+                    or len(name) > MAX_AUDIENCE_NAME_CHARS
+                    or any(not (char.isalnum() or char in " -'.")
+                           or _hostile_code_char(char)
+                           for char in name)
+                    for name in names):
+            raise ValueError(
+                "facts['audience_names'] must be a list of at most "
+                + str(MAX_AUDIENCE_NAMES) + " plain audience names "
+                "of at most " + str(MAX_AUDIENCE_NAME_CHARS)
+                + " characters (value withheld, lengths only)")
     unknown = [key for key in facts if key not in _KNOWN_FACT_KEYS]
     if unknown:
         # Lane 5415, blocker 3: a huge integer key crashed this
@@ -981,7 +1101,7 @@ def _validate_facts(facts):
         # a string by its length and any other key by its type,
         # never converted to text.
         shapes = [
-            "str length " + str(len(key)) if isinstance(key, str)
+            "str length " + str(len(key)) if type(key) is str
             else type(key).__name__
             for key in unknown[:10]]
         raise ValueError(
@@ -989,6 +1109,33 @@ def _validate_facts(facts):
             "(key shapes only: " + ", ".join(shapes)
             + "); known keys are "
             + ", ".join(sorted(_KNOWN_FACT_KEYS)))
+
+
+# Separator neighbours that join a code token, lane 5429 lane
+# 5401 blocker 3: a middle dot joined code counted as a whole
+# token. The named middle dot shapes join, beside the blank
+# joiner class above.
+_SEPARATOR_JOINER_CODES = frozenset(
+    (0x00B7, 0x0387, 0x2027, 0x30FB, 0xFF65))
+
+
+def _hostile_code_char(char):
+    """True where a character can never ride inside an exact code.
+
+    Lane 5429, lane 5401 blocker 3: only characters below 32
+    refused, so a code carrying a bidi override or a C1 control
+    read as a lawful code shape. Control, format, bidi, blank
+    joiner, separator and surrogate shapes refuse by length
+    only at the caller. Honest code letters, digits, hyphen and
+    underscore stay lawful.
+    """
+    code = ord(char)
+    if code < 32 or 0x7F <= code <= 0x9F or 0xD800 <= code <= 0xDFFF:
+        return True
+    if code in _IGNORABLE_CODES or code in _BLANK_JOINER_CODES \
+            or code in _SEPARATOR_JOINER_CODES:
+        return True
+    return unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp")
 
 
 def _validate_expected_codes(expected_codes):
@@ -1011,7 +1158,7 @@ def _validate_expected_codes(expected_codes):
     for code in expected_codes:
         if not isinstance(code, str) or not code \
                 or len(code) > MAX_CODE_CHARS or any(
-                    ord(char) < 32 for char in code):
+                    _hostile_code_char(char) for char in code):
             length = len(code) if isinstance(code, str) else -1
             raise ValueError(
                 "exact code shape is invalid (code length "
@@ -1049,8 +1196,12 @@ def _joined_to_code(char):
         return True
     # Lane 5415, blocker 4: braille blank and object replacement
     # neighbours counted as honest boundaries, and filler shapes
-    # join through the default ignorable class.
-    if char in "\u2800\ufffc" or ord(char) in _IGNORABLE_CODES:
+    # join through the default ignorable class. Lane 5429 adds
+    # the replacement and noncharacter blank joiners and the
+    # middle dot separator shapes to the same boundary.
+    if ord(char) in _BLANK_JOINER_CODES \
+            or ord(char) in _SEPARATOR_JOINER_CODES \
+            or ord(char) in _IGNORABLE_CODES:
         return True
     category = unicodedata.category(char)
     return category.startswith("M") or category in ("Cf", "Zl", "Zp")
@@ -1061,7 +1212,11 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     facts carries artefact truth the coordinator already verified, for
     contradiction checks. Known keys: three_odds_manifest, merged_scope,
-    oracle_views, expected_goals_consumed, merged, live, delivered, proven.
+    oracle_views, expected_goals_consumed, merged, live, delivered, proven,
+    audience_names. Audience names are configured recipient names
+    supplied through facts; generic roles are the built in default,
+    and with no name supplied a named recipient sentence reads as
+    generic text, a named limit.
     expected_codes lists exact booking codes that must appear byte for
     byte as whole tokens. Profile coordinator requires the six stage
     fields. Profile channel is for delivery messages, which carry no
@@ -1080,6 +1235,16 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         raise ValueError(
             "report text must be a string, got "
             + type(text).__name__)
+    # Lane 5429, lane 5401 blocker 4: the direct checker
+    # accepted text past the 1 megabyte draft cap, so the
+    # mirrored caps stopped at codes. The direct text bound
+    # mirrors the gate, counted in UTF-8 bytes, refused by
+    # length only before any scan work runs.
+    if len(text) > MAX_DRAFT_BYTES or len(
+            text.encode("utf-8", "surrogatepass")) > MAX_DRAFT_BYTES:
+        raise ValueError(
+            "report text is larger than " + str(MAX_DRAFT_BYTES)
+            + " bytes (length only, value withheld)")
     if facts is None:
         facts = {}
     _validate_facts(facts)
@@ -1090,6 +1255,15 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     findings = _hostile_character_findings(text)
     original_text = text
     text = _scan_copy(text)
+    # Configured audience names fold to the generic recipient
+    # token in the scan copy only, lane 5429 rename decision, so
+    # every generic recipient shape below judges a named
+    # recipient sentence exactly as it judges the generic one.
+    # Exact codes still read the original text byte for byte.
+    for name in facts.get("audience_names") or ():
+        pattern = r"\b" + re.escape(name.strip()).replace(
+            r"\ ", r"\s+") + r"\b"
+        text = re.sub(pattern, "recipient", text, flags=re.IGNORECASE)
     sentences = _sentences(text)
 
     for char, name in _BANNED_DASHES.items():
@@ -1110,10 +1284,18 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         for field, segments in entries.items():
             polarities = [_stage_polarity(segment) for segment in segments]
             if len(segments) > 1 and len(set(polarities)) > 1:
+                # Lane 5429, lane 5401 blocker 4: the detail
+                # joined the whole segment text with no bound.
+                # Entry previews are bounded per entry and in
+                # count, with the entry total named, so detail
+                # work and output stay inside the bound above.
+                previews = " | ".join(
+                    segment.strip()[:60] for segment in segments[:3])
                 findings.append(_finding(
                     "DUPLICATE_STAGE_CONTRADICTION",
-                    "Stage '" + field + "' carries contradictory entries: "
-                    + " | ".join(segment.strip() for segment in segments)
+                    "Stage '" + field + "' carries contradictory entries ("
+                    + str(len(segments)) + " entries, previews only): "
+                    + previews
                     + ". One stage, one value, with its own evidence.",
                 ))
             for segment, polarity in zip(segments, polarities):
@@ -1147,17 +1329,30 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     verification_full = {}
     verification_clause = {}
     verification_label_counts = {}
+
+    def _normalised_sentence(candidate):
+        # Lane 5429, lane 5426 blocker 2: deduplication by exact
+        # string left a respelled duplicate, one extra space or
+        # a lowercased first word, naming its own lane claim.
+        # Verification sentences count once by normalised form,
+        # case and whitespace folded.
+        return " ".join(candidate.casefold().split())
+
     # Lane 5415, blocker 2: identical verification sentences
     # count once. Counting every occurrence let a duplicated
     # sentence name its own lane claim through the whole labels.
-    for candidate in dict.fromkeys(verification_sentences):
+    seen_verification = {}
+    for candidate in verification_sentences:
+        seen_verification.setdefault(
+            _normalised_sentence(candidate), candidate)
+    for normalised, candidate in seen_verification.items():
         full = set(_claimed_labels(candidate)) - {"verified", "confirmed"}
         match = _verification_phrase.search(candidate)
         clause_text = candidate[match.start():] if match else candidate
         clause = set(_claimed_labels(clause_text)) \
             - {"verified", "confirmed"}
-        verification_full[candidate] = full
-        verification_clause[candidate] = clause
+        verification_full[normalised] = full
+        verification_clause[normalised] = clause
         for label in full:
             verification_label_counts[label] = \
                 verification_label_counts.get(label, 0) + 1
@@ -1238,12 +1433,13 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             # so the lane claim cannot name itself. A label named
             # just before the verification phrase in another
             # sentence still counts through that sentence whole.
+            normalised_sentence = _normalised_sentence(sentence)
             named = {
                 label for label, count
                 in verification_label_counts.items()
                 if count - (1 if label in verification_full.get(
-                    sentence, ()) else 0) > 0}
-            named |= verification_clause.get(sentence, set())
+                    normalised_sentence, ()) else 0) > 0}
+            named |= verification_clause.get(normalised_sentence, set())
             escape = bool(claim_subjects) and claim_subjects <= named
             if claimed and not escape:
                 findings.append(_finding(
@@ -1553,6 +1749,40 @@ def lint_coordinator_draft(text, facts=None, expected_codes=None):
                        profile="coordinator")
 
 
+def read_bounded_regular_file(path, limit, label):
+    """Read one regular file inside a byte cap, never blocking.
+
+    Lane 5429, lane 5401 blocker 5: the gate and command line
+    reads opened any path, so a named pipe at a supplied path
+    blocked instead of refusing by bound name. One bounded read
+    helper serves both surfaces: the file opens non-blocking,
+    only a regular file, or the null device as an honest empty
+    draft, is read, counted bytes refuse past the cap by label,
+    and the path itself is never echoed.
+    """
+    descriptor = os.open(
+        path,
+        os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0))
+    try:
+        info = os.fstat(descriptor)
+        null_device = stat.S_ISCHR(info.st_mode) and (
+            os.major(info.st_rdev), os.minor(info.st_rdev)) == (1, 3)
+        if not stat.S_ISREG(info.st_mode) and not null_device:
+            raise ValueError(
+                label + " is not a regular file "
+                "(path length only, value withheld)")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = None
+            raw = handle.read(limit + 1)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    if len(raw) > limit:
+        raise ValueError(label + " is larger than " + str(limit) + " bytes")
+    return raw.decode("utf-8")
+
+
 def _read_draft_bounded(path):
     """Read one draft file or standard input inside the byte cap.
 
@@ -1561,8 +1791,7 @@ def _read_draft_bounded(path):
     tracebacks on a missing file or invalid text.
     """
     if path:
-        with open(path, "rb") as handle:
-            raw = handle.read(MAX_DRAFT_BYTES + 1)
+        return read_bounded_regular_file(path, MAX_DRAFT_BYTES, "draft")
     else:
         buffer = getattr(sys.stdin, "buffer", None)
         if buffer is not None:
