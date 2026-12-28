@@ -576,9 +576,19 @@ def audit_blocked(v):
 
 
 def _is_corners(v):
+    """Corners identity by the one market register reading.
+
+    The register classifies any market name containing corner
+    as corners, singular included (Total Corner, Corner
+    Handicap), and the family stamp reads the same way, so
+    the card fence can never split from the register on the
+    singular shape in either direction, lane 5728: a signed
+    singular final ships, and an unsigned singular leg still
+    needs a SUPPORTED audit.
+    """
     fam = str((v or {}).get("market_family")
               or (v or {}).get("family") or "").lower()
-    return fam == "corners" or "corners" in str(
+    return fam in ("corner", "corners") or "corner" in str(
         (v or {}).get("market") or "").lower()
 
 
@@ -1786,6 +1796,16 @@ def card_text(v, booking_time=None):
                       "pick. Arbiter signed it as the final "
                       "selection, so that label ranks it behind "
                       "cleaner legs and it stays in slips.")
+    elif accepted_audit_label(v) == "UNVERIFIABLE" \
+            and arbiter_final(v) and _is_corners(v):
+        # Lane 5728: same scope as audit_blocked. On the exact
+        # signed corners final UNVERIFIABLE is printed ranking
+        # evidence, never an analysis only fence, so the card
+        # line cannot contradict the Slip-eligible label.
+        audit_note = (" The evidence check could not verify "
+                      "this pick. Arbiter signed it as the final "
+                      "selection, so that label is printed "
+                      "ranking evidence and does not fence it.")
     elif accepted_audit_label(v) in (
             "NOT_SUPPORTED", "UNVERIFIABLE"):
         audit_note = (" The evidence check did not support this "
