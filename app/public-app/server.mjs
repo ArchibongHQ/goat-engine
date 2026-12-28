@@ -12,6 +12,7 @@ import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hu
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION, identityHash } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
+import { renderTemplate } from '../email/src/email.js';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
@@ -666,7 +667,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password', 'ageDeclared18', 'legalVersion']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
-        const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
+        const r = auth.register(body);
+        if (r.ok) {
+          // Account email wiring, lane 4542: registry welcome template,
+          // stable retry key from the account id per lane 4533, so a
+          // retry never sends a second copy. The send result is never
+          // read as receipt, and a failure never blocks registration.
+          try { await vendors.email.send({ to: r.user.email, ...renderTemplate('welcome'), idempotencyKey: `welcome:${r.user.id}` }); }
+          catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); }
+        }
+        return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
         if (deployed) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
