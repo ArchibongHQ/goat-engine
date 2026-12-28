@@ -7676,18 +7676,27 @@ def _owner_wait(agent, pack, tasks, reason, refusal):
     # Lane 4822: a wait names every pending task, the wait exit
     # code, and a census, so the summary never reads as an empty
     # job while tasks sit pending.
-    pending = [str(t.get("task_id")) for t in tasks or []
-               if isinstance(t, dict) and t.get("task_id")]
+    # Lane 4847: pending ids are unique, and the census total
+    # counts every task row, idless rows included, so by_field
+    # and total never disagree.
+    pending = []
+    for task in tasks or []:
+        if isinstance(task, dict) and task.get("task_id"):
+            task_id = str(task["task_id"])
+            if task_id not in pending:
+                pending.append(task_id)
     by_field = {}
+    task_rows = 0
     for task in tasks or []:
         if isinstance(task, dict):
+            task_rows += 1
             field = str(task.get("field") or "unknown")
             counts = by_field.setdefault(
                 field, {"total": 0, "pending": 0})
             counts["total"] += 1
             counts["pending"] += 1
-    census = {"total": len(pending),
-              "by_state": {"pending": len(pending)},
+    census = {"total": task_rows,
+              "by_state": {"pending": task_rows},
               "by_field": by_field,
               "funnel": {"answered": 0, "accepted": 0,
                          "joined": 0, "consumed": 0}}
@@ -7792,12 +7801,13 @@ def _owner_entry(events, date, run_dir, pack, agent, evidence,
                        if isinstance(e, dict)
                        and (e.get("eventId") or e.get("event_id"))}
         if not fixture_ids:
-            return {"claimed": False, "owner": agent, "answers": {},
-                    "refused_unknown_queries": [], "census": {},
-                    "gate": {"state": "wait",
-                             "pending_task_ids": [],
-                             "reason": "no_fixtures_seen"},
-                    "pack": pack, "tasks": tasks}
+            # Lane 4847: no fixtures waits through the shared
+            # wait shape, exit code and census included, never
+            # an empty census with no exit code.
+            return _owner_wait(
+                agent, pack, tasks, "no_fixtures_seen",
+                "no_fixtures_seen: owner entry saw no fixtures, "
+                "gate waits and never opens by absence")
         pack = dict(pack, producer={
             "board_date": date, "generation": generation,
             "proven_empty": True,
