@@ -8,9 +8,12 @@ nothing: merge, enablement, booking, delivery, and halt lift stay
 false in every answer. Exit 0 pass, 1 refuse, 2 invalid input.
 
 Facts JSON shape: {"facts": {...}, "expected_codes": [...],
-"grants": {...}}. A flat facts object with no wrapper keys is also
-accepted as the facts mapping itself. Exact codes may also come from
-repeatable --code arguments. Any true grant refuses.
+"grants": {...}}. Wrapper keys require the facts key beside them;
+an omitted facts key is not an explicitly empty mapping. A flat
+facts object with no wrapper keys is also accepted as the facts
+mapping itself, and a flat empty object is the explicit no-truth
+record. Exact codes may also come from repeatable --code arguments.
+Any true grant refuses.
 """
 
 import argparse
@@ -53,8 +56,14 @@ def _read_bounded(path, limit, label):
 
 
 def _unknown_detail(label, unknown):
-    lengths = ", ".join(str(len(key)) for key in sorted(unknown))
-    return label + " refused (key lengths only: " + lengths + ")"
+    # Lane 5364, root 5: the refusal detail stays bounded however
+    # many tiny unknown keys arrive. The total is named and only
+    # the first ten key lengths print, lengths only, never values.
+    lengths = sorted(len(key) for key in unknown)
+    shown = ", ".join(str(length) for length in lengths[:10])
+    return (label + " refused (" + str(len(lengths))
+            + " unknown keys, key lengths only, first "
+            + str(min(10, len(lengths))) + ": " + shown + ")")
 
 
 def _no_duplicates(pairs):
@@ -90,7 +99,16 @@ def _parse_facts(raw):
         if unknown:
             raise ValueError(_unknown_detail(
                 "unknown facts wrapper keys", unknown))
-        facts = data.get("facts", {})
+        # Lane 5364, root 2: wrapper keys without a facts key
+        # used to default facts to empty and defeat the required
+        # facts boundary. The facts key must be present, even
+        # where it is an explicitly empty mapping.
+        if "facts" not in data:
+            raise ValueError(
+                "facts key is required beside wrapper keys; pass an "
+                "explicitly empty facts mapping only where no "
+                "artefact truth exists")
+        facts = data["facts"]
         codes = data.get("expected_codes", [])
         grants = data.get("grants", {})
     else:

@@ -18,19 +18,24 @@ bound to that claim is flagged, never forwarded as fact. Quoting a
 claim word as a predicate is still claiming it; only metalinguistic
 discussion of a word, term, claim, label or ban is masked.
 
-Wiring contract, not yet wired. The coordinator caller supplies
-verified facts as a required mapping, explicitly empty only where no
+Wiring contract. The reporting caller is
+coordinator_report_gate.py in this segment: the coordinator writes a
+draft and a facts JSON file holding verified artefact truth, runs the
+gate once before sending, and sends only on a pass. Facts is a
+required mapping at that boundary, explicitly empty only where no
 artefact truth exists and named as such in the merge record, plus
 exact codes where codes print. Channel builders include a generation
 evidence pointer in built text or keep outcome words out. The
 acceptance delivery draft argument is required on the coded delivery
 path, refusing on findings before send, with the draft hash recorded
-beside generation identity. Manifest decision: a coordinator-only
-caller from the repo checkout stays out of the gate modules manifest
-with that boundary named in the merge record; channel or acceptance
-wiring joins import closure in the same change with a why sentence,
-expected 51 core plus 342 closure, 393 unique names, recount by name
-from the integrated tree, never force the remembered total.
+beside generation identity. Manifest boundary: this checker and its
+gate caller are coordinator-only reporting tools run from the repo
+checkout, so both files stay out of the gate modules manifest and
+the manifest diff for this segment is zero against the current
+union of 404 names. Channel or acceptance wiring joins import
+closure in the same change with a why sentence, and the manifest
+gets a recount by name from the integrated tree at the slot, never
+forcing the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
@@ -49,10 +54,12 @@ booking codes and load links stay byte for byte as written.
 """
 
 import argparse
+import functools
 import json
 import math
 import re
 import sys
+import unicodedata
 
 
 STAGE_FIELDS = ("recorded", "built", "merged", "live", "delivered", "proven")
@@ -366,7 +373,142 @@ _BANNED_DASHES = {
     "\u2212": "unicode minus",
     "\u2012": "figure dash",
     "\u2015": "horizontal bar",
+    # Lane 5364, root 6: dash lookalikes outside the original five
+    # passed the same way a reader sees a dash. The hyphen-minus
+    # character stays lawful punctuation and is not listed.
+    "\u2010": "unicode hyphen",
+    "\u2011": "non-breaking hyphen",
+    "\u2043": "hyphen bullet",
+    "\u2053": "swung dash",
+    "\u2e3a": "two-em dash",
+    "\u2e3b": "three-em dash",
+    "\ufe58": "small em dash",
+    "\ufe63": "small hyphen-minus",
+    "\uff0d": "fullwidth hyphen-minus",
+    "\u1806": "Mongolian hyphen",
 }
+
+# Lane 5364 bounds, shared by the direct checker and its command
+# line interface so the second surface cannot outrun the gate.
+MAX_FINDINGS = 100
+MAX_CODES = 50
+MAX_CODE_CHARS = 128
+MAX_DRAFT_BYTES = 1024 * 1024
+MAX_FACTS_BYTES = 64 * 1024
+
+# Lane 5364, root 6: lookalike letters a reader reads as Latin.
+# Fullwidth and compatibility shapes fold through NFKC below; these
+# Cyrillic, Greek and small-capital shapes do not, so they map by
+# name into the scan copy. The original text is never edited.
+_HOMOGLYPHS = {
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0445": "x", "\u0443": "y", "\u0456": "i",
+    "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0501": "d",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+    "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0405": "S",
+    "\u0406": "I", "\u0408": "J",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x", "\u03c9": "w",
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N",
+    "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a7": "X",
+    "\u0396": "Z",
+    "\u1d00": "A", "\u0299": "B", "\u1d04": "C", "\u1d05": "D",
+    "\u1d07": "E", "\u0493": "F", "\u0262": "G", "\u029c": "H",
+    "\u026a": "I", "\u1d0a": "J", "\u1d0b": "K", "\u029f": "L",
+    "\u1d0d": "M", "\u0274": "N", "\u1d0f": "O", "\u1d18": "P",
+    "\u0280": "R", "\u1d1b": "T", "\u1d1c": "U", "\u1d20": "V",
+    "\u1d21": "W", "\u028f": "Y", "\u1d22": "Z",
+    "\u0251": "a", "\u0269": "i", "\u0282": "s",
+}
+
+
+
+# Translate tables for the scan copy, lane 5364 root 9. One C
+# level pass replaces the per character Python loop, so a near
+# 1 megabyte draft normalises inside its byte cap.
+_SCAN_TRANSLATE = {
+    ord(char): "\u2014" for char in _BANNED_DASHES}
+_SCAN_TRANSLATE.update(
+    {ord(char): replacement
+     for char, replacement in _HOMOGLYPHS.items()})
+_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x0600, 0x0605),
+    (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F),
+    (0x0890, 0x0891), (0x08E2, 0x08E2), (0x180B, 0x180E),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064),
+    (0x2066, 0x206F), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD),
+    (0x13430, 0x13438), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0xE0100, 0xE01EF),
+)
+_IGNORABLE_DELETE = {
+    code: None
+    for first, last in _IGNORABLE_RANGES
+    for code in range(first, last + 1)}
+
+
+def _scan_copy(text):
+    """Normalised copy for claim, shorthand, stage and dash judging.
+
+    Lane 5364, root 6: NFKC folds fullwidth and compatibility
+    shapes, the homoglyph map folds lookalike letters, dash
+    lookalikes read as the banned dash they resemble, and default
+    ignorable characters come out so a split claim word reads
+    whole. Accented and decomposed honest text normalises to its
+    composed form and stays clean. Exact code matching never uses
+    this copy; codes read the original text byte for byte.
+    """
+    mapped = text.translate(_SCAN_TRANSLATE)
+    normalised = unicodedata.normalize("NFKC", mapped)
+    return normalised.translate(_IGNORABLE_DELETE)
+
+
+
+
+# Hostile character classes, lane 5364 roots 7 and 9. Compiled
+# once so counting a near 1 megabyte draft stays one C level pass
+# per class. The zero width joiner and variation selectors stay
+# lawful inside emoji and sit outside the format class.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_BIDI_RE = re.compile(
+    "[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_FORMAT_RE = re.compile(
+    "[\u00ad\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2"
+    "\u180e\u200b\u200c\u2028\u2029\u2060-\u2064\u206a-\u206f"
+    "\ufeff\ufff9-\ufffb\ud800-\udfff"
+    "\U000110bd\U000110cd\U00013430-\U00013438"
+    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    "\U000e0001\U000e0020-\U000e007f]")
+
+
+def _hostile_character_findings(text):
+    """Refuse control, format and bidi characters by class.
+
+    Lane 5364, root 7: an ANSI escape or a bidi override rides
+    through a pass and spoofs the rendered report after sending.
+    Counts only in the detail, characters never echoed. Tab,
+    newline and carriage return stay ordinary, and the zero width
+    joiner plus variation selectors stay lawful inside emoji.
+    """
+    counts = {
+        "control": len(_CONTROL_RE.findall(text)),
+        "bidi": len(_BIDI_RE.findall(text)),
+        "format": len(_FORMAT_RE.findall(text)),
+    }
+    findings = []
+    for label in ("control", "bidi", "format"):
+        if counts[label]:
+            findings.append(_finding(
+                "CONTROL_OR_FORMAT_CHARACTERS",
+                "Draft carries " + str(counts[label]) + " " + label
+                + " character(s) (count only, characters withheld). "
+                "Remove them before sending; they spoof the rendered "
+                "report."))
+    return findings
+
 
 # A negation counts only when it directly governs the claim word.
 # Not merely fixed and no longer broken followed by a separate clause
@@ -407,6 +549,7 @@ def _has_evidence(segment):
     return bool(_EVIDENCE_RE.search(segment))
 
 
+@functools.lru_cache(maxsize=128)
 def _mask_quoted(sentence):
     """Blank metalinguistic quoted spans and the-word mentions.
 
@@ -482,6 +625,14 @@ def _mask_quoted(sentence):
             flags=re.IGNORECASE)
         return not applied_remainder.search(remainder)
 
+    # Lane 5364, root 9: with no quote character and no the-word
+    # mention in the sentence, masking cannot change a character,
+    # so the sentence returns whole without the pattern scans.
+    lowered = sentence.lower()
+    if not any(quote in sentence for quote in "\"'`\u201c") \
+            and not any(word in lowered for word in
+                        ("word", "term", "label", "phrase", "claim")):
+        return sentence
     chars = list(sentence)
     patterns = (
         r'"[^"]*"',
@@ -516,13 +667,28 @@ def _claim_is_negated(sentence, match_start):
     return bool(_NEGATION_BEFORE_RE.search(window))
 
 
+_PATTERN_CACHE = {}
+_NEGATIVE_AFTER_RE = re.compile(
+    r"\s*:\s*(no|not|never|nothing|none|zero|held|blocked|"
+    r"pending|missing|absent|unknown|unproven|false)\b",
+    re.IGNORECASE)
+
+
+def _compiled(pattern):
+    # Lane 5364, root 9: each pattern compiles once per process,
+    # not once per sentence and label.
+    compiled = _PATTERN_CACHE.get(pattern)
+    if compiled is None:
+        compiled = re.compile(pattern, re.IGNORECASE)
+        _PATTERN_CACHE[pattern] = compiled
+    return compiled
+
+
 def _affirmative_matches(sentence, pattern):
     masked = _mask_quoted(sentence)
-    for match in re.finditer(pattern, masked, re.IGNORECASE):
+    for match in _compiled(pattern).finditer(masked):
         after = masked[match.end():match.end() + 16]
-        if re.match(r"\s*:\s*(no|not|never|nothing|none|zero|held|blocked|"
-                    r"pending|missing|absent|unknown|unproven|false)\b",
-                    after, re.IGNORECASE):
+        if _NEGATIVE_AFTER_RE.match(after):
             continue
         if _claim_is_negated(masked, match.start()):
             continue
@@ -535,12 +701,53 @@ def _affirmative_claim(sentence, word):
     return None
 
 
+# Trigger substrings per phrase label, lane 5364 root 9. A phrase
+# pattern cannot match where none of its trigger words appears, so
+# the regex scan is skipped there. Triggers only ever skip work;
+# they never decide a verdict.
+_PHRASE_TRIGGERS = {
+    "in production": ("production",),
+    "ready": ("ready",),
+    "working": ("working",),
+    "green": ("green",),
+    "rolled out": ("rolled",),
+    "in effect": ("effect",),
+    "all set": ("all",),
+    "used": ("used", "fed", "drove"),
+    "serving users": ("serving",),
+    "switched on": ("switched", "turned"),
+    "signup open": ("signup", "sign-up", "open"),
+    "double negative outcome": ("un",),
+    "board possession": ("board",),
+    "code possession": ("code",),
+    "using the board": ("using",),
+    "checks passed": ("check", "test", "suite", "gate",
+                      "everything", "ci"),
+    "result stands": ("stands",),
+    "in main": ("main",),
+    "open to the public": ("open",),
+    "board is up": ("board",),
+    "in subscribers hands": ("hands",),
+}
+
+
+@functools.lru_cache(maxsize=512)
 def _claimed_labels(sentence):
-    labels = [word for word in CLAIM_WORDS if _affirmative_claim(sentence, word)]
+    # Lane 5364, root 9: labels are computed once per distinct
+    # sentence and cached, and a claim word absent from the lowered
+    # sentence never reaches the regex scan. The verdicts are the
+    # same list the uncached scan produced, in the same order.
+    lowered = sentence.lower()
+    labels = [word for word in CLAIM_WORDS
+              if word in lowered and _affirmative_claim(sentence, word)]
     for label, pattern in CLAIM_PHRASES:
+        triggers = _PHRASE_TRIGGERS.get(label, ())
+        if triggers and not any(trigger in lowered
+                                for trigger in triggers):
+            continue
         if any(True for _ in _affirmative_matches(sentence, pattern)):
             labels.append(label)
-    return labels
+    return tuple(labels)
 
 
 def _finding(code, detail, sentence=""):
@@ -626,6 +833,24 @@ def _short_repr(value):
     return text
 
 
+# Enumerated state facts, lane 5364 root 1. These are the only
+# states the contradiction checks understand, so they are the only
+# states a caller may record. The empty string stays a recorded
+# three odds manifest state because the check already reads it as
+# empty beside null.
+_STATE_FACTS = {
+    "merged_scope": frozenset(("local", "main")),
+    "oracle_views": frozenset(
+        ("present_not_consumed", "present_consumed", "absent")),
+    "three_odds_manifest": frozenset(("present", "empty", "null", "")),
+}
+_KNOWN_FACT_KEYS = frozenset((
+    "three_odds_manifest", "merged_scope", "oracle_views",
+    "expected_goals_consumed", "merged", "live", "delivered",
+    "proven",
+))
+
+
 def _validate_facts(facts):
     """Refuse mistyped facts by name instead of reading them as no truth.
 
@@ -653,18 +878,88 @@ def _validate_facts(facts):
                 "facts['expected_goals_consumed'] must be a finite number "
                 "at or above zero, got "
                 + _short_repr(value) + "; a mistyped fact is refused by name")
-    for key in ("merged_scope", "oracle_views"):
+    # Lane 5364, root 1: state facts are enumerated exactly. A
+    # case or whitespace variant used to read as no truth and
+    # switch its contradiction check off, the same class lane 299
+    # fixed for boolean facts. Unknown states refuse by name;
+    # null stays lawful as no recorded state.
+    for key, states in _STATE_FACTS.items():
         if key in facts and facts[key] is not None \
-                and not isinstance(facts[key], str):
+                and not (isinstance(facts[key], str)
+                         and facts[key] in states):
             raise ValueError(
-                "facts['" + key + "'] must be a string state or null, got "
-                + _short_repr(facts[key]))
-    if "three_odds_manifest" in facts:
-        value = facts["three_odds_manifest"]
-        if value is not None and not isinstance(value, str):
+                "facts['" + key + "'] must be one of "
+                + ", ".join(sorted(repr(state) for state in states))
+                + " or null, got " + _short_repr(facts[key])
+                + "; a mistyped state is refused by name, never read "
+                "as no truth")
+    unknown = [key for key in facts if key not in _KNOWN_FACT_KEYS]
+    if unknown:
+        raise ValueError(
+            "facts carries " + str(len(unknown)) + " unknown key(s) "
+            "(key lengths only: "
+            + ", ".join(str(len(str(key))) for key in unknown[:10])
+            + "); known keys are "
+            + ", ".join(sorted(_KNOWN_FACT_KEYS)))
+
+
+def _validate_expected_codes(expected_codes):
+    """Refuse hostile exact-code shapes by name, length only.
+
+    Lane 5364, root 4: a string expected_codes used to iterate
+    character by character and an empty code passed as preserved.
+    The caps mirror the gate: at most 50 codes of 128 characters.
+    """
+    if expected_codes is None:
+        return []
+    if not isinstance(expected_codes, (list, tuple)):
+        raise ValueError(
+            "expected_codes must be a list of exact code strings, got "
+            + type(expected_codes).__name__)
+    if len(expected_codes) > MAX_CODES:
+        raise ValueError(
+            "expected_codes carries " + str(len(expected_codes))
+            + " codes; at most " + str(MAX_CODES) + " exact codes")
+    for code in expected_codes:
+        if not isinstance(code, str) or not code \
+                or len(code) > MAX_CODE_CHARS or any(
+                    ord(char) < 32 for char in code):
+            length = len(code) if isinstance(code, str) else -1
             raise ValueError(
-                "facts['three_odds_manifest'] must be a string state or "
-                "null, got " + _short_repr(value))
+                "exact code shape is invalid (code length "
+                + str(length) + ", value withheld)")
+    return list(expected_codes)
+
+
+def _code_preserved(text, code):
+    """True where the code stands as a whole token in the original.
+
+    Lane 5364, root 8: the boundary is unicode aware. A letter,
+    digit, underscore, hyphen, combining mark, format character or
+    variation selector joined to either side makes the token a
+    different token from the code a reader copies. Punctuation,
+    brackets, quotes and line ends stay honest boundaries.
+    """
+    start = 0
+    while True:
+        index = text.find(code, start)
+        if index < 0:
+            return False
+        before = text[index - 1] if index > 0 else ""
+        after_at = index + len(code)
+        after = text[after_at] if after_at < len(text) else ""
+        if not _joined_to_code(before) and not _joined_to_code(after):
+            return True
+        start = index + 1
+
+
+def _joined_to_code(char):
+    if not char:
+        return False
+    if char in "_-" or char.isalnum():
+        return True
+    category = unicodedata.category(char)
+    return category.startswith("M") or category in ("Cf", "Zl", "Zp")
 
 
 def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
@@ -681,17 +976,36 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     """
     if profile not in ("coordinator", "channel"):
         raise ValueError("profile must be coordinator or channel")
-    facts = facts or {}
+    # Lane 5364, root 4: falsy non-mapping facts used to coerce to
+    # an empty mapping before validation, and non-text input
+    # crashed unnamed. Both refuse by name at the boundary. A
+    # facts value of None stays the documented no-facts default
+    # for the direct checker; the coordinator boundary above
+    # still requires an explicit mapping.
+    if not isinstance(text, str):
+        raise ValueError(
+            "report text must be a string, got "
+            + type(text).__name__)
+    if facts is None:
+        facts = {}
     _validate_facts(facts)
-    findings = []
+    expected_codes = _validate_expected_codes(expected_codes)
+    # Roots 6 and 7: hostile characters refuse on the original
+    # text, every listed scan judges the normalised scan copy,
+    # and exact codes below still read the original byte for byte.
+    findings = _hostile_character_findings(text)
+    original_text = text
+    text = _scan_copy(text)
     sentences = _sentences(text)
 
     for char, name in _BANNED_DASHES.items():
-        if char in text:
+        if char in original_text:
             findings.append(_finding("BANNED_DASH", "Report contains a banned " + name + "."))
 
+    # Root 9: stage entries are read once and reused by the stage,
+    # disguised claim and negative merged checks below.
+    entries = _stage_entries(text)
     if profile == "coordinator":
-        entries = _stage_entries(text)
         for field in STAGE_FIELDS:
             if field not in entries:
                 findings.append(_finding(
@@ -727,6 +1041,29 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     verification_sentences = [candidate for candidate in sentences
                               if _is_verification(candidate)]
+    # Lane 5364, root 9: verification labels are computed once,
+    # not once per lane sentence. Each verification sentence
+    # contributes its whole-sentence labels to other sentences and
+    # its clause labels, from the verification phrase onward, to
+    # itself, exactly as the per-sentence scan judged before.
+    _verification_phrase = re.compile(
+        r"\b(coordinator\s+verified|verified\s+the\s+artefact|"
+        r"recounted|reproduced|read\s+the\s+artefact|"
+        r"checked\s+the\s+artefact)\b", re.IGNORECASE)
+    verification_full = {}
+    verification_clause = {}
+    verification_label_counts = {}
+    for candidate in verification_sentences:
+        full = set(_claimed_labels(candidate)) - {"verified", "confirmed"}
+        match = _verification_phrase.search(candidate)
+        clause_text = candidate[match.start():] if match else candidate
+        clause = set(_claimed_labels(clause_text)) \
+            - {"verified", "confirmed"}
+        verification_full[candidate] = full
+        verification_clause[candidate] = clause
+        for label in full:
+            verification_label_counts[label] = \
+                verification_label_counts.get(label, 0) + 1
 
     # Smoothing is judged per sentence and across adjacent lines where
     # the first line carries no sentence end, so merged into main on
@@ -739,7 +1076,13 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             smoothing_segments.append(first_line + "; " + second_line)
     for segment in smoothing_segments:
         masked_segment = _mask_quoted(segment)
+        lowered_segment = masked_segment.lower()
         for first, second in _SMOOTHING_PAIRS:
+            # Root 9: a smoothing pair cannot match where either
+            # word is absent, so the regex scan is skipped there.
+            if first not in lowered_segment \
+                    or second not in lowered_segment:
+                continue
             pattern = (
                 r"\b" + first + r"\b(?!\s*:)[^.;]{0,40}?"
                 r"(?:,|;|-|\b(?:and|so|therefore|thus)\b|/)"
@@ -792,23 +1135,18 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             # The lane sentence still needs its own evidence below.
             claim_subjects = set(claimed) - {"verified", "confirmed"}
 
-            def _verification_named_labels(candidate):
-                match = re.search(
-                    r"\b(coordinator\s+verified|verified\s+the\s+artefact|"
-                    r"recounted|reproduced|read\s+the\s+artefact|"
-                    r"checked\s+the\s+artefact)\b",
-                    candidate.lower())
-                clause = candidate[match.start():] if match else candidate
-                # A label named just before the verification phrase in
-                # its own sentence, live stage checked beside the
-                # artefact path, still counts for that sentence.
-                if candidate != sentence:
-                    clause = candidate
-                return set(_claimed_labels(clause)) - {"verified", "confirmed"}
-
-            named = set()
-            for candidate in verification_sentences:
-                named |= _verification_named_labels(candidate)
+            # Labels named by other verification sentences count
+            # whole. The lane sentence itself, where it is also a
+            # verification sentence, counts only its clause labels,
+            # so the lane claim cannot name itself. A label named
+            # just before the verification phrase in another
+            # sentence still counts through that sentence whole.
+            named = {
+                label for label, count
+                in verification_label_counts.items()
+                if count - (1 if label in verification_full.get(
+                    sentence, ()) else 0) > 0}
+            named |= verification_clause.get(sentence, set())
             escape = bool(claim_subjects) and claim_subjects <= named
             if claimed and not escape:
                 findings.append(_finding(
@@ -840,6 +1178,9 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                 ))
 
         for token, (expansion, any_case) in _SHORTHAND.items():
+            # Root 9: an absent token never reaches the regex scan.
+            if token not in sentence and token.lower() not in lower:
+                continue
             token_re = r"(?<!\w)" + re.escape(token) + r"\+?(?!\w)"
             flags = re.IGNORECASE if any_case else 0
             if re.search(token_re, sentence, flags) and expansion not in lower:
@@ -953,7 +1294,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # asserting later clause, is a claim for contradiction purposes
     # even where the label match itself is skipped as a stage label.
     stage_claims = {}
-    for field, segments in _stage_entries(text).items():
+    for field, segments in entries.items():
         stage_claims[field] = any(
             _stage_polarity(segment) == "affirmative"
             and re.search(r"[,;]", segment)
@@ -1043,7 +1384,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # merged false fact path above already names the same refusal,
     # so this fires only where no such fact was supplied.
     if facts.get("merged") is not False:
-        for segment in _stage_entries(text).get("merged", []):
+        for segment in entries.get("merged", []):
             value = segment.strip().lower().strip("*_` ")
             negative_start = any(
                 value == start or value.startswith(start + " ")
@@ -1060,14 +1401,15 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                     "merged: " + segment,
                 ))
 
-    for code in expected_codes or []:
-        token_re = r"(?<![A-Za-z0-9_-])" + re.escape(code) + r"(?![A-Za-z0-9_-])"
-        if not re.search(token_re, text):
+    for code in expected_codes:
+        if not _code_preserved(original_text, code):
             findings.append(_finding(
                 "EXACT_CODE_NOT_PRESERVED",
-                "Exact code '" + code + "' does not appear byte for byte as a "
-                "whole token. Codes and load links are copied exactly, never "
-                "retyped, and a longer string containing the code is not the code.",
+                "An exact code does not appear byte for byte as a "
+                "whole token (code length " + str(len(code))
+                + ", value withheld). Codes and load links are copied "
+                "exactly, never retyped, and a longer string "
+                "containing the code is not the code.",
             ))
 
     # One finding per code and sentence keeps the refusal readable.
@@ -1078,6 +1420,16 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         if key not in seen:
             seen.add(key)
             unique.append(finding)
+    # Lane 5364, root 9: output is capped inside the bounded
+    # input. The total is named so a capped refusal never reads
+    # as the whole refusal.
+    if len(unique) > MAX_FINDINGS:
+        total = len(unique)
+        unique = unique[:MAX_FINDINGS - 1] + [_finding(
+            "FINDINGS_TRUNCATED",
+            "Findings capped at " + str(MAX_FINDINGS) + " of "
+            + str(total) + " total findings. Fix the named findings "
+            "and run the checker again for the rest.")]
     return {"ok": not unique, "findings": unique}
 
 
@@ -1104,7 +1456,65 @@ def lint_coordinator_draft(text, facts=None, expected_codes=None):
                        profile="coordinator")
 
 
+def _read_draft_bounded(path):
+    """Read one draft file or standard input inside the byte cap.
+
+    Lane 5364, root 4: the command line interface reads bounded
+    like the gate, 1 megabyte, and refuses by name instead of
+    tracebacks on a missing file or invalid text.
+    """
+    if path:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_DRAFT_BYTES + 1)
+    else:
+        buffer = getattr(sys.stdin, "buffer", None)
+        if buffer is not None:
+            raw = buffer.read(MAX_DRAFT_BYTES + 1)
+        else:
+            raw = sys.stdin.read(MAX_DRAFT_BYTES + 1).encode("utf-8")
+    if len(raw) > MAX_DRAFT_BYTES:
+        raise ValueError(
+            "draft is larger than " + str(MAX_DRAFT_BYTES) + " bytes")
+    return raw.decode("utf-8")
+
+
+def _parse_facts_json(raw):
+    """Parse command line facts inside the gate bounds.
+
+    Duplicate JSON keys refuse by key length only. Non-finite and
+    mistyped values refuse later in fact validation, which names
+    the field. The facts value must be one object.
+    """
+    if len(raw.encode("utf-8")) > MAX_FACTS_BYTES:
+        raise ValueError(
+            "facts JSON is larger than " + str(MAX_FACTS_BYTES)
+            + " bytes")
+
+    def no_duplicates(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(
+                    "duplicate JSON key refused (key length "
+                    + str(len(key)) + ")")
+            result[key] = value
+        return result
+
+    facts = json.loads(raw, object_pairs_hook=no_duplicates)
+    if not isinstance(facts, dict):
+        raise ValueError("facts JSON must be one object")
+    return facts
+
+
 def main(argv=None):
+    """Bounded command line interface for the checker.
+
+    Lane 5364, root 4: this second surface carries the same
+    bounds as coordinator_report_gate.py. Draft reads cap at
+    1 megabyte, facts JSON at 64 kilobytes with duplicate keys
+    refused, exact codes cap inside lint_report, and every
+    refusal exits 2 by name with no traceback and no code echo.
+    """
     parser = argparse.ArgumentParser(
         description="Lint a coordinator report for stage and claim discipline.")
     parser.add_argument("path", nargs="?", help="Report file. Reads standard input when omitted.")
@@ -1121,26 +1531,32 @@ def main(argv=None):
         for index, line in enumerate(COORDINATOR_CHECKLIST, start=1):
             print(str(index) + ". " + line)
         return 0
-    if args.path:
-        with open(args.path, "r", encoding="utf-8") as handle:
-            text = handle.read()
-    else:
-        text = sys.stdin.read()
     if args.profile == "coordinator" and args.facts_json is None:
         parser.error("--facts-json is required for the coordinator profile; "
                      "pass {} only where no artefact truth exists")
     try:
-        facts = json.loads(args.facts_json) if args.facts_json else None
-    except (ValueError, RecursionError) as error:
-        # Lane 2641: malformed facts, including an integer past the
-        # digit limit, refuse by name with exit 2, never a traceback.
-        parser.error("--facts-json refused: "
-                     + " ".join(str(error).split())[:200])
+        text = _read_draft_bounded(args.path)
+    except OSError:
+        parser.error("draft file could not be read "
+                     "(path length only, value withheld)")
+    except UnicodeDecodeError:
+        parser.error("draft is not valid UTF-8 text")
+    except ValueError as error:
+        parser.error(str(error)[:300])
+    facts = None
+    if args.facts_json:
+        try:
+            facts = _parse_facts_json(args.facts_json)
+        except (ValueError, RecursionError) as error:
+            # Malformed facts, including an integer past the digit
+            # limit, refuse by name with exit 2, never a traceback.
+            parser.error("--facts-json refused: "
+                         + " ".join(str(error).split())[:200])
     try:
         result = lint_report(text, facts=facts, expected_codes=args.code,
                              profile=args.profile)
     except ValueError as error:
-        parser.error(str(error))
+        parser.error(str(error)[:300])
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["ok"] else 1
 
