@@ -101,9 +101,13 @@ Limits (stated plainly)
 - 1X2 prices alone cannot identify lambda_3 or rho: ``fit_lambdas_from_1x2``
   fits lambda_home / lambda_away with lambda_3 = 0 and rho = 0.
   lambda_3 / rho are fitted per league from scorelines (``fit_rho``).
-- The scoreline grid truncates at ``max_goals`` (default 10) per team;
-  the truncated tail is < 0.1% of probability mass at typical lambdas
-  (<= 2.5) and is reported as ``grid_total`` wherever it matters.
+- The scoreline grid truncates at ``max_goals`` (default 10) per team.
+  Raw cells keep their exact pmf meaning and sum to
+  ``truncated_grid_total`` below 1. Derived probabilities in
+  ``match_probabilities`` use a grown normalised grid that computes
+  the tail explicitly, and the shortfall stays visible as
+  ``truncated_grid_total`` plus ``tail_mass``. Tail mass never
+  counts as Under.
 - ``fit_rho`` is a SCAFFOLD: a grid search over rho on supplied matches
   with model lambdas attached. It needs >= 30 matches and is provisional
   until fitted on GOAT AI's own scored ledger after 30 days.
@@ -369,18 +373,26 @@ def dixon_coles_pmf(home_goals, away_goals, lambda_home, lambda_away, rho):
     )
 
 
-def scoreline_grid(lambda_home, lambda_away, lambda_3=0.0, rho=0.0, max_goals=MAX_GOALS):
+def scoreline_grid(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
+                   max_goals=MAX_GOALS, normalize=False):
     """Full scoreline grid {(h, a): P(h, a)} for h, a in 0..max_goals.
 
     Inputs: lambda_home / lambda_away (marginal expected goals);
     lambda_3 (bivariate-Poisson covariance, default 0); rho
-    (Dixon-Coles correction, default 0); max_goals (default 10).
-    Output: dict with (max_goals+1)**2 entries summing to ~1 (the
-    truncated tail beyond max_goals is the shortfall; at typical
-    lambdas <= 2.5 it is < 0.001).
+    (Dixon-Coles correction, default 0); max_goals (default 10);
+    normalize (default False).
+    Output: dict with (max_goals+1)**2 entries. By default cells are
+    raw pmf values and sum to the truncated grid total below 1, so
+    exact cell contracts keep their meaning. With normalize=True
+    every cell is divided by that raw total and the grid sums to 1.
+    Derived probabilities must use the normalised grid, or the
+    missing tail mass leaks into whichever outcome is computed as
+    1 minus the rest.
     Limit: lambda_3 != 0 and rho != 0 together raise ValueError —
     pick one correlation mechanism. rho is applied on the independent
-    base, lambda_3 on the bivariate base.
+    base, lambda_3 on the bivariate base. A raw total of zero or a
+    non-finite total raises ValueError when normalize=True, because
+    no honest probability set exists to return.
     """
     lambda_home = _check_lambda(lambda_home, "lambda_home")
     lambda_away = _check_lambda(lambda_away, "lambda_away")
@@ -394,15 +406,55 @@ def scoreline_grid(lambda_home, lambda_away, lambda_3=0.0, rho=0.0, max_goals=MA
     if not isinstance(max_goals, int) or isinstance(max_goals, bool) or max_goals < 0:
         raise ValueError("max_goals must be an int >= 0, got %r" % (max_goals,))
     grid = {}
-    for h in range(max_goals + 1):
-        for a in range(max_goals + 1):
-            if lambda_3 != 0.0:
-                grid[(h, a)] = bivariate_pmf(h, a, lambda_home, lambda_away, lambda_3)
-            elif rho != 0.0:
-                grid[(h, a)] = dixon_coles_pmf(h, a, lambda_home, lambda_away, rho)
-            else:
-                grid[(h, a)] = poisson_pmf(h, lambda_home) * poisson_pmf(a, lambda_away)
+    if lambda_3 != 0.0:
+        for h in range(max_goals + 1):
+            for a in range(max_goals + 1):
+                grid[(h, a)] = bivariate_pmf(
+                    h, a, lambda_home, lambda_away, lambda_3)
+    else:
+        # Precompute marginal pmfs once. Recomputing them per cell
+        # made grown grids needlessly slow in the lambda fit loop,
+        # with identical float values either way.
+        home_pmf = [poisson_pmf(h, lambda_home)
+                    for h in range(max_goals + 1)]
+        away_pmf = [poisson_pmf(a, lambda_away)
+                    for a in range(max_goals + 1)]
+        for h in range(max_goals + 1):
+            for a in range(max_goals + 1):
+                cell = home_pmf[h] * away_pmf[a]
+                if rho != 0.0 and h <= 1 and a <= 1:
+                    # Tau differs from 1 only on the four low cells.
+                    cell *= dixon_coles_tau(
+                        h, a, lambda_home, lambda_away, rho)
+                grid[(h, a)] = cell
+    if normalize:
+        # Normalise once, here, so every derived probability consumer
+        # shares one mass convention instead of each caller patching
+        # the truncated shortfall into a different outcome.
+        raw_total = sum(grid.values())
+        if not math.isfinite(raw_total) or raw_total <= 0.0:
+            raise ValueError(
+                "scoreline grid raw total must be finite and > 0 to "
+                "normalize, got %r" % (raw_total,))
+        grid = {cell: p / raw_total for cell, p in grid.items()}
     return grid
+
+
+def _effective_max_goals(lambda_home, lambda_away, max_goals):
+    """Grid bound that makes the truncated tail negligible.
+
+    Inputs: marginal lambdas and the caller's minimum bound.
+    Output: int bound at least max_goals, grown to mean plus seven
+    standard deviations plus seven for the larger lambda. At that
+    bound the Poisson tail beyond the grid is far below 1e-12 for
+    football lambdas, so derived probabilities carry no truncation
+    leak and low scoreline cells keep their exact values. Scaling a
+    truncated grid up instead would distort every cell and still
+    underweight high scoring outcomes.
+    """
+    lam = max(float(lambda_home), float(lambda_away))
+    grown = int(math.ceil(lam + 7.0 * math.sqrt(lam + 1.0) + 7.0))
+    return max(int(max_goals), grown)
 
 
 def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
@@ -413,7 +465,7 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
     lambda_3 / rho (one correlation mechanism, default neither);
     max_goals (default 10).
     Output: dict with
-      p_home / p_draw / p_away (sum to ~1 over the grid),
+      p_home / p_draw / p_away (sum to 1 over the normalised grid),
       p_0_0 / p_1_0 / p_0_1 / p_1_1 (low scorelines, first-class),
       p_over_1_5 / p_over_2_5 (Over-direction totals — selectable
         families; Over is NOT banned by rule 17),
@@ -423,7 +475,12 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
         2 across 1X/12/X2, never normalised to 1),
       expected_home_goals / expected_away_goals / expected_total_goals,
       p_total_le_2, low_scoring (bool) + low_scoring_reason,
-      grid_total (sum of the grid; the truncation shortfall),
+      grid_total (sum of the grid probabilities derive from; 1.0),
+      truncated_grid_total (raw sum at the requested max_goals),
+      tail_mass (1 - truncated_grid_total; the mass beyond the
+        requested truncation, computed explicitly in the grown
+        grid, never counted as Under),
+      effective_max_goals (grown grid bound actually used),
       lambda_home / lambda_away / lambda_3 / rho (echoed),
       model ("bivariate-poisson" / "independent-poisson-dixon-coles" /
         "independent-poisson").
@@ -434,7 +491,23 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
     as a selection, in a slip, or in a report's selections list. The
     low_scoring flag is a regime descriptor, not a market.
     """
-    grid = scoreline_grid(lambda_home, lambda_away, lambda_3, rho, max_goals)
+    truncated_grid = scoreline_grid(lambda_home, lambda_away, lambda_3,
+                                    rho, max_goals)
+    truncated_grid_total = sum(truncated_grid.values())
+    if not math.isfinite(truncated_grid_total) or truncated_grid_total <= 0.0:
+        raise ValueError(
+            "scoreline grid raw total must be finite and > 0, got %r"
+            % (truncated_grid_total,))
+    # Derive every probability from a grown, normalised grid.
+    # Computing any outcome as 1 minus the truncated rest would hand
+    # it the missing tail mass, which is almost all high scoring
+    # outcomes. Growing the grid computes that tail explicitly and
+    # keeps low scoreline cells exact.
+    effective_max_goals = _effective_max_goals(
+        lambda_home, lambda_away, max_goals)
+    grid = scoreline_grid(lambda_home, lambda_away, lambda_3, rho,
+                          effective_max_goals, normalize=True)
+    grid_total = sum(grid.values())
     p_home = p_draw = p_away = 0.0
     p_over_1_5 = p_over_2_5 = 0.0
     p_btts = 0.0
@@ -454,7 +527,6 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
             p_btts += p
         if h + a <= 2:
             p_total_le_2 += p
-    grid_total = sum(grid.values())
     expected_total = float(lambda_home) + float(lambda_away)
     low_scoring = expected_total < LOW_SCORING_TOTAL_THRESHOLD
     if low_scoring:
@@ -489,7 +561,9 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
         "p_over_1_5": p_over_1_5,
         "p_over_2_5": p_over_2_5,
         # RULE 17: MODEL-INTERNAL ONLY — never a selectable market.
-        "p_under_2_5_internal": 1.0 - p_over_2_5,
+        # Derived from normalised cells with total goals <= 2, the
+        # same cells as p_total_le_2, so tail mass never counts here.
+        "p_under_2_5_internal": p_total_le_2,
         "under_2_5_is_internal_only": True,
         "p_under_2_5_internal_note": (
             "MODEL-INTERNAL ONLY — feeds draw/AH maths, never a "
@@ -505,6 +579,9 @@ def match_probabilities(lambda_home, lambda_away, lambda_3=0.0, rho=0.0,
         "low_scoring": low_scoring,
         "low_scoring_reason": reason,
         "grid_total": grid_total,
+        "truncated_grid_total": truncated_grid_total,
+        "tail_mass": 1.0 - truncated_grid_total,
+        "effective_max_goals": effective_max_goals,
     }
 
 
@@ -622,7 +699,10 @@ def ah_probabilities_grid(lambda_home, lambda_away, line, lambda_3=0.0,
     correlation and the Skellam version does not — the difference is
     the correlation's effect on AH, not an error.
     """
-    grid = scoreline_grid(lambda_home, lambda_away, lambda_3, rho, max_goals)
+    grid = scoreline_grid(
+        lambda_home, lambda_away, lambda_3, rho,
+        _effective_max_goals(lambda_home, lambda_away, max_goals),
+        normalize=True)
     p_cover = p_push = p_lose = 0.0
     for (h, a), p in grid.items():
         margin = (h - a) + float(line)
@@ -768,7 +848,10 @@ def margin_remove_dc(odds_1x, odds_12, odds_x2):
 
 
 def _model_1x2(lambda_home, lambda_away, max_goals=MAX_GOALS):
-    grid = scoreline_grid(lambda_home, lambda_away, 0.0, 0.0, max_goals)
+    grid = scoreline_grid(
+        lambda_home, lambda_away, 0.0, 0.0,
+        _effective_max_goals(lambda_home, lambda_away, max_goals),
+        normalize=True)
     p_home = p_draw = p_away = 0.0
     for (h, a), p in grid.items():
         if h > a:
