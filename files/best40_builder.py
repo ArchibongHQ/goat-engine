@@ -46,7 +46,12 @@ agreement, Arbiter or GOAT legs. Hybrid fix 5, lane 4887:
 plain shape checks run before any truthiness test on
 supplied data, so a value whose bool raises fails closed
 as a named fault or an empty container instead of raising
-out of the builder.
+out of the builder. Security fix 5, lane 4894: rankable
+travels only as a plain boolean and chosen_engine only as
+exact goat or oracle text, cleaned in leg cleaning like
+the other known fields, so an unclean value drops at the
+shared root instead of echoing into Oracle, agreement or
+Arbiter legs.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -385,6 +390,24 @@ def _clean_leg(leg, engine, census):
         if type(kickoff) is not str or not kickoff \
                 or len(kickoff) > 64:
             del out["kickoff"]
+    # Security fix 5, lane 4894: rankable and chosen_engine
+    # are known fields too. The rank gate reads rankable and
+    # Arbiter census reads chosen_engine, but neither was
+    # cleaned, so a huge integer, hostile, long or infinity
+    # value echoed into Oracle, agreement and Arbiter legs
+    # where serialising raised. Only a plain boolean
+    # rankable travels, so the gate still names rankable_flag
+    # for plain false and an unclean value never dresses a
+    # leg as rankable or unrankable. Only exact goat or
+    # oracle chosen_engine text travels, so census split and
+    # the leg agree and nothing else echoes.
+    if "rankable" in out and type(out["rankable"]) is not bool:
+        del out["rankable"]
+    if "chosen_engine" in out:
+        chosen = out["chosen_engine"]
+        if type(chosen) is not str \
+                or chosen not in ("goat", "oracle"):
+            del out["chosen_engine"]
     return out
 
 
