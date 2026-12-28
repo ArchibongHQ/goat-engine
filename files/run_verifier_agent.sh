@@ -51,7 +51,7 @@ if [ "$CLI_EXIT" -ne 0 ] && [ ! -f "$RUN_DIR/verifier_result_${DATE}.json" ]; th
   # ourselves (stdlib only, same shape as C1's writer) so the run is
   # WITHHELD, never silent, never a pass.
   RUN_DIR="$RUN_DIR" DATE="$DATE" python3 - <<'EOF'
-import json, os, sys
+import json, os, sys, tempfile
 from datetime import date as _date
 run_dir = os.environ["RUN_DIR"]
 date = os.environ["DATE"]
@@ -93,13 +93,24 @@ event = {"date": date, "run_date": date, "status": "withheld",
 from datetime import datetime, timezone
 event["timestamp_utc"] = datetime.now(timezone.utc).isoformat()
 path = os.path.join(run_dir, "withheld_%s.json" % date)
-tmp = path + ".tmp"
-_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-if hasattr(os, "O_NOFOLLOW"):
-    _flags |= os.O_NOFOLLOW
-with os.fdopen(os.open(tmp, _flags, 0o666), "w", encoding="utf-8") as h:
-    json.dump(event, h, indent=1, sort_keys=True)
-os.replace(tmp, path)
+# Unique exclusive temp: a planted hardlink or symlink at a guessed
+# temp name can never be the file written (lane 4325 finding).
+_fd, tmp = tempfile.mkstemp(
+    dir=run_dir, prefix=_name + ".", suffix=".tmp")
+try:
+    try:
+        os.fchmod(_fd, 0o644)
+    except (AttributeError, OSError):
+        pass
+    with os.fdopen(_fd, "w", encoding="utf-8") as h:
+        json.dump(event, h, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 print("run_verifier_agent.sh: CLI died with no verdict file — "
       "wrote WITHHELD event %s" % path)
 EOF
