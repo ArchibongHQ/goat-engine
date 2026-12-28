@@ -124,7 +124,7 @@ test('admin account screens read real local and billing records without private 
     { GOAT_LOCAL_DB: localDbPath, GOAT_PAYMENTS_STORE_PATH: paymentsStorePath },
     {
       users: [{ id: 'seed-user', tier: 'jjc', status: 'active' }],
-      entitlements: [{ id: 'seed-ent', userId: 'seed-user', tier: 'jjc', status: 'active', expiresAt: '2026-12-21T12:00:00.000Z' }],
+      entitlements: [{ id: 'seed-ent', userId: 'seed-user', tier: 'jjc', status: 'active', expiresAt: new Date(NOW.getTime() + DAY).toISOString() }],
       payments: [{ id: 'seed-pay', userId: 'seed-user', amount: 200, status: 'paid', reconciled: true }],
     },
   );

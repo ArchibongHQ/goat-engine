@@ -4,6 +4,8 @@ import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
 const NOW = new Date('2026-12-21T02:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 
 async function start(seed = {}) {
   const server = createApp({
@@ -43,15 +45,15 @@ const seed = {
   entitlements: [
     {
       id: 'ent-ended', userId: 'seed-user', tier: 'obong-owo', status: 'active',
-      grantedAt: '2026-11-21T00:00:00.000Z', expiresAt: '2026-12-20T00:00:00.000Z',
+      grantedAt: relative(-30 * DAY - 2 * 3600e3), expiresAt: relative(-26 * 3600e3),
     },
     {
       id: 'ent-live', userId: 'seed-user', tier: 'jjc', status: 'active',
-      grantedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z',
+      grantedAt: relative(-20 * DAY - 2 * 3600e3), expiresAt: relative(10 * DAY + 22 * 3600e3),
     },
     {
       id: 'ent-revoked', userId: 'seed-user', tier: 'jjc', status: 'revoked',
-      grantedAt: '2026-11-01T00:00:00.000Z', expiresAt: '2026-12-01T00:00:00.000Z',
+      grantedAt: relative(-50 * DAY - 2 * 3600e3), expiresAt: relative(-20 * DAY - 2 * 3600e3),
     },
   ],
 };
@@ -105,7 +107,7 @@ test('extending an expired entitlement renews it from today, extending a revoked
     });
     assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
     assert.equal(renewed.body.entitlement.status, 'active');
-    assert.equal(renewed.body.entitlement.expiresAt, '2027-01-20T02:00:00.000Z');
+    assert.equal(renewed.body.entitlement.expiresAt, relative(30 * DAY));
     const revoked = await app.call('/api/entitlements/ent-revoked/extend', {
       method: 'POST', token: app.token, body: { days: 30, reason: 'try to revive a revoked grant' },
     });

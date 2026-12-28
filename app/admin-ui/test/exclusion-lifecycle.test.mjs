@@ -7,6 +7,8 @@ import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
 const NOW = new Date('2026-12-21T01:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 
 async function start(env, seed = {}) {
   const server = createApp({
@@ -46,7 +48,7 @@ const seed = {
   users: [{ id: 'seed-user', tier: 'jjc', status: 'active' }],
   selfExclusions: [{
     id: 'excl-ended', userId: 'seed-user', status: 'active',
-    startedAt: '2026-12-01T00:00:00.000Z', endsAt: '2026-12-20T00:00:00.000Z',
+    startedAt: relative(-20 * DAY - 3600e3), endsAt: relative(-25 * 3600e3),
   }],
 };
 
@@ -71,12 +73,12 @@ test('a second active exclusion for the same user is refused and audited, an end
   try {
     const created = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: app.token,
-      body: { userId: 'seed-user', endsAt: '2027-01-21T00:00:00.000Z', reason: 'user asked again after the first exclusion ended' },
+      body: { userId: 'seed-user', endsAt: relative(30 * DAY + 23 * 3600e3), reason: 'user asked again after the first exclusion ended' },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const duplicate = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: app.token,
-      body: { userId: 'seed-user', endsAt: '2027-02-21T00:00:00.000Z', reason: 'duplicate attempt' },
+      body: { userId: 'seed-user', endsAt: relative(61 * DAY + 23 * 3600e3), reason: 'duplicate attempt' },
     });
     assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
     assert.equal(duplicate.body.error, 'already_self_excluded');
@@ -108,7 +110,7 @@ test('starting an exclusion for a real public app user is refused as read only, 
   try {
     const created = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: app.token,
-      body: { userId: 'usr_real', endsAt: '2027-01-21T00:00:00.000Z', reason: 'user asked support to exclude them' },
+      body: { userId: 'usr_real', endsAt: relative(30 * DAY + 23 * 3600e3), reason: 'user asked support to exclude them' },
     });
     assert.equal(created.status, 409, JSON.stringify(created.body));
     assert.equal(created.body.error, 'real_record_read_only');
