@@ -307,6 +307,17 @@ def _clean_leg(leg, engine, census):
     out["specifier"] = leg.get("specifier") or ""
     out["odds"], out["probability"] = odds, p
     out["engine"] = engine
+    # Known numeric fields travel only as finite numbers. A
+    # huge integer edge or rank value is dropped here, never
+    # echoed into an output leg where serialising it raises,
+    # and the rank gate still names a dropped rank field.
+    for name in ("edge", "story_strength", "p_stats", "delta_p"):
+        if name in out:
+            number = _num(out[name])
+            if number is None:
+                del out[name]
+            else:
+                out[name] = number
     return out
 
 
@@ -378,10 +389,13 @@ def _ranked_oracle(legs, census):
         if isinstance(tier, float) and tier.is_integer():
             tier = int(tier)
         if isinstance(tier, bool) or not isinstance(tier, int) \
-                or tier < 0:
+                or tier < 0 or tier >= 10 ** MAX_IDENTITY_TEXT:
+            # Magnitude bound before any text conversion or
+            # output echo, same bound as identity parts.
             invalid.append("data_tier")
         family = leg.get("story_family")
-        if not isinstance(family, str) or not family.strip():
+        if not isinstance(family, str) or not family.strip() \
+                or len(family) > MAX_IDENTITY_TEXT:
             invalid.append("story_family")
         p_stats = _num(leg.get("p_stats"))
         if p_stats is None or not 0.0 < p_stats < 1.0:

@@ -32,7 +32,9 @@ census. Non dict fixture and final rows count malformed
 beside the pools instead of dropping silently. An integer
 event identity is refused by magnitude before any text
 conversion, so a huge integer never raises in the bound
-check. An unhashable or oversized chosen_engine on a final
+check. Odds, probability and rank numbers take the same
+magnitude bound, so a huge integer number counts malformed
+instead of raising on float conversion. An unhashable or oversized chosen_engine on a final
 is dropped before the builder, never crashing census.
 """
 import best40_builder
@@ -105,9 +107,18 @@ def _bound_leg(leg):
 
 
 def _is_number(value):
-    return (isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and value == value and abs(float(value)) != float("inf"))
+    """Finite number check that never converts a huge integer.
+
+    Magnitude is refused first, mirroring the builder number
+    guard, because float conversion of a huge integer raises
+    OverflowError before any bound can refuse the value.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return abs(value) < 10 ** 308
+    return (isinstance(value, float)
+            and value == value and abs(value) != float("inf"))
 
 
 def _card_leg(card, fixture):
