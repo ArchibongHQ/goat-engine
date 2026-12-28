@@ -40,13 +40,16 @@
 // namespace, as a member or inline, with CommonJS export shapes in
 // the defining file, so loading the placeholder half through
 // CommonJS either. A plain quoted outcome key is read as that
-// field, a unicode escape spelling a letter is read as that
-// letter, and ok or queued written as a negated zero counts, so
-// spelling the shape indirectly cannot hide a site either. Only
-// this module own real path is excluded by identity, never a
-// file that merely shares its name, a test-named file a
-// production file imports is scanned like production, and jsx,
-// ts, tsx, mts and cts files scan beside js.
+// field, a unicode or hex escape spelling a letter is read as
+// that letter, a placeholder value joined from plain string
+// pieces is read joined, and ok or queued written as a negated
+// zero or a double negation counts, so spelling the shape
+// indirectly cannot hide a site either. Only this module own
+// real path is excluded by identity, never a file that merely
+// shares its name, a test-named file, a file under a test
+// folder and a file under node_modules that a production file
+// imports are scanned like production, and jsx, ts, tsx, mts
+// and cts files scan beside js, in any extension case.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of parameter or
 // call-result values, a computed key built from a call, a parameter,
@@ -59,7 +62,8 @@
 // computed dynamic import or require path, a nested member or
 // bracket member destructure, a destructure default and a JSON
 // require are not seen, an outcome field written as a getter or
-// through defineProperty is not seen, and a brace
+// through defineProperty is not seen, a placeholder shape inside
+// an html inline script or a json file is not seen, and a brace
 // inside a regex literal can confuse block matching in that file.
 // Scan cost grows with nesting depth in a generated file, so a
 // deeply nested file can slow the gate even though direct child
@@ -83,33 +87,33 @@ const SITE_PATTERNS = [
   // ok true beside the word placeholder or a mock mode on one line.
   // The wording varies: a placeholder mode, a placeholder checkout
   // address, a placeholder auth label. All read as success.
-  /\bok\s*:\s*(?:true|!0)\b.*placeholder/i,
-  /\bok\s*:\s*(?:true|!0)\b.*\bmode\s*:\s*['"]mock['"]/,
+  /\bok\s*:\s*(?:true|!0|!!1)\b.*placeholder/i,
+  /\bok\s*:\s*(?:true|!0|!!1)\b.*\bmode\s*:\s*['"`]mock['"`]/,
   // A mock verify reading as a successful payment.
-  /\bstatus\s*:\s*['"]success['"].*\bmode\s*:\s*['"]mock['"]/,
+  /\bstatus\s*:\s*['"`]success['"`].*\bmode\s*:\s*['"`]mock['"`]/,
   // Queued true beside the word placeholder, with no ok field at all.
-  /\bqueued\s*:\s*(?:true|!0)\b.*placeholder/i,
+  /\bqueued\s*:\s*(?:true|!0|!!1)\b.*placeholder/i,
 ];
 
 // Placeholder evidence inside a multiline block must be a field shape,
 // not a word in a sentence. A note saying real records sit beside local
 // placeholder items is prose about honest data, not a placeholder mode.
 const BLOCK_PLACEHOLDER = new RegExp([
-  String.raw`\b(?:mode|source|status|kind|auth|provider)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
-  String.raw`\b(?:hostedCheckoutUrl|checkoutUrl|url)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
-  String.raw`\bplaceholder\s*:\s*(?:true|!0)\b`,
+  String.raw`\b(?:mode|source|status|kind|auth|provider)\s*:\s*['\"\x60][^'\"\x60]*placeholder[^'\"\x60]*['\"\x60]`,
+  String.raw`\b(?:hostedCheckoutUrl|checkoutUrl|url)\s*:\s*['\"\x60][^'\"\x60]*placeholder[^'\"\x60]*['\"\x60]`,
+  String.raw`\bplaceholder\s*:\s*(?:true|!0|!!1)\b`,
 ].join('|'), 'i');
-const BLOCK_OK = /\bok\s*:\s*(?:true|!0)\b/;
-const BLOCK_QUEUED = /\bqueued\s*:\s*(?:true|!0)\b/;
-const BLOCK_MOCK = /\bmode\s*:\s*['"]mock['"]/;
-const BLOCK_SUCCESS = /\bstatus\s*:\s*['"]success['"]/;
-const BLOCK_SENT_FALSE = /\bsent\s*:\s*(?:false|!1)\b/;
+const BLOCK_OK = /\bok\s*:\s*(?:true|!0|!!1)\b/;
+const BLOCK_QUEUED = /\bqueued\s*:\s*(?:true|!0|!!1)\b/;
+const BLOCK_MOCK = /\bmode\s*:\s*['"`]mock['"`]/;
+const BLOCK_SUCCESS = /\bstatus\s*:\s*['"`]success['"`]/;
+const BLOCK_SENT_FALSE = /\bsent\s*:\s*(?:false|!1|!!0)\b/;
 
 const PRODUCTION_EXTENSIONS = ['mjs', 'cjs', 'js', 'jsx', 'ts', 'tsx', 'mts', 'cts'];
 
 function isProductionFile(name) {
-  return new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`).test(name)
-    && !name.includes('.test.');
+  return new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`, 'i').test(name)
+    && !name.toLowerCase().includes('.test.');
 }
 
 // This module names the shapes it counts, so scanning itself would
@@ -292,7 +296,7 @@ function lineAlreadyCounts(text, start, end) {
   return lines.some((line) => !line.trimStart().startsWith('//')
     && !/\blocalMock\(\)/.test(line)
     && (SITE_PATTERNS[4].test(line)
-      || (!/\bsent\s*:\s*(?:false|!1)\b/.test(line)
+      || (!/\bsent\s*:\s*(?:false|!1|!!0)\b/.test(line)
         && SITE_PATTERNS.slice(1).some((pattern) => pattern.test(line)))));
 }
 
@@ -440,17 +444,34 @@ function stringAssignments(clean) {
 // counts it twice. Only the outcome fields above are rewritten. Any
 // other computed key, and a key built from a call or an expression,
 // is left exactly as written, a named limit in the header.
-// A plain quoted outcome key, and a unicode escape spelling a
-// plain letter, are rewritten as the field they name before every
-// scan runs, so quoting or escaping the key cannot hide a site.
-// Only outcome fields are rewritten. A quoted key naming anything
-// else, and a string value, stay exactly as written.
+// A plain quoted outcome key, and a unicode or hex escape
+// spelling a plain letter, are rewritten as the field they name
+// before every scan runs, so quoting or escaping the key cannot
+// hide a site. The escape decoding also reads a placeholder
+// value spelled with escapes as the word it spells, and plain
+// string pieces joined with a plus are read joined, so splitting
+// the value cannot hide a site either. Only outcome fields are
+// rewritten as keys. A quoted key naming anything else stays
+// exactly as written.
 function normalizeQuotedKeys(clean) {
-  const decoded = clean.replace(/\\u([0-9a-fA-F]{4})/g, (whole, hex) => {
-    const code = Number.parseInt(hex, 16);
-    const ch = String.fromCharCode(code);
+  const letter = (whole, hex) => {
+    const ch = String.fromCodePoint(Number.parseInt(hex, 16));
     return /^[A-Za-z]$/.test(ch) ? ch : whole;
-  });
+  };
+  let decoded = clean
+    .replace(/\\u\{([0-9a-fA-F]+)\}/g, letter)
+    .replace(/\\u([0-9a-fA-F]{4})/g, letter)
+    .replace(/\\x([0-9a-fA-F]{2})/g, letter);
+  const joined = /(['"`])((?:(?!\1)[^\\])*)\1\s*\+\s*(['"`])((?:(?!\3)[^\\])*)\3/g;
+  for (let pass = 0; pass < 32; pass += 1) {
+    let changed = false;
+    decoded = decoded.replace(joined, (whole, q1, left, q2, right) => {
+      if (left.includes('${') || right.includes('${')) return whole;
+      changed = true;
+      return `${q1}${left}${right}${q1}`;
+    });
+    if (!changed) break;
+  }
   const fields = MUTATION_FIELDS.join('|');
   const pattern = new RegExp(
     String.raw`(?<=[{,;(\n]\s*)['"](${fields})['"](\s*:)`, 'g');
@@ -753,7 +774,7 @@ function resolveImport(spec, fromPath, rootDir) {
   if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
   const base = resolve(dirname(fromPath), spec);
   const extension = PRODUCTION_EXTENSIONS.join('|');
-  const candidates = new RegExp(`\\.(?:${extension})$`).test(base)
+  const candidates = new RegExp(`\\.(?:${extension})$`, 'i').test(base)
     ? [base]
     : [base,
       ...PRODUCTION_EXTENSIONS.map((ext) => `${base}.${ext}`),
@@ -1241,7 +1262,7 @@ function scanFile(path, root, counts) {
   // helper returning ok true. Once the helper returns ok false
   // with a named reason, its call sites are honest shapes. The
   // helper definition may itself be split across lines.
-  const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*(?:true|!0)\b/.test(text);
+  const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*(?:true|!0|!!1)\b/.test(text);
   for (const line of text.split('\n')) {
     // Full-line comments name the shape, they do not return it.
     if (line.trimStart().startsWith('//')) continue;
@@ -1249,7 +1270,7 @@ function scanFile(path, root, counts) {
     // because queued still reads as accepted. Any other sent false
     // line is honest however ok reads beside it.
     const queued = SITE_PATTERNS[4].test(line);
-    if (!queued && /\bsent\s*:\s*(?:false|!1)\b/.test(line)) continue;
+    if (!queued && /\bsent\s*:\s*(?:false|!1|!!0)\b/.test(line)) continue;
     const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
     // A mock success guarded on the same line by the explicit
     // local mock opt-in is a configured local mode, not a
@@ -1276,10 +1297,12 @@ export function scanPlaceholderSuccess(rootDir) {
   // adds nothing the real path already gave, and a fresh visited
   // set stops a loop in this pass too.
   collectFiles(rootDir, rootDir, files, new Set(), true);
-  // A test-named file a scanned file imports is production in
-  // effect, whatever its name says, so it joins the scan and its
-  // own imports are followed the same way. A test file nothing
-  // scanned imports stays excluded, so honest tests never count.
+  // A test-named file, a file under a test folder and a file
+  // under node_modules that a scanned file imports are
+  // production in effect, whatever the path says, so they join
+  // the scan and their own imports are followed the same way.
+  // A file in an excluded tree that nothing scanned imports
+  // stays excluded, so honest tests never count.
   const queue = [...files.values()];
   for (let at = 0; at < queue.length; at += 1) {
     let text;
@@ -1293,10 +1316,9 @@ export function scanPlaceholderSuccess(rootDir) {
       const target = resolveImport(spec, queue[at], rootDir);
       if (!target) continue;
       const segments = realSegments(target, rootDir);
-      if (segments === null || segments.length === 0
-        || isExcludedDir(segments.slice(0, -1))) continue;
+      if (segments === null || segments.length === 0) continue;
       const name = segments[segments.length - 1];
-      if (!new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`).test(name)) continue;
+      if (!new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`, 'i').test(name)) continue;
       let key;
       try {
         const stat = statSync(target);
