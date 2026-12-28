@@ -50,7 +50,9 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 # slip_builder lives in the run folder (the copy the board used) with the
@@ -293,6 +295,44 @@ def _leg_record(v):
     }
 
 
+def _atomic_write_json(path, doc):
+    """Atomic JSON write: readers never see a half written slip.
+
+    Inputs: target path and the document dict. Outputs: none; the
+    file holds indent 2 JSON with keys in insertion order and no
+    trailing newline, exactly as before. Failure behaviour: the
+    temp is an exclusive mkstemp inode in the target folder, so a
+    planted link at a fixed temp name or at the target is never
+    written through. Existing permission bits are preserved with
+    special bits masked, a new file gets 0o644, and a failed
+    write removes only its own temp, keeps the old target, and
+    re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".feeling-lucky-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
@@ -398,10 +438,7 @@ def main():
     }
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "feeling_lucky.json")
-    tmp = out_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=2)
-    os.replace(tmp, out_path)
+    _atomic_write_json(out_path, out)
     print(f"feeling_lucky: {len(legs)} legs, total odds {total if legs else '-'}")
     print(f"excluded: {excluded}")
     for leg in out["legs"]:
