@@ -1277,6 +1277,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // and counts in health and retries the save on later ticks, so
   // a delivered alert is never sent again after a restart and a
   // failed save is never overwritten by an empty tick reading ok.
+  // Repeat failed ticks with no new delivered work do not rewrite
+  // the store once a catch save has landed, so an operator repair
+  // edit on disk is never overwritten at timer rate.
   // A sweep failure is named in health by error class only, never
   // by message text, and never stops later ticks.
   const sweepIntervalRaw = env.ADMIN_NOTIFICATION_SWEEP_MS;
@@ -1296,6 +1299,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   let notificationSweepInFlight = false;
   let notificationSweepDirty = false;
+  // True once a catch save has landed for the current failure
+  // run. Repeat failed ticks then skip the store rewrite until
+  // new work delivers or a sweep succeeds.
+  let notificationSweepCatchSaveLanded = false;
   let notificationSweepPendingReleased = 0;
   let notificationSweepPendingEscalated = 0;
   const sweepNotifications = async () => {
@@ -1334,9 +1341,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           notificationSweepStatus.lastEscalated =
             notificationSweepPendingEscalated;
         }
-        notificationSweepPendingReleased = 0;
-        notificationSweepPendingEscalated = 0;
       }
+      notificationSweepCatchSaveLanded = false;
+      notificationSweepPendingReleased = 0;
+      notificationSweepPendingEscalated = 0;
       notificationSweepStatus.state = 'ok';
       notificationSweepStatus.lastSweepAt = now().toISOString();
       notificationSweepStatus.lastError = null;
@@ -1344,28 +1352,45 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         escalated: escalated.escalated, state: 'ok' };
     } catch (error) {
       // A phase may have delivered and mutated state before it
-      // threw, and the save itself may be what threw. Either way
-      // the state is dirty until a save lands: try once here, and
-      // keep the flag so later ticks retry instead of reading ok.
-      notificationSweepDirty = true;
+      // threw, and the save itself may be what threw. Persist
+      // when work delivered this tick, when a dirty retry is in
+      // flight, or on the first failed tick since the last
+      // successful save. A repeat failed tick with no new
+      // delivered work after a catch save has landed skips the
+      // rewrite, so it cannot overwrite an operator repair edit
+      // or rewrite the whole store at timer rate. Failed health
+      // and counts are kept either way.
+      const deliveredThisTick =
+        notificationSweepStatus.lastReleased > 0
+        || notificationSweepStatus.lastEscalated > 0
+        || (notificationSweepDirty && !retryingDirty);
       // Pending counts accumulate across failed ticks, so an empty
-      // retry tick cannot erase the work still waiting to save.
-      notificationSweepPendingReleased = (retryingDirty
+      // retry tick cannot erase the work still waiting to save,
+      // and a repeat failed tick keeps the counts already saved.
+      const keepPending = retryingDirty
+        || notificationSweepCatchSaveLanded;
+      notificationSweepPendingReleased = (keepPending
         ? notificationSweepPendingReleased : 0)
         + notificationSweepStatus.lastReleased;
-      notificationSweepPendingEscalated = (retryingDirty
+      notificationSweepPendingEscalated = (keepPending
         ? notificationSweepPendingEscalated : 0)
         + notificationSweepStatus.lastEscalated;
       notificationSweepStatus.lastReleased =
         notificationSweepPendingReleased;
       notificationSweepStatus.lastEscalated =
         notificationSweepPendingEscalated;
-      try {
-        persistAccess();
-        notificationSweepDirty = false;
-        notificationSweepPendingReleased = 0;
-        notificationSweepPendingEscalated = 0;
-      } catch { /* dirty stays set, later tick retries the save */ }
+      if (deliveredThisTick || retryingDirty
+        || !notificationSweepCatchSaveLanded) {
+        notificationSweepDirty = true;
+        try {
+          persistAccess();
+          notificationSweepDirty = false;
+          notificationSweepCatchSaveLanded = true;
+        } catch {
+          notificationSweepCatchSaveLanded = false;
+          /* dirty stays set, later tick retries the save */
+        }
+      }
       notificationSweepStatus.state = 'failed';
       notificationSweepStatus.lastSweepAt = now().toISOString();
       notificationSweepStatus.lastError = /^[A-Za-z][A-Za-z0-9_]{0,63}$/

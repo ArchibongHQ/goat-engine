@@ -171,7 +171,10 @@ test('persist failure keeps failed health and retries without resending', async 
   const { server, calls, accessPath } = startApp({
     alerts: [alertRow({ severity: 'board_blocking',
       ackDeadlineAt: new Date(DAY + 60000).toISOString() })],
-    intervalMs: 10, clock: () => clock,
+    // Interval wider than the health poll below, so the retry
+    // tick count is still in health when the poll reads it and
+    // an empty ok tick cannot race past the assertion.
+    intervalMs: 50, clock: () => clock,
   });
   try {
     await settle();
@@ -211,4 +214,30 @@ test('blank interval falls back to the default, explicit zero disables', async (
         `interval ${JSON.stringify(raw)} reads ${expected}`);
     } finally { stop(server); }
   }
+});
+
+test('repeat failed ticks do not overwrite an operator repair edit', async () => {
+  const { server, accessPath } = startApp({
+    alerts: [alertRow({ severity: 'not_a_severity',
+      ackDeadlineAt: new Date(DAY - 60000).toISOString() })],
+    intervalMs: 10,
+  });
+  try {
+    await settle();
+    let sweep = await health(server);
+    assert.equal(sweep.state, 'failed');
+    // Operator repairs the store on disk while the server runs.
+    // Repeat failed ticks with no new delivered work must not
+    // rewrite the whole store over that edit.
+    const repaired = JSON.parse(readFileSync(accessPath, 'utf8'));
+    repaired.operatorRepair = 'keep-me';
+    writeFileSync(accessPath, JSON.stringify(repaired));
+    await settle();
+    const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+    assert.equal(saved.operatorRepair, 'keep-me',
+      'operator edit survives repeat failed ticks');
+    sweep = await health(server);
+    assert.equal(sweep.state, 'failed', 'failed health is kept');
+    assert.ok(sweep.lastError, 'error still named by class');
+  } finally { stop(server); }
 });
