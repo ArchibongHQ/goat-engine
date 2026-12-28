@@ -49,7 +49,7 @@ class DetectorTest(unittest.TestCase):
 
     def test_new_site_grows_and_removed_site_shrinks(self):
         grown, shrunk = census_mod.ratchet_diff(
-            {"new_writer.py": 1, "acquire.py": 1})
+            {"new_writer.py": 1, "arbiter_live.py": 1})
         self.assertEqual(grown, {"new_writer.py": 1})
         self.assertIn("post_delivery_audit.py", shrunk)
 

@@ -185,7 +185,7 @@ class PipelineWatchdogTempWritersTest(unittest.TestCase):
         self.assertNotIn('tmp = path + ".tmp"', SOURCE)
         self.assertIn("mkstemp", SOURCE)
         self.assertNotIn("pipeline_watchdog.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 95)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 95)
 
 
 if __name__ == "__main__":

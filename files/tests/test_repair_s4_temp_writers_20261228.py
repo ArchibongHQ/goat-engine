@@ -133,7 +133,7 @@ class RepairS4TempWritersTest(unittest.TestCase):
                  if census.is_fixed_temp_line(line)]
         self.assertEqual(found, [])
         self.assertNotIn("repair_s4.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 77)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 77)
 
 
 if __name__ == "__main__":

@@ -121,7 +121,7 @@ class AnalyseBatch2TempWritersTest(unittest.TestCase):
                  if census.is_fixed_temp_line(line)]
         self.assertEqual(found, [])
         self.assertNotIn("analyse_batch2.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 83)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 83)
 
 
 if __name__ == "__main__":

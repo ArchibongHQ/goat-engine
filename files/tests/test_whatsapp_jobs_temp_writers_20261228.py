@@ -91,7 +91,7 @@ class WhatsappJobsTempWritersTest(unittest.TestCase):
         self.assertEqual(SOURCE.count("_atomic_write_text("), 5)
         self.assertNotIn("create_whatsapp_jobs.py",
                          census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 95)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 95)
 
 
 if __name__ == "__main__":

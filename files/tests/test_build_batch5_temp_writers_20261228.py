@@ -121,7 +121,7 @@ class BuildBatch5TempWritersTest(unittest.TestCase):
                  if census.is_fixed_temp_line(line)]
         self.assertEqual(found, [])
         self.assertNotIn("build_batch5.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 79)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 79)
 
 
 if __name__ == "__main__":

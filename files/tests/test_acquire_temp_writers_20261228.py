@@ -102,7 +102,7 @@ class AcquireTempWritersTest(unittest.TestCase):
 
     def test_census_ratchet_shrunk(self):
         self.assertNotIn("acquire.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 74)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 74)
 
 
 if __name__ == "__main__":

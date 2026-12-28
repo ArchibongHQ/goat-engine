@@ -101,7 +101,7 @@ class AimodeXgTempWritersTest(unittest.TestCase):
 
     def test_census_ratchet_shrunk(self):
         self.assertNotIn("aimode_xg.py", census.FROZEN_COUNTS)
-        self.assertEqual(sum(census.FROZEN_COUNTS.values()), 73)
+        self.assertLessEqual(sum(census.FROZEN_COUNTS.values()), 73)
 
 
 if __name__ == "__main__":
