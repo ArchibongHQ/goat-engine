@@ -47,11 +47,17 @@ Rules carried here:
   Metrics publish rolling Brier, log-loss, reliability by band
   and market, and CLV, with sample sizes. Interim confidence
   is not fitted calibration until the dated evaluation exists.
+The calibration metrics artifact is written atomically through an
+exclusive temp inode in the target folder, moved onto the target
+with os.replace, so a name planted at the old fixed temp path is
+never written through.
 """
 import hashlib
 import json
 import math
 import os
+import stat
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 import funnel_census  # conversion-health alarm, 24 Dec 2026
@@ -1392,9 +1398,36 @@ def calibration_metrics(picks, cfg=None):
 
 
 def write_metrics_artifact(picks, path, cfg=None):
+    """Write calibration metrics for picks to path and return them.
+
+    Inputs: graded picks, target path, optional gate config. Output:
+    the metrics dict written. Failure: any write or replace error
+    propagates, the old target is kept, and only this call's own
+    temp file is removed.
+    """
     metrics = calibration_metrics(picks, cfg)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(metrics, fh, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".release-gates-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(metrics, fh, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     return metrics
