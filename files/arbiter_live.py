@@ -33,7 +33,9 @@ bundle.
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 import arbiter_booking
@@ -781,6 +783,42 @@ def run_live(bundle, checker=None, routes=None):
     return result
 
 
+def save_result(path, result):
+    """Write the live record as JSON to path, replacing it atomically.
+
+    Inputs: target path and the result dict. Outputs: none; the file
+    holds indent 2, sort_keys True JSON plus a trailing newline,
+    exactly as before. Failure behaviour: the temp is an exclusive
+    mkstemp inode in the target folder, so a planted link at a fixed
+    temp name or at the target is never written through. Existing
+    permission bits are preserved with special bits masked, a new
+    file gets 0o644, and a failed write removes only its own temp,
+    keeps the old target, and re-raises.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".arbiter-live-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) not in (1, 2):
@@ -793,11 +831,7 @@ def main(argv=None):
     with open(bundle_path, encoding="utf-8") as fh:
         bundle = json.load(fh)
     result = run_live(bundle)
-    tmp_path = out_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(result, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp_path, out_path)
+    save_result(out_path, result)
     print(json.dumps(result["summary"], sort_keys=True))
     return 0
 
