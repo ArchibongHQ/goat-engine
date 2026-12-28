@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Synthetic tests for the ESPN consumption census, lane 4825.
+
+Every payload here is synthetic and labelled as such. No network
+call is made. Run from files with the unittest module naming this
+test file.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+import espn_consumption as census
+
+NOW = "2026-12-28T06:00:00+00:00"
+EVENT_ID = "sr:match:12345678"
+
+
+def espn_row(**kw):
+    row = {"status": "present",
+           "value": {"note": "synthetic ESPN context"},
+           "source": "espn", "retrieved_at": NOW,
+           "role": "context", "weight": 0.0}
+    row.update(kw)
+    return row
+
+
+def event(**kw):
+    base = {"eventId": EVENT_ID, "home": "Alpha FC",
+            "away": "Beta United", "league": "Synthetic League",
+            "restored_endpoint_context": {
+                census.FAMILY: espn_row()}}
+    base.update(kw)
+    return base
+
+
+def verdict(**kw):
+    base = {"eventId": EVENT_ID, "market": "Over 1.5",
+            "outcome": "Over", "probability": 0.7,
+            "restored_endpoint_context": {
+                census.FAMILY: espn_row()}}
+    base.update(kw)
+    return base
+
+
+class TestEspnConsumption(unittest.TestCase):
+    def test_present_without_verdict_read_is_not_consumed(self):
+        # Arrival is not use: the ledger defect this slice closes.
+        result = census.census_espn([event()], {})
+        self.assertEqual(result["counts"]["present"], 1)
+        self.assertEqual(result["counts"]["joined"], 1)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertFalse(result["consumed_above_zero"])
+        self.assertEqual(
+            result["reasons"][census.REASON_PRINT_ONLY], 1)
+
+    def test_verdict_carrying_matching_row_is_consumed(self):
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()})
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertTrue(result["consumed_above_zero"])
+        self.assertEqual(result["counts"]["affected"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_ABLATION_NOT_RUN], 1)
+
+    def test_wrong_event_verdict_is_not_joined(self):
+        wrong = verdict(eventId="sr:match:87654321")
+        result = census.census_espn([event()], {EVENT_ID: wrong})
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_WRONG_JOIN], 1)
+
+    def test_null_value_counts_absent(self):
+        null_event = event(restored_endpoint_context={
+            census.FAMILY: espn_row(value=None)})
+        result = census.census_espn(
+            [null_event], {EVENT_ID: verdict()})
+        self.assertEqual(result["counts"]["present"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_NULL_VALUE], 1)
+
+    def test_simulated_fixture_refused_never_counted(self):
+        sim = event(league="Simulated Reality League")
+        result = census.census_espn([sim], {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["refused_simulated"], 1)
+        self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_ablation_difference_counts_affected(self):
+        ablation = verdict(probability=0.65)
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()},
+            {EVENT_ID: ablation})
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(result["counts"]["affected"], 1)
+
+    def test_silent_zero_names_reason_per_fixture(self):
+        missing = event(restored_endpoint_context={
+            census.FAMILY: {"status": "missing", "value": None,
+                            "reason": census.REASON_NO_RECORD}})
+        result = census.census_espn([missing, event()], {})
+        self.assertEqual(result["eligible"], 2)
+        self.assertEqual(
+            result["reasons"][census.REASON_NO_RECORD], 1)
+        self.assertEqual(
+            result["reasons"][census.REASON_PRINT_ONLY], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
