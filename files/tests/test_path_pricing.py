@@ -107,3 +107,90 @@ class TestConsecutivePricing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEarlyUpPricing(unittest.TestCase):
+    def test_early_up_lead_by_semantics_from_offered_desc(self):
+        rows = pp.price_early_up_market(
+            {"name": "", "desc": "Home Team to lead by 1 Goal "
+             "at any time", "specifier": ""}, 1.6, 1.1)
+        self.assertEqual([r["outcome"] for r in rows], ["Yes", "No"])
+        for row in rows:
+            self.assertEqual(row["market"],
+                             "Home Team to lead by 1 Goal at any time")
+            self.assertEqual(row["family"], "early_up")
+            self.assertEqual(row["specifier"], "")
+        self.assertAlmostEqual(
+            sum(r["probability"] for r in rows),
+            rows[0]["grid_mass"], places=12)
+
+    def test_early_up_lead1_bounds_final_win(self):
+        probs = pp.path_probabilities(1.6, 1.1)
+        rows = pp.price_early_up_market(
+            "Home Team to lead by 1 Goal at any time", 1.6, 1.1)
+        self.assertAlmostEqual(rows[0]["probability"],
+                               probs["home_lead1"], places=12)
+        self.assertGreaterEqual(rows[0]["probability"],
+                                probs["home_win"])
+
+    def test_early_up_lead3_never_exceeds_lead2_never_exceeds_lead1(self):
+        yes = {}
+        for spelling in pp.EARLY_UP_LEAD_SPELLINGS:
+            rows = pp.price_early_up_market(spelling, 1.8, 1.3)
+            yes[spelling] = rows[0]["probability"]
+            self.assertTrue(rows[0]["selectable"], spelling)
+            self.assertFalse(rows[1]["selectable"], spelling)
+            self.assertIn("never selected", rows[1]["reason"])
+        for side in ("Any", "Home", "Away"):
+            self.assertLessEqual(
+                yes["%s Team to lead by 3 Goals at any time" % side],
+                yes["%s Team to lead by 2 Goals at any time" % side])
+            self.assertLessEqual(
+                yes["%s Team to lead by 2 Goals at any time" % side],
+                yes["%s Team to lead by 1 Goal at any time" % side])
+        # Any is the union, never the plain sum double counted.
+        self.assertLessEqual(
+            yes["Any Team to lead by 1 Goal at any time"],
+            yes["Home Team to lead by 1 Goal at any time"]
+            + yes["Away Team to lead by 1 Goal at any time"])
+
+    def test_early_up_payout_shapes_named_unpriced_until_semantics_proven(self):
+        expected = {
+            "1X2 - 1UP": ["Home", "Draw", "Away"],
+            "1X2 - 2UP": ["Home", "Draw", "Away"],
+            "1X2 - Never Down": ["Home", "Draw", "Away"],
+            "Double Chance - 1UP": ["Home or Draw", "Draw or Away"],
+        }
+        self.assertEqual(set(pp.EARLY_UP_PAYOUT_SPELLINGS),
+                         set(expected))
+        for spelling, outcomes in expected.items():
+            rows = pp.price_early_up_market(spelling, 1.6, 1.1)
+            self.assertEqual([r["outcome"] for r in rows], outcomes)
+            for row in rows:
+                self.assertIsNone(row["probability"], spelling)
+                self.assertFalse(row["selectable"], spelling)
+                self.assertIn("settlement semantics unproven",
+                              row["reason"])
+                self.assertEqual(row["market"], spelling)
+
+    def test_early_up_no_priced_never_selected(self):
+        rows = pp.price_early_up_market(
+            "Away Team to lead by 2 Goals at any time", 1.2, 1.9)
+        self.assertTrue(rows[0]["selectable"])
+        self.assertFalse(rows[1]["selectable"])
+        self.assertGreater(rows[0]["probability"], 0.0)
+
+    def test_early_up_unknown_and_specifier_refuse_by_name(self):
+        with self.assertRaises(ValueError) as caught:
+            pp.price_early_up_market(
+                "Home Team to lead by 4 Goals at any time", 1.5, 1.2)
+        self.assertIn("4 Goals", str(caught.exception))
+        # Lead spelling without the offered at any time words is a
+        # different identity, refused rather than guessed.
+        with self.assertRaises(ValueError):
+            pp.price_early_up_market(
+                "Home Team to lead by 1 Goal", 1.5, 1.2)
+        with self.assertRaises(ValueError):
+            pp.price_early_up_market(
+                {"name": "1X2 - 1UP", "specifier": "total=1"},
+                1.5, 1.2)

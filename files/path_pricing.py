@@ -1,4 +1,4 @@
-"""Path pricing for goal-sequence markets: consecutive goals first.
+"""Path pricing for goal-sequence markets: consecutive and early up.
 
 Why this module exists: the full-time score grid is a table of final
 scores, so it cannot price a run of goals in a row or a lead reached
@@ -24,11 +24,15 @@ matches the score grid, and the truncated tail mass is returned,
 never silently dropped.
 
 Hard bans: this module prices the Yes direction of consecutive
-goals as selectable and the No direction as priced but never
-selected, so a No story line pivots and records instead of
-booking. It prices no Under shape and no GG-No shape. Unknown
-spellings and unexpected specifiers refuse by name, never guessed.
-Supplied Oracle code is untouched and nothing here imports it.
+goals and of lead-by early up as selectable and the No direction
+as priced but never selected, so a No story line pivots and
+records instead of booking. It prices no Under shape and no
+GG-No shape. Early payout shapes stay named unpriced until their
+settlement semantics are proven from bookmaker rules or settled
+replay, because the offered row proves identity, not settlement.
+Unknown spellings and unexpected specifiers refuse by name, never
+guessed. Supplied Oracle code is untouched and nothing here
+imports it.
 """
 import math
 
@@ -53,10 +57,63 @@ _SPELLING_KEY = {
     "Away Team To Score 3 or More Goals in a Row": ("away", 3),
 }
 
-# Achieved-flag bits. Lead flags ride the same walk so the early-up
-# slice can reuse this module without a second engine; pricing an
-# early-up spelling selectable still waits for its own slot and its
-# settlement semantics proof.
+
+# Exact offered lead-by spellings, 28 December 2026 board census,
+# lane 4381, desc verified fresh in lane 4406. Each spelling was
+# offered on 50 of 82 fixtures, blank name with the exact market
+# name in desc, empty specifier, Yes and No. The desc words
+# "at any time" prove settlement from the offered row itself, so
+# these price selectable. Singular Goal at lead 1 is the offered
+# spelling, kept exact for booking identity.
+EARLY_UP_LEAD_SPELLINGS = (
+    "Any Team to lead by 1 Goal at any time",
+    "Home Team to lead by 1 Goal at any time",
+    "Away Team to lead by 1 Goal at any time",
+    "Any Team to lead by 2 Goals at any time",
+    "Home Team to lead by 2 Goals at any time",
+    "Away Team to lead by 2 Goals at any time",
+    "Any Team to lead by 3 Goals at any time",
+    "Home Team to lead by 3 Goals at any time",
+    "Away Team to lead by 3 Goals at any time",
+)
+
+_LEAD_SPELLING_KEY = {
+    "Any Team to lead by 1 Goal at any time": ("any", 1),
+    "Home Team to lead by 1 Goal at any time": ("home", 1),
+    "Away Team to lead by 1 Goal at any time": ("away", 1),
+    "Any Team to lead by 2 Goals at any time": ("any", 2),
+    "Home Team to lead by 2 Goals at any time": ("home", 2),
+    "Away Team to lead by 2 Goals at any time": ("away", 2),
+    "Any Team to lead by 3 Goals at any time": ("any", 3),
+    "Home Team to lead by 3 Goals at any time": ("home", 3),
+    "Away Team to lead by 3 Goals at any time": ("away", 3),
+}
+
+# Early payout spellings offered the same day, each on 50 of 82
+# fixtures. Their desc equals the name and proves identity only.
+# Whether Draw settles on the final result or on never leading,
+# and what Never Down pays on a draw after leading, cannot be
+# read from the offered row, so every outcome stays named
+# unpriced until semantics proof attaches. Outcomes below are
+# the offered outcome spellings from the lane 4381 census.
+EARLY_UP_PAYOUT_SPELLINGS = (
+    "1X2 - 1UP",
+    "1X2 - 2UP",
+    "1X2 - Never Down",
+    "Double Chance - 1UP",
+)
+
+_PAYOUT_OUTCOMES = {
+    "1X2 - 1UP": ("Home", "Draw", "Away"),
+    "1X2 - 2UP": ("Home", "Draw", "Away"),
+    "1X2 - Never Down": ("Home", "Draw", "Away"),
+    "Double Chance - 1UP": ("Home or Draw", "Draw or Away"),
+}
+
+# Achieved-flag bits. Lead flags ride the same walk so early up
+# reuses this module without a second engine. Lead-by prices
+# selectable on its offered desc semantics. Early payout shapes
+# stay named unpriced until settlement semantics proof attaches.
 _HOME_RUN2, _HOME_RUN3 = 1, 2
 _AWAY_RUN2, _AWAY_RUN3 = 4, 8
 _HOME_LEAD1, _HOME_LEAD2, _HOME_LEAD3 = 16, 32, 64
@@ -185,18 +242,14 @@ def path_probabilities(lh, la, max_goals=12):
     return out
 
 
-def price_consecutive_market(market, lh, la, max_goals=12):
-    """Price one offered consecutive-goals spelling, Yes and No.
 
-    Inputs: market is the exact offered spelling, or a raw offered
-    row dict whose blank name takes its identity from desc. lh and
-    la are the frozen goal expectations. Output: two row dicts,
-    Yes then No, each with exact identity market, specifier and
-    outcome, probability, selectable flag, reason, grid_mass and
-    tail_mass. Yes is selectable. No is priced for census and
-    marked never selected. Failure: ValueError naming the spelling
-    or specifier when either is not an offered shape this module
-    can price without guessing.
+def _offered_identity(market, family_label):
+    """Exact offered identity from a spelling or a raw offered row.
+
+    Blank name takes identity from desc, because blank name plus
+    Yes or No is not a booking identity. A nonempty specifier is
+    not an offered shape for these families, so it refuses by
+    name instead of being guessed into the identity.
     """
     specifier = ""
     if isinstance(market, dict):
@@ -211,8 +264,25 @@ def price_consecutive_market(market, lh, la, max_goals=12):
         name = str(market or "").strip()
     if specifier:
         raise ValueError(
-            "consecutive goals specifier not offered shape, "
-            "refusing to guess: %r" % (specifier,))
+            "%s specifier not offered shape, refusing to guess: %r"
+            % (family_label, specifier))
+    return name
+
+
+def price_consecutive_market(market, lh, la, max_goals=12):
+    """Price one offered consecutive-goals spelling, Yes and No.
+
+    Inputs: market is the exact offered spelling, or a raw offered
+    row dict whose blank name takes its identity from desc. lh and
+    la are the frozen goal expectations. Output: two row dicts,
+    Yes then No, each with exact identity market, specifier and
+    outcome, probability, selectable flag, reason, grid_mass and
+    tail_mass. Yes is selectable. No is priced for census and
+    marked never selected. Failure: ValueError naming the spelling
+    or specifier when either is not an offered shape this module
+    can price without guessing.
+    """
+    name = _offered_identity(market, "consecutive goals")
     if name not in _SPELLING_KEY:
         raise ValueError(
             "consecutive goals spelling not priced, refusing to "
@@ -229,6 +299,74 @@ def price_consecutive_market(market, lh, la, max_goals=12):
              "pivots and records")):
         rows.append({
             "family": "consecutive_goals",
+            "market": name,
+            "specifier": "",
+            "outcome": outcome,
+            "probability": probability,
+            "selectable": selectable,
+            "reason": reason,
+            "grid_mass": probs["grid_mass"],
+            "tail_mass": probs["tail_mass"],
+            "model": probs["model"],
+        })
+    return rows
+
+
+def price_early_up_market(market, lh, la, max_goals=12):
+    """Price one offered early-up spelling, or name it unpriced.
+
+    Inputs: market is the exact offered spelling, or a raw offered
+    row dict whose blank name takes its identity from desc. lh and
+    la are the frozen goal expectations. Output: row dicts with
+    exact identity market, specifier and outcome. Lead-by
+    spellings return Yes then No: Yes selectable from the lead
+    flag mass, No priced for census and marked never selected.
+    Early payout spellings return one named unpriced row per
+    offered outcome, probability None and selectable False,
+    because settlement semantics are unproven from the offered
+    row and pricing on a guessed rule would invent settlement.
+    Failure: ValueError naming the spelling or specifier when
+    either is not an offered shape this module can handle
+    without guessing. Rates are still checked for payout shapes
+    so a bad frozen bucket refuses by name on every row family.
+    """
+    name = _offered_identity(market, "early up")
+    if name in _PAYOUT_OUTCOMES:
+        # Check rates even though nothing prices: a corrupt bucket
+        # must refuse here too, not pass because the shape is held.
+        _check_rate("home", lh)
+        _check_rate("away", la)
+        return [{
+            "family": "early_up",
+            "market": name,
+            "specifier": "",
+            "outcome": outcome,
+            "probability": None,
+            "selectable": False,
+            "reason": ("named unpriced, settlement semantics "
+                       "unproven from offered row; bookmaker rules "
+                       "or settled replay proof owed"),
+            "grid_mass": None,
+            "tail_mass": None,
+            "model": _MODEL_NOTE,
+        } for outcome in _PAYOUT_OUTCOMES[name]]
+    if name not in _LEAD_SPELLING_KEY:
+        raise ValueError(
+            "early up spelling not priced, refusing to guess: %r"
+            % (name,))
+    side, lead = _LEAD_SPELLING_KEY[name]
+    probs = path_probabilities(lh, la, max_goals=max_goals)
+    yes = probs["%s_lead%d" % (side, lead)]
+    rows = []
+    for outcome, probability, selectable, reason in (
+            ("Yes", yes, True,
+             "path priced, lead reached at any time per offered "
+             "desc, constant-rate Poisson order law"),
+            ("No", probs["grid_mass"] - yes, False,
+             "priced for census, never selected; a No story line "
+             "pivots and records")):
+        rows.append({
+            "family": "early_up",
             "market": name,
             "specifier": "",
             "outcome": outcome,
