@@ -127,7 +127,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/trial', 'user', 'Free Trial status'],
   ['POST', '/api/trial/start', 'user', 'Start the Free Trial: Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.'],
   ['GET', '/api/referral', 'user', 'Own referral state'],
-  ['POST', '/api/referral/claim', 'user', 'Claim a referral code'],
+  ['POST', '/api/referral/claim', 'user', 'Record a pending referral claim before a first paid pass; claim alone grants no days'],
   ['GET', '/api/founding', 'user', 'Founding member state'],
   ['POST', '/api/billing/cancel', 'user', 'Cancel request opens a support thread with structured reason, no self-serve cancel (C-20)'],
   ['POST', '/api/billing/credit-claim', 'user', 'Credit claim thread by receipt reference and reason, deduped, entitlement untouched (C-20)'],
