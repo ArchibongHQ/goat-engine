@@ -2209,7 +2209,8 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     if isinstance(excluded, dict):
         excluded = excluded.get("excluded")
     for row in _rows(excluded):
-        if isinstance(row, dict) and row.get("eventId"):
+        if isinstance(row, dict) and row.get("eventId") \
+                and _hashable(row.get("eventId")):
             rows.append(row)
     excluded_ids = {r.get("eventId") for r in rows}
     listed_ids = [f.get("eventId") for f in listed]
