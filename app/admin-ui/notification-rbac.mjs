@@ -123,11 +123,39 @@ const OPENING_STATE_CHANGES = Object.freeze(['opened', 'updated', 'worsened']);
 const LIFECYCLE_STATE_CHANGES = Object.freeze(['acknowledged',
   'escalated', 'resolved', 'healed']);
 // Stored state comes back from disk, so a corrupt collection or
-// row must read as absent, never crash routing.
+// row must read as absent, never crash routing. Rows are copied
+// through a safe reader: a collection, element or field whose
+// read throws drops that row, and honest rows beside it survive.
 const plainRow = (value) => Boolean(value) && typeof value === 'object'
   && !Array.isArray(value);
-const storedRows = (value) => (Array.isArray(value)
-  ? value.filter(plainRow) : []);
+const safeCopy = (row) => {
+  try { return plainRow(row) ? { ...row } : null; } catch { return null; }
+};
+const storedRows = (state, key) => {
+  let value;
+  try { value = state?.[key]; } catch { return []; }
+  let keys;
+  try {
+    if (!Array.isArray(value)) return [];
+    keys = Object.keys(value);
+  } catch { return []; }
+  const rows = [];
+  for (const index of keys) {
+    if (!/^\d+$/.test(index)) continue;
+    let row;
+    try { row = value[index]; } catch { continue; }
+    const copy = safeCopy(row);
+    if (copy) rows.push(copy);
+  }
+  return rows;
+};
+// A suppressed record keeps its first seen time only in the exact
+// shape the router itself writes, so stored text can never ride
+// back out of the state as a time.
+const storedIsoAt = (value) => (typeof value === 'string'
+  && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+  && Number.isFinite(Date.parse(value))
+  && new Date(Date.parse(value)).toISOString() === value ? value : null);
 const validIncidentId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 const incidentDedupeKey = (incidentId, stateChange) => createHash('sha256')
@@ -163,10 +191,15 @@ export const SECTION_ALIASES = Object.freeze({
   account: 'users', accounts: 'users', stepup: 'access',
   trinity: 'agents', analytics: 'vendors',
 });
-export const canonicalSection = (section) => SECTION_ALIASES[section] || section;
+export const canonicalSection = (section) => (typeof section === 'string'
+  ? (Object.hasOwn(SECTION_ALIASES, section)
+    ? SECTION_ALIASES[section] : section)
+  : null);
 // Only a known section name is stored on an alert or a suppressed
 // record. Caller text that names no section reads as null, so it
-// can never ride a record the router keeps.
+// can never ride a record the router keeps. A section that is not
+// plain text reads as null too, never coerced, so a hostile object
+// cannot crash routing through its string conversion.
 const knownSection = (section) => {
   const canonical = canonicalSection(section);
   return SECTIONS.includes(canonical) ? canonical : null;
@@ -196,16 +229,16 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // caller writes the audit trail entry from the returned record.
 export function createNotificationRouter({ registry = defaultToolRegistry(),
   tools = {}, now = () => Date.now(), initialState = null } = {}) {
-  const alerts = new Map(storedRows(initialState?.alerts)
+  const alerts = new Map(storedRows(initialState, 'alerts')
     .filter((a) => typeof a.id === 'string' && a.id.length > 0
-      && a.id.length <= 128).map((a) => [a.id, { ...a }]));
-  const receipts = storedRows(initialState?.receipts);
-  const deadLetters = storedRows(initialState?.deadLetters);
-  const quietQueue = storedRows(initialState?.quietQueue);
+      && a.id.length <= 128).map((a) => [a.id, a]));
+  const receipts = storedRows(initialState, 'receipts');
+  const deadLetters = storedRows(initialState, 'deadLetters');
+  const quietQueue = storedRows(initialState, 'quietQueue');
   // Suppressed records are rebuilt from known fields only, so a
   // stored row cannot echo caller text back out of the state.
   const suppressedEvents = [];
-  for (const row of storedRows(initialState?.suppressedEvents)
+  for (const row of storedRows(initialState, 'suppressedEvents')
     .map((row) => ({
       incidentId: validIncidentId(row.incidentId) ? row.incidentId : null,
       stateChange: INCIDENT_STATE_CHANGES.includes(row.stateChange)
@@ -214,7 +247,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       section: knownSection(row.section),
       reason: row.reason === 'no_delivered_or_dead_lettered_opening'
         ? row.reason : 'suppressed',
-      at: typeof row.at === 'string' && row.at.length <= 40 ? row.at : null,
+      at: storedIsoAt(row.at),
       count: Number.isSafeInteger(row.count) && row.count > 0
         ? Math.min(row.count, 1000000000) : 1,
     }))) {
@@ -289,8 +322,11 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     }
     // Only the exact stored alert object can be delivered again
     // by reference. A caller built object with a borrowed id is
-    // not a stored alert and earns nothing.
-    if (existingAlert && alerts.get(existingAlert.id) === existingAlert) {
+    // not a stored alert and earns nothing. An id that cannot be
+    // read reads as no stored alert, never a crash.
+    let existingId = null;
+    try { existingId = existingAlert?.id; } catch { existingId = null; }
+    if (existingId && alerts.get(existingId) === existingAlert) {
       existingAlert.quietReleaseAt = null;
       return deliver(existingAlert, at, false);
     }

@@ -510,3 +510,91 @@ test('lifecycle notices cannot invent an incident', async () => {
   assert.equal(drill.delivered, true);
   assert.equal(calls.length, 1);
 });
+
+test('throwing getters in stored state never crash routing', async () => {
+  const calls = [];
+  const now = () => Date.parse('2026-12-21T10:00:00Z');
+  const throwing = (row, key) => {
+    Object.defineProperty(row, key, { enumerable: true,
+      get() { throw new Error('boom'); } });
+    return row;
+  };
+  // A throwing collection getter reads as an absent collection.
+  const evilState = throwing({}, 'alerts');
+  const fromState = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now, initialState: evilState });
+  const missing = await fromState.route({ severity: 'board_blocking',
+    source: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(missing.state, 'suppressed_no_opening');
+  // Throwing row fields drop the row, honest rows beside them survive.
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now,
+    initialState: {
+      alerts: [throwing({ id: 'alert-8' }, 'incidentId'),
+        throwing({}, 'id'),
+        { id: 'alert-9', severity: 'board_blocking', source: 'board',
+          section: 'board', incidentId: 'inc-1', stateChange: 'opened',
+          dedupeKey: 'opening-key', acknowledgedAt: null,
+          createdMs: Date.parse('2026-12-21T09:00:00Z'), occurrences: 1,
+          at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+          ackDeadlineAt: '2026-12-21T09:15:00.000Z' }],
+      receipts: [throwing({}, 'alertId'),
+        { alertId: 'alert-9', channel: 'slack', state: 'delivered' }],
+      deadLetters: [throwing({}, 'alertId')],
+      quietQueue: [throwing({}, 'releaseAt')],
+      suppressedEvents: [throwing({}, 'incidentId')] } });
+  const resolved = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(resolved.delivered, true);
+  assert.equal(router.state().alerts.length, 2);
+  assert.equal(JSON.stringify(router.state()).includes('alert-8'), false);
+});
+
+test('hostile caller section and existingAlert shapes never crash', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  for (const section of [Object.create(null),
+    { toString() { throw new Error('boom'); } }]) {
+    const result = await router.route({ severity: 'board_blocking',
+      source: 'board', section,
+      incidentId: 'inc-missing', stateChange: 'resolved' });
+    assert.equal(result.state, 'suppressed_no_opening');
+    assert.equal(result.suppressed.section, null);
+  }
+  const fake = {};
+  Object.defineProperty(fake, 'id', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  const opened = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', existingAlert: fake,
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(opened.delivered, true);
+  assert.equal(opened.alert.incidentId, 'inc-1');
+  // Honest section aliases still read canonical.
+  const honest = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'accounts',
+    incidentId: 'inc-missing-2', stateChange: 'resolved' });
+  assert.equal(honest.suppressed.section, 'users');
+});
+
+test('stored suppressed at keeps only a real stored date', () => {
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: { suppressedEvents: [
+      { incidentId: 'inc-1', stateChange: 'resolved', source: 'board',
+        section: 'board', reason: 'no_delivered_or_dead_lettered_opening',
+        at: 'https://evil.example/x', count: 2 },
+      { incidentId: 'inc-2', stateChange: 'healed', source: 'board',
+        section: 'board', reason: 'no_delivered_or_dead_lettered_opening',
+        at: '2026-12-21T09:00:00.000Z', count: 3 },
+      { incidentId: 'inc-3', stateChange: 'resolved', source: 'board',
+        section: 'board', reason: 'no_delivered_or_dead_lettered_opening',
+        at: '2026-13-40T99:99:99.000Z', count: 1 }] } });
+  const suppressed = router.state().suppressedEvents;
+  assert.equal(JSON.stringify(suppressed).includes('evil.example'), false);
+  assert.equal(suppressed.find((row) => row.incidentId === 'inc-1').at, null);
+  assert.equal(suppressed.find((row) => row.incidentId === 'inc-2').at,
+    '2026-12-21T09:00:00.000Z');
+  assert.equal(suppressed.find((row) => row.incidentId === 'inc-3').at, null);
+});
