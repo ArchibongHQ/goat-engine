@@ -230,3 +230,42 @@ test('expiry mail says nothing renews, carries no code', () => {
   assert.match(mail.text, /2026-12-29/);
   assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
 });
+
+// Expired scheduler, lane 4607: pass_expired fires from an hourly
+// sweep of stored entitlement rows, only inside the 7 day grace
+// window, only on email consent, never when a newer pass is active.
+test('registry names the expired caller event and retry basis', () => {
+  const info = templateInfo('pass_expired');
+  assert.equal(info.event, 'pass expired');
+  assert.equal(info.idempotencyBasis, 'pass id plus expiry date');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires pass_expired with reference and endsOn key', () => {
+  assert.equal(server.match(/renderTemplate\('pass_expired'/g).length, 1);
+  assert.match(server, /idempotencyKey: `pass_expired:\$\{entitlement\.reference\}:\$\{endsOn\}`/);
+});
+
+test('expired sweep guards grace window, consent and newer pass', () => {
+  const sweep = server.slice(server.indexOf('runPassExpiredSweep'));
+  const body = sweep.slice(0, sweep.indexOf('\n  };'));
+  assert.match(body, /db\.data\.entitlements/);
+  assert.match(body, /7 \* 24 \* 3600e3/);
+  assert.match(body, /consent\?\.channel !== 'email'/);
+  assert.match(body, /payments\.entitlementFor\(entitlement\.userId\)/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('scheduler timer starts on listening, hourly and unref', () => {
+  assert.match(server, /server\.once\('listening'/);
+  assert.match(server, /setInterval\(\(\) => \{ void runPassExpiredSweep\(\); \}, 3600e3\)/);
+  assert.match(server, /passExpiredTimer\.unref\?\.\(\)/);
+  assert.match(server, /server\.once\('close', \(\) => clearInterval\(passExpiredTimer\)\)/);
+  assert.match(server, /runPassExpiredSweep/);
+});
+
+test('expired mail says access stopped, carries no code', () => {
+  const mail = renderTemplate('pass_expired', { plan: 'odogwu' });
+  assert.match(mail.text, /access has stopped/);
+  assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
+});

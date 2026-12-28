@@ -278,9 +278,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // repeated lifecycle reads never send a second copy. The account
   // email comes from the stored user row, never the request. The
   // send result is never read as receipt, and a failure never
-  // blocks the lifecycle read. pass_expired stays owed: no
-  // scheduler exists and an expired pass is invisible here, so no
-  // trigger is invented from a read.
+  // blocks the lifecycle read. pass_expired is the lane 4607
+  // scheduler below, never invented from a read.
   const sendPassExpiringEmail = async (userId, entitlement) => {
     if (!entitlement?.reference || !Number.isFinite(entitlement.expiresAt)) return;
     const remaining = entitlement.expiresAt - now().getTime();
@@ -291,6 +290,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       .toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
     try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_expiring', { plan: entitlement.tier, endsOn }), idempotencyKey: `pass_expiring:${entitlement.reference}:${endsOn}` }); }
     catch (e) { await vendors.errors.capture(e, { route: 'pass-expiring-email' }); }
+  };
+  // Account email expired scheduler, lane 4607: one sender for
+  // the registry pass_expired template. Stored entitlement rows
+  // survive expiry, so the sweep below can name a pass that ended
+  // inside the 7 day grace window. Older history never mails, a
+  // newer active pass sends nothing, and only an email consent
+  // channel account is mailed. Stable key from reference plus
+  // Lagos expiry date, stored user row email only. The send
+  // result is never read as receipt. Billing store rows are not
+  // in this collection, a named companion still owed.
+  const sendPassExpiredEmail = async (entitlement) => {
+    const user = db.data.users.find((u) => u.id === entitlement.userId);
+    if (!user?.email) return false;
+    const endsOn = new Date(entitlement.expiresAt)
+      .toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_expired', { plan: entitlement.tier }), idempotencyKey: `pass_expired:${entitlement.reference}:${endsOn}` }); return true; }
+    catch (e) { await vendors.errors.capture(e, { route: 'pass-expired-email' }); return false; }
   };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
@@ -376,6 +392,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       ?? product.trialStatus(userId).trial?.expiresAt ?? null,
     pushConfig: () => pushStore.config(),
   });
+  // Lane 4607 sweep: hourly once listening, exposed for manual
+  // runs. In-memory dedupe after a resolved send, a failed send
+  // retries next sweep, provider key dedupes across restarts.
+  const passExpiredSent = new Set();
+  const runPassExpiredSweep = async () => {
+    const t = now().getTime();
+    for (const entitlement of db.data.entitlements || []) {
+      if (!entitlement?.reference || !Number.isFinite(entitlement.expiresAt)) continue;
+      if (entitlement.expiresAt > t || t - entitlement.expiresAt > 7 * 24 * 3600e3) continue;
+      if (passExpiredSent.has(entitlement.reference)) continue;
+      const active = payments.entitlementFor(entitlement.userId);
+      if (active && active.reference !== entitlement.reference && !active.grace) continue;
+      if (lifecycleAlerts.status(entitlement.userId).consent?.channel !== 'email') continue;
+      if (await sendPassExpiredEmail(entitlement)) passExpiredSent.add(entitlement.reference);
+    }
+  };
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
   // Board-chat composition, flag default off. Flag on with missing
@@ -1629,7 +1661,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     }
   });
   server.draining = false;
-  server.goat = { db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger };
+  server.goat = { db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger, runPassExpiredSweep };
+  // Lane 4607: scheduler runs only in a listening server, hourly,
+  // unref so it never holds the process open, cleared on close.
+  server.once('listening', () => {
+    const passExpiredTimer = setInterval(() => { void runPassExpiredSweep(); }, 3600e3);
+    passExpiredTimer.unref?.();
+    server.once('close', () => clearInterval(passExpiredTimer));
+  });
   return server;
 }
 
