@@ -38,6 +38,7 @@ import json
 import math
 import os
 import re
+import tempfile
 import unicodedata
 from datetime import datetime, timezone
 
@@ -52,6 +53,39 @@ __all__ = [
 ]
 
 SOURCE = BACKFILL_LABEL
+
+
+def _write_json_exclusive(path, payload, make_parent=False):
+    """Write payload as JSON to path through an exclusive temp inode.
+
+    Inputs: target path, JSON payload, whether to create the parent
+    folder first. Outputs: none, the target holds the exact
+    ensure_ascii False bytes. Failure behaviour: a planted hardlink
+    or symlink at the old fixed temp name or at the target is never
+    written through, the old target survives any failure, the temp
+    this run created is removed, and the error re-raises. Existing
+    target permission bits are kept, a new file gets 0o644.
+    """
+    folder = os.path.dirname(path) or "."
+    if make_parent:
+        os.makedirs(folder, exist_ok=True)
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".gapfill-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 
 # field -> (scope, severity, slip relevance, query kind)
 # scope "side" queues once per team (deduped across fixtures),
@@ -622,11 +656,8 @@ class GapfillCache:
     def save(self):
         if not self.path:
             return
-        tmp = self.path + ".tmp"
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"entries": self.entries}, fh, ensure_ascii=False)
-        os.replace(tmp, self.path)
+        _write_json_exclusive(self.path, {"entries": self.entries},
+                              make_parent=True)
 
     def record(self, dedupe_key, status, payload=None):
         prev = _d(self.entries.get(dedupe_key))
@@ -2007,10 +2038,7 @@ def main(argv=None):
                "batches": batches,
                "note": "complete queue, no cap; batches and shards are "
                        "scheduling only"}
-    tmp = args.out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False)
-    os.replace(tmp, args.out)
+    _write_json_exclusive(args.out, payload)
     print("gapfill: %d fixtures, %d gaps, %d queued, %d remaining, "
           "%d batches" % (len(events), len(gaps), len(queue),
                           len(remaining), len(batches)))
