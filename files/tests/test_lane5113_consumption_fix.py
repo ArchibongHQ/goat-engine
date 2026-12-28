@@ -1,10 +1,12 @@
-"""Lane 5113: lane 5106 fresh review blockers, failing first.
+"""Lane 5113 and 5140: lane 5106 and 5136 blockers, failing first.
 
 A ruled row whose mechanism name carries surrounding whitespace
 must still have carried proof verified at the gate. The direct
 record API must refuse hostile ledger shapes by name, never crash.
 Failure messages must bound and clean echoed values. Gate values
 compare by exact type, and a reflection string zero is zero.
+A null stamp hash never matches a ledger that cannot be hashed,
+and every finite zero spelling refuses as a reflection value.
 """
 import copy
 import os
@@ -131,6 +133,55 @@ class Lane5113FixTest(Lane275GateBoundaryTest):
             "artefact": "board.json", "field": "card.x",
             "sha256": "b" * 64, "value": "0.5"})
         self.assertTrue(check(ledger([honest]))["passed"])
+
+    def test_null_stamp_hostile_shapes_refuse_by_name(self):
+        book = ledger([row()])
+        deep = cur = {}
+        for _ in range(3000):
+            cur["a"] = {}
+            cur = cur["a"]
+        circular = {}
+        circular["self"] = circular
+        for extra in ({1, 2}, b"x", circular, deep):
+            hostile = copy.deepcopy(book)
+            hostile["extra"] = extra
+            hostile["producer_stamp"]["stamp_sha256"] = None
+            result = check_consumption_ledger(
+                hostile, expected_generation_id=GEN,
+                expected_head=HEAD, _today_for_tests=TODAY)
+            self.assertFalse(result["passed"], type(extra))
+            self.assertIn("producer_stamp_mismatch",
+                          codes(result, ""), type(extra))
+            self.assertEqual(result["done"], [], type(extra))
+
+    def test_stamp_ledger_refuses_unhashable_ledger(self):
+        book = ledger([row()])
+        book["extra"] = {1, 2}
+        with self.assertRaises(ValueError):
+            stamp_ledger(
+                {k: v for k, v in book.items()
+                 if k != "producer_stamp"},
+                producer=PRODUCER,
+                generated_from=book["producer_stamp"]
+                ["generated_from"])
+
+    def test_reflection_zero_spellings_refused(self):
+        for value in (".0", "0.", "-.0", "+.0e3", "０",
+                      "０.０", " -0.0e-5 ", "nan", "inf",
+                      "-infinity"):
+            r = row(board_reflection={
+                "artefact": "board.json", "field": "card.x",
+                "sha256": "b" * 64, "value": value})
+            result = check(ledger([r]))
+            self.assertFalse(result["passed"], value)
+            self.assertIn("board_reflection_null", codes(result),
+                          value)
+        for value in ("0.5", ".5", "5.", "０.５"):
+            honest = row(board_reflection={
+                "artefact": "board.json", "field": "card.x",
+                "sha256": "b" * 64, "value": value})
+            self.assertTrue(check(ledger([honest]))["passed"],
+                            value)
 
 
 if __name__ == "__main__":
