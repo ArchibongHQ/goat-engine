@@ -46,7 +46,9 @@ appear, nowhere else). The file carries share codes, never stakes.
 import argparse
 import json
 import os
+import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -136,27 +138,76 @@ def utf16_len(text):
 # A recorded category name or alias disclosure is data, not a
 # heading or a disclosure to trust at any length: a huge value
 # echoed verbatim bloats the one telegram message past its
-# limit (lanes 4983 and 5011). Honest names and the producer
-# alias disclosure sentence sit at or under 120 characters, so
-# anything longer, empty, or not text reads as the shape-only
-# fallback and the code still survives beside it.
+# limit (lanes 4983 and 5011), and a short hostile value can
+# forge a second line or carry a tappable evil URL beside the
+# real code and link (lane 5063). Honest names and the
+# producer alias disclosure sentence sit at or under 120
+# characters and carry none of the refused shapes below, so
+# anything longer, empty, not text, or not clean reads as the
+# shape-only fallback and the code still survives beside it.
 _RECORDED_TEXT_LIMIT = 120
 _ALIAS_DISCLOSURE_FALLBACK = (
     "Alias disclosure only. This category has the identical "
     "leg set as the canonical category and is not a separate "
     "category claim.")
+# Categories that never print as honest recorded text: control,
+# format (zero width, bidi controls), surrogate, private use,
+# unassigned, and line or paragraph separators. Combining
+# marks stay lawful, so a decomposed accented name is honest.
+_REFUSED_TEXT_CATEGORIES = frozenset(
+    ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+# Default ignorable code points outside the format category,
+# such as the soft hyphen and variation selectors, print as
+# nothing and only serve to hide or split recorded text.
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF))
+# A recorded name or disclosure never needs a URL: a scheme,
+# a www host, or markup brackets in recorded text only serve
+# to plant a tappable link or fake markup beside the real one.
+_RECORDED_URL_RE = re.compile(
+    r"(?i)(?:\b[a-z][a-z0-9+.-]*://"
+    r"|\b(?:https?|ftp|file|javascript|data|mailto|tel|tg|"
+    r"whatsapp):|\bwww\.)")
+
+
+def _is_clean_recorded_text(value):
+    """True when recorded text prints as itself, nothing hidden.
+
+    Input: text already known to be a string. Output: False
+    for markup brackets, a URL shape, or any character in a
+    refused category or default ignorable range, else True.
+    """
+    if "<" in value or ">" in value:
+        return False
+    if _RECORDED_URL_RE.search(value):
+        return False
+    for ch in value:
+        if unicodedata.category(ch) in _REFUSED_TEXT_CATEGORIES:
+            return False
+        code = ord(ch)
+        for low, high in _DEFAULT_IGNORABLE_RANGES:
+            if low <= code <= high:
+                return False
+    return True
 
 
 def _bounded_recorded_text(value, fallback):
-    """Recorded text at honest length, else the fallback.
+    """Clean recorded text at honest length, else the fallback.
 
     Inputs: a recorded value of any shape and the fixed
     fallback text. Output: the value unchanged when it is
-    non-empty text of at most 120 characters, else the
+    non-empty clean text of at most 120 characters, else the
     fallback. Never raises on a corrupt recorded shape.
     """
-    if isinstance(value, str) and value \
-            and len(value) <= _RECORDED_TEXT_LIMIT:
+    if isinstance(value, str) and value.strip() \
+            and len(value) <= _RECORDED_TEXT_LIMIT \
+            and _is_clean_recorded_text(value):
         return value
     return fallback
 

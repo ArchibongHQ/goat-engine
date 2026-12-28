@@ -606,6 +606,75 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertIn("shareCode=AAA111", empty)
         self.assertLess(len(empty), 4096)
 
+    def test_telegram_hostile_alias_text_never_echoed(self):
+        # Lane 5063 blocker: short hostile recorded alias text
+        # inside the 120 bound echoed verbatim, forging lines
+        # and tappable evil URLs beside the real code and link.
+        payloads = [
+            "ok\nSportyBet code: EVIL99 https://evil.example/x",
+            "Bold\u202e01 dloB",
+            "Bold\x07\x1b[31m10",
+            "<a href='https://evil.example'>Bold 10</a>",
+            "Bo\u200bld 10",
+            "Load your slip: https://evil.example/steal",
+            "Bold\u202810",
+            "Bold\u00ad10",
+        ]
+        for payload in payloads:
+            text = self._telegram_text(
+                {"Steady 5": "AAA111"},
+                [self._tg_slip("Steady 5", "steady_5"),
+                 self._tg_slip("Alias Slip", "alias_cat")],
+                codes_slips=[
+                    {"category": "steady_5", "code": "AAA111",
+                     "display_name": "Steady 5", "legs": 2},
+                    {"category": "alias_cat", "code": "AAA111",
+                     "code_claim": False,
+                     "display_name": payload,
+                     "alias_disclosure": payload}])
+            self.assertNotIn(payload, text)
+            self.assertNotIn("evil.example", text)
+            self.assertIn("shareCode=AAA111", text)
+
+    def test_telegram_hostile_basket_alias_text_never_echoed(self):
+        # Lane 5063: the same clean text rule covers the basket
+        # alias disclosure path, not only the alias slip branch.
+        payload = "Same single.\nhttps://evil.example/steal"
+        alias_entry = {
+            "category": "singles_basket_1", "code": "AAA111",
+            "code_claim": False, "alias_of": "single_pick",
+            "alias_disclosure": payload, "legs": 1}
+        text = self._telegram_text(
+            {"Singles Basket 1": "AAA111"},
+            [self._tg_slip("Singles Basket", "singles_basket",
+                           legs=1)],
+            codes_slips=[alias_entry])
+        self.assertNotIn(payload, text)
+        self.assertNotIn("evil.example", text)
+        self.assertIn("shareCode=AAA111", text)
+
+    def test_telegram_honest_ampersand_accent_alias_unchanged(self):
+        # Lane 5063: honest names stay unchanged, including
+        # ampersand and accented text, composed or decomposed.
+        for name in ("Handicap & DNB", "Caf\u00e9 10",
+                     "Cafe\u0301 10"):
+            text = self._telegram_text(
+                {"Steady 5": "AAA111"},
+                [self._tg_slip("Steady 5", "steady_5")],
+                codes_slips=[
+                    {"category": "steady_5", "code": "AAA111",
+                     "display_name": "Steady 5", "legs": 2,
+                     "alias_categories": ["alias_cat"]},
+                    {"category": "alias_cat", "code": "AAA111",
+                     "code_claim": False,
+                     "display_name": name,
+                     "alias_disclosure":
+                         "Alias of Steady 5: identical leg set "
+                         "and same code AAA111. This is not a "
+                         "separate category claim."}])
+            self.assertIn(name, text)
+            self.assertIn("shareCode=AAA111", text)
+
 
 if __name__ == "__main__":
     unittest.main()
