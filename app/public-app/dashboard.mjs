@@ -116,9 +116,10 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialSlip: board.freeTrialSlip || null,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          note: board.note }
+          board51: board.board51 || [], note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
+        board51: board?.board51 || [],
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
