@@ -7673,11 +7673,30 @@ def _owner_wait(agent, pack, tasks, reason, refusal):
     never opens the gate. The summary names the refusal and the
     gate waits with the reason.
     """
+    # Lane 4822: a wait names every pending task, the wait exit
+    # code, and a census, so the summary never reads as an empty
+    # job while tasks sit pending.
+    pending = [str(t.get("task_id")) for t in tasks or []
+               if isinstance(t, dict) and t.get("task_id")]
+    by_field = {}
+    for task in tasks or []:
+        if isinstance(task, dict):
+            field = str(task.get("field") or "unknown")
+            counts = by_field.setdefault(
+                field, {"total": 0, "pending": 0})
+            counts["total"] += 1
+            counts["pending"] += 1
+    census = {"total": len(pending),
+              "by_state": {"pending": len(pending)},
+              "by_field": by_field,
+              "funnel": {"answered": 0, "accepted": 0,
+                         "joined": 0, "consumed": 0}}
     return {"claimed": False, "owner": agent, "answers": {},
-            "refused_unknown_queries": [], "census": {},
+            "refused_unknown_queries": [], "census": census,
+            "exit_code": 2,
             "derived": {"accepted": 0, "joined": 0, "consumed": 0},
             "refusal": refusal,
-            "gate": {"state": "wait", "pending_task_ids": [],
+            "gate": {"state": "wait", "pending_task_ids": pending,
                      "reason": reason},
             "pack": pack, "tasks": tasks}
 
@@ -7697,17 +7716,45 @@ def _evidence_refusal(evidence):
     return None
 
 
-def _answers_refusal(run_dir):
-    """Name why the saved owner answers file cannot be read."""
+def _read_answers_file(run_dir):
+    """Read saved owner answers, refusing non-regular files.
+
+    Lane 4822: a FIFO, device, socket or directory at the
+    answers path refuses by name before any open, so the stage
+    never hangs waiting on a writer that never comes. Size is
+    capped before parse. Returns (saved, refusal); exactly one
+    is not None, and a missing file reads as empty answers.
+    """
     from aimode_owner_caller import ANSWERS_NAME
     answers_path = os.path.join(str(run_dir), ANSWERS_NAME)
-    if not os.path.exists(answers_path):
-        return None
     try:
-        with open(answers_path, encoding="utf-8") as handle:
+        info = os.lstat(answers_path)
+    except FileNotFoundError:
+        return {}, None
+    except OSError as exc:
+        return None, "owner_answers_unreadable: %s" % exc
+    if not _stat.S_ISREG(info.st_mode):
+        return None, ("owner_answers_unreadable: saved answers "
+                      "path is not a regular file")
+    if info.st_size > 16 * 1024 * 1024:
+        return None, ("owner_answers_unreadable: saved answers "
+                      "file exceeds the 16 MB cap")
+    try:
+        fd = os.open(answers_path,
+                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, encoding="utf-8") as handle:
             saved = json.load(handle)
     except (OSError, ValueError) as exc:
-        return "owner_answers_unreadable: %s" % exc
+        return None, "owner_answers_unreadable: %s" % exc
+    return saved, None
+
+
+def _answers_refusal(run_dir):
+    """Name why the saved owner answers file cannot be read."""
+    saved, refusal = _read_answers_file(run_dir)
+    if refusal:
+        return refusal
     if not isinstance(saved, dict) or any(
             not isinstance(q, str) or not isinstance(t, str)
             for q, t in saved.items()):
@@ -7803,13 +7850,18 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
         wait = _owner_wait(agent, state["pack"], tasks, reason,
                            refusal)
         wait["claimed"] = state.get("claimed", False)
-        wait["census"] = state.get("census", {})
+        if state.get("census"):
+            wait["census"] = state["census"]
         return wait
     answers = dict(evidence or {})
-    answers_path = os.path.join(str(run_dir), ANSWERS_NAME)
-    if os.path.exists(answers_path):
-        with open(answers_path, encoding="utf-8") as handle:
-            answers.update(json.load(handle))
+    saved, refusal = _read_answers_file(run_dir)
+    if refusal:
+        reason = refusal.split(":", 1)[0]
+        wait = _owner_wait(agent, state["pack"], tasks, reason,
+                           refusal)
+        wait["claimed"] = state.get("claimed", False)
+        return wait
+    answers.update(saved or {})
     try:
         derived = derive_consumed(tasks, answers, matched)
     except ValueError as exc:
@@ -7818,7 +7870,8 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
             "inconsistent_apply_record",
             "inconsistent_apply_record: %s" % exc)
         wait["claimed"] = state.get("claimed", False)
-        wait["census"] = state.get("census", {})
+        if state.get("census"):
+            wait["census"] = state["census"]
         return wait
     state["derived"] = {key: len(derived[key]) for key in
                         ("accepted", "joined", "consumed")}
