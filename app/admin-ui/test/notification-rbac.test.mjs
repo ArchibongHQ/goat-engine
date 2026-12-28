@@ -1507,3 +1507,66 @@ test('fix9 sparse caller collections read present rows only', () => {
   assert.equal(Date.now() - denseStarted < 1000, true,
     `elapsed=${Date.now() - denseStarted}`);
 });
+
+test('fix10 sparse head dense tail fills from early past-scan rows', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // A sparse head with a dense tail: the limit fills from the
+  // first past-scan rows, so work is proportional to the limit
+  // and the sparse head, never to the whole present tail. No
+  // own key enumeration of the tail may run before those rows
+  // are read.
+  const tail = []; tail.length = 2000000;
+  for (let i = 8000; i < 2000000; i++) {
+    tail[i] = { id: 'owner-user', role: 'owner' };
+  }
+  const tailStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', tail, nowMs).length, 1000);
+  assert.equal(Date.now() - tailStarted < 1000, true,
+    `elapsed=${Date.now() - tailStarted}`);
+  // The sparse single row at a huge claimed length stays fast
+  // and is still found, including in non-enumerable shape.
+  const sparse = []; sparse.length = 100000000;
+  sparse[99999999] = { id: 'owner-user', role: 'owner' };
+  const sparseStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', sparse, nowMs).length, 1);
+  assert.equal(Date.now() - sparseStarted < 1000, true,
+    `elapsed=${Date.now() - sparseStarted}`);
+  const hidden = []; hidden.length = 100000000;
+  Object.defineProperty(hidden, '99999999', { enumerable: false,
+    value: { id: 'owner-user', role: 'owner' } });
+  const hiddenStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', hidden, nowMs).length, 1);
+  assert.equal(Date.now() - hiddenStarted < 1000, true,
+    `elapsed=${Date.now() - hiddenStarted}`);
+  // Dense head collections still stop at the first 1000
+  // present rows, unchanged.
+  const dense = Array.from({ length: 2000000 },
+    () => ({ id: 'owner-user', role: 'owner' }));
+  const denseStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', dense, nowMs).length, 1000);
+  assert.equal(Date.now() - denseStarted < 1000, true,
+    `elapsed=${Date.now() - denseStarted}`);
+  // A sparse row beside a mass of non-index own keys is found
+  // without enumerating those keys first.
+  const keyed = []; keyed.length = 50000;
+  keyed[49999] = { id: 'owner-user', role: 'owner' };
+  for (let i = 0; i < 200000; i++) keyed['k' + i] = 1;
+  const keyedStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', keyed, nowMs).length, 1);
+  assert.equal(Date.now() - keyedStarted < 1000, true,
+    `elapsed=${Date.now() - keyedStarted}`);
+  // An inherited row past the first window is not read, the
+  // named limit carried from the earlier segment.
+  const proto = []; proto[49999] = { id: 'owner-user', role: 'owner' };
+  const inherited = []; inherited.length = 50000;
+  Object.setPrototypeOf(inherited, proto);
+  assert.equal(soundEligibleUsers('board', inherited, nowMs).length, 0);
+  // A refused element read past the first window in a grants
+  // collection is still named, so the user drops.
+  const refusedGrants = []; refusedGrants.length = 50000;
+  Object.defineProperty(refusedGrants, '49999', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'viewer-user', role: 'viewer', grants: refusedGrants }],
+    nowMs).length, 0);
+});

@@ -405,36 +405,86 @@ const guardedRowListState = (value, limit = 1000) => {
   if (!Number.isSafeInteger(length) || length < 0) {
     return { rows: [], refused: true, unreadable: true };
   }
-  // Present rows are read by index over a bounded scan and the
-  // scan stops at the limit, so a dense collection costs work
-  // proportional to the limit, never to its whole present size.
-  // The index scan is bounded at eight times the limit, so a
-  // sparse claimed length is never scanned index by index and
-  // holes are never materialised. Past the bounded scan with
-  // the limit still unfilled, own present keys are enumerated
-  // instead, in ascending index order, so an honest row at the
-  // end of a sparse collection is still found, including a
-  // non-enumerable present row. Present key enumeration work
-  // is proportional to the number of own present keys, which
-  // is the named bound on that path: it runs only when the
-  // bounded scan left the limit unfilled, so dense collections
-  // never pay it. An inherited index row past the bounded scan
-  // is not enumerated and is not read, a named limit. A
-  // refused element read, a refused length read above, and a
-  // refused key enumeration are each named in the result,
-  // apart from an absent row.
+  // Present rows are read by index in doubling windows under
+  // a named total scan budget of one thousand times the
+  // limit, and the scan stops at the limit, so a dense head
+  // or a dense tail behind a sparse head fills from the
+  // first present rows and costs work proportional to the
+  // limit plus the sparse head inside the budget, never to
+  // the whole present size. Past the budget the scan extends
+  // in small windows, capped at sixty four times the limit,
+  // only while the last window density shows the limit
+  // filling within a bounded further scan. A window whose
+  // present reads all refuse ends the scan early. Only when
+  // the window scan ends with the limit still unfilled are
+  // own present keys enumerated instead, in ascending index
+  // order, so an honest row at the end of a sparse claimed
+  // length is still found, including a non-enumerable
+  // present row, without scanning the claimed length index
+  // by index. That enumeration is the remaining named
+  // bound: there is no early break own key enumeration that
+  // also sees non-enumerable rows, so its work is
+  // proportional to the number of own present keys, and it
+  // runs only after the bounded window scan left the limit
+  // unfilled. An inherited index row past the first window
+  // is not read, in the window scan or the enumeration, a
+  // named limit carried from the earlier segment. A
+  // refused element read, a refused length read above, and
+  // a refused key enumeration are each named in the result,
+  // apart from an absent row. When the window scan reads
+  // every index the enumeration does not run, so a refused
+  // enumeration is not named there: no enumeration was
+  // attempted and every index row was read directly.
   const rows = [];
   let refused = false;
-  const readIndex = (index) => {
+  let refusedCount = 0;
+  const readIndex = (index, ownOnly = false) => {
     try {
-      if (!(index in value)) return;
+      const present = ownOnly
+        ? Object.prototype.hasOwnProperty.call(value, index)
+        : index in value;
+      if (!present) return false;
       rows.push(value[index]);
-    } catch { refused = true; }
+      return true;
+    } catch { refused = true; refusedCount += 1; return true; }
   };
-  const scanEnd = Math.min(length, limit * 8);
-  for (let index = 0; index < scanEnd && rows.length < limit;
-    index += 1) readIndex(index);
-  if (rows.length < limit && length > scanEnd) {
+  const scanBudget = limit * 1000;
+  let cursor = 0;
+  let windowSize = limit * 8;
+  let extension = 0;
+  while (rows.length < limit && cursor < length) {
+    const inBudget = cursor < scanBudget;
+    if (!inBudget && extension >= limit * 64) break;
+    const windowEnd = Math.min(length, inBudget
+      ? Math.min(cursor + windowSize, scanBudget)
+      : cursor + limit * 8);
+    if (!inBudget) extension += windowEnd - cursor;
+    const remainingBefore = limit - rows.length;
+    const rowsBefore = rows.length;
+    const refusedBefore = refusedCount;
+    const segmentStart = Math.max(cursor, windowEnd - limit);
+    let present = 0;
+    let segmentPresent = 0;
+    for (let index = cursor; index < windowEnd
+      && rows.length < limit; index += 1) {
+      if (readIndex(index, index >= limit * 8)) {
+        present += 1;
+        if (index >= segmentStart) segmentPresent += 1;
+      }
+    }
+    cursor = windowEnd;
+    windowSize *= 2;
+    if (rows.length >= limit || cursor >= length) break;
+    if (refusedCount > refusedBefore
+      && rows.length === rowsBefore) {
+      break;
+    }
+    if (cursor < scanBudget) continue;
+    const segmentScanned = windowEnd - segmentStart;
+    if (!(present * 2 >= remainingBefore
+      || segmentPresent * 8 >= segmentScanned)) break;
+  }
+  if (rows.length < limit && cursor < length) {
     let keys;
     try { keys = Object.getOwnPropertyNames(value); }
     catch { refused = true; keys = []; }
@@ -443,7 +493,7 @@ const guardedRowListState = (value, limit = 1000) => {
       if (!/^\d+$/.test(key)) continue;
       const index = Number(key);
       if (!Number.isSafeInteger(index) || String(index) !== key
-        || index < scanEnd || index >= length) continue;
+        || index < cursor || index >= length) continue;
       readIndex(index);
     }
   }
