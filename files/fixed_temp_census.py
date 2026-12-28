@@ -30,7 +30,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "hypothesis_registry.py": 1,
     "inventory_widening.py": 1,
     "learning.py": 1,
     "merge_early.py": 1,

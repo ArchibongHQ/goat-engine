@@ -28,7 +28,9 @@ CLI:
 import hashlib
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import date
 
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -113,14 +115,54 @@ def load_resolved(run_dir=None, env=None):
     return load(path), path, searched
 
 
+def _write_registry_atomic(path, data):
+    """Write registry bytes to path through an exclusive temp inode.
+
+    Inputs: target path and the exact bytes to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created here; save
+    creates the parent folder before calling, as it did before.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".hypothesis-registry-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save(registry, path=DEFAULT_PATH):
+    """Store the registry JSON at path, creating its parent folder.
+
+    Inputs: registry mapping and target path. Outputs: none.
+    Failure behaviour: the payload is serialised first, so a
+    serialisation error leaves the old file untouched, and the
+    write itself goes through _write_registry_atomic.
+    """
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(registry, fh, indent=1, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    data = (json.dumps(registry, indent=1, sort_keys=True)
+            + "\n").encode("utf-8")
+    _write_registry_atomic(path, data)
 
 
 def _iso_week(iso_date):
