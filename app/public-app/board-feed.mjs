@@ -258,7 +258,12 @@ function buildBoard(codes, verdictsDoc, dir, source) {
       ?? validBookingCode(codeById.get(category));
     // Lane 4826: every recorded source is checked, so a
     // canonical slip link cannot mask a forged codes map link.
+    // Lane 4848: forward the slip own recordedLinks too. The
+    // shared helper names any source past its bound mismatch.
+    const extra = field(slip, 'recordedLinks');
     const recorded = [field(slip, 'loadUrl'), field(slip, 'load_url'),
+      ...(Array.isArray(extra) ? snapshotRows(extra, 2001)
+        : (extra === null || extra === undefined || extra === '' ? [] : [extra])),
       field(field(codes, 'loadUrls'), category),
       field(field(codes, 'load_urls'), category)];
     return cleanServedRow({
@@ -469,7 +474,10 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
           linkStatus: linkStatusFor(freeTrialSlip?.code,
-            [field(freeTrialSlip, 'loadUrl'), field(freeTrialSlip, 'load_url')],
+            [field(freeTrialSlip, 'loadUrl'), field(freeTrialSlip, 'load_url'),
+              ...(Array.isArray(field(freeTrialSlip, 'recordedLinks'))
+                ? snapshotRows(field(freeTrialSlip, 'recordedLinks'), 2001)
+                : [field(freeTrialSlip, 'recordedLinks')])],
             field(freeTrialSlip, 'linkStatus')),
           legs: validBookingCode(freeTrialSlip?.code) ? boundLegs(freeTrialSlip?.legs) : 0,
           combinedOdds: validBookingCode(freeTrialSlip?.code)
@@ -485,7 +493,10 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
             linkStatus: linkStatusFor(x.code,
-              [field(x, 'loadUrl'), field(x, 'load_url')],
+              [field(x, 'loadUrl'), field(x, 'load_url'),
+                ...(Array.isArray(field(x, 'recordedLinks'))
+                  ? snapshotRows(field(x, 'recordedLinks'), 2001)
+                  : [field(x, 'recordedLinks')])],
               field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,

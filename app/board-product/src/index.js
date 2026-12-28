@@ -346,7 +346,14 @@ const recordedLinks = (row) => {
   const out = [readField(row, 'loadUrl'), readField(row, 'load_url')];
   const extra = readField(row, 'recordedLinks');
   if (Array.isArray(extra)) {
-    try { out.push(...extra.slice(0, 8)); } catch { /* absent */ }
+    // Lane 4848: every source present is checked. The snapshot
+    // bound only guards hostile size: sources past it name
+    // rebuilt_mismatch through a sentinel, never canonical by
+    // silence, and index reads fail closed on proxy traps.
+    out.push(...snapshotRows(extra, 2000));
+    try { if (extra.length > 2000) out.push({}); } catch { out.push({}); }
+  } else if (extra !== null && extra !== undefined && extra !== '') {
+    out.push(extra);
   }
   return out;
 };
@@ -805,7 +812,9 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       category, name: snap.display_name ?? snap.name, code: rawCode,
       loadUrl: readField(slip, 'loadUrl'),
       load_url: readField(slip, 'load_url'),
-      recordedLinks: [
+      // Lane 4848: forward the slip own recordedLinks too, so a
+      // forged entry cannot hide beside a canonical loadUrl.
+      recordedLinks: [...recordedLinks(slip),
         readField(readField(codesJson, 'loadUrls'), category),
         readField(readField(codesJson, 'load_urls'), category),
       ],
