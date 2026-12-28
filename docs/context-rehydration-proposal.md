@@ -9,7 +9,7 @@ that shape and kept one binding only: the expected pack hash recorded
 outside agent-writable files.
 This file changes no standing rule. Adoption comes only after the
 lane 320 repair is independently re-reviewed: the coordinator records
-adoption, or Peter rules, before any agent is bound by it. Adopting text the
+adoption, or the owner rules, before any agent is bound by it. Adopting text the
 checker does not enforce would repeat recorded-versus-reflected. The
 checker it describes is `files/context_rehydration.py`, with tests in
 `files/tests/test_context_rehydration.py`.

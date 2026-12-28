@@ -3,7 +3,7 @@
 Why this exists, in plain words. When a long conversation is compacted,
 the agent wakes up holding a summary. A summary is an interpretation. It
 drops boundaries, and the agent then rebuilds the plan from the summary
-instead of from Peter's directives. That is how Oracle native slips fell
+instead of from the recorded directives. That is how Oracle native slips fell
 out of a plan and an invented league cap walked in.
 
 The fix has two halves. build_pack freezes what the agent must reread:
@@ -366,10 +366,17 @@ def _derive_rows(matrix_rows, registry_rows):
     """
     by_id = {}
     for row in matrix_rows:
+        if not isinstance(row.get("exact_directive_words"), str) \
+                or not row["exact_directive_words"].strip():
+            raise ValueError(
+                "malformed_row row %s carries no "
+                "exact_directive_words; the exact words field is "
+                "required, unknown verbatim included"
+                % _echo(row["id"]))
         by_id[row["id"]] = {
             "id": row["id"],
             "directive": row.get("directive", ""),
-            "exact_peter_words": row.get("exact_peter_words", ""),
+            "exact_directive_words": row.get("exact_directive_words", ""),
             "date_source": row.get("date_source", ""),
             "status": row.get("status", "unproven"),
             "owner": row.get("owner", ""),
@@ -378,11 +385,11 @@ def _derive_rows(matrix_rows, registry_rows):
     for row in registry_rows:
         entry = by_id.setdefault(row["id"], {"id": row["id"],
                                              "status": "unproven"})
-        for field in ("directive", "exact_peter_words", "date_source",
+        for field in ("directive", "exact_directive_words", "date_source",
                       "scope", "superseded_by"):
             if not row.get(field):
                 continue
-            if field == "exact_peter_words":
+            if field == "exact_directive_words":
                 matrix_unknown = _is_unknown_verbatim(entry.get(field))
                 registry_unknown = _is_unknown_verbatim(row[field])
                 if not matrix_unknown and registry_unknown:
@@ -473,13 +480,17 @@ def _plain_path(value):
     path builds the same pack as its string spelling. A bytes,
     integer or list path riding inside a pack hashes nothing or
     crashes the bounded read unnamed; a lone surrogate path does
-    the same. Paths refuse by name at the caller instead."""
+    the same. A NUL or control character path crashes the bounded
+    read with a bare embedded null byte message, so it refuses
+    here too. Paths refuse by name at the caller instead."""
     if isinstance(value, os.PathLike):
         try:
             value = os.fspath(value)
         except Exception:
             return None
-    if isinstance(value, str) and value and _plain_shape_ok(value):
+    if isinstance(value, str) and value and _plain_shape_ok(value) \
+            and not any(ord(ch) < 32 or ord(ch) == 127
+                        for ch in value):
         return value
     return None
 
@@ -547,10 +558,34 @@ def _letter_tokens(tokens):
     return [token for token in letter_tokens if token]
 
 
+_DIGIT_LOOKALIKES = {"0": "o", "1": "l", "3": "e", "4": "a",
+                     "5": "s", "7": "t"}
+
+
+def _scan_token_streams(tokens):
+    """Token streams a joining scan judges: digit filler dropped,
+    and single digit lookalikes read as the letter they spell, so
+    bl 0 ck states block and s0mebody spells somebody while
+    ca1 ps2 still spells caps on the dropped stream. Honest
+    numbered text joins to no listed word on either stream."""
+    dropped = _letter_tokens(tokens)
+    lookalike = []
+    for token in tokens:
+        if token.isdigit():
+            if len(token) == 1 and token in _DIGIT_LOOKALIKES:
+                lookalike.append(_DIGIT_LOOKALIKES[token])
+        else:
+            lookalike.append(token.rstrip("0123456789"))
+    lookalike = [token for token in lookalike if token]
+    if lookalike == dropped:
+        return (dropped,)
+    return (dropped, lookalike)
+
+
 def _answerable_owner(owner):
     """An owner who can be held to the deferral after a lane closes.
     A placeholder token anywhere is still a placeholder, so
-    TBD (Peter), unknown owner and catalogue owner pending all
+    TBD (owner), unknown owner and catalogue owner pending all
     refuse: moving the placeholder after a role word names nobody.
     A lane reference alone, such as lane 999, names nobody once
     the lane closes and refuses unless a person or standing role
@@ -564,7 +599,7 @@ def _answerable_owner(owner):
     inflections including somebodies and anybodies, and synonyms
     such as somebody, anybody and whoever judge as the
     placeholder they spell.
-    Honest shapes keep passing: Peter Archibong, catalogue owner,
+    Honest shapes keep passing: Alex Morgan, catalogue owner,
     team lead, Xavier owner, pendingford owner, unknownson owner.
     Synonym coverage is a bounded shape limit: this check judges
     identity shape, never truth, and the coordinator still
@@ -588,13 +623,15 @@ def _answerable_owner(owner):
     # Placeholder phrases judge on the digit-dropped joined forms
     # too: awaiting 1 assignment and to 1 be 2 named spell the
     # listed phrase with digit filler doing the hiding.
-    letter_tokens = _letter_tokens(tokens)
-    joined_letters = " ".join(letter_tokens)
-    joined_letters_flat = "".join(letter_tokens)
+    streams = _scan_token_streams(tokens)
+    joined_forms = [joined, joined_flat]
+    for stream in streams:
+        joined_forms.append(" ".join(stream))
+        joined_forms.append("".join(stream))
     for phrase in PLACEHOLDER_OWNER_PHRASES:
-        if phrase in joined or phrase in joined_letters or \
-                phrase.replace(" ", "") in joined_flat or \
-                phrase.replace(" ", "") in joined_letters_flat:
+        if any(phrase in form or
+               phrase.replace(" ", "") in form
+               for form in joined_forms):
             return False
     for token in tokens:
         base = token.rstrip("0123456789")
@@ -612,14 +649,15 @@ def _answerable_owner(owner):
     # so they cannot stretch the scan, and every joined token
     # contributes at least one character, so the cap keeps the
     # scan linear on hostile token counts.
-    for start in range(len(letter_tokens)):
-        joined_token = ""
-        for end in range(start, len(letter_tokens)):
-            joined_token += letter_tokens[end]
-            if len(joined_token) > 13:
-                break
-            if _is_placeholder_token(joined_token):
-                return False
+    for letter_tokens in streams:
+        for start in range(len(letter_tokens)):
+            joined_token = ""
+            for end in range(start, len(letter_tokens)):
+                joined_token += letter_tokens[end]
+                if len(joined_token) > 13:
+                    break
+                if _is_placeholder_token(joined_token):
+                    return False
     return True
 
 
@@ -1021,7 +1059,7 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                     "from the verified matrix and registry files."
                     % _echo(row_id), row_id))
                 continue
-            for field in ("directive", "exact_peter_words",
+            for field in ("directive", "exact_directive_words",
                           "date_source", "status", "owner", "scope",
                           "superseded_by"):
                 if packed.get(field, "") != derived.get(field, ""):
@@ -1050,7 +1088,7 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             findings.append(_finding(
                 "registry_conflict",
                 "Registry and matrix carry different exact words "
-                "for row %s. Settle which record is Peter's words "
+                "for row %s. Settle which record is the recorded exact words "
                 "before continuing; neither overwrites the other "
                 "silently." % _echo(conflict.get("row_id")),
                 conflict.get("row_id")))
@@ -1254,18 +1292,18 @@ def _restriction_hit(text):
     # hostile text, and only a whole joined shape matching a
     # listed word or phrase refuses, never a substring of an
     # honest word.
-    tokens = _letter_tokens(_owner_tokens(text))
     phrases = {"atmost", "nomorethan", "atleast", "upperbound",
                "lowerbound"}
-    for start in range(len(tokens)):
-        joined_token = ""
-        for end in range(start, len(tokens)):
-            joined_token += tokens[end]
-            if len(joined_token) > 24:
-                break
-            if joined_token in phrases or \
-                    RESTRICTION_WORDS.fullmatch(joined_token):
-                return True
+    for tokens in _scan_token_streams(_owner_tokens(text)):
+        for start in range(len(tokens)):
+            joined_token = ""
+            for end in range(start, len(tokens)):
+                joined_token += tokens[end]
+                if len(joined_token) > 24:
+                    break
+                if joined_token in phrases or \
+                        RESTRICTION_WORDS.fullmatch(joined_token):
+                    return True
     return False
 
 
@@ -1471,7 +1509,7 @@ def check_plan(pack, plan, now=None,
                 "orphan_rule",
                 "Plan states a restriction with no registry row "
                 "behind it: %s An untraced restriction is an "
-                "invented rule until Peter approves it by name. "
+                "invented rule until the owner approves it by name. "
                 "Trace it to a registry row to pass; there is no "
                 "waiver." % _echo(text)))
     findings.extend(_check_artefacts(

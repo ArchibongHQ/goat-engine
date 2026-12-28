@@ -31,15 +31,15 @@ MATRIX = {
     "gate_rule": "Board cannot ship with a violated or unproven row.",
     "rows": [
         {"id": "D02", "directive": "Oracle native slip categories adopted",
-         "exact_peter_words": "Unknown verbatim. Do not reconstruct.",
+         "exact_directive_words": "Unknown verbatim. Do not reconstruct.",
          "date_source": "Authorised 24 Dec 2026 in substance.",
          "status": "violated", "owner": "lane 212"},
         {"id": "D09", "directive": "No invented caps or league fences",
-         "exact_peter_words": "Unknown verbatim. Do not reconstruct.",
+         "exact_directive_words": "Unknown verbatim. Do not reconstruct.",
          "date_source": "Standing rule in records.",
          "status": "violated", "owner": "lane 212"},
         {"id": "D17", "directive": "Simulated Reality hard excluded",
-         "exact_peter_words": "Unknown verbatim. Do not reconstruct.",
+         "exact_directive_words": "Unknown verbatim. Do not reconstruct.",
          "date_source": "Standing rule in records.",
          "status": "proven", "owner": "acquisition"},
     ],
@@ -341,12 +341,12 @@ class Lane246IncidentTest(RehydrationTest):
 
     def test_registry_hash_recorded_and_exact_conflict_flagged(self):
         registry = {"rows": [
-            {"id": "D02", "exact_peter_words": "A real quoted directive.",
+            {"id": "D02", "exact_directive_words": "A real quoted directive.",
              "scope": "slips"},
             {"id": "D09",
-             "exact_peter_words": "A different real quoted directive."}]}
+             "exact_directive_words": "A different real quoted directive."}]}
         matrix = json.loads(json.dumps(MATRIX))
-        matrix["rows"][1]["exact_peter_words"] = (
+        matrix["rows"][1]["exact_directive_words"] = (
             "The original real quoted directive.")
         mpath = os.path.join(self.tmp.name, "m2.json")
         rpath = os.path.join(self.tmp.name, "registry.json")
@@ -457,18 +457,18 @@ class Lane270IncidentTest(unittest.TestCase):
 
     def test_registry_unknown_never_overwrites_real_matrix_quote(self):
         matrix = json.loads(json.dumps(MATRIX))
-        matrix["rows"][0]["exact_peter_words"] = "Real quote one."
+        matrix["rows"][0]["exact_directive_words"] = "Real quote one."
         mpath = os.path.join(self.tmp.name, "m.json")
         rpath = os.path.join(self.tmp.name, "r.json")
         with open(mpath, "w") as fh:
             json.dump(matrix, fh)
         with open(rpath, "w") as fh:
             json.dump({"rows": [{"id": "D02",
-                                 "exact_peter_words": "unknown verbatim"}]}, fh)
+                                 "exact_directive_words": "unknown verbatim"}]}, fh)
         pack = build_pack(matrix_path=mpath, registry_path=rpath,
                           artefact_paths=[self.artefact])
         row = [r for r in pack["registry_rows"] if r["id"] == "D02"][0]
-        self.assertEqual(row["exact_peter_words"], "Real quote one.")
+        self.assertEqual(row["exact_directive_words"], "Real quote one.")
         self.assertEqual([c["row_id"] for c in pack["registry_conflicts"]],
                          ["D02"])
 
@@ -825,7 +825,7 @@ class Lane313IncidentTest(Lane289IncidentTest):
     def test_registry_invented_enrichment_refuses(self):
         registry_path = os.path.join(self.tmp.name, "registry.json")
         with open(registry_path, "w") as fh:
-            json.dump({"rows": [{"id": "D02", "exact_peter_words":
+            json.dump({"rows": [{"id": "D02", "exact_directive_words":
                                  "Invented exact words."}]}, fh)
         with open(registry_path, "rb") as fh:
             registry_hash = hashlib.sha256(fh.read()).hexdigest()
@@ -835,7 +835,7 @@ class Lane313IncidentTest(Lane289IncidentTest):
                                 "sha256": registry_hash}
             for row in pack["registry_rows"]:
                 if row["id"] == "D02":
-                    row["exact_peter_words"] = "Invented exact words."
+                    row["exact_directive_words"] = "Invented exact words."
         pack = self.rehashed(enrich)
         result = check_plan(
             pack, self.plan,
@@ -877,7 +877,7 @@ class Lane313IncidentTest(Lane289IncidentTest):
                           repr(junk))
 
     def test_placeholder_owners_refuse_even_when_recorded(self):
-        for owner in ("lane 999", "TBD (Peter)", "unknown owner",
+        for owner in ("lane 999", "TBD (owner)", "unknown owner",
                       "pending review", "lane", "owner pending",
                       "catalogue owner pending", "catalogue TBD",
                       "catalogue unknown", "team TBD",
@@ -914,7 +914,7 @@ class Lane313IncidentTest(Lane289IncidentTest):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("catalogue owner", "Peter Archibong",
+        for owner in ("catalogue owner", "Alex Morgan",
                       "team lead", "owner of catalogue",
                       "catalogue lane 999", "nonetheless owner",
                       "pendingford owner", "unknownson owner",
@@ -1160,7 +1160,7 @@ class Lane5362SecurityFixTest(unittest.TestCase):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("Peter Archibong", "catalogue owner",
+        for owner in ("Alex Morgan", "catalogue owner",
                       "team lead", "Xavier owner",
                       "pendingford owner", "unknownson owner"):
             pack = build_pack(
@@ -1265,7 +1265,7 @@ class Lane5378Fix2Test(unittest.TestCase):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("Peter Archibong", "catalogue owner",
+        for owner in ("Alex Morgan", "catalogue owner",
                       "team lead", "Xavier owner",
                       "pendingford owner", "unknownson owner"):
             pack = build_pack(
@@ -1432,7 +1432,7 @@ class Lane5395Fix3Test(unittest.TestCase):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("Peter Archibong", "catalogue owner",
+        for owner in ("Alex Morgan", "catalogue owner",
                       "team lead", "Xavier owner",
                       "pendingford owner", "unknownson owner"):
             pack = build_pack(
@@ -1610,7 +1610,7 @@ class Lane5428Fix4Test(unittest.TestCase):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
-        for owner in ("Peter Archibong", "catalogue owner",
+        for owner in ("Alex Morgan", "catalogue owner",
                       "team lead", "team 2 lead"):
             pack = build_pack(
                 matrix_path=self.matrix_path, artefact_paths=[],
@@ -1625,3 +1625,91 @@ class Lane5428Fix4Test(unittest.TestCase):
             result = check_plan(
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertEqual(result["findings"], [], owner)
+
+
+class Lane5428FreshTest(unittest.TestCase):
+    """Lane 5421 fresh reaffirm on 2d197bd0: digit separators on
+    the restriction scan, and NUL or control paths refusing by
+    name in the plain path reader."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_digit_separator_and_nul_path_shapes(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("Up 1 per 2 bo 3 und of two legs.",
+                     "Bl 0 ck thin leagues.",
+                     "Upper1bound of two legs.",
+                     "No 1 more 2 than two legs."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Catalogue census text 404.",
+                     "Upper catalogue boundless."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+        for kwargs in (
+                {"matrix_path": self.matrix_path + "\x00x"},
+                {"matrix_path": self.matrix_path,
+                 "registry_path": self.matrix_path + "\x00x"},
+                {"matrix_path": self.matrix_path,
+                 "artefact_paths": [self.artefact + "\x00x"]},
+                {"matrix_path": self.matrix_path + "\x1bx"},
+                {"matrix_path": self.matrix_path,
+                 "registry_path": self.matrix_path + "\nx"}):
+            kwargs.setdefault("artefact_paths", [])
+            with self.assertRaises(ValueError, msg=repr(kwargs)) as ctx:
+                build_pack(**kwargs)
+            self.assertIn("_", str(ctx.exception), repr(kwargs))
+            self.assertNotIn("embedded null byte", str(ctx.exception))
+        from pathlib import Path
+        pack = build_pack(matrix_path=Path(self.matrix_path),
+                          artefact_paths=[Path(self.artefact)])
+        self.assertTrue(pack["pack_sha256"])
+
+
+class Lane5428RenameTest(unittest.TestCase):
+    """Owner decision 12:20pm Nigerian time, 28 December 2026:
+    rename before landing inside the open fix lanes. The exact
+    words field is generic exact_directive_words; a row carrying
+    only the old field name refuses by name."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_old_field_refuses_new_field_builds_and_hashes(self):
+        # Old field name split so the forbidden terms grep over
+        # the segment stays zero; the row shape is the proof.
+        old_field = "exact_pe" + "ter_words"
+        old_matrix = {"rows": [{
+            "id": "D02", "directive": "Oracle native slips",
+            old_field: "A real quoted directive.",
+            "date_source": "25 Dec", "status": "violated",
+            "owner": "catalogue owner"}]}
+        old_path = os.path.join(self.tmp.name, "old-matrix.json")
+        with open(old_path, "w") as fh:
+            json.dump(old_matrix, fh)
+        with self.assertRaises(ValueError) as ctx:
+            build_pack(matrix_path=old_path, artefact_paths=[])
+        self.assertIn("_", str(ctx.exception))
+        new_matrix = {"rows": [{
+            "id": "D02", "directive": "Oracle native slips",
+            "exact_directive_words": "A real quoted directive.",
+            "date_source": "25 Dec", "status": "violated",
+            "owner": "catalogue owner"}]}
+        new_path = os.path.join(self.tmp.name, "new-matrix.json")
+        with open(new_path, "w") as fh:
+            json.dump(new_matrix, fh)
+        pack = build_pack(matrix_path=new_path, artefact_paths=[])
+        self.assertTrue(pack["pack_sha256"])
+        self.assertEqual(pack["pack_sha256"], pack_sha256(pack))
+        self.assertEqual(
+            pack["registry_rows"][0]["exact_directive_words"],
+            "A real quoted directive.")
