@@ -12,16 +12,16 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=STEADY5';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=STDY05';
 
 test('booked row with canonical recorded link reads canonical', () => {
   const row = cleanServedRow(
-    { category: 'steady_5', code: 'STEADY5', loadUrl: CANON },
+    { category: 'steady_5', code: 'STDY05', loadUrl: CANON },
     { category: 'steady_5', name: 'Steady 5' });
   assert.equal(row.loadUrl, CANON);
   assert.equal(row.linkStatus, 'canonical');
   const bare = cleanServedRow(
-    { category: 'steady_5', code: 'STEADY5' },
+    { category: 'steady_5', code: 'STDY05' },
     { category: 'steady_5', name: 'Steady 5' });
   assert.equal(bare.linkStatus, 'canonical');
 });
@@ -29,12 +29,12 @@ test('booked row with canonical recorded link reads canonical', () => {
 test('forged, off domain, script, extra query and different code links read rebuilt_mismatch, value absent', () => {
   for (const forged of [
     'javascript:alert(1)',
-    'https://evil.example/ng/?shareCode=STEADY5',
+    'https://evil.example/ng/?shareCode=STDY05',
     `${CANON}&extra=1`,
-    'https://www.sportybet.com/ng/?shareCode=OTHER99',
+    'https://www.sportybet.com/ng/?shareCode=OTHR99',
   ]) {
     const row = cleanServedRow(
-      { category: 'steady_5', code: 'STEADY5', load_url: forged },
+      { category: 'steady_5', code: 'STDY05', load_url: forged },
       { category: 'steady_5', name: 'Steady 5' });
     assert.equal(row.loadUrl, CANON);
     assert.equal(row.linkStatus, 'rebuilt_mismatch', forged);
@@ -59,20 +59,20 @@ test('codeless reads no_code, invalid code reads code_refused', () => {
 
 test('re-fencing keeps rebuilt_mismatch, forged canonical claim cannot hide it', () => {
   const once = cleanServedRow(
-    { category: 'steady_5', code: 'STEADY5', loadUrl: 'javascript:alert(1)' },
+    { category: 'steady_5', code: 'STDY05', loadUrl: 'javascript:alert(1)' },
     { category: 'steady_5', name: 'Steady 5' });
   const twice = cleanServedRow(once,
     { category: 'steady_5', name: 'Steady 5' });
   assert.equal(twice.linkStatus, 'rebuilt_mismatch');
   const claimed = cleanServedRow(
-    { category: 'steady_5', code: 'STEADY5', linkStatus: 'canonical',
+    { category: 'steady_5', code: 'STDY05', linkStatus: 'canonical',
       loadUrl: 'https://evil.example/x' },
     { category: 'steady_5', name: 'Steady 5' });
   assert.equal(claimed.linkStatus, 'rebuilt_mismatch');
 });
 
 test('hostile recorded link getter fails closed, never throws', () => {
-  const hostile = { category: 'steady_5', code: 'STEADY5' };
+  const hostile = { category: 'steady_5', code: 'STDY05' };
   Object.defineProperty(hostile, 'loadUrl', {
     get() { throw new Error('boom'); },
   });
@@ -84,7 +84,7 @@ test('hostile recorded link getter fails closed, never throws', () => {
 
 test('51 surface names linkStatus on booked, empty, locked and benchmark rows', () => {
   const board = { categories: [
-    { category: 'steady_5', code: 'STEADY5', loadUrl: 'javascript:alert(1)', legs: 5 },
+    { category: 'steady_5', code: 'STDY05', loadUrl: 'javascript:alert(1)', legs: 5 },
     { category: 'bold_10', code: null, legs: 0 },
     { category: 'long_50', code: 'bad code!', legs: 9 },
   ] };
@@ -107,7 +107,7 @@ test('51 surface names linkStatus on booked, empty, locked and benchmark rows', 
 test('sanitize, tier slips, trial reveal and Feeling Lucky carry linkStatus', () => {
   const clean = sanitizeBoardPayload({
     date: '2026-12-28',
-    categories: [{ category: 'steady_5', code: 'STEADY5',
+    categories: [{ category: 'steady_5', code: 'STDY05',
       loadUrl: 'https://evil.example/x', legs: 5 }],
     feelingLucky: { code: 'LUCKY1', loadUrl: 'javascript:alert(1)' },
   });
@@ -132,11 +132,11 @@ test('feed loadBoard reads slip and codes map recorded links, daily report names
   const dir = mkdtempSync(join(tmpdir(), 'lane4801-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-28',
-    codes: { steady_5: 'STEADY5', bold_10: 'BOLD10' },
+    codes: { steady_5: 'STDY05', bold_10: 'BOLD10' },
     loadUrls: { bold_10: 'https://evil.example/x' },
     slips: [
-      { category: 'steady_5', code: 'STEADY5', legs: 5,
-        loadUrl: 'https://www.sportybet.com/ng/?shareCode=STEADY5' },
+      { category: 'steady_5', code: 'STDY05', legs: 5,
+        loadUrl: 'https://www.sportybet.com/ng/?shareCode=STDY05' },
       { category: 'bold_10', code: 'BOLD10', legs: 10 },
     ],
   }));
