@@ -239,6 +239,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // Second naira rail: test key only, live key fails closed in
     // the adapter. Webhook hash checked inside handleWebhook.
     secondRail: flutterwaveSecondRail({ env }),
+    // Lane 4611, the lane 4599 companion: a paid checkout refund
+    // or dispute also reverses the give 3 get 3 referral days
+    // that payment bought, both sides. Product is constructed
+    // above, so this forwards straight to it. The result rides
+    // the webhook response as referralReversal, named either way.
+    onPaymentRevoked: ({ userId, reference, action }) =>
+      product.reverseReferralFor(userId, { reference, reason: action }),
   });
   // One entitlement truth for every gate. Two checkout routes exist
   // (local payments and billing) with separate stores, so a signed
