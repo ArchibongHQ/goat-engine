@@ -26,7 +26,9 @@ import json
 import math
 import os
 import re
+import stat
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timezone
 
@@ -522,6 +524,41 @@ def query_pack(events, agents=4, generated_at=None):
     }
 
 
+def save_cache(path, cache):
+    """Write cache as JSON to path, replacing it atomically.
+
+    Inputs: target path and the cache dict. Outputs: none; the file
+    holds indent 1, ensure_ascii False JSON with no trailing
+    newline, exactly as before. Failure behaviour: the temp is an
+    exclusive mkstemp inode in the target folder, so a planted link
+    at a fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes only
+    its own temp, keeps the old target, and re-raises.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".aimode-xg-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=1, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="AI Mode expected-goals queue, ingest and apply")
@@ -556,10 +593,7 @@ def main(argv=None):
         cache, report = ingest_answers(answers, pack["entries"], cache)
         print(json.dumps(report, indent=1, ensure_ascii=False))
     if args.cache:
-        tmp = args.cache + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(cache, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, args.cache)
+        save_cache(args.cache, cache)
     if args.apply_out:
         census = apply_to_events(events, cache)
         with open(args.apply_out, "w") as f:
