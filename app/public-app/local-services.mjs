@@ -22,8 +22,11 @@ export const VENDOR_SLOTS = Object.freeze({
 });
 
 // Required names per group. Payments accepts the local Secure Vault
-// helper instead of a raw Paystack key; ai accepts any one route for
-// status, while production validation separately requires Gemini.
+// helper instead of a raw Paystack key. For ai, production configured
+// means Gemini present: DeepSeek is a user chat fallback only, after
+// Flash-Lite with personal data stripped (Peter, 28 December 2026),
+// never a Gemini substitute for board, judge, or gap-fill inference.
+// Locally any one route still configures, with each route named.
 const VENDOR_REQUIRED = Object.freeze({
   auth: VENDOR_SLOTS.auth, database: VENDOR_SLOTS.database,
   payments: ['PAYSTACK_SECRET_KEY'], bachs: ['BACHS_API_KEY', 'BACHS_API_URL'],
@@ -34,7 +37,9 @@ const VENDOR_REQUIRED = Object.freeze({
 const vendorConfigured = (group, env) => group === 'payments'
   ? Boolean(env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH)
   : group === 'ai'
-    ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
+    ? isProductionEnv(env)
+      ? Boolean(env.GEMINI_API_KEY)
+      : VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
     : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
 
 // Reports only whether each vendor slot is configured. Values never
@@ -46,8 +51,16 @@ export function vendorStatus(env = process.env) {
     const present = names.filter((n) => Boolean(env[n]));
     const partial = !configured && present.length > 0;
     const missing = configured ? []
+      : group === 'ai' && isProductionEnv(env) ? ['GEMINI_API_KEY']
       : VENDOR_REQUIRED[group].filter((n) => !env[n]);
-    return [group, { configured, partial, missing, slots: names,
+    // The ai group also reports each route as its own named fact, so
+    // a DeepSeek fallback key can never read as Gemini readiness.
+    const aiFacts = group === 'ai' ? {
+      geminiConfigured: Boolean(env.GEMINI_API_KEY),
+      deepseekConfigured: Boolean(env.DEEPSEEK_API_KEY),
+      helperConfigured: Boolean(env.GEMINI_HELPER_PATH),
+    } : {};
+    return [group, { configured, partial, missing, slots: names, ...aiFacts,
       mode: configured ? 'vendor' : partial ? 'vendor-misconfigured' : 'local-placeholder' }];
   }));
 }
