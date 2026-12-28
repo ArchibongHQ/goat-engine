@@ -35,6 +35,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/auth/login', 'public', 'Sign in'],
   ['GET', '/api/auth/clerk-config', 'public', 'Clerk page config: publishable key only when configured, social phone username strategies, missing env names only'],
   ['POST', '/api/auth/clerk-session', 'public', 'Exchange verified Clerk session JWT for app session, Free Trial provisioned once, no chat'],
+  ['POST', '/api/auth/clerk-webhook', 'webhook', 'Clerk user lifecycle webhook, Svix signed, syncs existing user, deletion cascade, creates nothing'],
   ['POST', '/api/auth/logout', 'user', 'Sign out'],
   ['POST', '/api/auth/legal-accept', 'user', 'Accept current legal version'],
   ['POST', '/api/auth/telegram/link-token', 'user', 'Retired, returns 410: use POST /api/telegram/link-start and send the code from inside Telegram (SEC-014)'],

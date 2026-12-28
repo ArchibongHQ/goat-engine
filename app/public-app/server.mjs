@@ -32,6 +32,7 @@ import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { clerkPageConfig } from './clerk-page.mjs';
+import { createWebhookHandler } from '../auth/src/index.js';
 import { clarityPublicConfig } from './clarity-tag.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
@@ -218,6 +219,34 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
+  // Clerk user lifecycle webhook (lane 4456 slice B). The handler
+  // is the supplied app/auth one: Svix signature, replay window,
+  // dedupe, password-only ignored. The store adapter syncs an
+  // existing local user only. It never creates an account, because
+  // first sight needs the 18+ declaration through clerk-session,
+  // and a claim tier never grants entitlement. Deletion reuses the
+  // dashboard cascade so tombstones and sessions go with the user.
+  // No secret configured means the route fails closed, never a
+  // placeholder secret.
+  const clerkWebhookSecret = typeof env.CLERK_WEBHOOK_SECRET === 'string'
+    && env.CLERK_WEBHOOK_SECRET.startsWith('whsec_')
+    ? env.CLERK_WEBHOOK_SECRET : null;
+  const clerkWebhook = clerkWebhookSecret ? createWebhookHandler({
+    secret: clerkWebhookSecret,
+    now: () => now().getTime(),
+    store: {
+      upsert({ id, tier }) {
+        const user = db.data.users.find((u) => u.clerkId === id);
+        if (!user) return; // unknown identity: session route provisions
+        user.clerkTier = tier;
+        db.audit('auth.clerk_webhook_sync', { userId: user.id }, now().getTime());
+      },
+      remove(clerkId) {
+        const user = db.data.users.find((u) => u.clerkId === clerkId);
+        if (user) dashboard.deleteAccount(user.id);
+      },
+    },
+  }) : null;
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
@@ -705,6 +734,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
           note: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. No chat. Paid tiers come from checkout and the signed payment webhook only.' });
+      }
+      if (path === '/api/auth/clerk-webhook' && req.method === 'POST') {
+        if (!clerkWebhook)
+          return json(res, 503, { ok: false, error: 'clerk_webhook_not_configured' });
+        await readBody(req); // raw body kept for signature check
+        const r = await clerkWebhook({ payload: req.rawBody || '', headers: req.headers });
+        return json(res, r.status, r);
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
       if (path === '/api/auth/legal-accept' && req.method === 'POST') {
