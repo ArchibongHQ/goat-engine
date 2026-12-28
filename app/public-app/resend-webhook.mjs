@@ -70,6 +70,10 @@ export function createResendWebhookHandler({ secret, store = createSuppressionSt
       return { status: 400, error: 'bad_event', suppressed: [] };
     }
     const reason = suppressionReason(event);
+    if ((event.type === 'email.bounced' || event.type === 'email.complained')
+        && (!Array.isArray(event.data.to) || event.data.to.length === 0)) {
+      return { status: 400, error: 'bad_recipients', suppressed: [] };
+    }
     if (!reason) {
       seen.add(id);
       return { status: 200, ignored: event.type, suppressed: [] };
