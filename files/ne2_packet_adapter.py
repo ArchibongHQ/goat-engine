@@ -143,15 +143,36 @@ def fd_row_for(block, enr_entry=None, as_of=None):
 
 
 def _agg_avg(side_rates, *keys):
-    """Mean of one aggregate block's for_avg over the given keys."""
+    """Sum of one aggregate block's raw for rate over the given keys.
+
+    Lane 4459 single shrink owner: the selector pricing chain must
+    receive the RAW rate, so for_avg_raw wins and the enrichment
+    shrunk for_avg is only a fallback when raw is absent. Other
+    for_avg consumers keep the shrunk meaning under the old name.
+    """
     tot, n = 0.0, 0
     for key in keys:
         blk = (side_rates or {}).get(key) or {}
-        v = _num(blk.get("for_avg"))
+        v = _num(blk.get("for_avg_raw"))
+        if v is None:
+            v = _num(blk.get("for_avg"))
         if v is not None:
             tot += v
             n += 1
     return tot if n else None
+
+
+def _agg_n(side_rates, *keys):
+    """Per-family sample size for an aggregate: the thinnest present
+    component for_n, because the summed rate rests on it. None when
+    no component carries a sample size."""
+    ns = []
+    for key in keys:
+        blk = (side_rates or {}).get(key) or {}
+        v = _num(blk.get("for_n"))
+        if v is not None:
+            ns.append(int(v))
+    return min(ns) if ns else None
 
 
 def _side_last5(side_rates, timing_side):
@@ -212,6 +233,14 @@ def _side_last5(side_rates, timing_side):
            "fouls": _agg_avg(side_rates, "fouls"),
            "offsides": _agg_avg(side_rates, "offsides"),
            "cards": _agg_avg(side_rates, "yellow_cards", "red_cards"),
+           # Per-family n (lane 4459): a family present in 2 of 5
+           # usable matches enters claiming n=2, never the side n.
+           "n_corners": _agg_n(side_rates, "corners"),
+           "n_shots": _agg_n(side_rates, "shots_on_target",
+                             "shots_off_target", "shots_blocked"),
+           "n_fouls": _agg_n(side_rates, "fouls"),
+           "n_offsides": _agg_n(side_rates, "offsides"),
+           "n_cards": _agg_n(side_rates, "yellow_cards", "red_cards"),
            "seq_corners": _seq("corners_for"),
            "seq_shots": _seq("goal_attempts_for"),
            "seq_fouls": _seq("fouls_for"),

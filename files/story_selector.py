@@ -1616,7 +1616,12 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # --- count rates (last-5 match_statistics; rule 13/23: min sample 5) -
     def _count_rate(side_l5, key, league):
         v = _num(side_l5.get(key))
-        n = _num(side_l5.get("n")) or 0
+        # Per-family n first (lane 4459): the side n is usable matches,
+        # not this family's sample. Side n is the legacy fallback for
+        # packets that predate per-family n.
+        n = _num(side_l5.get("n_" + key))
+        if n is None:
+            n = _num(side_l5.get("n")) or 0
         # D-25: check the RAW rate against its plausibility bound before
         # any shrinkage. A corrupt value shrunk toward the mean still
         # carries corruption, so the field is quarantined and the rate
@@ -1629,8 +1634,11 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         if v is not None and n >= 5:
             return v, int(n), "last5"
         if v is not None and n >= 2:
-            # n = 2 is quarantined by rule 13/23: shrink hard to the mean.
-            return shrunk_rate(v, n, league, k=12), int(n), "last5-shrunk"
+            # Lane 4459 single shrink owner: thin rates enter RAW.
+            # count_means shrinks exactly once at pricing and stamps
+            # the effective weight. Shrinking here too was layer 2 of
+            # the triple shrink that erased thin-sample signal.
+            return v, int(n), "last5-thin"
         return league, 0, "league-mean"
     feats["counts"] = {}
     for fam, key in (("corners", "corners"), ("cards", "cards"),
@@ -1688,11 +1696,11 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # carried corners_lastxextended for/against on 625 fixtures (122 of
     # 123 corners-offered) that build_features never read. Reconcile in
     # order: lastxextended for/against FIRST (n>=3, mu_side=(for+opp
-    # against)/2, shrunk n/(n+5) to the league team mean) -- Slice 4
+    # against)/2, raw entry, count_means shrinks once) -- Slice 4
     # P0 (13 Dec audit): the last-5 rate is for-only and unverified, so
     # it must never outrank verified for+against rates; it stands only
-    # when lastx is absent. Then season average (labelled, stronger
-    # shrinkage k=15) when last-5 is also thin. The split then carries
+    # when lastx is absent. Then season average (labelled, raw entry,
+    # same single shrink) when last-5 is also thin. The split then carries
     # the measured home advantage (+0.95 corners/match, goat_scoring
     # CORNER_HOME_ADVANTAGE; total unchanged) -- no home split was
     # overrating away sides and skewing picks to Away Over lines.
@@ -1727,7 +1735,8 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                         + _num(_lx[_opp]["against_avg"])) / 2.0
                 _n = int(min(_num(_lx[_side]["for_n"]),
                              _num(_lx[_opp]["against_n"])))
-                _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=5)
+                # Raw entry (lane 4459): count_means shrinks once.
+                _cc[_side] = _raw
                 _cc["n_" + _side] = _n
                 _cc["src_" + _side] = "corners_lastxextended"
                 _cc["raw_" + _side] = round(_raw, 3)
@@ -1750,15 +1759,17 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 for _side in ("home", "away"):
                     _raw = _num(_season[_side]["avg"])
                     _n = int(_num(_season[_side].get("matches")) or 0)
-                    _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=15)
+                    # Raw entry (lane 4459): count_means shrinks once.
+                    # Season average as-of date is a separate slice.
+                    _cc[_side] = _raw
                     _cc["n_" + _side] = _n
                     _cc["src_" + _side] = "season_average"
                     _cc["raw_" + _side] = round(_raw, 3)
                 feats["corners_mu_source"] = "season_average"
     # Gap-filled corners for and against. Verified lastx, season
     # average and structured last-five counts above win. A thin
-    # one-row sample is still data: shrink it toward the league team
-    # mean, carry the sample, and label it thin. It is never given
+    # one-row sample is still data: enter it raw, carry the sample,
+    # and label it thin; count_means shrinks once. It is never given
     # an acquisition tag or confidence penalty downstream.
     if feats["corners_mu_source"] is None:
         _enrichment_gap = {}
@@ -1807,13 +1818,14 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             _n = min(part[1] for part in _parts)
             _existing_n = int(_num(_cc.get("n_" + _side)) or 0)
             # Structured counts win. The one exception is a stronger
-            # for-and-against sample replacing a shrunk last-five
+            # for-and-against sample replacing a thin last-five
             # count below the five-match sample floor.
             if _existing_n >= 5 or (_existing_n >= 2 and _n < 5):
                 continue
             _raw = sum(part[0] for part in _parts) / len(_parts)
             _partial = len(_parts) < 2
-            _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=5)
+            # Raw entry (lane 4459): count_means shrinks once.
+            _cc[_side] = _raw
             _cc["n_" + _side] = _n
             _cc["src_" + _side] = (
                 "corners_gapfill"
@@ -1844,7 +1856,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats["corners_mu_source"] = "last5_for_only_unverified"
     elif feats["corners_mu_source"] is None and min(
             _cc["n_home"], _cc["n_away"]) >= 2:
-        feats["corners_mu_source"] = "last5_shrunk_thin"
+        feats["corners_mu_source"] = "last5_thin"
     feats["corners_thin"] = bool(
         feats["corners_mu_source"]
         and min(feats["corners_sample"].values()) < 5)

@@ -389,8 +389,16 @@ def count_means(feats, family):
     ORACLE ``count_means`` (hfpts_stats_story.py:346-361): shrunk
     own-"for" x opponent-"against" / league rate; missing "against" =
     league rate (an average opponent). Corners shrink with n/(n+12),
-    others n/(n+6). Here the last-5 rates already carry their shrinkage
-    from build_features; this step applies the cross-multiplication.
+    others n/(n+6).
+
+    SINGLE SHRINK OWNER (lane 4459 audit): this function is the single
+    shrink owner for count rates in the selector pricing chain. The
+    adapter ships raw rates with per-family n, build_features does not
+    shrink, and corners sources enter raw. The one shrink happens
+    here, and the effective raw weight n/(n+k) is stamped on the
+    counts record so the next audit reads it instead of recomputing
+    hidden layers. Before this repair the chain shrank three times
+    and this docstring claimed the opposite of the code.
 
     P2 SERIAL-CORRELATION TERM (Yip et al. 2021 -- the paper's varying
     shape parameter): when the caller supplies a per-match count sequence
@@ -421,17 +429,33 @@ def count_means(feats, family):
     k_a, rho_a = _k_for("away")
     fh = shrunk_rate(c["home"], c["n_home"], lg, k=k_h)
     fa = shrunk_rate(c["away"], c["n_away"], lg, k=k_a)
+    # Stamp the single shrink so its weight is readable on the record.
+    c["shrink_owner"] = "count_means"
+    c["k_home"] = k_h
+    c["k_away"] = k_a
+    c["raw_weight_home"] = c["n_home"] / (c["n_home"] + k_h)
+    c["raw_weight_away"] = c["n_away"] / (c["n_away"] + k_a)
     # "Against" rates are not in the packet as a separate field; the
     # opponent's conceded count rate is approximated by the opponent's own
     # "for" rate mirrored through the league mean (recorded assumption --
     # see findings B1-F5). When enrichment supplies against-rates, the
     # caller passes them in feats["counts"][family]["against_home"] etc.
-    ah_against = c.get("against_home")
-    aa_against = c.get("against_away")
-    if ah_against is None:
-        ah_against = lg
-    if aa_against is None:
-        aa_against = lg
+    # Lane 4459: a supplied against rate shrinks symmetrically at the
+    # same family k when its n travels with it. Supplied without n it
+    # is refused to the league mean and stamped, never divided
+    # unshrunk while the for side shrinks.
+    def _against(key, n_key):
+        value = c.get(key)
+        if value is None:
+            return lg, "league_mean_labelled"
+        n = c.get(n_key)
+        if not n:
+            return lg, "refused_n_missing"
+        return shrunk_rate(value, n, lg, k=k), "shrunk_same_k"
+    ah_against, ah_label = _against("against_home", "n_against_home")
+    aa_against, aa_label = _against("against_away", "n_against_away")
+    c["against_shrink"] = ah_label if ah_label == aa_label else (
+        "home:%s away:%s" % (ah_label, aa_label))
     mu_home = fh * ah_against / lg
     mu_away = fa * aa_against / lg
     return max(0.05, mu_home), max(0.05, mu_away)
