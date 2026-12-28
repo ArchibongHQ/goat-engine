@@ -113,6 +113,36 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
     return load_job(record), union
 
 
+def _check_pack_provenance(pack, board_date, generation_id, tasks):
+    """Refuse an unproven empty pack, lane 4671 round 4 blocker.
+
+    Empty tasks open the analysis gate, so empty is lawful only
+    when the pack producer stamp proves a seen fixture universe
+    with no query remaining, for this date and generation. A stamp
+    naming another date or generation refuses on any pack, so a
+    stale pack file can never drive today's job. Packs with tasks
+    and no stamp stay lawful: their tasks gate analysis by state.
+    """
+    stamp = pack.get("producer") if isinstance(pack, dict) else None
+    if stamp is not None:
+        if not isinstance(stamp, dict) or (
+                stamp.get("board_date") != board_date
+                or stamp.get("generation") != generation_id):
+            raise ValueError(
+                "pack provenance stamp does not match board date "
+                "%r generation %r" % (board_date, generation_id))
+    if tasks:
+        return
+    if not stamp or stamp.get("proven_empty") is not True or not (
+            isinstance(stamp.get("fixture_count"), int)
+            and stamp["fixture_count"] > 0) or (
+            stamp.get("total_queries") != 0):
+        raise ValueError(
+            "empty pack has no producer provenance proving empty: "
+            "proven_empty stamp with fixture_count above zero and "
+            "total_queries zero is required before the gate opens")
+
+
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
@@ -131,6 +161,7 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     evidence = dict(evidence or {})
     job, tasks = _job_for(run_dir, board_date, generation_id, pack,
                           batch_size, lease_seconds)
+    _check_pack_provenance(pack, board_date, generation_id, tasks)
     known_queries = {t["query"] for t in tasks}
     refused = sorted(q for q in evidence if q not in known_queries)
     usable = {q: text for q, text in evidence.items()
@@ -181,7 +212,8 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         if joined_ids:
             _record_stage(job, agent_id, joined_ids, "joined", now)
         if consumed_ids:
-            _record_consumed(job, agent_id, consumed_ids, now)
+            _record_consumed(job, agent_id, consumed_ids, now,
+                             accepted_ids, joined_ids)
         if affected_ids:
             _record_stage(job, agent_id, affected_ids, "affected", now)
     finally:
@@ -202,13 +234,19 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
             "census": job.census(), "gate": gate}
 
 
-def _record_consumed(job, agent_id, consumed_ids, now):
+def _record_consumed(job, agent_id, consumed_ids, now,
+                     accepted_ids=None, joined_ids=None):
     """Mark consumption only from the apply path record, all or none.
 
     An unknown task id, or a task still pending or claimed, raises
     naming it and marks nothing, so a bad record cannot open the
-    analysis gate on data analysis never received.
+    analysis gate on data analysis never received. Lane 4671: a
+    bare consumed record also refuses. Each task needs accepted
+    and joined proof, already recorded as milestones or supplied
+    in this same call, before consumed can open the gate.
     """
+    accepted = set(accepted_ids or ())
+    joined = set(joined_ids or ())
     for task_id in consumed_ids:
         task = job.tasks.get(task_id)
         if task is None:
@@ -218,6 +256,15 @@ def _record_consumed(job, agent_id, consumed_ids, now):
             raise ValueError(
                 "consumed record names task %r in state %r, not "
                 "answered" % (task_id, task["state"]))
+        milestones = set(task.get("milestones") or ())
+        if task["state"] != "consumed" and not (
+                ("accepted" in milestones or task_id in accepted)
+                and ("joined" in milestones
+                     or task_id in joined)):
+            raise ValueError(
+                "consumed record names task %r without accepted "
+                "and joined proof: a bare consumed record cannot "
+                "open the analysis gate" % (task_id,))
     for task_id in consumed_ids:
         if job.tasks[task_id]["state"] != "consumed":
             job.record(agent_id, task_id, "consumed", now)
