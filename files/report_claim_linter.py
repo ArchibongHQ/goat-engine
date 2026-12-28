@@ -386,6 +386,15 @@ _BANNED_DASHES = {
     "\ufe63": "small hyphen-minus",
     "\uff0d": "fullwidth hyphen-minus",
     "\u1806": "Mongolian hyphen",
+    # Lane 5415, blocker 5: double oblique hyphen, double low
+    # line, overline, fullwidth low line and the macron shapes
+    # read as a dash to a reader and passed the list above.
+    "\u2e17": "double oblique hyphen",
+    "\u2017": "double low line",
+    "\u203e": "overline",
+    "\uff3f": "fullwidth low line",
+    "\u00af": "macron",
+    "\u02c9": "modifier macron",
 }
 
 # Lane 5364 bounds, shared by the direct checker and its command
@@ -425,7 +434,6 @@ _HOMOGLYPHS = {
 }
 
 
-
 # Translate tables for the scan copy, lane 5364 root 9. One C
 # level pass replaces the per character Python loop, so a near
 # 1 megabyte draft normalises inside its byte cap.
@@ -434,20 +442,38 @@ _SCAN_TRANSLATE = {
 _SCAN_TRANSLATE.update(
     {ord(char): replacement
      for char, replacement in _HOMOGLYPHS.items()})
+# Lane 5415, blocker 1: the complete default ignorable class,
+# one list serving the scan copy deletion below and the hostile
+# format refusal further down, so the two paths cannot drift.
+# Khmer inherent, Hangul and halfwidth fillers, the Mongolian
+# variation selector and the specials block were missing, and a
+# claim word split by any of them passed both paths.
 _IGNORABLE_RANGES = (
     (0x00AD, 0x00AD), (0x034F, 0x034F), (0x0600, 0x0605),
     (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F),
-    (0x0890, 0x0891), (0x08E2, 0x08E2), (0x180B, 0x180E),
-    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064),
-    (0x2066, 0x206F), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
-    (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD),
+    (0x0890, 0x0891), (0x08E2, 0x08E2), (0x115F, 0x1160),
+    (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB), (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
     (0x13430, 0x13438), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
     (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0xE0100, 0xE01EF),
 )
+_IGNORABLE_CODES = frozenset(
+    code
+    for first, last in _IGNORABLE_RANGES
+    for code in range(first, last + 1))
 _IGNORABLE_DELETE = {
     code: None
     for first, last in _IGNORABLE_RANGES
     for code in range(first, last + 1)}
+# Braille blank and object replacement are not default ignorable,
+# but each renders as blank or placeholder space, so a claim word
+# split by either reads whole to a reader. The scan copy joins
+# across them and the format refusal below names them.
+_BLANK_JOINER_CODES = frozenset((0x2800, 0xFFFC))
+_IGNORABLE_DELETE.update({code: None for code in _BLANK_JOINER_CODES})
 
 
 def _scan_copy(text):
@@ -466,8 +492,6 @@ def _scan_copy(text):
     return normalised.translate(_IGNORABLE_DELETE)
 
 
-
-
 # Hostile character classes, lane 5364 roots 7 and 9. Compiled
 # once so counting a near 1 megabyte draft stays one C level pass
 # per class. The zero width joiner and variation selectors stay
@@ -475,13 +499,21 @@ def _scan_copy(text):
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _BIDI_RE = re.compile(
     "[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Built from _IGNORABLE_RANGES so refusal and scan copy share
+# one class. The zero width joiner and variation selectors stay
+# lawful here because emoji needs them, and line and paragraph
+# separators plus lone surrogates refuse beside the class.
+# Bidi codes refuse under their own class above, not twice.
+_BIDI_CODES = ({0x061C, 0x200E, 0x200F}
+               | set(range(0x202A, 0x202F))
+               | set(range(0x2066, 0x206A)))
+_FORMAT_CODES = ((_IGNORABLE_CODES | _BLANK_JOINER_CODES)
+                 - {0x200D} - _BIDI_CODES
+                 - set(range(0xFE00, 0xFE10))
+                 - set(range(0xE0100, 0xE01F0)))
 _FORMAT_RE = re.compile(
-    "[\u00ad\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2"
-    "\u180e\u200b\u200c\u2028\u2029\u2060-\u2064\u206a-\u206f"
-    "\ufeff\ufff9-\ufffb\ud800-\udfff"
-    "\U000110bd\U000110cd\U00013430-\U00013438"
-    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
-    "\U000e0001\U000e0020-\U000e007f]")
+    "[" + "".join(re.escape(chr(code)) for code in sorted(_FORMAT_CODES))
+    + "\u2028\u2029\ud800-\udfff]")
 
 
 def _hostile_character_findings(text):
@@ -549,8 +581,7 @@ def _has_evidence(segment):
     return bool(_EVIDENCE_RE.search(segment))
 
 
-@functools.lru_cache(maxsize=128)
-def _mask_quoted(sentence):
+def _mask_quoted_compute(sentence):
     """Blank metalinguistic quoted spans and the-word mentions.
 
     Discussing a claim word is not claiming it, but quoting it as a
@@ -662,6 +693,29 @@ def _mask_quoted(sentence):
     return masked
 
 
+# Lane 5415, blocker 6: caches were bounded by entry count, not
+# bytes, so a long-lived direct caller retained hundreds of
+# megabytes of long sentences. Only sentences under this named
+# size bound are cached; longer sentences compute each time and
+# are never retained.
+MAX_CACHED_SENTENCE_CHARS = 4096
+
+
+@functools.lru_cache(maxsize=128)
+def _mask_quoted_cached(sentence):
+    return _mask_quoted_compute(sentence)
+
+
+def _mask_quoted(sentence):
+    if len(sentence) > MAX_CACHED_SENTENCE_CHARS:
+        return _mask_quoted_compute(sentence)
+    return _mask_quoted_cached(sentence)
+
+
+_mask_quoted.cache_info = _mask_quoted_cached.cache_info
+_mask_quoted.cache_clear = _mask_quoted_cached.cache_clear
+
+
 def _claim_is_negated(sentence, match_start):
     window = sentence[max(0, match_start - 48):match_start]
     return bool(_NEGATION_BEFORE_RE.search(window))
@@ -731,8 +785,7 @@ _PHRASE_TRIGGERS = {
 }
 
 
-@functools.lru_cache(maxsize=512)
-def _claimed_labels(sentence):
+def _claimed_labels_compute(sentence):
     # Lane 5364, root 9: labels are computed once per distinct
     # sentence and cached, and a claim word absent from the lowered
     # sentence never reaches the regex scan. The verdicts are the
@@ -748,6 +801,22 @@ def _claimed_labels(sentence):
         if any(True for _ in _affirmative_matches(sentence, pattern)):
             labels.append(label)
     return tuple(labels)
+
+
+@functools.lru_cache(maxsize=512)
+def _claimed_labels_cached(sentence):
+    return _claimed_labels_compute(sentence)
+
+
+def _claimed_labels(sentence):
+    # Same byte bound as _mask_quoted above, lane 5415 blocker 6.
+    if len(sentence) > MAX_CACHED_SENTENCE_CHARS:
+        return _claimed_labels_compute(sentence)
+    return _claimed_labels_cached(sentence)
+
+
+_claimed_labels.cache_info = _claimed_labels_cached.cache_info
+_claimed_labels.cache_clear = _claimed_labels_cached.cache_clear
 
 
 def _finding(code, detail, sentence=""):
@@ -818,19 +887,30 @@ def _stage_polarity(segment):
 
 
 def _short_repr(value):
-    """Bounded repr for refusal messages.
+    """Bounded repr for refusal messages, bounded before repr.
 
     Lane 2641: printing a huge integer in full breaks on the
     integer digit limit, so the refusal itself crashed unnamed.
-    A value too large to print is named by type, never echoed.
+    Lane 5415, blocker 3: repr of a huge container built the
+    whole text before truncating, so refusal cost was unbounded.
+    Containers, long text and huge numbers are named by type and
+    length; only short plain scalars are ever repr-ed.
     """
-    try:
-        text = repr(value)
-    except ValueError:
-        return "<" + type(value).__name__ + " too large to print>"
-    if len(text) > 60:
-        return text[:57] + "..."
-    return text
+    if isinstance(value, (list, tuple, dict, set, frozenset)):
+        return ("<" + type(value).__name__ + " of "
+                + str(len(value)) + " item(s)>")
+    if isinstance(value, str):
+        if len(value) > 60:
+            return repr(value[:57]) + "..."
+        return repr(value)
+    if isinstance(value, bool) or value is None \
+            or isinstance(value, float):
+        return repr(value)
+    if isinstance(value, int):
+        if value.bit_length() > 200:
+            return "<int too large to print>"
+        return repr(value)
+    return "<" + type(value).__name__ + ">"
 
 
 # Enumerated state facts, lane 5364 root 1. These are the only
@@ -857,8 +937,9 @@ def _validate_facts(facts):
     Lane 299: facts live as the string "false" or as zero passed a
     live claim with no contradiction, because the check is identity
     with False and a JSON facts file can carry either shape by
-    mistake. Booleans for merged, live, delivered and proven, a number for
-    expected goals consumed, strings or null for the named states.
+    mistake. Booleans for merged, live, delivered and proven, a
+    number for expected goals consumed, enumerated states exactly
+    or null for the named states, and no unknown keys.
     """
     if not isinstance(facts, dict):
         raise ValueError("facts must be a mapping of verified artefact "
@@ -895,10 +976,17 @@ def _validate_facts(facts):
                 "as no truth")
     unknown = [key for key in facts if key not in _KNOWN_FACT_KEYS]
     if unknown:
+        # Lane 5415, blocker 3: a huge integer key crashed this
+        # detail through str(key). Keys are named by shape only,
+        # a string by its length and any other key by its type,
+        # never converted to text.
+        shapes = [
+            "str length " + str(len(key)) if isinstance(key, str)
+            else type(key).__name__
+            for key in unknown[:10]]
         raise ValueError(
             "facts carries " + str(len(unknown)) + " unknown key(s) "
-            "(key lengths only: "
-            + ", ".join(str(len(str(key))) for key in unknown[:10])
+            "(key shapes only: " + ", ".join(shapes)
             + "); known keys are "
             + ", ".join(sorted(_KNOWN_FACT_KEYS)))
 
@@ -935,8 +1023,9 @@ def _code_preserved(text, code):
     """True where the code stands as a whole token in the original.
 
     Lane 5364, root 8: the boundary is unicode aware. A letter,
-    digit, underscore, hyphen, combining mark, format character or
-    variation selector joined to either side makes the token a
+    digit, underscore, hyphen, combining mark, format character,
+    variation selector, blank, filler or object replacement joined
+    to either side makes the token a
     different token from the code a reader copies. Punctuation,
     brackets, quotes and line ends stay honest boundaries.
     """
@@ -957,6 +1046,11 @@ def _joined_to_code(char):
     if not char:
         return False
     if char in "_-" or char.isalnum():
+        return True
+    # Lane 5415, blocker 4: braille blank and object replacement
+    # neighbours counted as honest boundaries, and filler shapes
+    # join through the default ignorable class.
+    if char in "\u2800\ufffc" or ord(char) in _IGNORABLE_CODES:
         return True
     category = unicodedata.category(char)
     return category.startswith("M") or category in ("Cf", "Zl", "Zp")
@@ -1053,7 +1147,10 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     verification_full = {}
     verification_clause = {}
     verification_label_counts = {}
-    for candidate in verification_sentences:
+    # Lane 5415, blocker 2: identical verification sentences
+    # count once. Counting every occurrence let a duplicated
+    # sentence name its own lane claim through the whole labels.
+    for candidate in dict.fromkeys(verification_sentences):
         full = set(_claimed_labels(candidate)) - {"verified", "confirmed"}
         match = _verification_phrase.search(candidate)
         clause_text = candidate[match.start():] if match else candidate
