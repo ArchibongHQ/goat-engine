@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { CATEGORY_DEFS, dashboard51Surface, fingerprint, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -242,7 +242,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // from a recorded link.
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
-    const code = slip.code || codeById.get(category) || null;
+    const code = validBookingCode(slip.code)
+      ?? validBookingCode(codeById.get(category));
     const loadUrl = sportyBetLoadUrl(code);
     return {
       category,
@@ -255,7 +256,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
         : (Array.isArray(slip.legs) ? slip.legs.length : 0)) : 0,
       combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
       shortfall: code ? clean(slip.shortfall || null)
-        : 'empty: below floor or no clean legs, never padded',
+        : ((slip.code || codeById.get(category)) ? INVALID_CODE_LABEL
+          : 'empty: below floor or no clean legs, never padded'),
       lottery: category === 'lottery_ticket',
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
@@ -278,7 +280,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     || verdictsDoc.generationId || null;
   const boardDate = verdictsDoc.date || codes.date || null;
   let freeTrialClaim = null;
-  if (rawTrial?.code && generationId && boardDate
+  if (validBookingCode(rawTrial?.code) && generationId && boardDate
     && Array.isArray(rawTrial.legs) && rawTrial.legs.length) {
     const tuples = [];
     let bound = true;
@@ -445,19 +447,28 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
     // names only, with no code, legs or odds to leak.
     board51,
     categories: preview
-      ? [{ category: 'three_odds', name: '3 odds', code: freeTrialSlip?.code || null,
+      ? [{ category: 'three_odds', name: '3 odds',
+          code: validBookingCode(freeTrialSlip?.code),
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
-          legs: freeTrialSlip?.legs || 0, combinedOdds: freeTrialSlip?.combinedOdds ?? null,
-          status: freeTrialSlip?.code ? 'booked' : 'empty', locked: !freeTrialSlip?.code },
+          legs: validBookingCode(freeTrialSlip?.code) ? (freeTrialSlip?.legs || 0) : 0,
+          combinedOdds: validBookingCode(freeTrialSlip?.code)
+            ? (freeTrialSlip?.combinedOdds ?? null) : null,
+          status: validBookingCode(freeTrialSlip?.code) ? 'booked' : 'empty',
+          locked: !validBookingCode(freeTrialSlip?.code) },
         ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
           bookmaker: null, loadUrl: null, locked: true }))]
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
           .map((x) => ({ category: x.category,
-            name: safeDisplayName(x.name, x.category), code: x.code,
+            name: safeDisplayName(x.name, x.category),
+            code: validBookingCode(x.code),
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
-            loadUrl: sportyBetLoadUrl(x.code), legs: x.legs,
-            combinedOdds: x.combinedOdds, status: x.status, locked: false })),
+            loadUrl: sportyBetLoadUrl(x.code),
+            legs: validBookingCode(x.code) ? x.legs : 0,
+            combinedOdds: validBookingCode(x.code) ? x.combinedOdds : null,
+            status: validBookingCode(x.code) ? 'booked'
+              : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
+            locked: false })),
     note: preview
       ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
@@ -496,9 +507,14 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // from the code, recorded links never trusted, even on a hand
   // built board that never went through buildBoard.
   const cleanSlip = (slip) => {
-    const loadUrl = sportyBetLoadUrl(slip?.code);
+    const code = validBookingCode(slip?.code);
+    const loadUrl = sportyBetLoadUrl(code);
     const name = safeDisplayName(slip?.display_name ?? slip?.name, slip?.category || 'Slip');
-    return { ...slip, name, display_name: name,
+    return { ...slip, name, display_name: name, code,
+      status: code ? 'booked'
+        : (['empty', 'short', 'alias'].includes(slip?.status) ? slip.status : 'empty'),
+      label: code ? slip?.label
+        : (slip?.code ? INVALID_CODE_LABEL : slip?.label),
       bookmaker: loadUrl ? 'SportyBet' : null, loadUrl };
   };
   const boardSlips = (Array.isArray(safe.slips) ? safe.slips : []).map(cleanSlip);
@@ -529,10 +545,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
       earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
   }
-  const revealed = freeTrialSlip?.category === 'three_odds' && freeTrialSlip?.code
-    ? cleanSlip(freeTrialSlip) : null;
+  const revealed = freeTrialSlip?.category === 'three_odds'
+    && validBookingCode(freeTrialSlip?.code) ? cleanSlip(freeTrialSlip) : null;
   const revealState = revealed ? 'revealed'
-    : freeTrialRevealState || ((safe.freeTrialSlip?.code || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
+    : freeTrialRevealState || ((validBookingCode(safe.freeTrialSlip?.code) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
   return {
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,

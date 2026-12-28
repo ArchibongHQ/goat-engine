@@ -265,9 +265,17 @@ export function safeDisplayName(value, fallback) {
 // off domain, script shaped, or different code links cannot ride
 // through, because the link is always rebuilt or null.
 const CODE_SHAPE = /^[A-Za-z0-9_-]{4,32}$/;
+// Only a shape valid code counts as booked anywhere on this
+// surface. Anything else is not a code: it strips to null with
+// an honest reason, never served verbatim to a consumer.
+export function validBookingCode(code) {
+  return typeof code === 'string' && CODE_SHAPE.test(code) ? code : null;
+}
+export const INVALID_CODE_LABEL =
+  'Empty today: the recorded code was invalid, so no code or link is shown. Ships empty, never padded.';
 export function sportyBetLoadUrl(code) {
-  return typeof code === 'string' && CODE_SHAPE.test(code)
-    ? `https://www.sportybet.com/ng/?shareCode=${code}` : null;
+  const valid = validBookingCode(code);
+  return valid ? `https://www.sportybet.com/ng/?shareCode=${valid}` : null;
 }
 // Reason labels are bounded the same way, with room for a full
 // plain sentence. A label carrying markup or a code shaped token
@@ -336,9 +344,14 @@ export function sanitizeBoardPayload(payload) {
     if (def[2] === 'shadow') { shadow.push(row); continue; }
     if (def[2] === 'retired') { retired.push(row); continue; }
     const name = safeDisplayName(row.display_name ?? row.name, def[1]);
-    const loadUrl = sportyBetLoadUrl(row.code);
-    const cleanRow = { ...row, category: def[0], name, display_name: name,
-      label: boundLabel(row.label, row.code ? 'Booked.' : 'Empty today: no clean legs qualified. Ships empty, never padded.'),
+    const code = validBookingCode(row.code);
+    const loadUrl = sportyBetLoadUrl(code);
+    const cleanRow = { ...row, category: def[0], name, display_name: name, code,
+      ...(('status' in row || (row.code && !code)) ? { status: code ? 'booked'
+        : (['empty', 'short', 'alias'].includes(row.status) ? row.status : 'empty') } : {}),
+      label: code ? boundLabel(row.label, 'Booked.')
+        : (row.code ? INVALID_CODE_LABEL
+          : boundLabel(row.label, 'Empty today: no clean legs qualified. Ships empty, never padded.')),
       loadUrl, bookmaker: loadUrl ? 'SportyBet' : null };
     if (def[2] === 'early') { early = early ?? cleanRow; continue; }
     if (def[2] === 'free-trial') {
@@ -349,7 +362,25 @@ export function sanitizeBoardPayload(payload) {
     seen.add(def[0]);
     categories.push(cleanRow);
   }
+  // A preexisting early or trial row gets the same fence as a
+  // category row, so a hostile code cannot ride in beside them.
+  const cleanSpecial = (row, id, name) => {
+    if (!row || typeof row !== 'object') return row ?? null;
+    const code = validBookingCode(row.code);
+    const loadUrl = sportyBetLoadUrl(code);
+    const bounded = safeDisplayName(row.display_name ?? row.name, name);
+    return { ...row, category: id, name: bounded, display_name: bounded, code,
+      ...(('status' in row || (row.code && !code))
+        ? { status: code ? 'booked' : 'empty' } : {}),
+      label: code ? boundLabel(row.label, 'Booked.')
+        : (row.code ? INVALID_CODE_LABEL
+          : boundLabel(row.label, 'Empty today: no clean legs qualified. Ships empty, never padded.')),
+      loadUrl, bookmaker: loadUrl ? 'SportyBet' : null };
+  };
   out.categories = categories;
+  early = cleanSpecial(early, 'overnight', 'Overnight');
+  if (out.freeTrialSlip) out.freeTrialSlip =
+    cleanSpecial(out.freeTrialSlip, 'three_odds', '3 odds');
   out.earlyOvernight = early;
   out.unknownRows = mergeUnknownRows(out.unknownRows, unknown);
   out.shadowStripped = mergeStripped(out.shadowStripped, shadow, 'shadow');
@@ -386,7 +417,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
     const slip = slipById.get(category);
     const snap = snapRow(slip);
     const name = safeDisplayName(snap.display_name ?? snap.name, approvedName);
-    const code = slip?.code || codeById.get(category) || null;
+    const code = validBookingCode(slip?.code)
+      ?? validBookingCode(codeById.get(category));
     const legs = Array.isArray(slip?.legs) ? slip.legs.length : (slip?.legs ?? null);
     const loadUrl = sportyBetLoadUrl(code);
     return code
@@ -398,7 +430,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       : { category, name, code: null, bookmaker: null, loadUrl: null,
           legs: 0, combinedOdds: null, status: 'empty',
           lottery: category === 'lottery_ticket',
-          label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
+          label: (slip?.code || codeById.get(category)) ? INVALID_CODE_LABEL
+            : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
   };
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   const synthetic = codesJson.synthetic === true;
@@ -482,7 +515,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const legsRaw = readField(source, 'legs');
       const legs = Array.isArray(legsRaw) ? legsRaw.length
         : (Number.isFinite(legsRaw) && legsRaw >= 0 ? legsRaw : 0);
-      if (typeof code === 'string' && code) {
+      if (validBookingCode(code)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
@@ -496,9 +529,10 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const status = readField(source, 'status');
       return { ...base,
         status: ['empty', 'short', 'alias'].includes(status) ? status : 'empty',
-        label: boundLabel(readField(source, 'label')
-          ?? readField(source, 'shortfall'),
-          'Empty today: no clean legs qualified. Ships empty, never padded.') };
+        label: code ? INVALID_CODE_LABEL
+          : boundLabel(readField(source, 'label')
+            ?? readField(source, 'shortfall'),
+            'Empty today: no clean legs qualified. Ships empty, never padded.') };
     }
     if (unknown.has(def.category)) {
       return { ...base, status: 'unknown-stripped',
@@ -594,8 +628,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     // is the 3 odds slip code, shown one time only through the
     // account reveal. Without an explicitly revealed slip, this
     // read model serves no code and no pick.
-    const revealed = freeTrialSlip?.category === 'three_odds' && freeTrialSlip?.code
-      ? freeTrialSlip : null;
+    const revealed = freeTrialSlip?.category === 'three_odds'
+      && validBookingCode(freeTrialSlip?.code) ? freeTrialSlip : null;
     return { ...base, pick: null,
       pickLabel: revealed
         ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.'
@@ -607,7 +641,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         { tier: 'free-trial', freeTrialSlip: revealed }),
       slips: revealed ? [{ category: 'three_odds',
         name: safeDisplayName(revealed.name, '3 odds'),
-        code: revealed.code, bookmaker: sportyBetLoadUrl(revealed.code) ? 'SportyBet' : null,
+        code: validBookingCode(revealed.code), bookmaker: 'SportyBet',
         loadUrl: sportyBetLoadUrl(revealed.code), legs: revealed.legs || 0,
         synthetic: board.synthetic === true,
         label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] };
@@ -615,16 +649,16 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   const clean = sanitizeBoardPayload(board);
   const paidCategories = clean.categories;
   const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
-  const threeOdds = clean.freeTrialSlip?.category === 'three_odds' && clean.freeTrialSlip?.code
-    ? clean.freeTrialSlip : null;
+  const threeOdds = clean.freeTrialSlip?.category === 'three_odds'
+    && validBookingCode(clean.freeTrialSlip?.code) ? clean.freeTrialSlip : null;
   const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
     ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
     board51: dashboard51Surface(clean, { tier }),
-    slips: slipRows.filter((c) => c.code).map((c) => ({
+    slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,
         BOARD_51_DEFS.find((d) => d.category === c.category)?.name ?? c.category),
-      code: c.code, bookmaker: sportyBetLoadUrl(c.code) ? 'SportyBet' : null,
+      code: validBookingCode(c.code), bookmaker: 'SportyBet',
       loadUrl: sportyBetLoadUrl(c.code), legs: c.legs,
       lottery: c.category === 'lottery_ticket',
       synthetic: board.synthetic === true,
@@ -636,6 +670,11 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
   rm.feelingLucky = structuredClone(board.feelingLucky ?? { code: null, label: 'Feeling Lucky: no code issued on this board. Once daily, never invented.' });
+  if (rm.feelingLucky && typeof rm.feelingLucky === 'object'
+    && rm.feelingLucky.code && !validBookingCode(rm.feelingLucky.code)) {
+    rm.feelingLucky = { ...rm.feelingLucky, code: null, loadUrl: null,
+      label: INVALID_CODE_LABEL };
+  }
   const specialistIds = CATEGORY_DEFS.filter((c) => SPECIALIST_CATEGORIES.includes(c.name)).map((c) => c.category);
   rm.specialist = { categories: structuredClone(
     specialistIds.map((id) => paidCategories.find((c) => c.category === id)).filter(Boolean)) };
