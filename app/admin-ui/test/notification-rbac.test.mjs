@@ -371,3 +371,59 @@ test('stored non-array soundUsers escalates Slack without crashing', async () =>
   assert.deepEqual(result.escalated, ['alert-9']);
   assert.deepEqual(result.deadLettered, []);
 });
+
+test('invalid stored severity payload never echoes raw severity', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const severity = `SECRETVALUE\nhttps://evil.example/${'x'.repeat(100000)}`;
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [{ id: 'alert-9', severity, source: 'x',
+      section: 'users', soundUsers: [], acknowledgedAt: null,
+      ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+      at: new Date(at).toISOString() }] } });
+  const result = await router.escalateOverdue();
+  assert.deepEqual(result.deadLettered, ['alert-9']);
+  const dead = router.state().deadLetters.at(-1);
+  assert.equal(dead.reason, 'invalid_stored_alert');
+  assert.equal(dead.payload.severity, 'unknown');
+  assert.equal(JSON.stringify(dead).includes('SECRETVALUE'), false);
+  assert.equal(JSON.stringify(dead).includes('evil.example'), false);
+  assert.ok(JSON.stringify(dead).length < 1000);
+});
+
+test('repeat sweeps keep one invalid stored alert dead letter', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [{ id: 'alert-9', severity: 'bogus', source: 'x',
+      section: 'users', soundUsers: [], acknowledgedAt: null,
+      ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+      at: new Date(at).toISOString() }] } });
+  for (let sweep = 0; sweep < 5; sweep += 1) {
+    const result = await router.escalateOverdue();
+    assert.deepEqual(result.deadLettered, ['alert-9']);
+  }
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 1);
+});
+
+test('hostile grant entries never crash sound eligibility', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  assert.equal(checkPermission({ role: 'viewer',
+    grants: [null, 42, 'x'], section: 'users', action: 'view',
+    now: at }).ok, false);
+  const stored = (id, soundUsers) => ({ id, severity: 'board_blocking',
+    source: 'x', section: 'users', soundUsers, acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: new Date(at).toISOString() });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }),
+      sound: async () => ({ receiptId: 's1' }) }, now: () => at,
+    initialState: { alerts: [
+      stored('alert-9', [{ id: 'u1', role: 'viewer',
+        grants: [null, 42, 'x'] }]),
+      stored('alert-10', [{ id: 'u2', role: 'owner' }])] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.escalated, ['alert-9', 'alert-10']);
+});

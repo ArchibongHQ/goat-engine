@@ -96,7 +96,12 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
+  // A stored severity outside the list is corrupt state, never
+  // payload text. It can carry a secret, a code or a link, and
+  // unbounded, so the payload severity reads a fixed word.
+  const safe = { severity: SEVERITIES.includes(alert.severity)
+      ? alert.severity : 'unknown',
+    title: fixedAlertTitle(alert.severity),
     summary: 'Open the operations console for detail.',
     alertId: alert.id, at: alert.at };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
@@ -319,12 +324,17 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
       // A stored row with an unknown severity has no deadline
-      // rule. Dead-letter it by name with no mutation and keep
-      // sweeping, so one corrupt row never blocks the rest.
+      // rule. Dead-letter it by name once, with no mutation of
+      // the row, and keep sweeping, so one corrupt row never
+      // blocks the rest and repeat sweeps never grow the dead
+      // letter store at timer rate. The first record stands.
       if (!SEVERITIES.includes(alert.severity)) {
-        deadLetters.push({ alertId: alert.id, channel: 'slack',
-          at: new Date(at).toISOString(), reason: 'invalid_stored_alert',
-          payload: lockScreenPayload(alert) });
+        if (!deadLetters.some((d) => d && d.alertId === alert.id
+          && d.reason === 'invalid_stored_alert')) {
+          deadLetters.push({ alertId: alert.id, channel: 'slack',
+            at: new Date(at).toISOString(), reason: 'invalid_stored_alert',
+            payload: lockScreenPayload(alert) });
+        }
         deadLettered.push(alert.id); continue;
       }
       if (!Number.isFinite(alert.escalations) || alert.escalations < 0) {
@@ -470,9 +480,14 @@ export function checkPermission({ role, grants = [], section, action,
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
-  const grantRows = grants.filter((g) => g.permission === permission
-    && !g.revokedAt
-    && (!g.expiresAt || Date.parse(g.expiresAt) > now));
+  // Stored grants come back from disk. A non-array list reads
+  // as no grants, and grant rows that are not plain objects
+  // are dropped before any field is read, never a crash.
+  const grantRows = (Array.isArray(grants) ? grants : [])
+    .filter((g) => g && typeof g === 'object' && !Array.isArray(g)
+      && g.permission === permission
+      && !g.revokedAt
+      && (!g.expiresAt || Date.parse(g.expiresAt) > now));
   const suspended = grantRows.filter((g) => g.suspendedAt
     || (g.recertifyBy && Date.parse(g.recertifyBy) <= now
       && !(g.recertifiedAt && Date.parse(g.recertifiedAt) > now - 30 * 86400000)));
