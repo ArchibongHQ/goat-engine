@@ -405,14 +405,24 @@ const guardedRowListState = (value, limit = 1000) => {
   if (!Number.isSafeInteger(length) || length < 0) {
     return { rows: [], refused: true, unreadable: true };
   }
-  // Present rows are read by index and the scan stops at the
-  // limit, so a dense collection costs work proportional to
-  // the limit, never to its whole present size, and holes in a
-  // sparse claimed length are never materialised. Past a large
-  // claimed length with the limit still unfilled, present keys
-  // are enumerated instead, so an honest row at the end of a
-  // sparse collection is still found. A refused element read
-  // is named in the result, apart from an absent row.
+  // Present rows are read by index over a bounded scan and the
+  // scan stops at the limit, so a dense collection costs work
+  // proportional to the limit, never to its whole present size.
+  // The index scan is bounded at eight times the limit, so a
+  // sparse claimed length is never scanned index by index and
+  // holes are never materialised. Past the bounded scan with
+  // the limit still unfilled, own present keys are enumerated
+  // instead, in ascending index order, so an honest row at the
+  // end of a sparse collection is still found, including a
+  // non-enumerable present row. Present key enumeration work
+  // is proportional to the number of own present keys, which
+  // is the named bound on that path: it runs only when the
+  // bounded scan left the limit unfilled, so dense collections
+  // never pay it. An inherited index row past the bounded scan
+  // is not enumerated and is not read, a named limit. A
+  // refused element read, a refused length read above, and a
+  // refused key enumeration are each named in the result,
+  // apart from an absent row.
   const rows = [];
   let refused = false;
   const readIndex = (index) => {
@@ -421,18 +431,19 @@ const guardedRowListState = (value, limit = 1000) => {
       rows.push(value[index]);
     } catch { refused = true; }
   };
-  const scanEnd = Math.min(length, 25000000);
+  const scanEnd = Math.min(length, limit * 8);
   for (let index = 0; index < scanEnd && rows.length < limit;
     index += 1) readIndex(index);
   if (rows.length < limit && length > scanEnd) {
     let keys;
-    try { keys = Object.keys(value); } catch { refused = true; keys = []; }
+    try { keys = Object.getOwnPropertyNames(value); }
+    catch { refused = true; keys = []; }
     for (const key of keys) {
       if (rows.length >= limit) break;
       if (!/^\d+$/.test(key)) continue;
       const index = Number(key);
-      if (!Number.isSafeInteger(index) || index < scanEnd
-        || index >= length) continue;
+      if (!Number.isSafeInteger(index) || String(index) !== key
+        || index < scanEnd || index >= length) continue;
       readIndex(index);
     }
   }

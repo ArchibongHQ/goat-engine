@@ -1458,3 +1458,52 @@ test('fix8 dense caller collections stop at the present row limit', () => {
   assert.equal(Date.now() - grantStarted < 1000, true,
     `elapsed=${Date.now() - grantStarted}`);
 });
+
+test('fix9 sparse caller collections read present rows only', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Sparse claimed lengths past any bounded index scan: work is
+  // proportional to present rows, never to the claimed length,
+  // and the honest row at the end is still found.
+  for (const claimed of [20000000, 100000000]) {
+    const sparse = []; sparse.length = claimed;
+    sparse[claimed - 1] = { id: 'owner-user', role: 'owner' };
+    const started = Date.now();
+    const eligible = soundEligibleUsers('board', sparse, nowMs);
+    assert.equal(eligible.length, 1);
+    assert.equal(Date.now() - started < 1000, true,
+      `claimed=${claimed} elapsed=${Date.now() - started}`);
+  }
+  // A non-enumerable present row at the end of a sparse claimed
+  // length is still a present row and is still found.
+  const hidden = []; hidden.length = 50000000;
+  Object.defineProperty(hidden, '49999999', { enumerable: false,
+    value: { id: 'owner-user', role: 'owner' } });
+  const hiddenStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', hidden, nowMs).length, 1);
+  assert.equal(Date.now() - hiddenStarted < 1000, true,
+    `elapsed=${Date.now() - hiddenStarted}`);
+  // A refused element read in a sparse grants collection is
+  // named, so the user drops instead of reading as no grants.
+  const sparseGrants = []; sparseGrants.length = 50000000;
+  Object.defineProperty(sparseGrants, '49999999', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  const refusedStarted = Date.now();
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'viewer-user', role: 'viewer', grants: sparseGrants }],
+    nowMs).length, 0);
+  assert.equal(Date.now() - refusedStarted < 1000, true,
+    `elapsed=${Date.now() - refusedStarted}`);
+  // Honest sparse grants at the end still grant, unchanged.
+  const honestGrants = []; honestGrants.length = 50000000;
+  honestGrants[49999999] = { permission: 'board:view' };
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'viewer-user', role: 'viewer', grants: honestGrants }],
+    nowMs).length, 1);
+  // Dense collections still stop at the first 1000 present rows.
+  const dense = Array.from({ length: 2000000 },
+    () => ({ id: 'owner-user', role: 'owner' }));
+  const denseStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', dense, nowMs).length, 1000);
+  assert.equal(Date.now() - denseStarted < 1000, true,
+    `elapsed=${Date.now() - denseStarted}`);
+});
