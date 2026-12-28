@@ -28,7 +28,13 @@ canonical form is depth bounded with a safe repr fallback, so
 deep or hostile extra fields never raise, and identity parts
 must be bounded text in leg cleaning, so a non text market,
 outcome or specifier counts malformed and never coerces into
-an exact agreement.
+an exact agreement. Hybrid fix 3, lane 4850: event identity
+keeps the settled frozen record shape, a bounded integer
+event and its text form are the same event normalised once
+by magnitude bound before any text conversion, kickoff reads
+through a safe text bound, and canonical dict order includes
+the value form so deep key collisions order deterministically
+under shuffle.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -80,19 +86,54 @@ RANK_RULES = {
 
 
 def _num(value):
-    """Finite number or None. Booleans are never numbers here."""
+    """Finite number or None. Booleans are never numbers here.
+
+    A huge integer is refused by magnitude first, because the
+    finite check converts to float and that conversion raises
+    before any bound can refuse the value.
+    """
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)) and math.isfinite(value):
+    if isinstance(value, int):
+        if abs(value) >= 10 ** 308:
+            return None
         return float(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return value
     return None
 
 
+# Longest lawful identity part, same bound replay applies.
+MAX_IDENTITY_TEXT = 256
+
+
+def _event_key(event):
+    """Bounded text key for an event identity, or None.
+
+    Settled frozen record shape: event identity arrives as
+    text or as an integer, and both forms name the same
+    event, so a bounded integer normalises to its text form
+    here, once. The integer is refused by magnitude first,
+    because converting a huge integer to text raises before
+    any length check can run. Bool, empty text, oversized
+    text and every other shape read None, malformed.
+    """
+    if isinstance(event, str):
+        if event and len(event) <= MAX_IDENTITY_TEXT:
+            return event
+        return None
+    if isinstance(event, bool) or not isinstance(event, int):
+        return None
+    if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
+        return None
+    return str(event)
+
+
 def _identity(leg):
-    # Cleaned legs only: leg cleaning requires bounded text
-    # identity parts, so text form here never coerces a non
-    # text part into an exact agreement.
-    return (str(leg.get("event_id")), leg.get("market") or "",
+    # Cleaned legs only: leg cleaning normalises the event
+    # key once and requires exact bounded text for market,
+    # specifier and outcome, so nothing coerces here.
+    return (leg.get("event_id") or "", leg.get("market") or "",
             leg.get("specifier") or "",
             leg.get("outcome") or "")
 
@@ -109,8 +150,17 @@ def _edge(leg):
 
 
 def _kickoff(leg):
+    """Kickoff sort text, sentinel last for every other shape.
+
+    Only plain bounded text ranks as itself. A hostile or
+    non text kickoff never converts, so ranking never raises
+    on an extra field, and the leg ranks last on this tie
+    break instead of dropping.
+    """
     value = leg.get("kickoff")
-    return str(value) if value else "9999"
+    if type(value) is str and value and len(value) <= 64:
+        return value
+    return "9999"
 
 
 def _fixture_event(row):
@@ -118,11 +168,9 @@ def _fixture_event(row):
     for engine in ("goat", "oracle"):
         leg = row.get(engine)
         if isinstance(leg, dict):
-            event = leg.get("event_id")
-            if isinstance(event, bool):
-                continue
-            if isinstance(event, (str, int)) and str(event):
-                return str(event)
+            key = _event_key(leg.get("event_id"))
+            if key is not None:
+                return key
     return None
 
 
@@ -140,8 +188,10 @@ def _safe_repr(value):
 def _canonical(value, seen=(), depth=0):
     """Cycle safe canonical text form, never raises on shape.
 
-    Dict keys sort by type name and text form, so mixed type
-    keys never compare against each other. A value already on
+    Dict entries sort by key form and value form together,
+    so mixed type keys never compare against each other and
+    deep keys with one shared truncated form still order
+    deterministically under insertion shuffle. A value already on
     the current path renders as a cycle marker instead of
     recursing forever. Nesting past the depth bound renders
     as a deep marker, and a value whose repr raises renders
@@ -159,8 +209,7 @@ def _canonical(value, seen=(), depth=0):
             items = sorted(
                 ((_canonical(key, seen, depth + 1),
                   _canonical(item, seen, depth + 1))
-                 for key, item in list(value.items())),
-                key=lambda pair: pair[0])
+                 for key, item in list(value.items())))
             return "{" + ",".join(
                 key + ":" + item for key, item in items) + "}"
         if isinstance(value, (list, tuple)):
@@ -220,23 +269,23 @@ def _clean_leg(leg, engine, census):
     if leg.get("engine") != engine:
         census["unknown_origin"] += 1
         return None
-    # Exact identity means exact text identity. A non text
-    # market, outcome or specifier counts malformed here and
-    # never coerces into an exact agreement downstream. Each
+    # Exact identity means exact market, specifier and
+    # outcome text. A non text market, outcome or specifier
+    # counts malformed here and never coerces into an exact
+    # agreement downstream. The event key normalises the
+    # settled integer form once, by magnitude bound. Each
     # part is bounded so identity output stays bounded.
-    event = leg.get("event_id")
+    event_key = _event_key(leg.get("event_id"))
     market, outcome = leg.get("market"), leg.get("outcome")
     specifier = leg.get("specifier")
-    if isinstance(event, bool) \
-            or not isinstance(event, (str, int)) \
-            or not str(event) or len(str(event)) > 256 \
+    if event_key is None \
             or not isinstance(market, str) or not market \
-            or len(market) > 256 \
+            or len(market) > MAX_IDENTITY_TEXT \
             or not isinstance(outcome, str) or not outcome \
-            or len(outcome) > 256 \
+            or len(outcome) > MAX_IDENTITY_TEXT \
             or not (specifier is None
                     or isinstance(specifier, str)) \
-            or len(specifier or "") > 256:
+            or len(specifier or "") > MAX_IDENTITY_TEXT:
         census["malformed"] += 1
         return None
     if leg.get("booking_identity_fault"):
@@ -254,7 +303,7 @@ def _clean_leg(leg, engine, census):
         # raise out of the builder. A shallow copy keeps the
         # cleaned top level fields exact.
         out = dict(leg)
-    out["event_id"] = str(leg["event_id"])
+    out["event_id"] = event_key
     out["specifier"] = leg.get("specifier") or ""
     out["odds"], out["probability"] = odds, p
     out["engine"] = engine
@@ -647,8 +696,8 @@ def _arbiter(final_picks):
     picks = [pick for pick in (final_picks or [])
              if isinstance(pick, dict)]
     picks, census["duplicate_finals"] = _dedupe_rows(
-        picks, lambda pick: str(pick["event_id"])
-        if pick.get("event_id") else None, _final_score)
+        picks, lambda pick: _event_key(pick.get("event_id")),
+        _final_score)
     legs = []
     for pick in picks:
         if pick.get("source") != "arbiter_final":
