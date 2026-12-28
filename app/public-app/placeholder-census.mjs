@@ -39,7 +39,14 @@
 // CommonJS require inside the scan root, destructured, as a
 // namespace, as a member or inline, with CommonJS export shapes in
 // the defining file, so loading the placeholder half through
-// CommonJS cannot hide a site either.
+// CommonJS either. A plain quoted outcome key is read as that
+// field, a unicode escape spelling a letter is read as that
+// letter, and ok or queued written as a negated zero counts, so
+// spelling the shape indirectly cannot hide a site either. Only
+// this module own real path is excluded by identity, never a
+// file that merely shares its name, a test-named file a
+// production file imports is scanned like production, and jsx,
+// ts, tsx, mts and cts files scan beside js.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of parameter or
 // call-result values, a computed key built from a call, a parameter,
@@ -51,11 +58,16 @@
 // scan already counted, an import that escapes the scan root, and a
 // computed dynamic import or require path, a nested member or
 // bracket member destructure, a destructure default and a JSON
-// require are not seen, and a brace
-// inside a regex literal can confuse block matching in that file. A
+// require are not seen, an outcome field written as a getter or
+// through defineProperty is not seen, and a brace
+// inside a regex literal can confuse block matching in that file.
+// Scan cost grows with nesting depth in a generated file, so a
+// deeply nested file can slow the gate even though direct child
+// lookup is indexed. A
 // clean census is not proof no placeholder success exists.
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
 // 4558 removed the 12 vendors.mjs sites, lane 4575 removed the 3
@@ -71,12 +83,12 @@ const SITE_PATTERNS = [
   // ok true beside the word placeholder or a mock mode on one line.
   // The wording varies: a placeholder mode, a placeholder checkout
   // address, a placeholder auth label. All read as success.
-  /\bok\s*:\s*true\b.*placeholder/i,
-  /\bok\s*:\s*true\b.*\bmode\s*:\s*['"]mock['"]/,
+  /\bok\s*:\s*(?:true|!0)\b.*placeholder/i,
+  /\bok\s*:\s*(?:true|!0)\b.*\bmode\s*:\s*['"]mock['"]/,
   // A mock verify reading as a successful payment.
   /\bstatus\s*:\s*['"]success['"].*\bmode\s*:\s*['"]mock['"]/,
   // Queued true beside the word placeholder, with no ok field at all.
-  /\bqueued\s*:\s*true\b.*placeholder/i,
+  /\bqueued\s*:\s*(?:true|!0)\b.*placeholder/i,
 ];
 
 // Placeholder evidence inside a multiline block must be a field shape,
@@ -85,19 +97,31 @@ const SITE_PATTERNS = [
 const BLOCK_PLACEHOLDER = new RegExp([
   String.raw`\b(?:mode|source|status|kind|auth|provider)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
   String.raw`\b(?:hostedCheckoutUrl|checkoutUrl|url)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
-  String.raw`\bplaceholder\s*:\s*true\b`,
+  String.raw`\bplaceholder\s*:\s*(?:true|!0)\b`,
 ].join('|'), 'i');
-const BLOCK_OK = /\bok\s*:\s*true\b/;
-const BLOCK_QUEUED = /\bqueued\s*:\s*true\b/;
+const BLOCK_OK = /\bok\s*:\s*(?:true|!0)\b/;
+const BLOCK_QUEUED = /\bqueued\s*:\s*(?:true|!0)\b/;
 const BLOCK_MOCK = /\bmode\s*:\s*['"]mock['"]/;
 const BLOCK_SUCCESS = /\bstatus\s*:\s*['"]success['"]/;
-const BLOCK_SENT_FALSE = /\bsent\s*:\s*false\b/;
+const BLOCK_SENT_FALSE = /\bsent\s*:\s*(?:false|!1)\b/;
+
+const PRODUCTION_EXTENSIONS = ['mjs', 'cjs', 'js', 'jsx', 'ts', 'tsx', 'mts', 'cts'];
 
 function isProductionFile(name) {
-  return /\.(?:mjs|cjs|js)$/.test(name)
-    && !name.includes('.test.')
-    && name !== 'placeholder-census.mjs';
+  return new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`).test(name)
+    && !name.includes('.test.');
 }
+
+// This module names the shapes it counts, so scanning itself would
+// count its own patterns. Only its own real file is excluded, by
+// device and inode so a hard link under another name is the same
+// file. A different file that shares the name scans normally.
+const OWN_FILE_KEY = (() => {
+  try {
+    const stat = statSync(fileURLToPath(import.meta.url));
+    return `${stat.dev}:${stat.ino}`;
+  } catch { return null; }
+})();
 
 // Returns every brace block in text as start and end offsets. Braces
 // inside strings and comments do not open or close a block, so prose
@@ -138,9 +162,33 @@ const ENVELOPE_KEY = /\b(?:result|detail|details|data|meta|outcome|response|payl
 // evidence inside a nested record never leaks into the parent. A
 // direct envelope child body folds into the parent evidence, a
 // non-envelope child body drops out so nested records stay honest.
+// Direct children of every block, indexed once per block list, so
+// evidence lookup stays near linear instead of rescanning every
+// block for every block in a deeply nested file.
+const childrenIndex = new WeakMap();
+function directChildren(blocks, start, end) {
+  let index = childrenIndex.get(blocks);
+  if (!index) {
+    index = new Map();
+    const sorted = [...blocks].sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    const stack = [];
+    for (const block of sorted) {
+      while (stack.length > 0 && block[0] > stack[stack.length - 1][1]) stack.pop();
+      const parent = stack[stack.length - 1];
+      if (parent) {
+        const key = `${parent[0]}:${parent[1]}`;
+        if (!index.has(key)) index.set(key, []);
+        index.get(key).push(block);
+      }
+      stack.push(block);
+    }
+    childrenIndex.set(blocks, index);
+  }
+  return index.get(`${start}:${end}`) ?? [];
+}
+
 function ownEvidence(text, blocks, start, end) {
-  const children = blocks.filter(([cs, ce]) => cs > start && ce < end
-    && !blocks.some(([os, oe]) => os > start && oe < end && os < cs && ce < oe));
+  const children = directChildren(blocks, start, end);
   let own = '';
   let cursor = start;
   for (const [cs, ce] of children.sort((a, b) => a[0] - b[0])) {
@@ -244,7 +292,7 @@ function lineAlreadyCounts(text, start, end) {
   return lines.some((line) => !line.trimStart().startsWith('//')
     && !/\blocalMock\(\)/.test(line)
     && (SITE_PATTERNS[4].test(line)
-      || (!/\bsent\s*:\s*false\b/.test(line)
+      || (!/\bsent\s*:\s*(?:false|!1)\b/.test(line)
         && SITE_PATTERNS.slice(1).some((pattern) => pattern.test(line)))));
 }
 
@@ -317,8 +365,9 @@ function countSpreadSites(text, importedDefinitions = new Map()) {
     if (close === -1) continue;
     const args = text.slice(open + 1, close);
     if (/\.\.\./.test(args)) continue;
-    const literals = blocks.filter(([cs, ce]) => cs > open && ce < close
-      && !blocks.some(([os, oe]) => os > open && oe < close && os < cs && ce < oe));
+    const inside = blocks.filter(([cs, ce]) => cs > open && ce < close);
+    const literals = inside.filter(([cs, ce]) => !inside.some(
+      ([os, oe]) => os < cs && ce < oe));
     const plain = literals
       .map(([cs, ce]) => ownEvidence(text, blocks, cs, ce)).join('\n');
     let folded = '';
@@ -391,7 +440,25 @@ function stringAssignments(clean) {
 // counts it twice. Only the outcome fields above are rewritten. Any
 // other computed key, and a key built from a call or an expression,
 // is left exactly as written, a named limit in the header.
+// A plain quoted outcome key, and a unicode escape spelling a
+// plain letter, are rewritten as the field they name before every
+// scan runs, so quoting or escaping the key cannot hide a site.
+// Only outcome fields are rewritten. A quoted key naming anything
+// else, and a string value, stay exactly as written.
+function normalizeQuotedKeys(clean) {
+  const decoded = clean.replace(/\\u([0-9a-fA-F]{4})/g, (whole, hex) => {
+    const code = Number.parseInt(hex, 16);
+    const ch = String.fromCharCode(code);
+    return /^[A-Za-z]$/.test(ch) ? ch : whole;
+  });
+  const fields = MUTATION_FIELDS.join('|');
+  const pattern = new RegExp(
+    String.raw`(?<=[{,;(\n]\s*)['"](${fields})['"](\s*:)`, 'g');
+  return decoded.replace(pattern, '$1$2');
+}
+
 function normalizeComputedKeys(clean) {
+  clean = normalizeQuotedKeys(clean);
   const fields = new Set(MUTATION_FIELDS);
   const strings = stringAssignments(clean);
   const quoted = String.raw`(?:'[^']*'|"[^"]*"|` + '`[^`]*`' + String.raw`)`;
@@ -685,11 +752,12 @@ function insideRoot(path, rootDir) {
 function resolveImport(spec, fromPath, rootDir) {
   if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
   const base = resolve(dirname(fromPath), spec);
-  const candidates = /\.(?:mjs|cjs|js)$/.test(base)
+  const extension = PRODUCTION_EXTENSIONS.join('|');
+  const candidates = new RegExp(`\\.(?:${extension})$`).test(base)
     ? [base]
-    : [base, `${base}.mjs`, `${base}.cjs`, `${base}.js`,
-      join(base, 'index.mjs'), join(base, 'index.cjs'),
-      join(base, 'index.js')];
+    : [base,
+      ...PRODUCTION_EXTENSIONS.map((ext) => `${base}.${ext}`),
+      ...PRODUCTION_EXTENSIONS.map((ext) => join(base, `index.${ext}`))];
   for (const candidate of candidates) {
     // A folder candidate is never a file to read: require of a
     // folder must fall through to its index file.
@@ -1158,6 +1226,7 @@ function collectFiles(dir, root, files, seenDirs, followSymlinks) {
         const stat = statSync(entryPath);
         key = `${stat.dev}:${stat.ino}`;
       } catch { continue; }
+      if (key === OWN_FILE_KEY) continue;
       if (!files.has(key)) files.set(key, entryPath);
     }
   }
@@ -1172,7 +1241,7 @@ function scanFile(path, root, counts) {
   // helper returning ok true. Once the helper returns ok false
   // with a named reason, its call sites are honest shapes. The
   // helper definition may itself be split across lines.
-  const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*true\b/.test(text);
+  const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*(?:true|!0)\b/.test(text);
   for (const line of text.split('\n')) {
     // Full-line comments name the shape, they do not return it.
     if (line.trimStart().startsWith('//')) continue;
@@ -1180,7 +1249,7 @@ function scanFile(path, root, counts) {
     // because queued still reads as accepted. Any other sent false
     // line is honest however ok reads beside it.
     const queued = SITE_PATTERNS[4].test(line);
-    if (!queued && /\bsent\s*:\s*false\b/.test(line)) continue;
+    if (!queued && /\bsent\s*:\s*(?:false|!1)\b/.test(line)) continue;
     const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
     // A mock success guarded on the same line by the explicit
     // local mock opt-in is a configured local mode, not a
@@ -1207,6 +1276,37 @@ export function scanPlaceholderSuccess(rootDir) {
   // adds nothing the real path already gave, and a fresh visited
   // set stops a loop in this pass too.
   collectFiles(rootDir, rootDir, files, new Set(), true);
+  // A test-named file a scanned file imports is production in
+  // effect, whatever its name says, so it joins the scan and its
+  // own imports are followed the same way. A test file nothing
+  // scanned imports stays excluded, so honest tests never count.
+  const queue = [...files.values()];
+  for (let at = 0; at < queue.length; at += 1) {
+    let text;
+    try { text = readFileSync(queue[at], 'utf8'); } catch { continue; }
+    const specs = [
+      ...text.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g),
+      ...text.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g),
+      ...text.matchAll(/\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g),
+    ].map((match) => match[1]);
+    for (const spec of specs) {
+      const target = resolveImport(spec, queue[at], rootDir);
+      if (!target) continue;
+      const segments = realSegments(target, rootDir);
+      if (segments === null || segments.length === 0
+        || isExcludedDir(segments.slice(0, -1))) continue;
+      const name = segments[segments.length - 1];
+      if (!new RegExp(`\\.(?:${PRODUCTION_EXTENSIONS.join('|')})$`).test(name)) continue;
+      let key;
+      try {
+        const stat = statSync(target);
+        key = `${stat.dev}:${stat.ino}`;
+      } catch { continue; }
+      if (key === OWN_FILE_KEY || files.has(key)) continue;
+      files.set(key, target);
+      queue.push(target);
+    }
+  }
   for (const path of files.values()) scanFile(path, rootDir, counts);
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }
