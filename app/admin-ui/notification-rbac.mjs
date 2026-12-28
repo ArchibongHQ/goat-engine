@@ -127,15 +127,25 @@ const LIFECYCLE_STATE_CHANGES = Object.freeze(['acknowledged',
 // through a safe reader: a collection, element or field whose
 // read throws drops that row or field, and honest rows beside
 // it survive. The copy is deep plain data only, bounded in
-// depth and size, so a hostile nested value such as a throwing
+// depth and by one total node and character budget across the
+// whole copy, so a shared reference structure cannot expand
+// without bound and a hostile nested value such as a throwing
 // toString or toJSON can never ride into a later path or into
 // the persisted state. Functions, symbols and bigints drop.
 const plainRow = (value) => Boolean(value) && typeof value === 'object'
   && !Array.isArray(value);
 const DROP = Symbol('drop');
-const deepPlainCopy = (value, depth = 0, seen = new Set()) => {
+const deepPlainCopy = (value, depth = 0, seen = new Set(),
+  budget = { nodes: 10000, chars: 50000 }) => {
+  if (budget.nodes <= 0) return DROP;
+  budget.nodes -= 1;
   if (value === null || typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value.slice(0, 10000);
+  if (typeof value === 'string') {
+    const text = value.slice(0, 10000);
+    if (text.length > budget.chars) return DROP;
+    budget.chars -= text.length;
+    return text;
+  }
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'object' || depth > 8 || seen.has(value)) return DROP;
   seen.add(value);
@@ -148,7 +158,7 @@ const deepPlainCopy = (value, depth = 0, seen = new Set()) => {
         if (!/^\d+$/.test(key)) continue;
         let item;
         try { item = value[key]; } catch { continue; }
-        const copy = deepPlainCopy(item, depth + 1, seen);
+        const copy = deepPlainCopy(item, depth + 1, seen, budget);
         if (copy !== DROP) out.push(copy);
       }
       return out;
@@ -162,7 +172,7 @@ const deepPlainCopy = (value, depth = 0, seen = new Set()) => {
         || key === 'prototype') continue;
       let item;
       try { item = value[key]; } catch { continue; }
-      const copy = deepPlainCopy(item, depth + 1, seen);
+      const copy = deepPlainCopy(item, depth + 1, seen, budget);
       if (copy !== DROP) out[key] = copy;
     }
     return out;
@@ -175,7 +185,30 @@ const safeCopy = (row) => {
 // Rows handed back to a caller are copies, so freezing or
 // editing a returned row can never freeze or rewrite the
 // stored row the router still has to mutate.
-const copyRow = (row) => safeCopy(row) || row;
+const copyRow = (row) => safeCopy(row) || {};
+// A tool result is read after the send through a guarded
+// reader, so a throwing receiptId getter can never rewrite a
+// delivered call as a dead letter and invite a second send.
+const guardedReceiptId = (result) => {
+  try { return plainScalar(result?.receiptId); } catch { return null; }
+};
+// Sound recipient identity is bounded plain text only. An
+// object id or an overlong id hears no sound, never rides to
+// the sound tool as a recipient.
+const boundedRecipient = (user) => {
+  for (const key of ['id', 'userId']) {
+    let value;
+    try { value = user?.[key]; } catch { continue; }
+    if (typeof value === 'string' && value.length > 0
+      && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value)) {
+      return value;
+    }
+  }
+  return null;
+};
+const safeGet = (object, key) => {
+  try { return object?.[key]; } catch { return undefined; }
+};
 const plainScalar = (value) => (typeof value === 'string'
   ? value.slice(0, 256)
   : typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -264,13 +297,44 @@ const knownSection = (section) => {
 // it survive unchanged in every field that matters.
 const boundedCount = (value, fallback) => (Number.isSafeInteger(value)
   && value >= fallback ? Math.min(value, 1000000000) : fallback);
-const storedAlert = (row) => {
+const CLOCK_SKEW_MS = 300000;
+const storedAlert = (row, referenceMs) => {
   if (typeof row.id !== 'string' || row.id.length === 0
     || row.id.length > 128 || !SEVERITIES.includes(row.severity)) return null;
-  const at = storedIsoAt(row.at);
-  const createdMs = typeof row.createdMs === 'number'
-    && Number.isFinite(row.createdMs) ? row.createdMs
-    : at ? Date.parse(at) : 0;
+  const atRaw = storedIsoAt(row.at);
+  const atMs = atRaw ? Date.parse(atRaw) : null;
+  const saneMs = (value) => typeof value === 'number'
+    && Number.isFinite(value) && value >= 0
+    && value <= referenceMs + CLOCK_SKEW_MS;
+  // A created time far in the future or outside the real Date
+  // range is corrupt: it must never crash the deadline rebuild
+  // or suppress a fresh delivery through deduplication. Fall
+  // back to a sane stored at time, else drop the row. Honest
+  // rows beside it survive.
+  let createdMs;
+  if (saneMs(row.createdMs)) createdMs = row.createdMs;
+  else if (typeof row.createdMs === 'number'
+    && Number.isFinite(row.createdMs)
+    && row.createdMs > referenceMs + CLOCK_SKEW_MS) return null;
+  else if (atMs !== null && saneMs(atMs)) createdMs = atMs;
+  else if (row.createdMs === undefined || row.createdMs === null) {
+    createdMs = atMs !== null && saneMs(atMs) ? atMs : referenceMs;
+  } else return null;
+  const at = atMs !== null && saneMs(atMs) ? atRaw
+    : new Date(createdMs).toISOString();
+  const saneIso = (value) => {
+    const iso = storedIsoAt(value);
+    return iso && Date.parse(iso) <= referenceMs + CLOCK_SKEW_MS
+      ? iso : null;
+  };
+  const deadlineRaw = storedIsoAt(row.ackDeadlineAt);
+  const deadlineMs = deadlineRaw ? Date.parse(deadlineRaw) : null;
+  const ackDeadlineAt = deadlineMs !== null
+    && deadlineMs <= referenceMs
+      + ACK_DEADLINE_MINUTES[row.severity] * 60000 + CLOCK_SKEW_MS
+    ? deadlineRaw
+    : new Date(createdMs
+      + ACK_DEADLINE_MINUTES[row.severity] * 60000).toISOString();
   const alert = { id: row.id, severity: row.severity,
     source: safeSource(typeof row.source === 'string' ? row.source : null),
     title: fixedAlertTitle(row.severity), detail: null,
@@ -282,19 +346,17 @@ const storedAlert = (row) => {
     incidentId: validIncidentId(row.incidentId) ? row.incidentId : null,
     stateChange: INCIDENT_STATE_CHANGES.includes(row.stateChange)
       ? row.stateChange : null,
-    firstSeenAt: storedIsoAt(row.firstSeenAt),
-    lastSeenAt: storedIsoAt(row.lastSeenAt),
+    firstSeenAt: saneIso(row.firstSeenAt),
+    lastSeenAt: saneIso(row.lastSeenAt),
     soundUsers: Array.isArray(row.soundUsers)
       ? row.soundUsers.filter(plainRow).slice(0, 1000) : [],
-    acknowledgedAt: storedIsoAt(row.acknowledgedAt),
+    acknowledgedAt: saneIso(row.acknowledgedAt),
     acknowledgedBy: typeof row.acknowledgedBy === 'string'
       ? row.acknowledgedBy.slice(0, 128) : null,
-    ackDeadlineAt: storedIsoAt(row.ackDeadlineAt)
-      || new Date(createdMs
-        + ACK_DEADLINE_MINUTES[row.severity] * 60000).toISOString(),
+    ackDeadlineAt,
     escalations: boundedCount(row.escalations, 0) };
   if ('quietReleaseAt' in row) {
-    alert.quietReleaseAt = storedIsoAt(row.quietReleaseAt);
+    alert.quietReleaseAt = saneIso(row.quietReleaseAt);
   }
   return alert;
 };
@@ -313,7 +375,7 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
   const canonical = canonicalSection(section);
   if (!canonical || !SECTIONS.includes(canonical)) return [];
   return users.filter((user) => {
-    if (!user?.id && !user?.userId) return false;
+    if (!boundedRecipient(user)) return false;
     if (user.soundEnabled === false) return false;
     if (Array.isArray(user.soundSections) && !user.soundSections
       .map(canonicalSection).includes(canonical)) return false;
@@ -329,8 +391,12 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // caller writes the audit trail entry from the returned record.
 export function createNotificationRouter({ registry = defaultToolRegistry(),
   tools = {}, now = () => Date.now(), initialState = null } = {}) {
+  let referenceMs;
+  try { referenceMs = now(); } catch { referenceMs = Date.now(); }
+  if (!Number.isFinite(referenceMs)) referenceMs = Date.now();
   const alerts = new Map(storedRows(initialState, 'alerts')
-    .map(storedAlert).filter(Boolean).map((a) => [a.id, a]));
+    .map((row) => storedAlert(row, referenceMs)).filter(Boolean)
+    .map((a) => [a.id, a]));
   const receipts = storedRows(initialState, 'receipts');
   const deadLetters = storedRows(initialState, 'deadLetters');
   const quietQueue = storedRows(initialState, 'quietQueue')
@@ -340,8 +406,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const mutableAlert = (alert) => {
     if (alert && !Object.isExtensible(alert)) {
       const copy = copyRow(alert);
-      alerts.set(copy.id, copy);
-      return copy;
+      if (copy.id) { alerts.set(copy.id, copy); return copy; }
+      return alert;
     }
     return alert;
   };
@@ -369,8 +435,15 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       existing.count = Math.min(existing.count + row.count, 1000000000);
     } else suppressedEvents.push(row);
   }
-  let seq = [...alerts.keys()].reduce((max, id) =>
-    Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
+  // Seed only from bounded safe integer suffixes, so a corrupt
+  // huge stored id can never make the next minted id collide
+  // with and overwrite a stored alert.
+  let seq = [...alerts.keys()].reduce((max, id) => {
+    const match = /^alert-(\d{1,15})$/.exec(id);
+    const value = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(value) && value <= 1000000000
+      ? Math.max(max, value) : max;
+  }, 0);
   async function route({ severity, source, section = null,
     soundUsers = [], force = false, existingAlert = null,
     incidentId = null, stateChange = 'opened' }) {
@@ -432,7 +505,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const key = incidentId ? incidentDedupeKey(incidentId, stateChange)
       : dedupeKey({ severity, source, section: canonical, title });
     let existing = [...alerts.values()].find((a) => a.dedupeKey === key
-      && !a.acknowledgedAt && at - a.createdMs < 3600000);
+      && !a.acknowledgedAt && a.createdMs <= at + CLOCK_SKEW_MS
+      && at - a.createdMs < 3600000);
     if (existing) {
       existing = mutableAlert(existing);
       existing.occurrences += 1;
@@ -450,7 +524,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       stored.quietReleaseAt = null;
       return deliver(stored, at, false);
     }
-    seq += 1;
+    do { seq += 1; } while (alerts.has(`alert-${seq}`));
     const alert = { id: `alert-${seq}`, severity, source,
       title, detail: null,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
@@ -482,20 +556,20 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       .filter((channel) => ACTIVE_PUSH_CHANNELS.includes(channel));
     const sent = [];
     for (const channel of channels) {
-      const entry = registry[channel];
+      const entry = safeGet(registry, channel);
       const payload = lockScreenPayload(alert);
-      if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
+      if (!entry || safeGet(entry, 'state') !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
         const dead = { alertId: alert.id, channel, at: alert.at,
-          reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+          reason: !entry || safeGet(entry, 'state') !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
           payload };
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
         continue;
       }
       try {
-        const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
-          credentialRef: entry.credentialRef, payload });
+        const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
+          credentialRef: safeGet(entry, 'credentialRef'), payload });
         const receipt = { alertId: alert.id, channel, at: new Date(now()).toISOString(),
-          receiptId: plainScalar(result?.receiptId), state: 'delivered' };
+          receiptId: guardedReceiptId(result), state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
       } catch (error) {
         const dead = { alertId: alert.id, channel, at: alert.at,
@@ -508,9 +582,9 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     // no permission for this section hears nothing.
     if (!quiet) {
       for (const user of soundEligibleUsers(alert.section, alert.soundUsers, at)) {
-        const recipient = user.id || user.userId;
+        const recipient = boundedRecipient(user);
         const payload = { ...lockScreenPayload(alert), section: alert.section };
-        if (typeof tools.sound !== 'function') {
+        if (typeof safeGet(tools, 'sound') !== 'function') {
           const dead = { alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: alert.at,
             reason: 'tool_not_injected', payload };
@@ -520,12 +594,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           continue;
         }
         try {
-          const result = await tools.sound({ tool: 'notify_sound',
+          const result = await safeGet(tools, 'sound')({ tool: 'notify_sound',
             scope: 'notify:sound:send', recipient, section: alert.section,
             payload });
           const receipt = { alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
-            receiptId: plainScalar(result?.receiptId), state: 'delivered' };
+            receiptId: guardedReceiptId(result), state: 'delivered' };
           receipts.push(receipt);
           sent.push({ channel: 'sound', recipient, section: alert.section,
             state: 'delivered', receiptId: receipt.receiptId });
@@ -590,19 +664,19 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       let delivered = false; let dead = false;
       for (const channel of SEVERITY_ROUTES.board_blocking
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
-        const entry = registry[channel];
-        if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
+        const entry = safeGet(registry, channel);
+        if (!entry || safeGet(entry, 'state') !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
           deadLetters.push({ alertId: alert.id, channel,
             at: new Date(at).toISOString(), escalation: alert.escalations,
-            reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+            reason: !entry || safeGet(entry, 'state') !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
             payload: lockScreenPayload(alert) }); dead = true; continue;
         }
         try {
-          const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
-            credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
+          const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
+            credentialRef: safeGet(entry, 'credentialRef'), payload: lockScreenPayload(alert),
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
-            receiptId: plainScalar(result?.receiptId), state: 'escalated' });
+            receiptId: guardedReceiptId(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId: alert.id, channel,
           at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
@@ -610,22 +684,22 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       }
       for (const user of soundEligibleUsers(alert.section,
         alert.soundUsers || [], at)) {
-        const recipient = user.id || user.userId;
-        if (typeof tools.sound !== 'function') {
+        const recipient = boundedRecipient(user);
+        if (typeof safeGet(tools, 'sound') !== 'function') {
           deadLetters.push({ alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: new Date(at).toISOString(),
             escalation: alert.escalations, reason: 'tool_not_injected',
             payload: lockScreenPayload(alert) }); dead = true; continue;
         }
         try {
-          const result = await tools.sound({ tool: 'notify_sound',
+          const result = await safeGet(tools, 'sound')({ tool: 'notify_sound',
             scope: 'notify:sound:send', recipient,
             section: alert.section,
             payload: { ...lockScreenPayload(alert), section: alert.section },
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
-            receiptId: plainScalar(result?.receiptId), state: 'escalated' });
+            receiptId: guardedReceiptId(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
           recipient, section: alert.section,
@@ -643,7 +717,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       deadLetters: deadLetters.map(copyRow),
       quietQueue: quietQueue.map(copyRow),
       suppressedEvents: suppressedEvents.map(copyRow),
-      registry: safeCopy(registry) || registry }) };
+      registry: safeCopy(registry) || {} }) };
 }
 
 // Role based access control for every dashboard section and

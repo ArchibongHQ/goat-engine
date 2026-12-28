@@ -668,3 +668,125 @@ test('frozen handed back rows never crash route acknowledge or escalate', async 
     source: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
   assert.equal(missingAgain.suppressed.count, 2);
 });
+
+test('corrupt stored createdMs never crashes or suppresses delivery', async () => {
+  const calls = [];
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const now = () => nowMs;
+  // Learn the dedupe key a fresh board alert carries.
+  const learner = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools([]), now });
+  const learned = await learner.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  const honest = { id: 'alert-9', severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-1', stateChange: 'opened',
+    dedupeKey: 'opening-key', acknowledgedAt: null,
+    createdMs: nowMs - 3600000, occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+    ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  const corrupt = [1e20, -1e20, 8640000000000000].map((createdMs, i) => ({
+    ...honest, id: `alert-2${i}`, incidentId: null, stateChange: null,
+    dedupeKey: `corrupt-${i}`, createdMs, at: null, ackDeadlineAt: null }));
+  const future = { ...honest, id: 'alert-30', incidentId: null,
+    stateChange: null, dedupeKey: learned.alert.dedupeKey,
+    createdMs: nowMs + 10 * 365 * 86400000,
+    at: new Date(nowMs + 10 * 365 * 86400000).toISOString(),
+    ackDeadlineAt: new Date(nowMs + 10 * 365 * 86400000).toISOString() };
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now,
+    initialState: { alerts: [...corrupt, future, honest] } });
+  assert.equal(router.state().alerts.some((a) => a.id === 'alert-9'), true);
+  assert.equal(router.state().alerts.some((a) => a.id === 'alert-30'), false);
+  for (const alert of router.state().alerts) {
+    assert.equal(Number.isFinite(Date.parse(alert.ackDeadlineAt)), true);
+    assert.equal(alert.createdMs <= nowMs + 300000, true);
+  }
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, true);
+  assert.equal(routed.deduplicated, false);
+  assert.equal(calls.length, 1);
+});
+
+test('huge stored alert id never collides with a minted id', async () => {
+  const calls = [];
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => nowMs,
+    initialState: { alerts: [{ id: 'alert-100000000000000000000',
+      severity: 'cosmetic', source: 'board', section: 'board',
+      dedupeKey: 'old-key', acknowledgedAt: null,
+      createdMs: nowMs - 7200000, occurrences: 1,
+      at: '2026-12-21T08:00:00.000Z', soundUsers: [], escalations: 0,
+      ackDeadlineAt: '2026-12-21T09:00:00.000Z' }] } });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, true);
+  assert.notEqual(routed.alert.id, 'alert-100000000000000000000');
+  assert.equal(router.state().alerts.length, 2);
+  assert.equal(router.state().alerts.some(
+    (a) => a.id === 'alert-100000000000000000000'), true);
+});
+
+test('shared reference copy stays inside one total budget', () => {
+  const shared = (depth) => {
+    let node = { v: 'x' };
+    for (let i = 0; i < depth; i += 1) {
+      node = { a: node, b: node, c: node, d: node };
+    }
+    return node;
+  };
+  for (const depth of [5, 7]) {
+    const router = createNotificationRouter({
+      now: () => Date.parse('2026-12-21T10:00:00Z'),
+      initialState: { receipts: [{ alertId: 'alert-9', channel: 'slack',
+        state: 'delivered', note: shared(depth) }] } });
+    const text = JSON.stringify(router.state());
+    assert.equal(text.length < 200000, true, `depth ${depth}: ${text.length}`);
+  }
+  // An honest nested receipt survives whole.
+  const honest = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: { receipts: [{ alertId: 'alert-9', channel: 'slack',
+      state: 'delivered', note: { a: { b: { c: 'kept' } } } }] } });
+  assert.equal(honest.state().receipts[0].note.a.b.c, 'kept');
+});
+
+test('sound recipient is bounded plain text or no sound', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls),
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board',
+    soundUsers: [{ id: { evil: true }, role: 'owner' },
+      { id: 'x'.repeat(5000), role: 'owner' },
+      { id: 'good-user', role: 'owner' }] });
+  assert.equal(routed.delivered, true);
+  const soundCalls = calls.filter((c) => c.channel === 'sound');
+  assert.deepEqual(soundCalls.map((c) => c.call.recipient), ['good-user']);
+});
+
+test('hostile registry and receiptId never rewrite delivery', async () => {
+  const registry = new Proxy(wiredRegistry(), {
+    ownKeys() { throw new Error('boom'); },
+  });
+  const tools = fakeTools([]);
+  tools.slack = async () => {
+    const result = {};
+    Object.defineProperty(result, 'receiptId', { enumerable: true,
+      get() { throw new Error('boom'); } });
+    return result;
+  };
+  const router = createNotificationRouter({ registry, tools,
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  assert.deepEqual(router.state().registry, {});
+  assert.equal(typeof JSON.stringify(router.state()), 'string');
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, true);
+  assert.equal(router.state().receipts.length, 1);
+  assert.equal(router.state().receipts[0].state, 'delivered');
+  assert.equal(router.state().receipts[0].receiptId, null);
+  assert.equal(router.state().deadLetters.length, 0);
+});
