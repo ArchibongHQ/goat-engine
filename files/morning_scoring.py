@@ -638,6 +638,97 @@ def _claimed_summary_for_picks(picks):
                 "stopped_reason": str(exc)}
 
 
+def claimed_numerator_block(picks):
+    """Calibration window numerator over the decisive set.
+
+    Denominator is exactly W, L, V, U. Push and every other
+    outcome are excluded by name. Present means the landed
+    claimed object validates as an engine claim for the exact
+    identity; substitutes, corrupt shapes, booleans and
+    percent-shaped fractions count missing or invalid with the
+    validator reason named, never repaired. The share is null
+    at zero denominator and always sits beside both counts.
+    Reconciliation disagreement raises, so the tracker row
+    write stops instead of recording counts that do not sum.
+    Legacy rows carry no numerator and are never backfilled;
+    this block is written only for newly scored days.
+    """
+    picks = list(picks or [])
+    present = missing = invalid = 0
+    missing_reasons = {}
+    invalid_reasons = {}
+    excluded_by_outcome = {}
+    seen = set()
+
+    def bump(table, name):
+        table[name] = table.get(name, 0) + 1
+
+    for pick in picks:
+        outcome = grade_outcome(pick)
+        if outcome not in DECISIVE:
+            bump(excluded_by_outcome,
+                 outcome if isinstance(outcome, str) and outcome
+                 else "not_gradeable")
+            continue
+        stale = _claimed_probability.stale_reason_label(
+            pick.get("claimed_probability_stale_reason"))
+        if stale is not None:
+            missing += 1
+            bump(missing_reasons, stale)
+            continue
+        obj = pick.get("claimed_probability")
+        if not isinstance(obj, dict):
+            stamp = pick.get("arbiter")
+            if isinstance(stamp, dict) and isinstance(
+                    stamp.get("claimed_probability"), dict):
+                obj = stamp.get("claimed_probability")
+        engine = pick.get("chosen_engine")
+        if engine is None and isinstance(pick.get("arbiter"), dict):
+            engine = pick["arbiter"].get("chosen_engine")
+        identity = {
+            "event_id": pick.get("eventId") or pick.get("event_id")
+            or "",
+            "market": pick.get("market"),
+            "outcome": pick.get("outcome")}
+        if "specifier" in pick:
+            identity["specifier"] = pick.get("specifier")
+        key = (identity["event_id"], identity["market"],
+               identity.get("specifier"), identity["outcome"])
+        if key in seen:
+            invalid += 1
+            bump(invalid_reasons,
+                 "claimed_probability_duplicate_identity")
+            continue
+        seen.add(key)
+        status, reason = (
+            _claimed_probability.validate_claimed_probability(
+                obj, identity, engine))
+        if status == "present":
+            present += 1
+        elif status == "missing":
+            missing += 1
+            bump(missing_reasons, reason)
+        else:
+            invalid += 1
+            bump(invalid_reasons, reason)
+    denominator = present + missing + invalid
+    excluded = sum(excluded_by_outcome.values())
+    if denominator + excluded != len(picks):
+        raise ValueError("claimed_numerator_reconciliation_failed")
+    return {
+        "decisive_denominator": denominator,
+        "present": present,
+        "missing": missing,
+        "invalid": invalid,
+        "present_share": (present / denominator
+                          if denominator else None),
+        "missing_reasons": missing_reasons,
+        "invalid_reasons": invalid_reasons,
+        "excluded_by_outcome": excluded_by_outcome,
+        "reconciled": True,
+    }
+
+
 def claimed_block(picks, hit_rate):
     """Tracker version 2 claimed block from signed provenance.
 
@@ -769,6 +860,10 @@ def claimed_block(picks, hit_rate):
         "log_loss": summary.get("log_loss"),
         "log_loss_status": summary["log_loss_status"],
         "substitutes_refused": summary.get("substitutes_refused"),
+        # Calibration window input over the decisive set. Its
+        # denominator differs from the won and lost denominator
+        # above by design; the two never read as one count.
+        "claimed_numerator": claimed_numerator_block(picks),
     }
 
 
