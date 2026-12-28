@@ -110,6 +110,21 @@ CLAIM_TEMPLATES = {
                        "claimed from this snapshot.",
 }
 PLAIN_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+MAX_FIELD_PATH_CHARS = 160
+
+
+def _plain_child_path(path, key):
+    """Append only a bounded, plain, non-secret-looking caller key."""
+    if key and PLAIN_KEY_RE.match(key) and not SECRET_RE.search(key):
+        child = key if path == "$" else path + "." + key
+        if len(child) <= MAX_FIELD_PATH_CHARS:
+            return child
+    return path
+
+
+def _indexed_path(path, index):
+    child = "%s[%d]" % (path, index)
+    return child if len(child) <= MAX_FIELD_PATH_CHARS else path
 
 _MISSING = object()
 
@@ -280,7 +295,7 @@ class _Parser:
             if self._peek() != '"':
                 raise _ParseRefusal("parse_invalid_json", path)
             key = self._string(path)
-            child = key if path == "$" else path + "." + key
+            child = _plain_child_path(path, key)
             if key in out:
                 # Parent path only, so a caller key never echoes.
                 raise _ParseRefusal("parse_duplicate_key", path)
@@ -305,7 +320,7 @@ class _Parser:
             return out
         index = 0
         while True:
-            out.append(self._value("%s[%d]" % (path, index), depth + 1))
+            out.append(self._value(_indexed_path(path, index), depth + 1))
             index += 1
             ch = self._peek()
             if ch == ",":
@@ -385,10 +400,7 @@ def _exact_fields(obj, fields, path, errors, special=None):
         return False
     for key in obj:
         if key not in fields:
-            if PLAIN_KEY_RE.match(key):
-                child = key if not path else path + "." + key
-            else:
-                child = path or "$"
+            child = _plain_child_path(path or "$", key)
             code = (special or {}).get("unknown", "unknown_field")
             errors.append(_refusal(code, child))
     for key in fields:

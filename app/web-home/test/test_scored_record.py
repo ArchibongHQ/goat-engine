@@ -1120,6 +1120,35 @@ class Lane2579ParserBoundsTest(unittest.TestCase):
                          ["parse_input_too_large"])
         self.assertEqual(result["refusals"][0]["field"], "$")
 
+    def test_secret_shaped_parse_key_is_never_echoed(self):
+        hostile = "sk-" + SECRET_MARKER
+        cases = [
+            ('{"' + hostile + '": NaN}', "$"),
+            ('{"a": {"' + hostile + '": ' + "9" * 5000 + "}}", "a"),
+            ('{"' + hostile + '": {"d": ' + "[" * 200 + "]" * 200 + "}}", None),
+        ]
+        for raw, field in cases:
+            with self.subTest(field=field):
+                result = sr.validate_bundle(raw.encode())
+                self.assertEqual(result["exit"], 2, result)
+                refusal_field = result["refusals"][0]["field"]
+                if field is not None:
+                    self.assertEqual(refusal_field, field)
+                self.assertLessEqual(len(refusal_field), 160)
+                self.assertNotIn(SECRET_MARKER, refusal_field)
+                self.assertNotIn(SECRET_MARKER, sr.render_result(result))
+
+    def test_plain_key_parse_path_is_bounded_and_kept(self):
+        result = sr.validate_bundle(b'{"a": {"b": NaN}}')
+        self.assertEqual(result["refusals"][0]["field"], "a.b")
+        long_key = "k" * 64
+        deep = "{" + "".join('"%s%d": {' % (long_key, i) for i in range(4)) \
+            + "NaN" + "}" * 4 + "}"
+        result = sr.validate_bundle(deep.encode())
+        field = result["refusals"][0]["field"]
+        self.assertLessEqual(len(field), 160)
+        self.assertNotIn(long_key * 3, field)
+
 
 if __name__ == "__main__":
     unittest.main()
