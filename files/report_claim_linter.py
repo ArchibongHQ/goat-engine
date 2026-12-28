@@ -1188,16 +1188,42 @@ _INLINE_JUDGED_PATTERNS = (
 # both spellings judge. A one letter token followed by a dot
 # in the supplied name is an initial, not vocabulary, so
 # A. Bello stays lawful beside the reserved word a.
+# Lane 5630, lane 5589 blocker: the double negative shapes
+# judge un plus a claim word as one compound token, unlive,
+# undelivered, unmerged and their kin, but the token scan
+# split the compound into un beside the claim word, so the
+# compound spelling itself was not reserved and a supplied
+# name that was the compound folded it to the recipient token
+# and erased the claim, probed in 28 shapes. The scan now
+# reads each un compound group in the same pattern lists and
+# reserves the compound beside the split tokens, so a new
+# compound word in a double negative shape is reserved by
+# construction and the guard test deriving the compounds
+# beside the tokens fails loud on drift. A name that is only
+# a substring of a compound stays lawful.
 def _pattern_tokens(pattern):
     """Literal words a claim label or pattern judges.
 
     Escapes and character classes carry no vocabulary, so they
-    come out before the word scan. The double negative prefix
-    shape un plus a claim word reserves un beside the word.
+    come out before the word scan. The double negative shape
+    un plus a claim word judges the compound as one token, so
+    each compound in an un group reserves beside un and the
+    claim word, both spellings where a quantifier makes both
+    judge, uncomplete beside uncompleted.
     """
+    tokens = set()
+    for group in re.findall(r"un\(\?:([^)]*)\)", pattern):
+        for word in group.split("|"):
+            word = word.strip().lower()
+            if word.endswith("?") and word[:-1].isalpha():
+                tokens.add("un" + word[:-1])
+                tokens.add("un" + word[:-2])
+            elif word.isalpha():
+                tokens.add("un" + word)
     plain = re.sub(r"\\.", " ", pattern)
     plain = re.sub(r"\[[^\]]*\]", " ", plain)
-    return frozenset(re.findall(r"[a-z]+", plain.lower()))
+    tokens.update(re.findall(r"[a-z]+", plain.lower()))
+    return frozenset(tokens)
 
 
 def _reserved_audience_tokens():
