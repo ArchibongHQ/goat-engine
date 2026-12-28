@@ -36,6 +36,8 @@ check. Odds, probability and rank numbers take the same
 magnitude bound, so a huge integer number counts malformed
 instead of raising on float conversion. An unhashable or oversized chosen_engine on a final
 is dropped before the builder, never crashing census.
+Only plain int, float, str, dict and list shapes read as lawful values, so a hostile
+subclass counts malformed instead of raising or lying.
 """
 import best40_builder
 
@@ -49,7 +51,7 @@ MAX_IDENTITY_TEXT = 256
 
 def _bounded_text(value, allow_empty=False):
     """True where value is text inside the identity bound."""
-    return (isinstance(value, str)
+    return (type(value) is str
             and len(value) <= MAX_IDENTITY_TEXT
             and (allow_empty or bool(value)))
 
@@ -62,9 +64,9 @@ def _event_key(event):
     integer to text raises before any length check can run.
     Bool, empty text, and every other shape read None.
     """
-    if isinstance(event, str):
+    if type(event) is str:
         return event if _bounded_text(event) else None
-    if isinstance(event, bool) or not isinstance(event, int):
+    if type(event) is not int:
         return None
     if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
         return None
@@ -99,9 +101,9 @@ def _bound_leg(leg):
     """
     if leg is None:
         return None
-    if isinstance(leg, dict) and _identity_ok(leg):
+    if type(leg) is dict and _identity_ok(leg):
         return leg
-    engine = leg.get("engine") if isinstance(leg, dict) else None
+    engine = leg.get("engine") if type(leg) is dict else None
     return {"engine": engine if _bounded_text(engine) else None,
             "malformed_identity": True}
 
@@ -113,11 +115,9 @@ def _is_number(value):
     guard, because float conversion of a huge integer raises
     OverflowError before any bound can refuse the value.
     """
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
+    if type(value) is int:
         return abs(value) < 10 ** 308
-    return (isinstance(value, float)
+    return (type(value) is float
             and value == value and abs(value) != float("inf"))
 
 
@@ -130,10 +130,12 @@ def _card_leg(card, fixture):
     names; a string data tier such as full or thin is not the
     numeric rank tier and is never converted into one.
     """
-    if not isinstance(card, dict) or card.get("decision") != "pick":
+    if type(card) is not dict \
+            or type(card.get("decision")) is not str \
+            or card.get("decision") != "pick":
         return None
     leg = card.get("leg")
-    if not isinstance(leg, dict) or not leg.get("market_name") \
+    if type(leg) is not dict or not leg.get("market_name") \
             or not leg.get("outcome") \
             or _event_key(fixture.get("event_id")) is None:
         # A pick was recorded but its identity is incomplete.
@@ -153,8 +155,9 @@ def _card_leg(card, fixture):
         "kickoff": fixture.get("kickoff"),
         "booking_identity_fault": card.get("booking_identity_fault"),
     }
-    if card.get("engine") == "oracle":
-        core = card.get("core") if isinstance(card.get("core"), dict) \
+    if type(card.get("engine")) is str \
+            and card.get("engine") == "oracle":
+        core = card.get("core") if type(card.get("core")) is dict \
             else {}
         rank = {
             "data_tier": core.get("oracle_data_tier"),
@@ -182,16 +185,16 @@ def _fixture_legs(fixture):
     come from the fixture record, never recomputed here.
     """
     persisted = fixture.get("engine_legs")
-    if isinstance(persisted, dict) and (
+    if type(persisted) is dict and (
             "goat" in persisted or "oracle" in persisted):
         return {
             "goat": _bound_leg(persisted.get("goat")),
             "oracle": _bound_leg(persisted.get("oracle")),
             "agreement": persisted.get("agreement")
-            if isinstance(persisted.get("agreement"), dict) else {},
+            if type(persisted.get("agreement")) is dict else {},
         }
     record = fixture.get("record") \
-        if isinstance(fixture.get("record"), dict) else {}
+        if type(fixture.get("record")) is dict else {}
     return {
         "goat": _bound_leg(_card_leg(fixture.get("goat_card"),
                                      fixture)),
@@ -213,7 +216,9 @@ def _accepted(leg, engine):
     probability between 0 and 1. Pool counts use this so a
     malformed persisted leg never inflates the headline pool.
     """
-    if not isinstance(leg, dict) or leg.get("engine") != engine:
+    if type(leg) is not dict \
+            or type(leg.get("engine")) is not str \
+            or leg.get("engine") != engine:
         return False
     if not _identity_ok(leg):
         return False
@@ -253,7 +258,8 @@ def _accepted_final(pick):
     pick, holds complete identity, no booking fault, real
     odds above 1 and a real probability between 0 and 1.
     """
-    return (isinstance(pick, dict)
+    return (type(pick) is dict
+            and type(pick.get("source")) is str
             and pick.get("source") == "arbiter_final"
             and _accepted(dict(pick, engine="arbiter"),
                           "arbiter"))
@@ -288,7 +294,7 @@ def _identity_set(legs):
     """Leg identity set from leg dicts or identity rows."""
     identities = set()
     for leg in legs or []:
-        if isinstance(leg, dict):
+        if type(leg) is dict:
             probe = {"event_id": leg.get("event_id")
                      or leg.get("eventId"),
                      "market": leg.get("market"),
@@ -299,7 +305,7 @@ def _identity_set(legs):
                                 probe["market"],
                                 probe["specifier"] or "",
                                 probe["outcome"]))
-        elif isinstance(leg, (list, tuple)) and len(leg) == 4:
+        elif type(leg) in (list, tuple) and len(leg) == 4:
             probe = {"event_id": leg[0], "market": leg[1],
                      "specifier": leg[2], "outcome": leg[3]}
             if _identity_ok(probe):
@@ -317,15 +323,16 @@ def _comparison_sets(record, supplied):
     without a supplied set it reads absent by name.
     """
     sets = {}
-    supplied = supplied if isinstance(supplied, dict) else {}
+    supplied = supplied if type(supplied) is dict else {}
     for name in COMPARISONS:
         if name in supplied:
             sets[name] = _identity_set(supplied[name])
     if "lottery_ticket" not in sets:
         slips = record.get("slips")
-        if isinstance(slips, list):
+        if type(slips) is list:
             for slip in slips:
-                if isinstance(slip, dict) \
+                if type(slip) is dict \
+                        and type(slip.get("key")) is str \
                         and slip.get("key") == "lottery_ticket":
                     sets["lottery_ticket"] = _identity_set(
                         slip.get("legs"))
@@ -343,7 +350,7 @@ def replay_best40(record, comparison_sets=None):
     replays as empty categories with the census naming why;
     it never raises on shape and never books a code.
     """
-    record = record if isinstance(record, dict) else {}
+    record = record if type(record) is dict else {}
 
     def rows(name):
         """Dict rows plus a malformed count, never silent.
@@ -356,9 +363,9 @@ def replay_best40(record, comparison_sets=None):
         raw = record.get(name)
         if raw is None:
             return [], 0
-        if not isinstance(raw, list):
+        if type(raw) is not list:
             return [], 1
-        kept = [row for row in raw if isinstance(row, dict)]
+        kept = [row for row in raw if type(row) is dict]
         return kept, len(raw) - len(kept)
 
     fixture_rows, fixtures_malformed = rows("fixtures")

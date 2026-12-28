@@ -34,7 +34,11 @@ event and its text form are the same event normalised once
 by magnitude bound before any text conversion, kickoff reads
 through a safe text bound, and canonical dict order includes
 the value form so deep key collisions order deterministically
-under shuffle.
+under shuffle. Hybrid fix 4, lane 4873: only plain int,
+float, str and dict shapes read as lawful values, so a
+hostile subclass whose text, magnitude, comparison or hash
+raises or lies counts malformed or unrankable instead of
+raising out of the builder or inventing identity.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -92,13 +96,13 @@ def _num(value):
     finite check converts to float and that conversion raises
     before any bound can refuse the value.
     """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
+    # Plain shapes only. A subclass can lie about magnitude
+    # or raise on comparison, so it is never a number here.
+    if type(value) is int:
         if abs(value) >= 10 ** 308:
             return None
         return float(value)
-    if isinstance(value, float) and math.isfinite(value):
+    if type(value) is float and math.isfinite(value):
         return value
     return None
 
@@ -118,11 +122,11 @@ def _event_key(event):
     any length check can run. Bool, empty text, oversized
     text and every other shape read None, malformed.
     """
-    if isinstance(event, str):
+    if type(event) is str:
         if event and len(event) <= MAX_IDENTITY_TEXT:
             return event
         return None
-    if isinstance(event, bool) or not isinstance(event, int):
+    if type(event) is not int:
         return None
     if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
         return None
@@ -167,7 +171,7 @@ def _fixture_event(row):
     """Event identity of a fixture row from its engine legs."""
     for engine in ("goat", "oracle"):
         leg = row.get(engine)
-        if isinstance(leg, dict):
+        if type(leg) is dict:
             key = _event_key(leg.get("event_id"))
             if key is not None:
                 return key
@@ -263,10 +267,11 @@ def _clean_leg(leg, engine, census):
     named booking identity fault fails closed. Nothing is
     repaired by guessing.
     """
-    if not isinstance(leg, dict):
+    if type(leg) is not dict:
         census["malformed"] += 1
         return None
-    if leg.get("engine") != engine:
+    if type(leg.get("engine")) is not str \
+            or leg.get("engine") != engine:
         census["unknown_origin"] += 1
         return None
     # Exact identity means exact market, specifier and
@@ -279,12 +284,12 @@ def _clean_leg(leg, engine, census):
     market, outcome = leg.get("market"), leg.get("outcome")
     specifier = leg.get("specifier")
     if event_key is None \
-            or not isinstance(market, str) or not market \
+            or type(market) is not str or not market \
             or len(market) > MAX_IDENTITY_TEXT \
-            or not isinstance(outcome, str) or not outcome \
+            or type(outcome) is not str or not outcome \
             or len(outcome) > MAX_IDENTITY_TEXT \
             or not (specifier is None
-                    or isinstance(specifier, str)) \
+                    or type(specifier) is str) \
             or len(specifier or "") > MAX_IDENTITY_TEXT:
         census["malformed"] += 1
         return None
@@ -338,7 +343,8 @@ def _fixture_score(row):
 
 def _final_score(pick):
     """One when an Arbiter final is signed shape and usable."""
-    if pick.get("source") != "arbiter_final":
+    if type(pick.get("source")) is not str \
+            or pick.get("source") != "arbiter_final":
         return 0
     leg = dict(pick)
     leg["engine"] = "arbiter"
@@ -386,15 +392,15 @@ def _ranked_oracle(legs, census):
         # An integral float tier, as JSON numbers can arrive,
         # reads as that tier. Boolean and non integral values
         # stay unrankable with the field named.
-        if isinstance(tier, float) and tier.is_integer():
+        if type(tier) is float and tier.is_integer():
             tier = int(tier)
-        if isinstance(tier, bool) or not isinstance(tier, int) \
+        if type(tier) is not int \
                 or tier < 0 or tier >= 10 ** MAX_IDENTITY_TEXT:
             # Magnitude bound before any text conversion or
             # output echo, same bound as identity parts.
             invalid.append("data_tier")
         family = leg.get("story_family")
-        if not isinstance(family, str) or not family.strip() \
+        if type(family) is not str or not family.strip() \
                 or len(family) > MAX_IDENTITY_TEXT:
             invalid.append("story_family")
         p_stats = _num(leg.get("p_stats"))
@@ -409,6 +415,7 @@ def _ranked_oracle(legs, census):
             for name in invalid:
                 reasons[name] = reasons.get(name, 0) + 1
             continue
+        leg["data_tier"], leg["story_family"] = tier, family
         rankable.append(leg)
     families = {}
     for leg in rankable:
@@ -472,7 +479,7 @@ def build_best40(engine_legs_by_fixture, final_picks):
     identity set slice 4 alias binding reads.
     """
     fixtures = [row for row in (engine_legs_by_fixture or [])
-                if isinstance(row, dict)]
+                if type(row) is dict]
     fixtures, duplicate_fixtures = _dedupe_rows(
         fixtures, _fixture_event, _fixture_score)
     goat_census = {"unknown_origin": 0, "identity_fault": 0,
@@ -660,7 +667,7 @@ def _agreement(fixtures, duplicate_fixtures=0):
         seen_exact.add(oracle["event_id"])
         census["exact"] += 1
         detail = row.get("agreement")
-        if not isinstance(detail, dict):
+        if type(detail) is not dict:
             detail = {}
         leg = dict(oracle)
         leg["engine"] = "agreement"
@@ -708,13 +715,14 @@ def _arbiter(final_picks):
               "malformed": 0, "duplicate_finals": 0,
               "chosen_engine_split": {"goat": 0, "oracle": 0}}
     picks = [pick for pick in (final_picks or [])
-             if isinstance(pick, dict)]
+             if type(pick) is dict]
     picks, census["duplicate_finals"] = _dedupe_rows(
         picks, lambda pick: _event_key(pick.get("event_id")),
         _final_score)
     legs = []
     for pick in picks:
-        if pick.get("source") != "arbiter_final":
+        if type(pick.get("source")) is not str \
+                or pick.get("source") != "arbiter_final":
             census["unknown_origin"] += 1
             continue
         leg = dict(pick)
@@ -726,7 +734,7 @@ def _arbiter(final_picks):
     legs = _ranked_probability(legs)[:CAP]
     for leg in legs:
         chosen = leg.get("chosen_engine")
-        if isinstance(chosen, str) \
+        if type(chosen) is str \
                 and chosen in census["chosen_engine_split"]:
             census["chosen_engine_split"][chosen] += 1
     return _row("arbiter_best_40", legs, pool, census,
