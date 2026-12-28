@@ -43,16 +43,26 @@ class TestRegistry(unittest.TestCase):
                           "openweather_dead_config",
                           "openclaw_gateway"):
             self.assertNotIn(discarded, ref.REGISTRY)
+        # Consensus fence, 28 December 2026: registry entries state
+        # their role explicitly; flat group presence is retired.
+        # Perplexity and Gemini are audit only at weight zero.
         counts = {}
-        for spec in ref.REGISTRY.values():
+        for family, spec in ref.REGISTRY.items():
             counts[spec["group"]] = counts.get(spec["group"], 0) + 1
-            if spec["group"] in ref.DECISION_GROUPS:
+            if family in ref.AUDIT_ONLY_FAMILIES:
+                self.assertEqual(spec["role"], "audit_only")
+                self.assertEqual(spec["weight"], 0.0)
+                self.assertFalse(spec["affects_selections"])
+                self.assertIs(spec["audit_only"], True)
+            elif spec["group"] in ref.DECISION_GROUPS:
                 self.assertGreater(spec["weight"], 0.0)
                 self.assertTrue(spec["affects_selections"])
                 self.assertEqual(spec["role"], "decision_maker")
+                self.assertIs(spec["audit_only"], False)
             else:
                 self.assertEqual(spec["weight"], 0.0)
                 self.assertFalse(spec["affects_selections"])
+                self.assertIs(spec["audit_only"], False)
             self.assertTrue(spec["lawful_route"])
             self.assertTrue(spec["terms_blocker"])
             self.assertTrue(spec["consumer"])
@@ -131,6 +141,9 @@ class TestAttach(unittest.TestCase):
         self.assertIn("model price refused", row["reason"])
 
     def test_decision_signal_contributes_capped(self):
+        # Consensus fence, 28 December 2026: only the four voting
+        # families contribute; Perplexity and Gemini are listed as
+        # audit_only at weight zero and never join the score.
         events = [event()]
         records = {}
         for family in ("betfair_exchange", "live_odds_consensus",
@@ -142,9 +155,16 @@ class TestAttach(unittest.TestCase):
                                     retrieved_at=NOW)
         signal = events[0]["restored_decision_signal"]
         self.assertTrue(signal["affects_selections"])
-        self.assertEqual(len(signal["contributions"]), 6)
+        self.assertEqual(len(signal["contributions"]), 4)
+        self.assertEqual(
+            sorted(row["family"] for row in signal["audit_only"]),
+            ["gemini_odds_gap_fill", "perplexity_platform_predictions"])
+        self.assertEqual(signal["cap"], 0.35)
         self.assertLessEqual(signal["score"], ref.DECISION_SIGNAL_CAP)
         self.assertGreater(signal["score"], 0.0)
+        self.assertAlmostEqual(
+            signal["score"],
+            round(sum(row["weight"] for row in signal["contributions"]), 4))
 
     def test_duplicate_records_first_wins_and_is_named(self):
         events = [event()]

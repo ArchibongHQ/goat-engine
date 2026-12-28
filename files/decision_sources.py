@@ -5,14 +5,17 @@ The owner ordered on 21 December 2026 that consensus, prediction, and
 language model information sources contribute to decision making as
 decision makers, not only as a check. This module is that vote.
 
-Each family carries a named weight. A vote moves the model chance of
-every matching priced leg a bounded distance toward the source
-probability, then the final published chance, expected value, edge,
-and blend arms are recomputed from the adjusted model chance, so
-probability, market selection, confidence, and slip ranking can all
-change. A missing vote changes nothing. A banned Under or both teams
-to score No leg is never made selectable here, because eligibility is
-decided elsewhere and this module never touches it.
+Each family carries a named weight. Perplexity and Gemini are audit
+only at weight zero under the consensus fence of 28 December 2026:
+their votes are stamped audit_only and never move a chance. A
+voting family moves the model chance of every matching priced leg a
+bounded distance toward the source probability inside the governing
+0.35 total cap, then the final published chance, expected value,
+edge, and blend arms are recomputed from the adjusted model chance,
+so probability, market selection, confidence, and slip ranking can
+all change. A missing vote changes nothing. A banned Under or both
+teams to score No leg is never made selectable here, because
+eligibility is decided elsewhere and this module never touches it.
 
 A language model odds estimate contributes only as a labelled
 probability input. It never creates a bookable price, because booking
@@ -30,14 +33,21 @@ import math
 
 # Named weights. The weight is the share of the distance toward the
 # source probability that one family vote may move the model chance.
+# Consensus fence, 28 December 2026: Perplexity and Gemini are audit
+# only at weight zero, stamped audit_only, and never move a chance.
+# The governing total cap stays 0.35 across every voting family.
 FAMILY_WEIGHTS = {
     "betfair_exchange": 0.12,
     "live_odds_consensus": 0.10,
-    "perplexity_platform_predictions": 0.06,
+    "perplexity_platform_predictions": 0.0,
     "fixture_intel_panel": 0.06,
     "google_ai_mode": 0.05,
-    "gemini_odds_gap_fill": 0.05,
+    "gemini_odds_gap_fill": 0.0,
 }
+AUDIT_ONLY_FAMILIES = frozenset({
+    "perplexity_platform_predictions",
+    "gemini_odds_gap_fill",
+})
 TOTAL_WEIGHT_CAP = 0.35
 BLEND_W = 0.20
 
@@ -103,6 +113,7 @@ def votes_from_context(context):
         if not isinstance(value, dict):
             continue
         base = {"family": family, "weight": weight,
+                "audit_only": family in AUDIT_ONLY_FAMILIES,
                 "source": row.get("source"),
                 "retrieved_at": row.get("retrieved_at"),
                 "unverified": True,
@@ -228,22 +239,26 @@ def _lawful_votes(votes):
     copies carrying the parsed fraction, so a refused vote leaves
     no contribution record behind.
     """
-    lawful, _refusals = _split_lawful_votes(votes)
+    lawful, _refusals, _audit = _split_lawful_votes(votes)
     return lawful
 
 
 def _split_lawful_votes(votes):
-    """Split matching votes into lawful votes and named refusals.
+    """Split matching votes into lawful votes, refusals and audit rows.
 
     The split happens before any weight sum. Lawful producers
     never write a negative weight, and scaling by a signed sum let
     near-zero cancelling weights saturate a chance while exactly
     cancelling weights divided by zero. Below zero is refused by
     name, zero earns nothing, and a weight that is not a finite
-    measurement earns nothing. Refusals name the family and the
-    reason only; they never become contributions.
+    measurement earns nothing. Perplexity and Gemini are audit
+    only: a vote from those families keeps its record as an audit
+    row stamped audit_only at weight zero and never becomes a
+    contribution, even when a caller supplies a non-zero weight.
+    Refusals name the family and the reason only; they never become
+    contributions.
     """
-    lawful, refusals = [], []
+    lawful, refusals, audit = [], [], []
     for vote in votes:
         if not isinstance(vote, dict):
             continue
@@ -272,6 +287,16 @@ def _split_lawful_votes(votes):
                 "family": vote.get("family"),
                 "reason": "negative_weight_refused"})
             continue
+        if (vote.get("audit_only") is True
+                or vote.get("family") in AUDIT_ONLY_FAMILIES):
+            # Consensus fence: an audit only family never votes, even
+            # when a caller supplies a non-zero weight.
+            kept = dict(vote)
+            kept["probability"] = probability
+            kept["weight"] = 0.0
+            kept["audit_only"] = True
+            audit.append(kept)
+            continue
         if weight == 0.0:
             refusals.append({
                 "family": vote.get("family"),
@@ -280,8 +305,29 @@ def _split_lawful_votes(votes):
         kept = dict(vote)
         kept["probability"] = probability
         kept["weight"] = weight
+        kept["audit_only"] = False
         lawful.append(kept)
-    return lawful, refusals
+    return lawful, refusals, audit
+
+
+def _audit_records(audit, family_key=None):
+    """Audit-only rows stamped audit_only, weight zero, no movement."""
+    rows = []
+    for vote in audit:
+        row = {
+            "family": vote.get("family"), "weight": 0.0,
+            "named_weight": 0.0,
+            "source_probability": vote.get("probability"),
+            "source": vote.get("source"),
+            "retrieved_at": vote.get("retrieved_at"),
+            "unverified": True,
+            "audit_only": True, "role": "audit_only",
+            "affects_selections": False}
+        if family_key == "leg":
+            row["market"] = vote.get("market")
+            row["outcome"] = vote.get("outcome")
+        rows.append(row)
+    return rows
 
 
 def _finite_weight(weight):
@@ -426,13 +472,14 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
         p_stats = leg.get("p_stats")
         if p_stats is None:
             continue
-        lawful, refusals = _split_lawful_votes(
+        lawful, refusals, audit = _split_lawful_votes(
             [vote for vote in votes if _matches(vote, leg)])
         matching = _once_per_family(lawful, leg)
         before = float(p_stats)
+        audit_rows = _audit_records(audit, "leg")
         if not matching:
             prior_rows, ignored, _moved = _prior_rows(leg)
-            if refusals and not prior_rows:
+            if (refusals or audit_rows) and not prior_rows:
                 stamp = {
                     "contributions": [],
                     "refusals": refusals,
@@ -440,6 +487,8 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
                     "p_stats_after": round(before, 6),
                     "final_p_after": leg.get("final_p"),
                     "affects_selections": False}
+                if audit_rows:
+                    stamp["audit_only"] = audit_rows
                 if ignored:
                     stamp["ignored_prior_contributions"] = ignored
                 leg["decision_sources"] = stamp
@@ -490,6 +539,8 @@ def apply_votes_to_legs(legs, votes, blend_arms=None):
             "p_stats_after": round(adjusted, 6),
             "final_p_after": leg.get("final_p"),
             "affects_selections": True}
+        if audit_rows:
+            leg["decision_sources"]["audit_only"] = audit_rows
         if ignored:
             leg["decision_sources"][
                 "ignored_prior_contributions"] = ignored
@@ -517,21 +568,24 @@ def apply_votes_to_candidates(candidates, votes):
         leg_view = {"market": candidate.get("market"),
                     "outcome": candidate.get("outcome"),
                     "specifier": candidate.get("specifier", "")}
-        lawful, refusals = _split_lawful_votes(
+        lawful, refusals, audit = _split_lawful_votes(
             [vote for vote in votes if _matches(vote, leg_view)])
         matching = _once_per_family(lawful, candidate)
         before = float(raw)
         if before > 1.0:
             before = before / 100.0
+        audit_rows = _audit_records(audit)
         if not matching:
             prior_rows, ignored, _moved = _prior_rows(candidate)
-            if refusals and not prior_rows:
+            if (refusals or audit_rows) and not prior_rows:
                 stamp = {
                     "contributions": [],
                     "refusals": refusals,
                     "raw_prob_before": round(before, 6),
                     "raw_prob_after": round(before, 6),
                     "affects_selections": False}
+                if audit_rows:
+                    stamp["audit_only"] = audit_rows
                 if ignored:
                     stamp["ignored_prior_contributions"] = ignored
                 candidate["decision_sources"] = stamp
@@ -568,6 +622,8 @@ def apply_votes_to_candidates(candidates, votes):
             "raw_prob_before": stamp_before,
             "raw_prob_after": round(adjusted, 6),
             "affects_selections": True}
+        if audit_rows:
+            candidate["decision_sources"]["audit_only"] = audit_rows
         if ignored:
             candidate["decision_sources"][
                 "ignored_prior_contributions"] = ignored
@@ -609,6 +665,7 @@ def score_decision_sources(rows, min_n=30):
         if not pairs:
             report[family] = {
                 "n": 0, "named_weight": named,
+                "audit_only": family in AUDIT_ONLY_FAMILIES,
                 "fitted_weight": named, "fitted": False,
                 "brier": None,
                 "reason": "no settled rows yet, named weight stands"}
@@ -632,6 +689,7 @@ def score_decision_sources(rows, min_n=30):
             reason = "fitted on settled rows against the base rate"
         report[family] = {
             "n": len(pairs), "named_weight": named,
+            "audit_only": family in AUDIT_ONLY_FAMILIES,
             "fitted_weight": fitted, "fitted": is_fitted,
             "brier": round(brier, 6),
             "base_brier": round(base_brier, 6),

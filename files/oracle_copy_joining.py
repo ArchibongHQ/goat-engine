@@ -10,9 +10,11 @@ work only. It never edits, disables, or reimplements the copied code
 in the oracle_imported tree. It verifies every copied file against
 the hash manifest, names which copied files serve each decision
 family, and reads output records the copied tools wrote in the run
-folder into the restored endpoint record shape so the named decision
-weights in decision_sources can move probability, market selection,
-confidence, and slip ranking.
+folder into the restored endpoint record shape. Under the consensus
+fence of 28 December 2026 the Perplexity and Gemini records are audit
+only at weight zero, stamped audit_only, while the voting families use
+their named weights in decision_sources to move probability, market
+selection, confidence, and slip ranking.
 
 The odds estimate route is approved by the owner as a decision
 input. Booking uses exact SportyBet Nigeria offered legs only,

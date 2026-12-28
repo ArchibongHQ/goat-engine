@@ -21,7 +21,11 @@ Standing rules enforced here, in code:
   The owner reversed the reference-only rule on 21 December 2026, so
   consensus, prediction, and language model information sources
   contribute to decision making as decision makers through a capped
-  decision signal with provenance, never as ground truth.
+  decision signal with provenance, never as ground truth. The
+  consensus fence of 28 December 2026 puts Perplexity and Gemini
+  audit only at weight zero, stamped audit_only, under the
+  governing 0.35 cap. Each family registry entry states its own
+  role, weight and audit flag; flat group presence is retired.
 - Where a source terms forbid the exact route, the same data type
   enters through the lawful route already approved, and the
   substitution and the exact terms blocker are named on every record.
@@ -43,8 +47,11 @@ from datetime import datetime, timedelta, timezone
 
 
 DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
+AUDIT_ONLY_FAMILIES = frozenset({
+    "perplexity_platform_predictions", "gemini_odds_gap_fill"})
+# Consensus fence, 28 December 2026: the governing cap is 0.35.
+DECISION_SIGNAL_CAP = 0.35
 DECISION_WEIGHT = 0.05
-DECISION_SIGNAL_CAP = 0.15
 DUPLICATE_SOURCES_MAX = 100
 DUPLICATE_SOURCE_MAX_CHARS = 200
 REFUSED_EVENT_ID_REASON = (
@@ -138,14 +145,15 @@ def _bounded_first_source(source):
 
 
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
-            role):
-    decision = group in DECISION_GROUPS
+            role="context", weight=0.0, audit_only=False):
+    # Flat group presence is retired: every decision family states
+    # its role, weight and audit flag explicitly in the registry.
     return {"group": group, "data_type": data_type,
             "lawful_route": lawful_route,
             "terms_blocker": terms_blocker, "consumer": consumer,
-            "role": "decision_maker" if decision else role,
-            "weight": DECISION_WEIGHT if decision else 0.0,
-            "affects_selections": decision}
+            "role": role, "weight": weight,
+            "affects_selections": role == "decision_maker" and not audit_only,
+            "audit_only": bool(audit_only)}
 
 
 _FIXTURE_BLOCKER = (
@@ -217,28 +225,28 @@ REGISTRY = {
         "reference route, for closing-line measurement only.",
         _CONSENSUS_BLOCKER,
         "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="decision_maker", weight=0.12),
     "live_odds_consensus": _family(
         "consensus_prediction", "market price reference",
         "Bookmaker reference and OddsPapi reference routes already "
         "in the pipeline, recorded as reference only.",
         _CONSENSUS_BLOCKER,
         "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="decision_maker", weight=0.10),
     "perplexity_platform_predictions": _family(
         "consensus_prediction", "prediction lean context",
         "Labelled unverified context only through the preview and "
         "news route already in the pipeline. No paid prediction "
         "service is called and no lean moves a pick.",
         _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="audit_only", weight=0.0, audit_only=True),
     "fixture_intel_panel": _family(
         "consensus_prediction", "panel prediction and stats context",
         "Preview search with two independent sources and the public "
         "news feed route already in the pipeline. Panel sites are "
         "not scraped.",
         _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="decision_maker", weight=0.06),
     # Group C, two language model truth families. Unverified context
     # only. A model never creates a price.
     "google_ai_mode": _family(
@@ -247,14 +255,14 @@ REGISTRY = {
         "Preview search with two independent sources before a fact "
         "enters rationale, labelled unverified until verified.",
         _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="decision_maker", weight=0.05),
     "gemini_odds_gap_fill": _family(
         "language_model_context", "briefing context, never a price",
         "Existing Gemini and Helium route for briefing and news "
         "reshaping only. A missing price stays missing and is never "
         "filled by a model.",
         _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        role="audit_only", weight=0.0, audit_only=True),
 }
 
 EXPECTED_GROUPS = {"fixture_discovery": 7,
@@ -731,6 +739,7 @@ def attach_restored_context(events, records_by_family=None,
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
                     "affects_selections": spec["affects_selections"],
+                    "audit_only": spec["audit_only"],
                     "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
@@ -754,6 +763,7 @@ def attach_restored_context(events, records_by_family=None,
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
                     "affects_selections": spec["affects_selections"],
+                    "audit_only": spec["audit_only"],
                     "unverified": spec["group"] in DECISION_GROUPS,
                     "duplicate_records": extra_total,
                     "duplicate_sources": list(extra),
@@ -772,6 +782,7 @@ def attach_restored_context(events, records_by_family=None,
                 "terms_blocker": spec["terms_blocker"],
                 "role": spec["role"], "weight": spec["weight"],
                 "affects_selections": spec["affects_selections"],
+                "audit_only": spec["audit_only"],
                 "unverified": spec["group"] in DECISION_GROUPS,
                 "duplicate_records": extra_total,
                 "duplicate_sources": list(extra),
@@ -792,7 +803,8 @@ def attach_restored_context(events, records_by_family=None,
             "terms_blocker": spec["terms_blocker"],
             "consumer": spec["consumer"], "role": spec["role"],
             "weight": spec["weight"],
-            "affects_selections": spec["affects_selections"]}
+            "affects_selections": spec["affects_selections"],
+            "audit_only": spec["audit_only"]}
         ledger.append({
             "family": family_id, "group": spec["group"],
             "consumer": spec["consumer"], "role": spec["role"],
@@ -803,9 +815,11 @@ def attach_restored_context(events, records_by_family=None,
                 "missing on every fixture"),
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"],
+            "audit_only": spec["audit_only"],
             "recorded_at": recorded_echo, **recorded_extra})
     for event in eligible:
         contributions = []
+        audit_only = []
         total = 0.0
         block = event.get("restored_endpoint_context") or {}
         for family_id, spec in REGISTRY.items():
@@ -813,6 +827,16 @@ def attach_restored_context(events, records_by_family=None,
                 continue
             row = block.get(family_id) or {}
             if row.get("status") != "present":
+                continue
+            if spec.get("audit_only") or spec.get("role") == "audit_only":
+                audit_only.append({
+                    "family": family_id, "role": "audit_only",
+                    "weight": 0.0, "affects_selections": False,
+                    "audit_only": True,
+                    "source": row.get("source"),
+                    "unverified": bool(row.get("unverified"))})
+                continue
+            if spec.get("role") != "decision_maker" or spec["weight"] <= 0:
                 continue
             value = row.get("value") if isinstance(
                 row.get("value"), dict) else {}
@@ -841,6 +865,7 @@ def attach_restored_context(events, records_by_family=None,
         event["restored_decision_signal"] = {
             "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
             "contributions": contributions,
+            "audit_only": audit_only,
             "affects_selections": bool(contributions),
             "recorded_at": recorded_echo, **recorded_extra}
     for event in events:

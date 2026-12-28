@@ -20,11 +20,15 @@ import decision_sources as ds
 
 
 def votes():
-    """Five lawful matching votes with unlike weights."""
+    """Four lawful voting votes with unlike weights.
+
+    Consensus fence, 28 December 2026: Perplexity and Gemini are
+    audit only and never join a vote sum, so the cap test uses the
+    four voting families with weights summing to 0.41.
+    """
     rows = [
-        ("betfair_exchange", 0.12, 0.9),
+        ("betfair_exchange", 0.20, 0.9),
         ("live_odds_consensus", 0.10, 0.2),
-        ("perplexity_platform_predictions", 0.06, 0.7),
         ("fixture_intel_panel", 0.06, 0.35),
         ("google_ai_mode", 0.05, 0.8),
     ]
@@ -73,7 +77,7 @@ class VoteOrderFree(unittest.TestCase):
         self.assertEqual(families, sorted(families))
 
     def test_total_cap_preserved(self):
-        # Named weights sum to 0.39, above the 0.35 cap, so the
+        # Named weights sum to 0.41, above the 0.35 cap, so the
         # scaled weights in the records must sum to the cap.
         row = leg()
         records = ds.apply_votes_to_legs([row], votes())
@@ -84,7 +88,7 @@ class VoteOrderFree(unittest.TestCase):
         row = leg()
         ds.apply_votes_to_legs([row], votes()[:1])
         self.assertAlmostEqual(
-            row["p_stats"], 0.5 + 0.12 * (0.9 - 0.5), places=12)
+            row["p_stats"], 0.5 + 0.20 * (0.9 - 0.5), places=12)
 
 
 if __name__ == "__main__":

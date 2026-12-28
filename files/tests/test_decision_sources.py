@@ -43,12 +43,10 @@ class TestDecisionSources(unittest.TestCase):
         self.assertEqual(legs[0]["p_stats"], 0.55)
 
     def test_strong_vote_flips_ranking(self):
+        # Consensus fence, 28 December 2026: Perplexity no longer
+        # votes, so this test uses only the voting families.
         legs = [leg("Home", 0.56), leg("Away", 0.54)]
         votes = ds.votes_from_context(context(
-            "perplexity_platform_predictions",
-            {"market": "1X2", "outcome": "Away",
-             "probability": 0.95}))
-        votes += ds.votes_from_context(context(
             "fixture_intel_panel",
             {"market": "1X2", "outcome": "Away",
              "probability": 0.95}))
@@ -60,14 +58,28 @@ class TestDecisionSources(unittest.TestCase):
         ranked = sorted(legs, key=lambda row: -row["final_p"])
         self.assertEqual(ranked[0]["outcome"], "Away")
 
-    def test_language_model_estimate_votes_without_price(self):
+    def test_language_model_estimate_is_audit_only_without_price(self):
+        # Consensus fence, 28 December 2026: Gemini stays an audit
+        # only record at weight zero and moves no chance.
         votes = ds.votes_from_context(context(
             "gemini_odds_gap_fill",
             {"market": "1X2", "outcome": "Home",
              "odds_estimate_probability": 0.70}))
         self.assertEqual(len(votes), 1)
         self.assertEqual(votes[0]["probability"], 0.70)
+        self.assertEqual(votes[0]["weight"], 0.0)
+        self.assertIs(votes[0]["audit_only"], True)
         self.assertTrue(votes[0]["unverified"])
+        legs = [leg("Home", 0.55)]
+        self.assertEqual(ds.apply_votes_to_legs(legs, votes), [])
+        self.assertEqual(legs[0]["p_stats"], 0.55)
+        stamp = legs[0]["decision_sources"]
+        self.assertFalse(stamp["affects_selections"])
+        self.assertEqual(stamp["contributions"], [])
+        self.assertEqual(stamp["audit_only"][0]["family"],
+                         "gemini_odds_gap_fill")
+        self.assertEqual(stamp["audit_only"][0]["weight"], 0.0)
+        self.assertIs(stamp["audit_only"][0]["audit_only"], True)
 
     def test_candidate_confidence_moves_for_slip_ranking(self):
         candidates = [{"market": "1X2", "outcome": "Home",
