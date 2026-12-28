@@ -43,7 +43,9 @@ import json
 import math
 import os
 import re
+import stat
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -316,10 +318,45 @@ def probe(sample, fetch=None, pace_seconds=1.0, sleep=time.sleep,
 
 
 def _atomic_write(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    """Write the probe record atomically through an exclusive temp.
+
+    Readers only ever see a complete old or complete new record,
+    because the text lands in a temp file in the same folder and is
+    renamed over the target. A fixed temp name could be planted as
+    a hardlink or symlink and written through, so the temp file is
+    created exclusively in the target folder, flushed and fsynced,
+    given the existing file mode with special bits masked (0o644
+    for a new file or a symlink target), then moved over the target
+    with os.replace. The byte format is unchanged: the caller text
+    written as given, utf-8 encoding, no newline added or removed.
+    A failure removes only this temp and keeps the old target,
+    under the existing contract: errors propagate to callers,
+    nothing is swallowed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".xg-reprobe-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def main(argv=None):

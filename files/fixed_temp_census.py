@@ -34,9 +34,7 @@ _LITERAL = re.compile(r"""["'][^"']*(\.tmp|_tmp)["']""")
 _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
-FROZEN_COUNTS = {
-    "xg_reprobe.py": 1,
-}
+FROZEN_COUNTS = {}
 
 
 def is_fixed_temp_line(line):
