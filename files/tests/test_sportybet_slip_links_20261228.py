@@ -14,6 +14,7 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
 import build_report  # noqa: E402
+import build_telegram_codes_message as tg  # noqa: E402
 
 NAMES_51 = [
     "Stats Best 40", "Stats Best 40 Top 5", "Stats Best 40 Top 10",
@@ -215,6 +216,82 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertEqual(split(None), [])
         self.assertEqual(split("AAA111, AAA112"),
                          ["AAA111", "AAA112"])
+
+    def _telegram_text(self, codes, slips, booking=None):
+        import json
+        import tempfile
+        from datetime import datetime, timezone
+        tmp = tempfile.mkdtemp()
+        run = os.path.join(tmp, "2026-12-02")
+        os.makedirs(run)
+        verdicts = {"date": "2026-12-02", "verdicts": [
+            {"eventId": "sr:match:%d" % i, "home": "Home%d" % i,
+             "away": "Away%d" % i, "verdict": "SELECTION",
+             "market": "1X2", "outcome": "Home", "odds": 1.9,
+             "confidence": 80, "combined_score": 90 - i,
+             "slip_eligible": True, "lb_ev": -0.05,
+             "kickoff_wat": "2026-12-02T20:00:00+01:00",
+             "odds_retrieved_at": "2026-12-02T05:30:00+00:00"}
+            for i in range(1, 6)], "strongest_5": [
+                "sr:match:%d" % i for i in range(1, 6)]}
+        docs = {"codes.json": {"date": "2026-12-02", "codes": codes},
+                "slips.json": {"date": "2026-12-02", "slips": slips},
+                "verdicts.json": verdicts}
+        if booking is not None:
+            docs["booking_2026-12-02.json"] = {
+                "date": "2026-12-02", "slips": booking}
+        for name, doc in docs.items():
+            with open(os.path.join(run, name), "w",
+                      encoding="utf-8") as f:
+                json.dump(doc, f)
+        return tg.build(run, "2026-12-02", now=datetime(
+            2026, 12, 2, 6, 0, tzinfo=timezone.utc))
+
+    def _tg_slip(self, name, category, legs=2):
+        return {"name": name, "category": category,
+                "legs": ["sr:match:%d" % i
+                         for i in range(1, legs + 1)],
+                "combined_odds": 2.5, "hit_rate": 0.4}
+
+    def test_telegram_booked_case_variant_duplicates_render_once(self):
+        # Lane 4751 blocker: telegram raw-split rendered one code
+        # in two cases as two code lines with two links.
+        text = self._telegram_text(
+            {"Steady 5": "AAA111, aaa111"},
+            [self._tg_slip("Steady 5", "steady_5")])
+        self.assertEqual(text.count("SportyBet code: AAA111"), 1)
+        self.assertNotIn("aaa111", text)
+        self.assertEqual(text.count("shareCode=AAA111"), 1)
+
+    def test_telegram_basket_case_variant_count_is_one(self):
+        text = self._telegram_text(
+            {"Singles Basket (separate codes)": "SAME11, same11"},
+            [self._tg_slip("Singles Basket (separate codes)",
+                           "singles_basket", legs=1)])
+        self.assertIn("1 separate codes", text)
+        self.assertNotIn("2 separate codes", text)
+        self.assertEqual(text.count("SportyBet code: SAME11"), 1)
+        self.assertNotIn("same11", text)
+
+    def test_telegram_alias_case_variant_suppressed(self):
+        # Second category carrying the same code in another case
+        # is the same code: never emitted again.
+        text = self._telegram_text(
+            {"Steady 5": "AAA111", "Bold 10": "aaa111"},
+            [self._tg_slip("Steady 5", "steady_5"),
+             self._tg_slip("Bold 10", "bold_10")])
+        self.assertEqual(text.count("SportyBet code: AAA111"), 1)
+        self.assertNotIn("aaa111", text)
+        self.assertNotIn("Bold 10 -", text)
+
+    def test_telegram_booking_file_code_case_variant_matches(self):
+        # Lower finding lane 4751: booking file code in another
+        # case is the same code, not a stale mismatch.
+        text = self._telegram_text(
+            {"Steady 5": "AAA111"},
+            [self._tg_slip("Steady 5", "steady_5")],
+            booking={"steady_5": {"booked": 2, "code": "aaa111"}})
+        self.assertEqual(text.count("SportyBet code: AAA111"), 1)
 
 
 if __name__ == "__main__":

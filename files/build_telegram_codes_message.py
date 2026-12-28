@@ -416,8 +416,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
 
     note, revised_old_codes = _revised(
         old_code_specs, header_date,
-                    [part.strip() for c in codes.values()
-                     if isinstance(c, str) for part in c.split(",")]
+                    [part for c in codes.values()
+                     if isinstance(c, str)
+                     for part in booking_links.split_codes(c)]
                     + [s.get("code") for s in codes_slips
                        if isinstance(s, dict)])
     top5 = strongest_five(verdicts_data, verdicts, build_time)
@@ -596,8 +597,10 @@ def build(run_dir, date, old_code_specs=None, now=None):
             _sources.append(("booking file", booked.get("booked")))
             _booked_code = booked.get("code")
             if code and isinstance(_booked_code, str) \
-                    and _booked_code.strip() and _booked_code.strip() \
-                    not in [c.strip() for c in code.split(",")]:
+                    and _booked_code.strip() \
+                    and _booked_code.strip().upper() not in [
+                        c.upper()
+                        for c in booking_links.split_codes(code)]:
                 raise SystemExit(
                     "%s booking file code %s does not match codes.json "
                     "code %s; refusing a stale leg count"
@@ -649,17 +652,24 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # renamed slip keeps its achieved name in slips.json while
         # codes.json still carries the target name, so the alias
         # line must drop even though its heading differs.
-        _code_parts = [c.strip() for c in code.split(",") if c.strip()]
+        # split_codes dedupes case insensitively (lane 4743);
+        # the emitted set holds upper-case keys so a second
+        # category carrying the same code in another case is
+        # suppressed as the same code (lane 4751).
+        _code_parts = booking_links.split_codes(code)
         if code and _code_parts and all(
-                c in _emitted_codes for c in _code_parts):
+                c.upper() in _emitted_codes for c in _code_parts):
             continue
-        if code and (heading, code) in _emitted_heading_codes:
+        if code and (heading, tuple(
+                c.upper() for c in _code_parts)) \
+                in _emitted_heading_codes:
             continue
         if is_lottery and heading not in lottery_names:
             lottery_names.append(heading)
         if code:
-            _emitted_codes.update(_code_parts)
-            _emitted_heading_codes.add((heading, code))
+            _emitted_codes.update(c.upper() for c in _code_parts)
+            _emitted_heading_codes.add((heading, tuple(
+                c.upper() for c in _code_parts)))
         plain_heading = board_presentation.plain_slip_heading(
             heading, legs=n_legs, odds=odds)
         if board_presentation.slip_label_lines(slip_cat, heading):
@@ -728,7 +738,7 @@ def build(run_dir, date, old_code_specs=None, now=None):
             block.append(
                 "Alias disclosure: %s has the identical leg set and "
                 "same code %s. It is not a separate category claim."
-                % (_alias_name, code))
+                % (_alias_name, ", ".join(_code_parts)))
         if slip_cat == "singles_basket" and n_intended and len(_code_parts) != n_intended:
             block.append(
                 "Count check: %d codes are listed. The slip record "
@@ -860,22 +870,30 @@ def build(run_dir, date, old_code_specs=None, now=None):
     # Unbooked markers are dicts, not codes — they carry no code to
     # survive, so only string codes are checked.
     missing = []
-    # Peter, 15 Dec 2026: a code without its SportyBet load link
-    # beside it is a lost delivery element, same class as a lost code.
+    # One code in two cases across categories is one code,
+    # emitted once under its first spelling (lane 4751): the
+    # safety check judges each distinct code once, first
+    # spelling in codes order, or a suppressed alias variant
+    # would read as a lost code.
+    _safety_parts = []
+    _safety_seen = set()
     for name, code in codes.items():
         if not isinstance(code, str) or not code:
             continue
         for part in booking_links.split_codes(code):
-            if booking_links.code_text(part) not in text and \
-                    ("%s %s" % (part, booking_links.load_url(part))) \
-                    not in text:
-                missing.append(part + " (SportyBet load link)")
-    for name, code in codes.items():
-        if not isinstance(code, str) or not code:
-            continue
-        for part in [c.strip() for c in str(code).split(",") if c.strip()]:
-            if part not in text:
-                missing.append(part)
+            if part.upper() not in _safety_seen:
+                _safety_seen.add(part.upper())
+                _safety_parts.append(part)
+    # Peter, 15 Dec 2026: a code without its SportyBet load link
+    # beside it is a lost delivery element, same class as a lost code.
+    for part in _safety_parts:
+        if booking_links.code_text(part) not in text and \
+                ("%s %s" % (part, booking_links.load_url(part))) \
+                not in text:
+            missing.append(part + " (SportyBet load link)")
+    for part in _safety_parts:
+        if part not in text:
+            missing.append(part)
     if missing:
         raise SystemExit("codes lost while building the message: %s"
                          % ", ".join(missing))
