@@ -50,7 +50,7 @@ class TestEspnConsumption(unittest.TestCase):
         # Arrival is not use: the ledger defect this slice closes.
         result = census.census_espn([event()], {})
         self.assertEqual(result["counts"]["present"], 1)
-        self.assertEqual(result["counts"]["joined"], 1)
+        self.assertEqual(result["counts"]["joined"], 0)
         self.assertEqual(result["counts"]["consumed"], 0)
         self.assertFalse(result["consumed_above_zero"])
         self.assertEqual(
@@ -102,12 +102,87 @@ class TestEspnConsumption(unittest.TestCase):
         missing = event(restored_endpoint_context={
             census.FAMILY: {"status": "missing", "value": None,
                             "reason": census.REASON_NO_RECORD}})
-        result = census.census_espn([missing, event()], {})
+        other = event(eventId="sr:match:99999999")
+        result = census.census_espn([missing, other], {})
         self.assertEqual(result["eligible"], 2)
         self.assertEqual(
             result["reasons"][census.REASON_NO_RECORD], 1)
         self.assertEqual(
             result["reasons"][census.REASON_PRINT_ONLY], 1)
+
+
+class TestEspnConsumptionFixLane4840(unittest.TestCase):
+    """Lane 4837 blockers, each failing first on lane 4825."""
+
+    def test_hostile_shapes_fail_closed_never_crash(self):
+        for verdicts in ("x", [verdict()], {EVENT_ID: "x"},
+                         {EVENT_ID: ["x"]}):
+            result = census.census_espn([event()], verdicts)
+            self.assertEqual(result["counts"]["consumed"], 0)
+            self.assertEqual(result["counts"]["joined"], 0)
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()}, "x")
+        self.assertEqual(result["counts"]["affected"], 0)
+        result = census.census_espn("x", {})
+        self.assertEqual(result["eligible"], 0)
+
+    def test_duplicate_event_counts_once(self):
+        result = census.census_espn(
+            [event(), event()], {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(
+            result["reasons"][census.REASON_DUPLICATE], 1)
+
+    def test_missing_identity_never_joins(self):
+        for bad_id in (None, "", 123):
+            result = census.census_espn(
+                [event(eventId=bad_id)], {bad_id: verdict()})
+            self.assertEqual(result["eligible"], 0)
+            self.assertEqual(result["counts"]["joined"], 0)
+            self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_simulated_flag_refused(self):
+        sim = event(simulated=True)
+        result = census.census_espn([sim], {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["refused_simulated"], 1)
+        self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_affected_needs_same_fixture_ablation_shape(self):
+        for ablation in ("x", verdict(eventId="sr:match:1",
+                                       probability=0.1),
+                         verdict(probability="low"),
+                         verdict(market=None, probability=0.1)):
+            result = census.census_espn(
+                [event()], {EVENT_ID: verdict()},
+                {EVENT_ID: ablation})
+            self.assertEqual(result["counts"]["consumed"], 1)
+            self.assertEqual(result["counts"]["affected"], 0)
+
+    def test_reason_closed_and_source_time_shape(self):
+        hostile = event(restored_endpoint_context={
+            census.FAMILY: {"status": "missing", "value": None,
+                            "reason": "javascript:alert(1)"}})
+        result = census.census_espn([hostile], {})
+        self.assertNotIn("javascript:alert(1)", result["reasons"])
+        self.assertEqual(
+            result["reasons"][census.REASON_NO_RECORD], 1)
+        for row in (espn_row(source=123),
+                    espn_row(retrieved_at=True),
+                    espn_row(retrieved_at="not a time")):
+            bad = verdict(restored_endpoint_context={
+                census.FAMILY: row})
+            result = census.census_espn(
+                [event()], {EVENT_ID: bad})
+            self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_verdict_without_identity_not_joined(self):
+        anon = verdict()
+        del anon["eventId"]
+        result = census.census_espn([event()], {EVENT_ID: anon})
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
 
 
 if __name__ == "__main__":
