@@ -18,10 +18,14 @@
 // so building the shape by assignment cannot hide a site either. An
 // alias scan also follows a plain second name for the same object, so
 // completing the shape through the alias, or spreading the alias of
-// a remembered base, cannot hide a site either.
+// a remembered base, cannot hide a site either. A computed key that
+// plainly names an outcome field, quoted, joined, template or held
+// in a same-file name, is read as that field, so spelling the key
+// indirectly cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of imported, parameter or
-// call-result values, mutation through a computed key or a helper
+// call-result values, a computed key built from a call, a parameter,
+// an import or a template expression, mutation through a helper
 // call, an alias passed through a function call or returned from
 // one, and deletion of a field are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
@@ -340,6 +344,48 @@ const MUTATION_FIELDS = [
   'kind', 'auth', 'provider', 'hostedCheckoutUrl', 'checkoutUrl', 'url',
 ];
 
+// Plain string assignments in file order, so a name holding a field
+// name resolves to its latest value before each use. A template with
+// an expression inside is not a plain field name and is not kept.
+function stringAssignments(clean) {
+  const assignments = [];
+  const pattern = /(?<![\w$.])(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])\s*(['"`])((?:(?!\2)[^\\])*)\2\s*(?=[;\n,)])/g;
+  for (const match of clean.matchAll(pattern)) {
+    if (match[3].includes('${')) continue;
+    assignments.push({ at: match.index, name: match[1], value: match[3] });
+  }
+  return assignments;
+}
+
+// Computed keys that plainly name an outcome field are rewritten as
+// that field before every scan runs, so a joined, template, quoted
+// or named key counts exactly like the plain spelling and no scan
+// counts it twice. Only the outcome fields above are rewritten. Any
+// other computed key, and a key built from a call or an expression,
+// is left exactly as written, a named limit in the header.
+function normalizeComputedKeys(clean) {
+  const fields = new Set(MUTATION_FIELDS);
+  const strings = stringAssignments(clean);
+  const quoted = String.raw`(?:'[^']*'|"[^"]*"|` + '`[^`]*`' + String.raw`)`;
+  const pattern = new RegExp(
+    String.raw`\[\s*(?:(${quoted}(?:\s*\+\s*${quoted})*)|([A-Za-z_$][\w$]*))\s*\](\s*(?::|=(?![=>])))`,
+    'g',
+  );
+  return clean.replace(pattern, (whole, joined, name, suffix, at) => {
+    let field = null;
+    if (joined) {
+      field = [...joined.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)]
+        .map((part) => part[1] ?? part[2] ?? part[3]).join('');
+    } else {
+      const latest = [...strings].reverse()
+        .find((item) => item.name === name && item.at < at);
+      field = latest?.value ?? null;
+    }
+    if (!fields.has(field)) return whole;
+    return suffix.trimStart().startsWith(':') ? `${field}${suffix}` : `.${field}${suffix}`;
+  });
+}
+
 // Counts placeholder success shapes completed by assigning fields
 // after the object exists. The last literal assigned to a name holds
 // one half, field assignments after it hold the other, and a shape
@@ -348,8 +394,8 @@ const MUTATION_FIELDS = [
 // does not already count under the line, block or spread scans. A
 // field overwritten by mutation drops its literal evidence, so an
 // honest overwrite stays honest. Honest rules carry over from
-// shapeHit and the local mock guard. Mutation through a computed
-// key or a helper call stays unseen, a named limit above.
+// shapeHit and the local mock guard. Mutation through a helper
+// call stays unseen, a named limit above.
 function countMutationSites(text) {
   const clean = blankComments(text);
   const blocks = braceBlocks(clean);
@@ -436,7 +482,9 @@ function walk(dir, root, counts) {
     } else if (isProductionFile(entry.name)) {
       const path = join(dir, entry.name);
       let sites = 0;
-      const text = readFileSync(path, 'utf8');
+      // Comments blanked and computed outcome keys read as the field
+      // they name, once, so every scan below sees the same shape.
+      const text = normalizeComputedKeys(blankComments(readFileSync(path, 'utf8')));
       // Placeholder calls count only while the file defines the
       // helper returning ok true. Once the helper returns ok false
       // with a named reason, its call sites are honest shapes. The
