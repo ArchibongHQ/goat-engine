@@ -318,22 +318,27 @@ export const recordedLinkSources = (row) => {
     // Lane 4848: every source present is checked. The snapshot
     // bound only guards hostile size: sources past it name
     // rebuilt_mismatch through a sentinel.
-    // Lane 4864: one consistent bound decision. The length is
-    // read once, the snapshot takes one past the bound, and a
-    // sentinel follows any extra entry either read saw, so a
-    // proxy whose length shrinks between reads cannot hide a
-    // forged source past the bound. A throwing or non-numeric
-    // length, or a present entry at the bound index beside a
-    // length at the bound, also names mismatch.
+    // Lane 4864: one consistent bound decision, so a proxy
+    // whose length shrinks between reads cannot hide a forged
+    // source past the bound.
+    // Lane 4890: length is never trusted for inclusion. Indices
+    // up to the bound are read directly, so a length lying low,
+    // negative, or shrinking inside a snapshot cannot hide a
+    // forged source inside the bound. A present entry at or
+    // past the claimed length, a throwing index read, or a
+    // claimed length that is negative, non-integer, non-finite,
+    // or past the bound names mismatch through a sentinel.
     let len = null;
     try { len = extra.length; } catch { len = null; }
-    const snap = snapshotRows(extra, 2001);
-    out.push(...snap.slice(0, 2000));
-    let pastBound = snap.length > 2000
-      || !Number.isFinite(len) || len > 2000;
-    if (!pastBound) {
-      try { pastBound = extra[2000] !== undefined; }
-      catch { pastBound = true; }
+    let pastBound = !Number.isInteger(len) || len < 0 || len > 2000;
+    for (let i = 0; i <= 2000; i += 1) {
+      let value;
+      try { value = extra[i]; } catch { pastBound = true; continue; }
+      if (value === undefined) continue;
+      if (i >= 2000 || (Number.isInteger(len) && i >= len)) {
+        pastBound = true;
+      }
+      if (i < 2000) out.push(value);
     }
     if (pastBound) out.push({});
   } else if (extra !== null && extra !== undefined && extra !== '') {
