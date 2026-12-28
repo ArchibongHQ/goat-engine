@@ -307,22 +307,41 @@ export function linkStatusFor(rawCode, recorded, prior = null) {
 }
 // All recorded link spellings on a row, both field names, plus
 // any extra sources a caller collected into recordedLinks.
-// Bounded and fail closed: a hostile container reads as absent.
-const recordedLinks = (row) => {
+// Each field is read once. Bounded and fail closed: a hostile
+// container names rebuilt_mismatch through a sentinel, never
+// canonical by silence. Exported so board-feed and the user
+// dashboard share this one helper instead of re-reading fields.
+export const recordedLinkSources = (row) => {
   const out = [readField(row, 'loadUrl'), readField(row, 'load_url')];
   const extra = readField(row, 'recordedLinks');
   if (Array.isArray(extra)) {
     // Lane 4848: every source present is checked. The snapshot
     // bound only guards hostile size: sources past it name
-    // rebuilt_mismatch through a sentinel, never canonical by
-    // silence, and index reads fail closed on proxy traps.
-    out.push(...snapshotRows(extra, 2000));
-    try { if (extra.length > 2000) out.push({}); } catch { out.push({}); }
+    // rebuilt_mismatch through a sentinel.
+    // Lane 4864: one consistent bound decision. The length is
+    // read once, the snapshot takes one past the bound, and a
+    // sentinel follows any extra entry either read saw, so a
+    // proxy whose length shrinks between reads cannot hide a
+    // forged source past the bound. A throwing or non-numeric
+    // length, or a present entry at the bound index beside a
+    // length at the bound, also names mismatch.
+    let len = null;
+    try { len = extra.length; } catch { len = null; }
+    const snap = snapshotRows(extra, 2001);
+    out.push(...snap.slice(0, 2000));
+    let pastBound = snap.length > 2000
+      || !Number.isFinite(len) || len > 2000;
+    if (!pastBound) {
+      try { pastBound = extra[2000] !== undefined; }
+      catch { pastBound = true; }
+    }
+    if (pastBound) out.push({});
   } else if (extra !== null && extra !== undefined && extra !== '') {
     out.push(extra);
   }
   return out;
 };
+const recordedLinks = recordedLinkSources;
 // Reason labels are bounded the same way, with room for a full
 // plain sentence. A label carrying markup or a code shaped token
 // falls back to the fixed reason for that row state.

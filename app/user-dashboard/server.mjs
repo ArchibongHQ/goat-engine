@@ -14,7 +14,7 @@ import {
 } from './dashboard-core.mjs';
 import { liveScoresFromSearch } from '../blocked-slice/index.mjs';
 import { loadBoard, boardForTier } from '../public-app/board-feed.mjs';
-import { linkStatusFor, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { linkStatusFor, recordedLinkSources, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
@@ -54,7 +54,7 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
         linkStatus: ['canonical', 'rebuilt_mismatch', 'no_code', 'code_refused']
           .includes(x.linkStatus) && x.loadUrl === sportyBetLoadUrl(x.code)
           ? x.linkStatus
-          : linkStatusFor(x.code, [x.loadUrl, x.load_url], x.linkStatus),
+          : linkStatusFor(x.code, recordedLinkSources(x), x.linkStatus),
         legs: x.legs || 0, combinedOdds: x.combinedOdds ?? null,
         status: x.status, copyText: validBookingCode(x.code),
       })),
