@@ -626,6 +626,7 @@ const boundDate = (value) => typeof value === 'string'
 // generated_at_utc on any served path sharing this helper.
 // Lane 4922: exported so the board feed served paths share
 // this one helper instead of a local free text bound.
+// Lane 4946: the admin board runs path shares it too.
 export const boundTimestamp = (value) => {
   if (typeof value !== 'string' || value.length > 64) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
