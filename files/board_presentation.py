@@ -312,8 +312,10 @@ def parse_time(value):
 
 
 def kickoff(v):
-    return parse_time((v or {}).get("kickoff_wat")
-                      or (v or {}).get("kickoff"))
+    # Non-dict row fails closed through _row, lane 5821:
+    # bookable and started read kickoff through here.
+    v = _row(v)
+    return parse_time(v.get("kickoff_wat") or v.get("kickoff"))
 
 
 def bookable(v, booking_time):
@@ -332,10 +334,13 @@ def started(v, booking_time):
 
 def _row(v):
     """One row normaliser for every presentation entry point,
-    lane 5805: a non-dict row reads as no selection and
-    fails closed, never raises, at gate, reason, label,
-    card, headline, card headline, no bet reason and
-    ranking labels alike."""
+    lane 5805 and lane 5821: a non-dict row reads as no
+    selection and fails closed, never raises, at gate,
+    reason, label, card, headline, card headline, no bet
+    reason, ranking labels, kickoff, bookable, started,
+    headline EV, raw edge diagnostic, leg odds age,
+    coverage vector, thin tier and story conflict line
+    alike."""
     return v if isinstance(v, dict) else {}
 
 
@@ -1014,7 +1019,8 @@ def headline_ev(v):
     """Q2: the one headline EV, recomputed from the GOAT probability
     (confidence, push split) and the printed odds, in points per 100
     staked. A stamped ev_value on another basis never headlines."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5821.
+    v = _row(v)
     odds = _num(v.get("odds"))
     win = _num(v.get("p_win_pct"))
     if win is None:
@@ -1039,7 +1045,8 @@ def value_wording(ev):
 
 def raw_edge_diagnostic(v):
     """Raw edge stays in diagnostics, with its definition."""
-    raw = _num((v or {}).get("raw_edge"))
+    # Non-dict row fails closed through _row, lane 5821.
+    raw = _num(_row(v).get("raw_edge"))
     if raw is None:
         return ""
     return ("Diagnostics: raw price margin %+.1f points before "
@@ -1048,7 +1055,9 @@ def raw_edge_diagnostic(v):
 
 
 def _age_minutes(v, now):
-    stamp = parse_time((v or {}).get("odds_retrieved_at"))
+    # Non-dict row fails closed through _row, lane 5821:
+    # leg_odds_age reads the odds stamp through here.
+    stamp = parse_time(_row(v).get("odds_retrieved_at"))
     bt = parse_time(now)
     if stamp is None or bt is None:
         return None
@@ -1057,6 +1066,8 @@ def _age_minutes(v, now):
 
 def leg_odds_age(v, now):
     """Q5 per-leg age, over-4h flag for the slip reprice need."""
+    # Non-dict row fails closed through _row, lane 5821.
+    v = _row(v)
     minutes = _age_minutes(v, now)
     if minutes is None:
         return {"minutes": None, "over_4h": None,
@@ -1069,7 +1080,7 @@ def leg_odds_age(v, now):
                 "text": "odds stamp is in the future (stamp error, "
                         "age not claimed)"}
     text = "odds age %s" % label
-    if over and not (v or {}).get("repriced_at_booking"):
+    if over and not v.get("repriced_at_booking"):
         text += " (over 4h: live reprice needed before slip use)"
     return {"minutes": minutes, "over_4h": over, "text": text}
 
@@ -1604,7 +1615,8 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     League fixture carries xG, Elo, injuries, weather and
     previews in enrichment_v2.json, and reading the verdict
     alone printed every card as thin with an empty vector."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5821.
+    v = _row(v)
     enrich = enrich if isinstance(enrich, dict) else (
         v.get("enrichment") if isinstance(v.get("enrichment"), dict)
         else {})
@@ -1740,7 +1752,8 @@ def coverage_vector(v, now=None, enrich=None, event=None):
 def is_thin_tier(v, now=None, enrich=None, event=None):
     """Thin-data rule mapped to the tier (Q15): the old score<40
     rule and the tier agree on thin, either one flags it."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5821.
+    v = _row(v)
     if v.get("thin_data") or v.get("verdict_thin_data") \
             or v.get("story_thin_data"):
         return True
@@ -1776,7 +1789,8 @@ def story_conflict_line(v):
     does not apply. The line names the rule that chose the
     printed leg and both audit labels. The story pick shows
     only when it passes the slip gates."""
-    v = v or {}
+    # Non-dict row fails closed through _row, lane 5821.
+    v = _row(v)
     if "story_unaligned" not in _labels(v) \
             and not v.get("story_unaligned"):
         return ""

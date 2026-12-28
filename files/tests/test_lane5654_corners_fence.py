@@ -44,6 +44,16 @@ every presentation entry point, gate_pass, watchlist_reason,
 pick_label, card_text, headline_pass, card_headline,
 no_bet_reason and ranking_labels, so a non-dict row fails
 closed at each of them without raising.
+
+Lane 5817 security review found the same non-dict shape
+still raising at the remaining public entry points, and
+lane 5821 closes it at the shared root: kickoff, bookable
+and started through kickoff, headline_ev,
+raw_edge_diagnostic, leg_odds_age through _age_minutes,
+coverage_vector, is_thin_tier and story_conflict_line all
+read the row through the one normaliser, so a list, string,
+integer or boolean row fails closed at every public
+presentation entry point without raising.
 """
 import copy
 import os
@@ -443,6 +453,36 @@ class TestMaskingAndEntryPointsLane5805(unittest.TestCase):
             self.assertIn("code", reason, bad)
             self.assertEqual(
                 board_presentation.ranking_labels(bad), [], bad)
+
+
+class TestRemainingEntryPointsLane5821(unittest.TestCase):
+    def test_non_dict_rows_fail_closed_remaining_entry_points(self):
+        # Lane 5817: these public entry points opened with a
+        # truthiness fallback and then called .get, so a
+        # non-dict row raised instead of failing closed.
+        for bad in (["corner"], "corner", 123, True):
+            self.assertIsNone(
+                board_presentation.kickoff(bad), bad)
+            self.assertFalse(
+                board_presentation.bookable(bad, NOW), bad)
+            self.assertFalse(
+                board_presentation.started(bad, NOW), bad)
+            self.assertIsNone(
+                board_presentation.headline_ev(bad), bad)
+            self.assertEqual(
+                board_presentation.raw_edge_diagnostic(bad),
+                "", bad)
+            age = board_presentation.leg_odds_age(bad, NOW)
+            self.assertIsNone(age["minutes"], bad)
+            self.assertIsNone(age["over_4h"], bad)
+            cov = board_presentation.coverage_vector(bad, NOW)
+            self.assertEqual(cov["tier"], "thin", bad)
+            self.assertEqual(cov["present"], 0, bad)
+            self.assertTrue(
+                board_presentation.is_thin_tier(bad, NOW), bad)
+            self.assertEqual(
+                board_presentation.story_conflict_line(bad),
+                "", bad)
 
 
 if __name__ == "__main__":
