@@ -617,6 +617,13 @@ for mid in sorted(set(parsed_stats) & set(parsed_timeline)):
     for side in ("home", "away"):
         if st[side].get("fouls") == 0 and tl["freekicks"][side] >= 5:
             excl.add("fouls")
+    # throw-ins and goal kicks: no timeline events for either family, so a
+    # zero beside a timeline that saw play is suspect, never a real zero
+    # averaged into the rate (lane 4427 slice A).
+    for fam in ("throw_ins", "goal_kicks"):
+        if tl.get("n_events", 0) > 0 and any(
+                st[side].get(fam) == 0 for side in ("home", "away")):
+            excl.add(fam)
     if excl:
         suspect[mid] = excl
         for f in excl:
@@ -706,7 +713,7 @@ def team_rates(ev, side):
     out["status"] = "Verified" if n >= 5 else "Insufficient sample - shrunk to league mean"
     for fam in ("corners", "shots_on_target", "shots_off_target", "shots_blocked",
                 "goal_attempts", "fouls", "offsides", "yellow_cards", "red_cards",
-                "possession", "free_kicks"):
+                "possession", "free_kicks", "throw_ins", "goal_kicks"):
         fors = [r[fam + "_for"] for r in usable if r.get(fam + "_for") is not None]
         ags = [r[fam + "_against"] for r in usable if r.get(fam + "_against") is not None]
         raw_for = sum(fors) / len(fors) if fors else None
@@ -719,6 +726,8 @@ def team_rates(ev, side):
                     "against_avg": shrink(raw_ags, len(ags), prior),
                     "against_n": len(ags),
                     "league_mean_prior": round(prior, 2) if prior is not None else None}
+        if fam in ("throw_ins", "goal_kicks") and not fors and not ags:
+            out[fam]["status"] = "Not publicly available"
     # combined expected corners + total-corners hit rates
     totals = [r["total_corners"] for r in usable if r.get("total_corners") is not None]
     if totals:

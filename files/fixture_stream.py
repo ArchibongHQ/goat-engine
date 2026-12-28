@@ -761,7 +761,8 @@ def iter_json_object(path, strict=False):
 
 
 _NGR_ROW_FIELDS = ("corners_for", "corners_against", "shots_blocked_for",
-                   "goal_attempts_for", "throw_ins_for",
+                   "goal_attempts_for", "throw_ins_for", "throw_ins_against",
+                   "goal_kicks_for", "goal_kicks_against",
                    "shots_on_target_for", "shots_on_target_against",
                    "cards_for", "cards_against")
 
@@ -781,7 +782,7 @@ def _slim_ngr(ngr):
                     for row in (d.get("per_match") or [])
                     if isinstance(row, dict)]}
         for keep in ("corners_lastxextended", "season_average_fallback",
-                     "corners"):
+                     "corners", "throw_ins", "goal_kicks"):
             if isinstance(d.get(keep), dict):
                 slim[keep] = d[keep]
         out[side] = slim
@@ -791,7 +792,7 @@ def _slim_ngr(ngr):
 def load_non_goal_rates(path):
     """{eventId: slim non_goal_rates} streamed from enrichment_v2.json.
 
-    Only the fields corners pricing/pressure read survive; the rest
+    Only the fields corners and count-family pricing/pressure read survive; the rest
     of each fixture's enrichment is parsed one entry at a time and
     discarded, so peak memory is one entry plus the slim map."""
     rates = {}
