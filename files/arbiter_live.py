@@ -50,6 +50,8 @@ CORE_FIELDS = (
     "probability_source", "p_push", "oracle_imported_revision", "oracle_status",
     "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
     "oracle_stats_src", "oracle_fixture_class",
+    "oracle_data_tier", "oracle_story_family", "oracle_story_strength",
+    "oracle_p_stats", "oracle_delta_p",
 )
 SECRET_KEY = re.compile(r"(key|token|secret|password|credential|auth)", re.I)
 
@@ -273,6 +275,102 @@ def _bound_market_id(fixture, leg):
         "identifier in the frozen bucket for %s %s %s"
         % (leg.get("market_name"), leg.get("specifier"),
            leg.get("outcome")))
+
+
+def _is_number(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value == value and abs(float(value)) != float("inf"))
+
+
+def _persisted_engine_leg(clean, core, fixture):
+    """One full engine leg for the board record, or None.
+
+    Best 40 slice 1. A pick card persists its exact identity,
+    market identifier, frozen odds, engine probability, kickoff
+    and engine name. An Oracle leg also persists its rank fields
+    and names itself unrankable, with each missing field named,
+    when any rank field is absent. It is never ranked on
+    probability as a quiet fallback. A no bet card persists
+    None, never a substitute leg.
+    """
+    if not isinstance(clean, dict) or clean.get("decision") != "pick":
+        return None
+    leg = clean.get("leg") or {}
+    if not leg.get("market_name") or not leg.get("outcome"):
+        return None
+    market_id, identity_fault = _bound_market_id(fixture, leg)
+    out = {
+        "engine": clean.get("engine"),
+        "event_id": str(clean.get("event_id")),
+        "market": leg.get("market_name"),
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg.get("outcome"),
+        "market_id": market_id,
+        "booking_identity_fault": identity_fault,
+        "odds": clean.get("odds"),
+        "probability": clean.get("probability"),
+        "kickoff": fixture.get("kickoff"),
+    }
+    if clean.get("engine") == "oracle":
+        core = core or {}
+        rank = {
+            "data_tier": core.get("oracle_data_tier"),
+            "story_family": core.get("oracle_story_family"),
+            "story_strength": core.get("oracle_story_strength"),
+            "p_stats": core.get("oracle_p_stats"),
+            "delta_p": core.get("oracle_delta_p"),
+        }
+        # Story strength may be absent by design. The Oracle
+        # rank method then falls back to data tier, stats chance
+        # and delta, so only the other four fields gate rankable.
+        missing = [name for name in
+                   ("data_tier", "story_family", "p_stats", "delta_p")
+                   if rank[name] is None
+                   or (name != "story_family"
+                       and not _is_number(rank[name]))]
+        out.update(rank)
+        out["rankable"] = not missing
+        out["unrankable_reason"] = (
+            None if not missing else
+            "oracle_rank_fields_missing: " + ", ".join(missing))
+    return out
+
+
+def engine_legs(goat_clean, goat_core, oracle_clean, oracle_core,
+                fixture, record):
+    """Both persisted engine legs plus agreement detail.
+
+    Exact agreement means identical market, specifier and
+    outcome on both pick cards, whatever the chance gap. The
+    stamped flag keeps its current meaning from the Arbiter
+    record, same leg with chances within ten points, and both
+    chances plus the gap persist so a weak exact agreement
+    prints its weakness instead of hiding behind the label.
+    """
+    goat = _persisted_engine_leg(goat_clean, goat_core, fixture)
+    oracle = _persisted_engine_leg(oracle_clean, oracle_core, fixture)
+    exact = bool(
+        goat and oracle
+        and (goat["market"], goat["specifier"], goat["outcome"])
+        == (oracle["market"], oracle["specifier"], oracle["outcome"]))
+    goat_p = goat.get("probability") if goat else None
+    oracle_p = oracle.get("probability") if oracle else None
+    gap = (abs(float(goat_p) - float(oracle_p))
+           if _is_number(goat_p) and _is_number(oracle_p) else None)
+    record = record or {}
+    return {
+        "goat": goat,
+        "oracle": oracle,
+        "agreement": {
+            "exact": exact,
+            "goat_probability": goat_p,
+            "oracle_probability": oracle_p,
+            "gap": gap,
+            "stamped": bool(arbiter_core.agreement_fact(record)),
+            "strong": record.get("strong_agreement") is True,
+        },
+    }
 
 
 def _final_pick(clean, core, record, fixture, bucket_hash=None,
@@ -665,6 +763,9 @@ def run_live(bundle, checker=None, routes=None):
             "record": record, "presentation": presentation,
             "goat_card": dict(goat_clean, core=goat_core),
             "oracle_card": dict(oracle_clean, core=oracle_core),
+            "engine_legs": engine_legs(
+                goat_clean, goat_core, oracle_clean, oracle_core,
+                fixture, record),
             "final_pick": final_pick,
         })
 
