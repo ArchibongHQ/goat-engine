@@ -85,7 +85,9 @@ class CronOrderTest(unittest.TestCase):
         line = owner[0]
         self.assertIn("before the AI MODE BACKFILL STEP", line)
         self.assertIn("sole owner claim", line)
-        self.assertIn("--gate-only", line)
+        self.assertNotIn("--gate-only", line)
+        self.assertLess(text.index("--mode backfill"),
+                        text.index("--gate-only"))
         self.assertNotIn(
             "aimode_owner_caller.py --run-dir <run folder> "
             "--date <board date>", line)
