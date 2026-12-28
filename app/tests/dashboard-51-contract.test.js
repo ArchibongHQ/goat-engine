@@ -334,3 +334,48 @@ test('honest names beside embedded shapes still named, contract resolves first',
     ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
   ]);
 });
+
+// Lane 5914: lane 5910 fresh and lane 5911 security reaffirm
+// blockers. Lowercase padding or filler between uppercase
+// pieces split the run scan, so the exact code pieces printed
+// back in kept fields however the filler was spelled.
+test('filler split strict six codes in kept fields are not echoed', () => {
+  const bad = ['ABC xDEF', 'ABCx DEF', 'A xBCDEF', 'ABCDE xF',
+    'AB x CD EF', 'ABC x DEF', 'AB CD xEF', 'Fans ABC xDEF',
+    'ABC and DEF', 'ABC Fans DEF', 'ABC xy DEF', 'AB x CDEF',
+    'ABC x DE F', 'A B x C D E F', 'ABCxDE F', 'ABxCD EF',
+    'AxB CxD ExF', '12x34 56'];
+  for (const value of bad) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: value, code: 'LEAK5' }]);
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes(value), value);
+    assert.ok(!text.includes('ABCDEF'), value);
+    assert.ok(rows.every((r) => r.code === null), value);
+  }
+});
+
+test('honest names beside filler shapes still named, contract resolves first', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'mystery', name: 'Mystery' },
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'xg_fans_10', name: 'xG Fans 10' },
+    { category: 'goat_fans', name: 'GOAT Fans' },
+    { category: 'ai_mode_fans', name: 'AI Mode Fans' },
+    { category: 'u21_fans', name: 'U21 Fans' },
+    { category: 'double_pick', name: 'Double Pick' },
+    { category: 'NONSENIOR', name: 'NONSENIOR' },
+    { category: 'x_row', name: 'Oracle and GOAT Best 40' },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.category, r.name]), [
+    ['mystery', 'Mystery'],
+    ['top_20_fans', 'Top 20 Fans'],
+    ['xg_fans_10', 'xG Fans 10'],
+    ['goat_fans', 'GOAT Fans'],
+    ['ai_mode_fans', 'AI Mode Fans'],
+    ['u21_fans', 'U21 Fans'],
+    ['steady_2', 'Double Pick'],
+    ['NONSENIOR', "Women's, youth & reserve"],
+    ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
+  ]);
+});

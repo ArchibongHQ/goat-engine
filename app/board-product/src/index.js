@@ -206,38 +206,30 @@ function resolve51(entry) {
 // inside a longer name, a share link, or a script shaped name
 // all refuse, so code stripped holds for the name fields too.
 // A strict six code is six uppercase letters or digits, and
-// padding it cannot print it back: a run of six or more
-// consecutive uppercase letters or digits anywhere in the
-// value, a split run of short uppercase pieces joining to
-// six or more, and six uppercase letters or digits inside
-// one token all refuse, ABCDEF, ABCDEF7, ABCDEFx, AB CD EF,
-// ABCD EFGH, A1 B2 C3. An unknown all-caps word of six or
-// more letters names a placeholder instead of printing,
-// which fails closed on a row never shown with a code.
+// padding it cannot print it back: a kept value carrying six
+// or more uppercase letters or digits in total, in order,
+// refuses however lowercase filler, separators or padding
+// split them, ABCDEF, ABCDEF7, ABCDEFx, AB CD EF, ABC xDEF,
+// ABC and DEF, ABC Fans DEF, A1 B2 C3. An unknown name
+// carrying six or more uppercase letters or digits in total
+// names a placeholder instead of printing, which fails
+// closed on a row never shown with a code.
 // Honest names carry short numbers only, Top 20 Fans, xG 10,
 // Mystery, and contract names resolve before this guard is
 // reached, so a contract name is never refused by it.
 function codeShaped(v) {
   if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
   if (/=/.test(v)) return true;
-  if (/[A-Z0-9]{6,}/.test(v)) return true;
+  // Total count: six or more uppercase letters or digits in
+  // the whole value refuse, in order, however lowercase
+  // filler, separators or padding split them, ABC xDEF,
+  // ABC and DEF, ABC Fans DEF, AxB CxD ExF. Counting pieces
+  // in runs let one lowercase letter reset the scan, so the
+  // exact code pieces printed back. Honest names carry
+  // fewer in total, GOAT Fans, AI Mode Fans, U21 Fans, and
+  // contract names resolve before this guard is reached.
+  if ((v.match(/[A-Z0-9]/g) ?? []).length >= 6) return true;
   const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  // Split run scan: consecutive uppercase or digit pieces
-  // joining to six or more refuse. A piece at a token edge
-  // counts with its neighbours, AB CDEFx and xABC DEF, and
-  // six uppercase letters or digits inside one token refuse
-  // however lowercase padding splits them, ABCxDEF. A mixed
-  // case word carrying fewer breaks the run, so honest
-  // names stay named.
-  let run = 0;
-  for (const t of tokens) {
-    const upper = (t.match(/[A-Z0-9]/g) ?? []).length;
-    if (upper >= 6) return true;
-    const lead = t.match(/^[A-Z0-9]+/)?.[0].length ?? 0;
-    if (run + lead >= 6) return true;
-    const trail = t.match(/[A-Z0-9]+$/)?.[0].length ?? 0;
-    run = /^[A-Z0-9]+$/.test(t) ? run + t.length : trail;
-  }
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     const letters = (t.match(/[A-Za-z]/g) ?? []).length;
