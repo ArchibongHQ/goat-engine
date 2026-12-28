@@ -46,6 +46,15 @@ Rules enforced here, in one place:
   a held identical row whose journal record is corrupt, carries
   no code, or matches the leg set hash while its counts or
   category mismatch.
+- Work is bounded by the product rules: at most 50 legs in one
+  native category, at most 25 entries in one resolve, one entry
+  per native kind, and reload legs under the same leg cap.
+  Excess and duplicate entries hold by name without leg work.
+  Combined odds must stay finite, so the journal builder never
+  writes a record its own validator rejects. An empty reason
+  carrying control or format characters, including bidi
+  overrides and unicode line separators, falls back to the
+  honest default instead of printing display spoofing text.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -53,6 +62,7 @@ Rules enforced here, in one place:
 """
 import math
 import re
+import unicodedata
 
 import booking_journal
 import booking_links
@@ -67,6 +77,12 @@ PRINT_ONLY = {
 
 BOOKING_ELIGIBLE = tuple(
     kind for kind in DISPLAY if kind not in PRINT_ONLY)
+
+# Product bounds, lane 4903: no native slip lawfully carries
+# more than 50 legs, and the resolver contract is the 25 native
+# kinds in DISPLAY, one entry per kind.
+MAX_NATIVE_LEGS = 50
+MAX_NATIVE_ENTRIES = len(DISPLAY)
 
 
 def _text(value):
@@ -124,12 +140,25 @@ def _event_text(value):
 
 
 def _safe_reason(value, fallback):
-    """Bounded plain reason text, never raw markup or a scheme."""
-    if type(value) is not str:
+    """Bounded plain reason text, never raw markup or a scheme.
+
+    Control and format characters refuse the whole reason:
+    bidi overrides, zero width and soft hyphen shapes, and
+    unicode line or paragraph separators can visually reorder
+    or hide printed text on the report or dashboard. Ordinary
+    whitespace stays lawful and is normalised below.
+    """
+    if type(value) is not str or len(value) > 1024:
         return fallback
     if "<" in value or ">" in value or re.search(
             r"(?i)\b(?:javascript|data|vbscript)\s*:", value):
         return fallback
+    for char in value:
+        if char in "\t\n\r":
+            continue
+        if unicodedata.category(char) in (
+                "Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"):
+            return fallback
     text = value
     text = " ".join(text.split())[:160].strip()
     return text or fallback
@@ -256,6 +285,10 @@ def _checked_legs(entry):
         raw_legs = []
     if type(raw_legs) not in (list, tuple):
         raise ValueError("native legs are not a list")
+    if len(raw_legs) > MAX_NATIVE_LEGS:
+        raise ValueError(
+            "native category carries more than %d legs; held, "
+            "never booked" % MAX_NATIVE_LEGS)
     legs = []
     seen = set()
     for raw in raw_legs:
@@ -280,7 +313,26 @@ def _checked_legs(entry):
                 "duplicate leg identity in one native category")
         seen.add(identity)
         legs.append(leg)
+    _combined_odds(legs)
     return legs
+
+
+def _combined_odds(legs):
+    """Combined odds, refusing a non-finite product by name.
+
+    The leg cap and the per leg odds bound keep the product
+    finite today. This guard is the shared root if either
+    bound ever moves, so the journal builder can never write
+    a totalOdds its own validator rejects.
+    """
+    combined = 1.0
+    for leg in legs:
+        combined *= leg["odds"]
+        if not math.isfinite(combined):
+            raise ValueError(
+                "native combined odds overflow; held, never "
+                "booked")
+    return combined
 
 
 def journal_record_for(entry, code, reload_verified=False):
@@ -308,9 +360,7 @@ def journal_record_for(entry, code, reload_verified=False):
     if type(code) is not str:
         raise ValueError("not a booking code (shape only)")
     code = booking_links.validate_share_code(code)
-    combined = 1.0
-    for leg in legs:
-        combined *= leg["odds"]
+    combined = _combined_odds(legs)
     return {
         "category": kind,
         "name": DISPLAY[kind],
@@ -361,6 +411,10 @@ def _reload_check(kind, legs, code, reload_legs):
         return False, "reload proof missing for the journal code", []
     if type(supplied) not in (list, tuple):
         return False, "reload legs are not a list", []
+    if len(supplied) > MAX_NATIVE_LEGS:
+        return False, ("reload legs carry more than %d legs; "
+                       "reload proof refused"
+                       % MAX_NATIVE_LEGS), []
     try:
         reloaded = [journal_leg(leg) for leg in supplied]
     except ValueError as exc:
@@ -418,9 +472,27 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     identity_sets = []
     tombstoned = set()
     journal_blocked = set()
-    for entry in entries:
+    seen_kinds = set()
+    for index, entry in enumerate(entries):
         entry = entry if type(entry) is dict else {}
+        if index >= MAX_NATIVE_ENTRIES:
+            rows.append(_row(
+                entry, "held",
+                "native entries exceed the %d native kinds; "
+                "excess entry held, never booked"
+                % MAX_NATIVE_ENTRIES))
+            identity_sets.append(None)
+            continue
         kind = entry.get("category")
+        if type(kind) is str:
+            if kind in seen_kinds:
+                rows.append(_row(
+                    entry, "held",
+                    "duplicate native category entry; held, "
+                    "never booked"))
+                identity_sets.append(None)
+                continue
+            seen_kinds.add(kind)
         if type(kind) is not str:
             rows.append(_row(
                 entry, "held",
