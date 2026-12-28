@@ -267,6 +267,31 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       catch (e) { await vendors.errors.capture(e, { route: 'referral-credit-referrer-email' }); }
     }
   };
+  // Account email expiry sender, lane 4604: one sender for the
+  // pass expiry warning lane 4533 named. Sends the registry
+  // pass_expiring template only when the active entitlement from
+  // server state ends within the next 24 hours, the B53 expiry
+  // minus 24h point, so a pass with longer left, an expired pass
+  // entitlementFor no longer returns, or a missing reference sends
+  // nothing. Stable retry key from the entitlement reference plus
+  // the Lagos expiry date, the pass id plus expiry date basis, so
+  // repeated lifecycle reads never send a second copy. The account
+  // email comes from the stored user row, never the request. The
+  // send result is never read as receipt, and a failure never
+  // blocks the lifecycle read. pass_expired stays owed: no
+  // scheduler exists and an expired pass is invisible here, so no
+  // trigger is invented from a read.
+  const sendPassExpiringEmail = async (userId, entitlement) => {
+    if (!entitlement?.reference || !Number.isFinite(entitlement.expiresAt)) return;
+    const remaining = entitlement.expiresAt - now().getTime();
+    if (remaining <= 0 || remaining > 24 * 3600e3) return;
+    const user = db.data.users.find((u) => u.id === userId);
+    if (!user?.email) return;
+    const endsOn = new Date(entitlement.expiresAt)
+      .toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_expiring', { plan: entitlement.tier, endsOn }), idempotencyKey: `pass_expiring:${entitlement.reference}:${endsOn}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'pass-expiring-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -625,7 +650,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/lifecycle-alerts' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
-        return json(res, 200, lifecycleAlerts.status(user.id));
+        const lifecycle = lifecycleAlerts.status(user.id);
+        if (lifecycle.consent?.channel === 'email') {
+          await sendPassExpiringEmail(user.id, payments.entitlementFor(user.id));
+        }
+        return json(res, 200, lifecycle);
       }
       if (path === '/api/lifecycle-alerts/consent' && req.method === 'POST') {
         const user = auth.verify(bearer(req));

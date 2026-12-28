@@ -190,3 +190,43 @@ test('welcome sender guards no email and never throws', () => {
   assert.match(body, /to: user\.email/);
   assert(!/queued|delivered/.test(body));
 });
+
+// Expiry sender, lane 4604: pass_expiring fires only for a consented
+// email channel account whose active pass ends within 24 hours,
+// through one sender. Server entitlement state only, never a client
+// expiry, and nothing renews on its own.
+test('registry names the expiry caller event and retry basis', () => {
+  const info = templateInfo('pass_expiring');
+  assert.equal(info.event, 'pass expiry warning due');
+  assert.equal(info.idempotencyBasis, 'pass id plus expiry date');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires pass_expiring with reference and endsOn key', () => {
+  assert.equal(server.match(/renderTemplate\('pass_expiring'/g).length, 1);
+  assert.match(server, /idempotencyKey: `pass_expiring:\$\{entitlement\.reference\}:\$\{endsOn\}`/);
+});
+
+test('expiry sender guards window, reference and stored email', () => {
+  const sender = server.slice(server.indexOf('sendPassExpiringEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /db\.data\.users\.find/);
+  assert.match(body, /!entitlement\?\.reference/);
+  assert.match(body, /24 \* 3600e3/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'pass-expiring-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('lifecycle read sends expiry mail only on email consent', () => {
+  const route = server.slice(server.indexOf("'/api/lifecycle-alerts' && req.method === 'GET'"));
+  const body = route.slice(0, route.indexOf("'/api/lifecycle-alerts/consent'"));
+  assert.match(body, /consent\?\.channel === 'email'/);
+  assert.match(body, /await sendPassExpiringEmail\(user\.id, payments\.entitlementFor\(user\.id\)\)/);
+});
+
+test('expiry mail says nothing renews, carries no code', () => {
+  const mail = renderTemplate('pass_expiring', { plan: 'odogwu', endsOn: '2026-12-29' });
+  assert.match(mail.text, /Nothing renews on its own/);
+  assert.match(mail.text, /2026-12-29/);
+  assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
+});
