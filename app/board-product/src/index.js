@@ -297,7 +297,14 @@ export function safeDisplayName(value, fallback) {
 // builder uses. A recorded link is never trusted here: forged,
 // off domain, script shaped, or different code links cannot ride
 // through, because the link is always rebuilt or null.
-const CODE_SHAPE = /^[A-Za-z0-9_-]{4,32}$/;
+// One strict SportyBet grammar, shared with the Python
+// booking links _CODE_RE so dashboard and report never
+// disagree. Census of 352 real codes (lane 4920): every one
+// is exactly six uppercase alphanumeric, 72 all letter, none
+// lowercase, hyphen or underscore. Anything else strips to
+// no code and no link with the invalid reason. Grammar never
+// proves a code was booked: a six letter word passes.
+const CODE_SHAPE = /^[A-Z0-9]{6}$/;
 // Only a shape valid code counts as booked anywhere on this
 // surface. Anything else is not a code: it strips to null with
 // an honest reason, never served verbatim to a consumer.
