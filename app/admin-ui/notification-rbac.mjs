@@ -116,6 +116,39 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
 // content and never poisons the whole digest into one shared
 // name or crashes the sweep. No raw text rides the record,
 // only the short digest.
+// Enumerable own keys of a stored value, string and symbol
+// apart. Reflect.ownKeys runs inside its guard and each key
+// descriptor inside its own guard, so one throwing descriptor
+// drops only its own key beside a throws marker, never the
+// whole key list. With keepThrowing the throwing key stays in
+// the walk, so the digest still hashes its readable value;
+// without it the throwing entry drops, so a hidden entry can
+// never grant sound or permission. An ownKeys read that
+// throws for the whole value leaves no enumerable content,
+// named ok false beside the marker.
+const enumerableKeys = (current, keepThrowing) => {
+  let own;
+  try { own = Reflect.ownKeys(current); }
+  catch { return { ok: false, keys: [], symbols: [], throwing: [] }; }
+  const keys = []; const symbols = []; const throwing = [];
+  const seenKeys = new Set();
+  for (const key of own) {
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    let enumerable;
+    try {
+      enumerable = Object.getOwnPropertyDescriptor(current, key)
+        ?.enumerable;
+    } catch {
+      throwing.push(key);
+      if (!keepThrowing) continue;
+      enumerable = true;
+    }
+    if (!enumerable) continue;
+    (typeof key === 'symbol' ? symbols : keys).push(key);
+  }
+  return { ok: true, keys, symbols, throwing };
+};
 const canonicalDigest = (value) => {
   const hash = createHash('sha256');
   const seen = new Set();
@@ -126,16 +159,22 @@ const canonicalDigest = (value) => {
   };
   const count = (read) => (read.ok ? read.value.length : 'throws');
   // Generic key walk for plain objects, arrays and any special
-  // case whose own content read throws. Key and symbol lists
-  // are guarded apart, so one throwing list still hashes the
-  // other beside a throws marker.
+  // case whose own content read throws. Enumeration guards
+  // each key descriptor apart, so one throwing descriptor
+  // hashes as a marker beside the readable keys and symbols,
+  // and its own readable value still hashes.
   const walk = (current, makePrefix, close, sortKeys) => {
-    const keys = guarded(() => sortKeys(Object.keys(current)), []);
-    const symbols = guarded(() => Object.getOwnPropertySymbols(current)
-      .filter((key) => Object.getOwnPropertyDescriptor(current, key)
-        ?.enumerable)
-      .sort((a, b) => String(a).localeCompare(String(b))), []);
+    const found = enumerableKeys(current, true);
+    const keys = { ok: found.ok, value: sortKeys(found.keys) };
+    const symbols = { ok: found.ok, value: found.symbols
+      .sort((a, b) => String(a).localeCompare(String(b))) };
     hash.update(makePrefix(keys, symbols));
+    if (!found.ok) hash.update('ownKeys:throws;');
+    for (const key of found.throwing) {
+      hash.update(typeof key === 'symbol'
+        ? `descriptor:throws:symbol:${String(key)};`
+        : `descriptor:throws:key:${key.length}:${key};`);
+    }
     stack.push({ text: close });
     for (let index = symbols.value.length - 1; index >= 0; index -= 1) {
       const key = symbols.value[index];
@@ -380,11 +419,13 @@ export const canonicalSection = (section) => SECTION_ALIASES[section] || section
 // Present index keys of a stored list, in index order. A fake
 // huge sparse length costs its stored entries only, never the
 // full length, so a hostile list cannot hang escalation after
-// Slack sent or lose the sweep result. A throwing length or
-// key list read throws here and the caller guards it.
+// Slack sent or lose the sweep result. One throwing entry
+// descriptor drops only that entry, never the whole list, so
+// a valid entry after the hostile entry still reads. A
+// throwing length read throws here and the caller guards it.
 const presentIndices = (list) => {
   const length = list.length;
-  return Object.keys(list)
+  return enumerableKeys(list, false).keys
     .filter((key) => /^(0|[1-9][0-9]*)$/.test(key)
       && Number(key) < length)
     .sort((a, b) => Number(a) - Number(b));

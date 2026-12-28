@@ -722,3 +722,58 @@ test('fake huge sparse lists never hang sound eligibility', () => {
   assert.deepEqual(soundEligibleUsers('users',
     [{ id: 'valid-user', role: 'owner', soundSections: ['board'] }]), []);
 });
+
+test('one throwing descriptor drops only its own key or entry', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const past = new Date(at - 1000).toISOString();
+  const name = (id) => lockScreenPayload({ id, severity: 'cosmetic',
+    at: past }).alertId;
+  const descThrow = (target, badKey) => new Proxy(target, {
+    getOwnPropertyDescriptor(t, key) {
+      if (key === badKey) throw new Error('boom SECRETVALUE');
+      return Object.getOwnPropertyDescriptor(t, key);
+    } });
+  const symA = Symbol('a'); const symB = Symbol('b');
+  const pairs = [
+    [descThrow([1], '0'), descThrow([2], '0')],
+    [descThrow({ v: 1, w: 9 }, 'w'), descThrow({ v: 2, w: 9 }, 'w')],
+    [descThrow({ [symA]: 1, [symB]: 9 }, symB),
+      descThrow({ [symA]: 2, [symB]: 9 }, symB)],
+  ];
+  for (const [left, right] of pairs) {
+    assert.match(name(left), /^unknown-[0-9a-f]{16}$/);
+    assert.notEqual(name(left), name(right));
+  }
+  assert.equal(name(descThrow({ v: 1, w: 9 }, 'w'))
+    .includes('SECRETVALUE'), false);
+  const honest = { id: 'valid-user', role: 'owner' };
+  assert.deepEqual(soundEligibleUsers('users',
+    descThrow([{ id: 'bad' }, honest], '0')), [honest]);
+  assert.deepEqual(soundEligibleUsers('users',
+    [{ ...honest, soundSections: descThrow(['board', 'users'], '0') }])
+    .map((user) => user.id), ['valid-user']);
+  assert.equal(checkPermission({ role: 'viewer',
+    grants: descThrow([{ permission: 'board:view' },
+      { permission: 'users:view' }], '0'),
+    section: 'users', action: 'view' }).ok, true);
+  // Honest shapes unchanged.
+  assert.equal(name('alert-123'), 'alert-123');
+  assert.deepEqual(soundEligibleUsers('users', [honest]), [honest]);
+  assert.deepEqual(soundEligibleUsers('users',
+    [{ ...honest, soundEnabled: false }]), []);
+  assert.deepEqual(soundEligibleUsers('users',
+    [{ ...honest, soundSections: ['board'] }]), []);
+  const stored = (id) => ({ id, severity: 'bogus', source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: past, escalations: 0, at: past });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored(descThrow({ v: 1, w: 9 }, 'w')),
+      stored(descThrow({ v: 2, w: 9 }, 'w'))] } });
+  const first = await router.escalateOverdue();
+  assert.equal(first.deadLettered.length, 2);
+  assert.notEqual(first.deadLettered[0], first.deadLettered[1]);
+  await router.escalateOverdue();
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
+});
