@@ -73,3 +73,92 @@ class BookedLegsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardeningTest(unittest.TestCase):
+    """Lane 5150 five blockers: malformed rows never crash or consume."""
+
+    def test_typed_identity_and_malformed_rows(self):
+        cases = [
+            ([leg(event=1)], [closing(event=True)]),
+            ([leg(event=["e1"])], [closing()]),
+            ([leg(event=None, market=None, outcome=None)],
+             [closing(event=None, market=None, outcome=None)]),
+            ([leg(specifier=0)], [closing(specifier="")]),
+            (["not-a-dict"], [closing()]),
+            ([leg()], ["not-a-dict"]),
+        ]
+        for legs, rows in cases:
+            result = recompute_booked_legs(legs, rows, STAMP)
+            self.assertEqual(result["dispositions"]["consumed"], 0)
+            self.assertEqual(sum(result["dispositions"].values()),
+                             result["coverage"]["denominator"])
+
+    def test_odds_bounded_and_flags_exact(self):
+        huge = 10 ** 400
+        r = recompute_booked_legs([leg(reload_odds=huge)], [closing()],
+                                  STAMP)
+        self.assertEqual(r["dispositions"]["reload_price_missing"], 1)
+        r = recompute_booked_legs([leg()], [closing(odds=huge)], STAMP)
+        self.assertEqual(r["dispositions"]["closing_unusable"], 1)
+        r = recompute_booked_legs([leg()],
+                                  [closing(usable="false")], STAMP)
+        self.assertEqual(r["dispositions"]["closing_unusable"], 1)
+        for value in (None, "false"):
+            r = recompute_booked_legs(
+                [leg()], [closing(outcome_set_complete=value)], STAMP)
+            self.assertEqual(
+                r["dispositions"]["incomplete_outcome_set"], 1)
+        row = closing()
+        del row["outcome_set_complete"]
+        r = recompute_booked_legs([leg()], [row], STAMP)
+        self.assertEqual(r["dispositions"]["incomplete_outcome_set"], 1)
+
+    def test_capture_times_are_instants(self):
+        r = recompute_booked_legs(
+            [leg()], [closing(retrieved_at="2026-12-10T18:30:00+01:00")],
+            STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+        for value in ("2026-12-10T17:30:00", 12345, "junk"):
+            r = recompute_booked_legs(
+                [leg()], [closing(retrieved_at=value)], STAMP)
+            self.assertEqual(r["dispositions"]["late_capture"], 1)
+
+    def test_reason_echo_and_volume_bounded(self):
+        r = recompute_booked_legs(
+            [leg()], [closing(usable=False,
+                              unusable_reason="x" * 100000)], STAMP)
+        self.assertTrue(all(len(k) <= 120
+                            for k in r["unusable_reasons"]))
+        r = recompute_booked_legs(
+            [leg()], [closing(usable=False, unusable_reason=["x"])],
+            STAMP)
+        self.assertEqual(sum(r["unusable_reasons"].values()), 1)
+        legs = [leg(event="e%d" % i) for i in range(300)]
+        rows = [closing(event="e%d" % i, usable=False,
+                        unusable_reason="reason_%d" % i)
+                for i in range(300)]
+        r = recompute_booked_legs(legs, rows, STAMP)
+        self.assertLessEqual(len(r["unusable_reasons"]), 17)
+        self.assertEqual(sum(r["unusable_reasons"].values()), 300)
+        with self.assertRaises(ValueError) as caught:
+            recompute_booked_legs([leg()], [closing()], STAMP,
+                                  input_names=["backup" + "x" * 100000])
+        self.assertLess(len(str(caught.exception)), 200)
+
+    def test_stamp_and_input_names_strict(self):
+        for bad_value in (0, False, [], {}, "  "):
+            stamp = dict(STAMP, field_0=bad_value)
+            with self.assertRaises(ValueError):
+                recompute_booked_legs([leg()], [closing()], stamp)
+        stamp = {i: "value" for i in range(8)}
+        with self.assertRaises(ValueError):
+            recompute_booked_legs([leg()], [closing()], stamp)
+        for names in ("booking_backup.json", 12345,
+                      ["old_booking.json"], ["booking_supersede.json"]):
+            with self.assertRaises(ValueError):
+                recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=names)
+        r = recompute_booked_legs([leg()], [closing()], STAMP,
+                                  input_names=["booking.json"])
+        self.assertEqual(r["dispositions"]["consumed"], 1)
