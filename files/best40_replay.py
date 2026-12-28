@@ -15,7 +15,13 @@ record carrying slice 1 engine legs, or rank fields on the
 Oracle card core, replays ranked through the same path.
 Nothing is invented for a missing field, and a malformed
 frozen row counts as malformed in the builder census instead
-of crashing or becoming a leg.
+of crashing or becoming a leg. A frozen record is one row
+per fixture and one final per fixture, so duplicate rows
+dedupe first row wins and count in the duplicates census.
+Pool counts take only legs in the accepted pick shape the
+builder applies, malformed legs named beside the pools, and
+the stamped count covers every exact agreement so it
+reconciles against exact above the category cap.
 """
 import best40_builder
 
@@ -104,6 +110,49 @@ def _fixture_legs(fixture):
     }
 
 
+def _accepted(leg, engine):
+    """True where the builder would take this leg as a pick.
+
+    Same shape as the builder clean leg rule: a dict, origin
+    reading exactly the pool engine, complete identity, no
+    booking identity fault, real odds above 1 and a real
+    probability between 0 and 1. Pool counts use this so a
+    malformed persisted leg never inflates the headline pool.
+    """
+    if not isinstance(leg, dict) or leg.get("engine") != engine:
+        return False
+    if not leg.get("event_id") or not leg.get("market") \
+            or not leg.get("outcome"):
+        return False
+    if leg.get("booking_identity_fault"):
+        return False
+    odds, probability = leg.get("odds"), leg.get("probability")
+    return (_is_number(odds) and odds > 1.0
+            and _is_number(probability) and 0.0 < probability < 1.0)
+
+
+def _dedupe(rows):
+    """First row per event identity wins, duplicates counted.
+
+    Rows without an event identity are kept for the existing
+    malformed path. They can never become a leg, and merging
+    them would hide how many malformed rows were recorded.
+    """
+    seen = set()
+    kept = []
+    duplicates = 0
+    for row in rows:
+        event = row.get("event_id")
+        if event:
+            key = str(event)
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+        kept.append(row)
+    return kept, duplicates
+
+
 def _identity_set(legs):
     """Leg identity set from leg dicts or identity rows."""
     identities = set()
@@ -155,10 +204,12 @@ def replay_best40(record, comparison_sets=None):
     it never raises on shape and never books a code.
     """
     record = record if isinstance(record, dict) else {}
-    fixtures = [row for row in record.get("fixtures") or []
-                if isinstance(row, dict)]
-    finals = [row for row in record.get("final_picks") or []
-              if isinstance(row, dict)]
+    fixtures, duplicate_fixtures = _dedupe(
+        [row for row in record.get("fixtures") or []
+         if isinstance(row, dict)])
+    finals, duplicate_finals = _dedupe(
+        [row for row in record.get("final_picks") or []
+         if isinstance(row, dict)])
     engine_legs = [_fixture_legs(fixture) for fixture in fixtures]
     built = best40_builder.build_best40(engine_legs, finals)
 
@@ -176,10 +227,22 @@ def replay_best40(record, comparison_sets=None):
         }
 
     agreement_legs = built["agreement_best_40"]["legs"]
+    # Stamped covers every exact agreement, not only the
+    # capped category legs, so it reconciles against exact.
+    stamped = 0
+    for row in engine_legs:
+        goat, oracle = row["goat"], row["oracle"]
+        if _accepted(goat, "goat") and _accepted(oracle, "oracle") \
+                and (str(goat["event_id"]), goat["market"],
+                     goat.get("specifier") or "", goat["outcome"]) \
+                == (str(oracle["event_id"]), oracle["market"],
+                    oracle.get("specifier") or "",
+                    oracle["outcome"]) \
+                and row["agreement"].get("stamped") is True:
+            stamped += 1
     agreement = {
         "exact": built["agreement_best_40"]["census"]["exact"],
-        "stamped": sum(1 for leg in agreement_legs
-                       if leg.get("agreement_stamped")),
+        "stamped": stamped,
         "near_excluded": built["agreement_best_40"]["census"][
             "near_excluded"],
         "identities": [{
@@ -227,11 +290,23 @@ def replay_best40(record, comparison_sets=None):
     return {
         "schema": "best40-replay-v1",
         "fixtures": len(fixtures),
+        "duplicates": {"fixtures": duplicate_fixtures,
+                       "finals": duplicate_finals},
         "pools": {
-            "goat": sum(1 for row in engine_legs if row["goat"]),
-            "oracle": sum(1 for row in engine_legs if row["oracle"]),
+            "goat": sum(1 for row in engine_legs
+                        if _accepted(row["goat"], "goat")),
+            "oracle": sum(1 for row in engine_legs
+                          if _accepted(row["oracle"], "oracle")),
             "oracle_no_bet": sum(1 for row in engine_legs
-                                 if not row["oracle"]),
+                                 if row["oracle"] is None),
+            "goat_malformed": sum(
+                1 for row in engine_legs
+                if row["goat"] is not None
+                and not _accepted(row["goat"], "goat")),
+            "oracle_malformed": sum(
+                1 for row in engine_legs
+                if row["oracle"] is not None
+                and not _accepted(row["oracle"], "oracle")),
             "arbiter_finals": len(finals),
         },
         "agreement": agreement,

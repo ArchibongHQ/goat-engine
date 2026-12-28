@@ -201,5 +201,62 @@ class Best40Replay(unittest.TestCase):
             self.assertEqual(row["legs"], 0)
 
 
+def persisted_leg(engine, event, probability=0.80):
+    return {"engine": engine, "event_id": event, "market": "M",
+            "specifier": "", "outcome": "O", "odds": 1.50,
+            "probability": probability,
+            "kickoff": "2026-12-28T12:00:00"}
+
+
+class CensusHonestyFixTest(unittest.TestCase):
+    """Lane 4779 blockers: duplicates, pool shape, stamped cap."""
+
+    def test_duplicate_fixture_and_final_rows_count_once(self):
+        fixture = {"event_id": "e1", "engine_legs": {
+            "goat": persisted_leg("goat", "e1"), "oracle": None}}
+        final = {"source": "arbiter_final",
+                 **persisted_leg("goat", "e1"),
+                 "chosen_engine": "goat"}
+        replay = best40_replay.replay_best40(
+            {"fixtures": [fixture] * 5, "final_picks": [final] * 5})
+        self.assertEqual(replay["fixtures"], 1)
+        self.assertEqual(replay["pools"]["goat"], 1)
+        self.assertEqual(replay["pools"]["arbiter_finals"], 1)
+        self.assertEqual(
+            replay["categories"]["goat_best_40"]["legs"], 1)
+        self.assertEqual(
+            replay["categories"]["arbiter_best_40"]["legs"], 1)
+        self.assertEqual(replay["duplicates"],
+                         {"fixtures": 4, "finals": 4})
+
+    def test_malformed_persisted_legs_count_in_no_pool(self):
+        record = {"fixtures": [
+            {"event_id": "e1", "engine_legs": {
+                "goat": "BAD", "oracle": 123, "agreement": "x"}},
+            {"event_id": "e2", "engine_legs": {
+                "goat": persisted_leg("goat", "e2"), "oracle": None}},
+        ], "final_picks": []}
+        replay = best40_replay.replay_best40(record)
+        self.assertEqual(replay["pools"]["goat"], 1)
+        self.assertEqual(replay["pools"]["oracle"], 0)
+        self.assertEqual(replay["pools"]["oracle_no_bet"], 1)
+        self.assertEqual(replay["pools"]["goat_malformed"], 1)
+        self.assertEqual(replay["pools"]["oracle_malformed"], 1)
+
+    def test_stamped_count_reconciles_above_the_cap(self):
+        fixtures = []
+        for i in range(50):
+            event = "e%d" % i
+            fixtures.append({"event_id": event, "engine_legs": {
+                "goat": persisted_leg("goat", event),
+                "oracle": persisted_leg("oracle", event, 0.79),
+                "agreement": {"stamped": True, "strong": False}}})
+        replay = best40_replay.replay_best40(
+            {"fixtures": fixtures, "final_picks": []})
+        self.assertEqual(replay["agreement"]["exact"], 50)
+        self.assertEqual(replay["agreement"]["stamped"], 50)
+        self.assertEqual(len(replay["agreement"]["identities"]), 40)
+
+
 if __name__ == "__main__":
     unittest.main()
