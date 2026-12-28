@@ -67,7 +67,14 @@ test('connected state deep links into Clarity and keeps Umami beside it', () => 
     env: { UMAMI_WEBSITE_ID: 'site-123', UMAMI_URL: 'https://cloud.umami.is' },
     clarityProjectId: 'abc123xyz9',
   });
-  assert.equal(view.umami.state, 'connected');
+  // Test change reason, lane 4506: a website identifier alone is
+  // configuration, not proof an event arrived. Connected now needs
+  // a dated readback, so this fixture reads configured, not verified.
+  assert.equal(view.umami.state, 'configured_not_verified');
+  assert.equal(view.umami.configured, true);
+  assert.equal(view.umami.verified, false);
+  assert.equal(view.umami.lastVerifiedAt, null);
+  assert.equal(view.umami.verification.reason, 'readback_missing');
   assert.equal(view.clarity.state, 'connected');
   const links = Object.fromEntries(view.clarity.deepLinks.map((l) => [l.id, l.url]));
   assert.equal(links.dashboard,
@@ -79,6 +86,55 @@ test('connected state deep links into Clarity and keeps Umami beside it', () => 
   assert.equal(validClarityProjectId('abc123xyz9'), true);
   assert.equal(validClarityProjectId('bad id!'), false);
   assert.equal(validClarityProjectId(''), false);
+});
+
+test('Umami connected needs a dated readback for the same website', () => {
+  const env = { UMAMI_WEBSITE_ID: 'site-123' };
+  const now = Date.parse('2026-12-28T00:00:00.000Z');
+  const verified = buildAnalytics({
+    env, now,
+    umamiReadback: {
+      ok: true, websiteId: 'site-123',
+      verifiedAt: '2026-12-27T10:30:00.000Z',
+    },
+  });
+  assert.equal(verified.umami.state, 'connected');
+  assert.equal(verified.umami.configured, true);
+  assert.equal(verified.umami.verified, true);
+  assert.equal(verified.umami.lastVerifiedAt, '2026-12-27T10:30:00.000Z');
+  assert.equal(verified.umami.verification.reason, null);
+  assert.match(verified.umami.note, /2026-12-27/);
+
+  const cases = [
+    [{ ok: true, websiteId: 'other-site', verifiedAt: '2026-12-27T10:30:00.000Z' },
+      'readback_website_mismatch'],
+    [{ ok: false, websiteId: 'site-123', verifiedAt: '2026-12-27T10:30:00.000Z' },
+      'readback_failed'],
+    [{ ok: true, websiteId: 'site-123', verifiedAt: 'not-a-date' },
+      'readback_date_invalid'],
+    [{ ok: true, websiteId: 'site-123', verifiedAt: '2026-12-29T10:30:00.000Z' },
+      'readback_date_future'],
+  ];
+  for (const [umamiReadback, reason] of cases) {
+    const view = buildAnalytics({ env, now, umamiReadback });
+    assert.equal(view.umami.state, 'configured_not_verified', reason);
+    assert.equal(view.umami.verified, false, reason);
+    assert.equal(view.umami.lastVerifiedAt, null, reason);
+    assert.equal(view.umami.verification.reason, reason);
+    assert.doesNotMatch(JSON.stringify(view.umami), /other-site/);
+  }
+
+  const blank = buildAnalytics({
+    env: { UMAMI_WEBSITE_ID: '   ' }, now,
+    umamiReadback: {
+      ok: true, websiteId: 'site-123',
+      verifiedAt: '2026-12-27T10:30:00.000Z',
+    },
+  });
+  assert.equal(blank.umami.state, 'not_connected');
+  assert.equal(blank.umami.configured, false);
+  assert.equal(blank.umami.verified, false);
+  assert.equal(blank.umami.lastVerifiedAt, null);
 });
 
 test('tag loads only with consent and configuration, masking always named', () => {

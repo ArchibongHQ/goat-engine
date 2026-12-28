@@ -115,26 +115,90 @@ export function clarityTag({ consent, projectId } = {}) {
 const CLARITY_SUMMARY_KEYS = ['sessionRecordings', 'heatmaps', 'rageClicks',
   'deadClicks', 'excessiveScrolling', 'javascriptErrors'];
 
-export function buildAnalytics({ env = {}, clarityProjectId = null } = {}) {
+// Umami state for the counting sub-tab. A website identifier alone
+// is configuration, not proof an event arrived, so it never earns
+// connected on its own. Connected needs a dated readback record for
+// that exact website: a successful read, the same identifier, and a
+// valid date that is not in the future. The caller supplies that
+// record from a registered read route or a dated dashboard proof.
+// This function makes no Umami call and copies no count. Every
+// weaker shape reads configured, not verified, with the reason
+// named, and a mismatched identifier is never echoed back.
+function umamiView(env, readback, now) {
+  const websiteId = typeof env.UMAMI_WEBSITE_ID === 'string'
+    ? env.UMAMI_WEBSITE_ID.trim() : '';
+  const base = {
+    permission: UMAMI_VIEW_PERMISSION,
+    counts: ['visits', 'pages', 'referrers', 'events'],
+  };
+  if (!websiteId) {
+    return {
+      ...base,
+      state: 'not_connected',
+      configured: false,
+      verified: false,
+      lastVerifiedAt: null,
+      verification: { status: 'not_configured', reason: null },
+      note: 'Umami counting is not connected on this server yet. The UMAMI_WEBSITE_ID setting arrives through the secure configuration route, and no visit numbers are invented here.',
+    };
+  }
+  let reason = 'readback_missing';
+  let lastVerifiedAt = null;
+  if (readback && typeof readback === 'object') {
+    if (readback.ok !== true) {
+      reason = 'readback_failed';
+    } else if (readback.websiteId !== websiteId) {
+      reason = 'readback_website_mismatch';
+    } else {
+      const verifiedMs = typeof readback.verifiedAt === 'string'
+        ? Date.parse(readback.verifiedAt) : Number.NaN;
+      const nowMs = Number.isFinite(now) ? now : Date.now();
+      if (!Number.isFinite(verifiedMs)) {
+        reason = 'readback_date_invalid';
+      } else if (verifiedMs > nowMs) {
+        reason = 'readback_date_future';
+      } else {
+        reason = null;
+        lastVerifiedAt = new Date(verifiedMs).toISOString();
+      }
+    }
+  }
+  if (reason !== null) {
+    return {
+      ...base,
+      state: 'configured_not_verified',
+      configured: true,
+      verified: false,
+      lastVerifiedAt: null,
+      verification: { status: 'not_verified', reason },
+      note: 'Umami counting is configured through the secure route, but no dated readback has proved an event arrived for this website yet, so it reads configured, not verified. Aggregate counts live in Umami, and this sub-tab copies no numbers it did not read.',
+    };
+  }
+  return {
+    ...base,
+    state: 'connected',
+    configured: true,
+    verified: true,
+    lastVerifiedAt,
+    verification: { status: 'verified', reason: null },
+    note: `Umami counting is connected. A dated readback last verified this website on ${lastVerifiedAt.slice(0, 10)}. Aggregate counts live in Umami, and this sub-tab copies no numbers it did not read.`,
+  };
+}
+
+export function buildAnalytics({
+  env = {}, clarityProjectId = null, umamiReadback = null, now = null,
+} = {}) {
   const projectId = validClarityProjectId(clarityProjectId)
     ? clarityProjectId.trim()
     : validClarityProjectId(env.CLARITY_PROJECT_ID)
       ? env.CLARITY_PROJECT_ID.trim() : null;
-  const umamiConfigured = Boolean(env.UMAMI_WEBSITE_ID);
   return {
     section: ANALYTICS_SECTION,
     subTabs: ANALYTICS_SUB_TABS.map((tab) => ({ ...tab })),
     layoutNote: 'One Analytics tab with two sub-tabs inside it. '
       + 'Counting access and recording access are granted separately, '
       + 'and the owner is unfettered on both.',
-    umami: {
-      state: umamiConfigured ? 'connected' : 'not_connected',
-      permission: UMAMI_VIEW_PERMISSION,
-      counts: ['visits', 'pages', 'referrers', 'events'],
-      note: umamiConfigured
-        ? 'Umami counting is configured through the secure route. Aggregate counts live in Umami, and this sub-tab names the state honestly rather than copying numbers it did not read.'
-        : 'Umami counting is not connected on this server yet. The UMAMI_WEBSITE_ID setting arrives through the secure configuration route, and no visit numbers are invented here.',
-    },
+    umami: umamiView(env, umamiReadback, now),
     clarity: {
       state: projectId ? 'connected' : 'not_connected',
       permission: CLARITY_VIEW_PERMISSION,
