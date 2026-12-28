@@ -2327,6 +2327,10 @@ def odds_implied_lambdas(idx, pool=None):
         return None
     _err, lh, la = best
     info = {"method": "odds-implied (live 1X2 + Over/Under 2.5)",
+            # The grid search above runs dc_grid at its default rho;
+            # name it so the lambda split is provable (lane 4411 R2).
+            "rho": RHO_M0,
+            "rho_source": "m0_missing_cs_model",
             "lambda_total": round(lam, 3),
             "p_over25_target": round(target, 4),
             "1x2_fair": [round(v, 4) for v in (ph0, pd0, pa0)]}
@@ -6187,6 +6191,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     p_infl = (m2 or {}).get("p_infl", 0.0)
     grid, grid_version = dc_grid(lh, la, rho=rho, p_infl=p_infl)
     verdict["grid_version"] = grid_version
+    # Stamp which rho decided and where it came from (lane 4411 R2).
+    # Value unchanged: m2 supplied, else the M0 fallback for the
+    # missing cs_model.json. Choosing a fitted value is a separate
+    # decision; this stamp only makes the current one provable.
+    verdict["rho"] = rho
+    verdict["rho_source"] = ("m2_supplied" if "rho" in (m2 or {})
+                             else "m0_missing_cs_model")
     h1_share = H1_SHARE
     h1_share_source = "default"
     fd = feats.get("fd_row") or {}
