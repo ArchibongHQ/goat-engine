@@ -11,11 +11,11 @@ Inputs: a files directory to scan. Outputs: per file site counts and
 the difference against the frozen census. Failure behaviour: unreadable
 files raise, never a silent zero. Supplied oracle_imported code and the
 never-import analyse_batch4 and analyze_batch6 scripts and the
-reference-only verbatim oracle_fetch_results.py copy are excluded by
-name, because supplied code is copied as is and those files never run
-as imports. A test guards the reference-only header and the absence
-of any production import, so the exclusion fails loud if either stops
-holding. Tests are excluded because fixtures plant temp names on
+reference-only verbatim oracle_fetch_results.py and oracle_learning.py
+copies are excluded by name, because supplied code is copied as is and
+those files never run as imports. Tests guard the reference-only
+headers and the absence of any production import, so the exclusions
+fail loud if either stops holding. Tests are excluded because fixtures plant temp names on
 purpose.
 """
 
@@ -23,7 +23,8 @@ import re
 from pathlib import Path
 
 EXCLUDED_FILES = {"analyse_batch4.py", "analyze_batch6.py",
-                  "fixed_temp_census.py", "oracle_fetch_results.py"}
+                  "fixed_temp_census.py", "oracle_fetch_results.py",
+                  "oracle_learning.py"}
 EXCLUDED_DIRS = {"tests", "oracle_imported", "__pycache__"}
 
 # A temp assignment whose literal ends in a fixed temp suffix, with no
@@ -34,7 +35,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "oracle_learning.py": 1,
     "oracle_native_plumbing.py": 1,
     "p2_joint_xg.py": 1,
     "paired_settlement.py": 1,
