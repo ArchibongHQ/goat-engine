@@ -120,6 +120,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -7562,12 +7563,41 @@ def write_story_picks(path, picks, run_date=None, mode=None, summary=None,
 
 
 def _atomic_write_json(path, doc):
-    """Write a JSON doc atomically (tmp + replace), so a crash mid-write
-    never leaves a half-written board file behind."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, path)
+    """Write a JSON doc through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written board file behind,
+    and a fixed temp name could be planted as a hardlink or symlink
+    and written through, so the temp file is created exclusively in
+    the target folder, flushed and fsynced, given the existing file
+    mode with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp, keeps the
+    old target, and re-raises under the existing contract.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".story-selector-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def merge_early_story_verdicts(main_path, early_path, out_dir=None,
