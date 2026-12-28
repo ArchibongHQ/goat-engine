@@ -305,3 +305,50 @@ test('sentry placeholder records locally and never reads as captured', async () 
   assert.equal(v.outbox.errors.length, 1);
   assert.equal(v.outbox.errors[0].message, 'local boom');
 });
+
+// Lane 4497: Sentry configuration. The DSN host must be a Sentry
+// ingest host, with no password, port, query or fragment part, so
+// error context can never post to a wrong or lookalike host and no
+// secret rides in the DSN.
+test('sentry DSN must be an ingest host with no secret or extra parts', () => {
+  const refused = [
+    'https://publickey@o0.ingest.example/1',
+    'https://publickey@o1.ingest.sentry.io.example.com/42',
+    'https://publickey@evil-o1.ingest.sentry.io/42',
+    'https://publickey:secretpart@o1.ingest.sentry.io/42',
+    'https://publickey@o1.ingest.sentry.io:8443/42',
+    'https://publickey@o1.ingest.sentry.io/42?x=1',
+    'https://publickey@o1.ingest.sentry.io/42#frag',
+    'http://publickey@o1.ingest.sentry.io/42',
+    'https://o1.ingest.sentry.io/42',
+    'https://publickey@o1.ingest.sentry.io/notanumber',
+  ];
+  for (const dsn of refused) {
+    const r = validateVendorEnv({ SENTRY_DSN: dsn });
+    assert.equal(r.ok, false, dsn);
+    assert.ok(r.issues.some((i) => i.vendor === 'errors'
+      && i.code === 'malformed_configuration'), dsn);
+    assert.doesNotMatch(JSON.stringify(r), /secretpart|publickey/, dsn);
+  }
+  for (const dsn of [
+    'https://publickey@o1.ingest.sentry.io/42',
+    'https://publickey@o123.ingest.us.sentry.io/42',
+    'https://publickey@o123.ingest.de.sentry.io/42',
+  ]) {
+    const r = validateVendorEnv({ SENTRY_DSN: dsn });
+    assert.equal(r.ok, true, `${dsn}: ${JSON.stringify(r.issues)}`);
+  }
+});
+
+test('sentry capture with a wrong host DSN makes zero fetch calls', async () => {
+  let calls = 0;
+  const v = createVendorClients({
+    env: { SENTRY_DSN: 'https://publickey@o0.ingest.example/1' },
+    fetchImpl: async () => { calls += 1; return jsonRes({ id: 'x' }); },
+  });
+  const cap = await v.errors.capture(new Error('boom'), { route: 'chat' });
+  assert.equal(cap.ok, false);
+  assert.equal(cap.captured, false);
+  assert.equal(cap.reason, 'malformed_configuration');
+  assert.equal(calls, 0, 'wrong host means no network call');
+});

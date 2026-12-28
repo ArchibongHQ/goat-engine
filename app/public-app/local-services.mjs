@@ -92,10 +92,18 @@ export function validateVendorEnv(env = process.env) {
     } catch { add('analytics', 'malformed_configuration'); }
   }
   httpsUrl('bachs', 'BACHS_API_URL');
+  // Sentry DSN (lane 4497): the host must be a Sentry ingest host,
+  // plain or regional, so error context never posts to a wrong or
+  // lookalike host. The username is the public key only; a password
+  // part, port, query or fragment is malformed config and fails
+  // closed through the vendor gate with zero network.
   if (env.SENTRY_DSN) {
     try {
       const dsn = new URL(env.SENTRY_DSN);
-      if (dsn.protocol !== 'https:' || !dsn.username || !/^\/\d+$/.test(dsn.pathname))
+      if (dsn.protocol !== 'https:' || !dsn.username || dsn.password
+        || dsn.port || dsn.search || dsn.hash
+        || !/^o\d+\.ingest(\.[a-z]{2})?\.sentry\.io$/.test(dsn.hostname)
+        || !/^\/\d+$/.test(dsn.pathname))
         add('errors', 'malformed_configuration');
     } catch { add('errors', 'malformed_configuration'); }
   }
