@@ -71,18 +71,36 @@ export function buildSaveCouponPayload(partner, resolvedLegs) {
   return { notWait: true, CheckCf: 1, partner, AntiExpressCoef: 4, Summ: 1000, Events, Vid: 0 };
 }
 
+// Exact reload specifier for the 1xBet family. Type names the
+// selection and Param carries the line for specials such as shots
+// on target, so both belong in identity. A label-only match would
+// let a moved line pass as exact, which booking must never allow.
+export function onexbetReloadSpecifier(type, param) {
+  if (!Number.isSafeInteger(type)) throw new Error('selection type required for exact reload identity');
+  if (!(typeof param === 'number' && Number.isFinite(param))) {
+    throw new Error('selection param required for exact reload identity');
+  }
+  return `type:${type};param:${param}`;
+}
+
 // Parse a GetCoupon response into exact-identity legs for
 // verifyReload. MarketName is the platform market label (W1, X, W2
 // for 1X2); the resolver states the expected reload leg in the same
 // terms, so a moved or substituted leg cannot pass as exact.
+// Missing Type or Param parses as identity-missing and fails the
+// reload check closed instead of passing on labels alone.
 export function parseGetCoupon(json) {
   if (!json?.Success || !Array.isArray(json?.Value?.Events)) return [];
-  return json.Value.Events.map((e) => ({
-    fixtureId: `${e.Opp1} - ${e.Opp2}`,
-    market: String(e.MarketName ?? ''),
-    specifier: '',
-    outcome: String(e.MarketName ?? ''),
-  }));
+  return json.Value.Events.map((e) => {
+    let specifier = 'identity-missing';
+    try { specifier = onexbetReloadSpecifier(e.Type, e.Param); } catch { /* fail closed below */ }
+    return {
+      fixtureId: `${e.Opp1} - ${e.Opp2}`,
+      market: String(e.MarketName ?? ''),
+      specifier,
+      outcome: String(e.MarketName ?? ''),
+    };
+  });
 }
 
 // One adapter per 1xBet-family brand. resolveLeg maps one exact
@@ -109,6 +127,12 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
       for (const leg of legs) {
         const r = await resolveLeg(structuredClone(leg));
         if (!r) return { status: 'refused', code: null, link: null, flags: ['leg-unresolved', 'refuse-whole'] };
+        // Resolver identity must agree with the selection being saved,
+        // checked before any request so a mismatched mapping mints
+        // no code at all.
+        if (r.reloadLeg?.specifier !== onexbetReloadSpecifier(r.type, r.param ?? 0)) {
+          return { status: 'refused', code: null, link: null, flags: ['leg-identity-mismatch', 'refuse-whole'] };
+        }
         resolved.push(r);
       }
       const saved = await transport.request({

@@ -9,7 +9,7 @@ import {
 } from '../src/multiplatform.js';
 
 const leg = { fixtureId: 'Coventry City - Chelsea', market: '1X2', specifier: '', outcome: 'W2' };
-const reloadLeg = { fixtureId: 'Coventry City - Chelsea', market: 'W2', specifier: '', outcome: 'W2' };
+const reloadLeg = { fixtureId: 'Coventry City - Chelsea', market: 'W2', specifier: 'type:3;param:0', outcome: 'W2' };
 const resolved = { gameId: 779066182, type: 3, coef: 1.675, kind: 3, reloadLeg };
 
 test('brand parameters match discovery guide', () => {
@@ -32,7 +32,7 @@ test('onexbet create reload-verifies exact and returns code plus link', async ()
   const transport = { async request(req) {
     calls.push(req);
     if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true, ErrorCode: 0 };
-    return { Success: true, Value: { Events: [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Coef: 1.675 }] } };
+    return { Success: true, Value: { Events: [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Coef: 1.675, Type: 3, Param: 0 }] } };
   } };
   const a = createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved });
   const r = await a.create([leg]);
@@ -84,4 +84,32 @@ test('proof counts keep denominators separate, never blended', () => {
   assert.deepEqual(PLATFORM_PROOF.verifiedAnonymousDiscovery, ['Betika', 'Helabet', 'Betwinner', '22bet']);
   assert.equal(PLATFORM_PROOF.observedLoggedOutTestsOnly.length, 7);
   assert.equal(PLATFORM_PROOF.localShapeOnly.length, 6);
+});
+
+test('onexbet specials reload must match type and line exactly', async () => {
+  const special = { gameId: 779066182, type: 180, param: 4.5, coef: 1.9, kind: 3,
+    reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: 'Shots on target over', specifier: 'type:180;param:4.5', outcome: 'Shots on target over' } };
+  const mk = (ev) => ({ async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'SPEC1', Success: true };
+    return { Success: true, Value: { Events: [ev] } };
+  } });
+  const base = { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'Shots on target over', Coef: 1.9, Type: 180, Param: 4.5 };
+  const ok = createOnexbetAdapter({ brand: 'Helabet', transport: mk(base), resolveLeg: async () => special });
+  assert.equal((await ok.create([leg])).status, 'complete');
+  for (const ev of [{ ...base, Param: 5.5 }, { ...base, Type: 181 }, { Opp1: base.Opp1, Opp2: base.Opp2, MarketName: base.MarketName }]) {
+    const a = createOnexbetAdapter({ brand: 'Helabet', transport: mk(ev), resolveLeg: async () => special });
+    const r = await a.create([leg]);
+    assert.equal(r.status, 'failed');
+    assert.equal(r.code, null);
+    assert.ok(r.flags.includes('code-withheld'));
+  }
+});
+
+test('onexbet resolver identity mismatch refuses before any request', async () => {
+  let called = 0;
+  const bad = { ...resolved, reloadLeg: { ...reloadLeg, specifier: 'type:3;param:9' } };
+  const a = createOnexbetAdapter({ brand: '22bet', transport: { async request() { called++; } }, resolveLeg: async () => bad });
+  const r = await a.create([leg]);
+  assert.equal(r.status, 'refused');
+  assert.equal(called, 0);
 });
