@@ -59,6 +59,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,6 +67,36 @@ DEFAULT_REPO = os.path.join(os.path.dirname(HERE), "crons")
 DEFAULT_SAVED = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons")
 SECTIONS = ("daily", "hourly", "minutely", "weekly")
+
+
+def _atomic_write_bytes(path, data):
+    """Write bytes to path through an exclusive temp plus replace.
+
+    Opening a fixed temp name or the target name directly follows a
+    planted hardlink or symlink and truncates the outside file
+    (lane 4458 slice B). mkstemp creates a fresh exclusive inode in
+    the target folder, so a planted link at either name is replaced
+    itself or ignored, never written through. An existing target
+    keeps its permission bits; a new file gets 0o644.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".atomic-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _split(text):
@@ -775,10 +806,8 @@ def apply_sync(plan):
     for row in plan:
         if row["action"] != "update":
             continue
-        tmp = row["saved_path"] + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(row["new_text"])
-        os.replace(tmp, row["saved_path"])
+        _atomic_write_bytes(row["saved_path"],
+                            row["new_text"].encode("utf-8"))
         with open(row["saved_path"], encoding="utf-8") as fh:
             readback_fm, readback_body = _split(fh.read())
         row["readback_frontmatter_preserved"] = (
