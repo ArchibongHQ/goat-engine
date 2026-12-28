@@ -30,7 +30,9 @@ import argparse
 import copy
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 # Dates whose tracker rows are not comparable delivered boards.
@@ -226,6 +228,42 @@ def report(tracker, now=None):
     }
 
 
+def _atomic_write_json(path, doc):
+    """Atomic JSON write: readers never see a half written file.
+
+    Inputs: target path and the document, written with indent 1
+    exactly as the tracker write did before. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in
+    the target folder, so a planted link at the fixed temp name
+    or at the target is never written through. Existing
+    permission bits are preserved with special bits masked, a
+    new file gets 0o644, and a failed write removes only its own
+    temp, keeps the old target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".calibration-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tracker", required=True)
@@ -244,10 +282,7 @@ def main(argv=None):
         if not os.path.exists(backup):
             with open(args.tracker, "rb") as src, open(backup, "wb") as dst:
                 dst.write(src.read())
-        tmp = args.tracker + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(marked, f, indent=1)
-        os.replace(tmp, args.tracker)
+        _atomic_write_json(args.tracker, marked)
         print("marked tracker rows written; backup at %s" % backup,
               file=sys.stderr)
     return 0
