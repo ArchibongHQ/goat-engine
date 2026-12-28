@@ -58,6 +58,10 @@ ALLOWED_TRANSITIONS = {
 # In flight states a dead owner can strand. The saved job holds no
 # answer text, so a replacement owner must re-drive these questions.
 IN_FLIGHT_STATES = frozenset({"claimed", "answered", "accepted", "joined"})
+# Census funnel stages in order. Affected is a milestone, not a state:
+# a consumed answer that changed a selection. It never gates analysis,
+# which must already have run for affected to be known.
+FUNNEL_STAGES = ("answered", "accepted", "joined", "consumed", "affected")
 
 
 class AcquisitionJob:
@@ -103,6 +107,7 @@ class AcquisitionJob:
                 "attempts": 0,
                 "last_owner": None,
                 "reason": None,
+                "milestones": [],
             }
 
     def _lease_live(self, now):
@@ -193,6 +198,42 @@ class AcquisitionJob:
         task["state"] = state
         task["reason"] = reason
         task["last_owner"] = agent_id
+        # Note the funnel milestone actually reached. A direct jump
+        # answered to consumed notes only those two stages, so the
+        # census never invents accepted or joined work.
+        if state in FUNNEL_STAGES:
+            milestones = task.setdefault("milestones", [])
+            if state not in milestones:
+                milestones.append(state)
+        return dict(task)
+
+    def note_milestone(self, agent_id, task_id, stage, now):
+        """Record one funnel milestone from a validator or apply record.
+
+        Accepted and joined may be backfilled after a task already
+        moved past them, when the record proves they happened.
+        Affected requires consumed, because only an answer analysis
+        received can change a selection. Idempotent per stage.
+        """
+        self._require_owner(agent_id, now)
+        if stage not in ("accepted", "joined", "affected"):
+            raise ValueError("unknown milestone stage: %r" % (stage,))
+        task = self.tasks.get(task_id)
+        if task is None:
+            raise ValueError("unknown task_id: %r" % (task_id,))
+        if stage == "affected" and task["state"] != "consumed":
+            raise ValueError(
+                "task %r in state %r cannot be affected, not consumed"
+                % (task_id, task["state"]))
+        if stage in ("accepted", "joined") and task["state"] in (
+                "pending", "claimed", "unavailable_named", "expired"):
+            raise ValueError(
+                "task %r in state %r cannot be %s, not answered"
+                % (task_id, task["state"], stage))
+        milestones = task.setdefault("milestones", [])
+        if stage not in milestones:
+            milestones.append(stage)
+        task["last_owner"] = agent_id
         return dict(task)
 
     def stop_shard(self, agent_id, reason, now):
@@ -210,6 +251,7 @@ class AcquisitionJob:
     def census(self):
         """Count tasks by state and field, expected goals named apart."""
         by_state = {state: 0 for state in sorted(STATES)}
+        funnel = {stage: 0 for stage in FUNNEL_STAGES}
         by_field = {}
         for task in self.tasks.values():
             if task["state"] not in STATES:
@@ -219,16 +261,29 @@ class AcquisitionJob:
                     "task %r holds unknown state %r"
                     % (task["task_id"], task["state"]))
             by_state[task["state"]] += 1
-            field_counts = by_field.setdefault(task["field"], {"total": 0})
+            field_counts = by_field.setdefault(
+                task["field"],
+                {"total": 0,
+                 "funnel": {stage: 0 for stage in FUNNEL_STAGES}})
             field_counts["total"] += 1
             field_counts[task["state"]] = field_counts.get(task["state"], 0) + 1
+            # Funnel counts milestones reached, not current state, so
+            # a consumed task still shows accepted and joined truth.
+            for stage in task.get("milestones") or []:
+                if stage in funnel:
+                    funnel[stage] += 1
+                    field_counts["funnel"][stage] += 1
         return {
             "board_date": self.board_date,
             "generation_id": self.generation_id,
             "total": len(self.tasks),
             "by_state": by_state,
+            "funnel": funnel,
             "by_field": by_field,
-            "xg": by_field.get("xg", {"total": 0}),
+            "xg": by_field.get(
+                "xg",
+                {"total": 0,
+                 "funnel": {stage: 0 for stage in FUNNEL_STAGES}}),
             "owner": self.owner,
             "lease_expires_at": self.lease_expires_at,
             "stop_reason": self.stop_reason,

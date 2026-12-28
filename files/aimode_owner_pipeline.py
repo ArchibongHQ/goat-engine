@@ -150,6 +150,7 @@ def expand_job(job, pack):
             "field": task["field"], "side": task.get("side"),
             "query": task["query"], "state": "pending",
             "attempts": 0, "last_owner": None, "reason": None,
+            "milestones": [],
         }
         added.append(task["event_id"])
     retained = sorted({t["event_id"] for t in job.tasks.values()
@@ -184,7 +185,7 @@ def expand_job(job, pack):
                 "field": "excluded", "side": None,
                 "query": "excluded fixture %s" % event_id,
                 "state": "unavailable_named", "attempts": 0,
-                "last_owner": None, "reason": reason,
+                "last_owner": None, "reason": reason, "milestones": [],
             }
             known_events.add(event_id)
             excluded.append(event_id)
@@ -413,6 +414,9 @@ def load_job(record):
         task["attempts"] = saved.get("attempts", 0)
         task["last_owner"] = saved.get("last_owner")
         task["reason"] = saved.get("reason")
+        # Older saved records have no milestones; empty is truthful,
+        # never backfilled from current state.
+        task["milestones"] = list(saved.get("milestones") or [])
     job.owner = record.get("owner")
     job.lease_expires_at = record.get("lease_expires_at")
     job.last_heartbeat_at = record.get("last_heartbeat_at")

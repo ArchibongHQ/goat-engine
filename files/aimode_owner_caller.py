@@ -114,7 +114,8 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
 
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
-               lease_seconds=300):
+               lease_seconds=300, accepted_ids=None, joined_ids=None,
+               affected_ids=None):
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
@@ -165,8 +166,16 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
             merged_answers = json.load(handle)
     merged_answers.update(result["answers"])
     try:
+        # Funnel order: accepted and joined from validator and apply
+        # records, then consumed, then affected after analysis.
+        if accepted_ids:
+            _record_stage(job, agent_id, accepted_ids, "accepted", now)
+        if joined_ids:
+            _record_stage(job, agent_id, joined_ids, "joined", now)
         if consumed_ids:
             _record_consumed(job, agent_id, consumed_ids, now)
+        if affected_ids:
+            _record_stage(job, agent_id, affected_ids, "affected", now)
     finally:
         # Answered state and verbatim answers are truth even when a
         # consumed record is refused, so persist before raising.
@@ -204,6 +213,39 @@ def _record_consumed(job, agent_id, consumed_ids, now):
             job.record(agent_id, task_id, "consumed", now)
 
 
+def _record_stage(job, agent_id, task_ids, stage, now):
+    """Record one funnel stage record, all or none.
+
+    An unknown task id, or a task whose state cannot have reached
+    the stage, raises naming it and marks nothing for that stage,
+    so a bad record cannot inflate the census funnel.
+    """
+    for task_id in task_ids:
+        task = job.tasks.get(task_id)
+        if task is None:
+            raise ValueError(
+                "%s record names unknown task_id: %r" % (stage, task_id))
+        if stage == "affected" and task["state"] != "consumed":
+            raise ValueError(
+                "affected record names task %r in state %r, not consumed"
+                % (task_id, task["state"]))
+        if stage in ("accepted", "joined") and task["state"] in (
+                "pending", "claimed", "unavailable_named", "expired"):
+            raise ValueError(
+                "%s record names task %r in state %r, not answered"
+                % (stage, task_id, task["state"]))
+    for task_id in task_ids:
+        task = job.tasks[task_id]
+        # Move the state when the task sits at the prior stage, so
+        # current state and funnel agree. Already past it, note the
+        # milestone only and never move a task backwards.
+        prior = {"accepted": "answered", "joined": "accepted"}
+        if stage in prior and task["state"] == prior[stage]:
+            job.record(agent_id, task_id, stage, now)
+        else:
+            job.note_milestone(agent_id, task_id, stage, now)
+
+
 def gate_only(run_dir, now=None):
     """Enforce the gate without claiming or driving anything.
 
@@ -233,6 +275,11 @@ def _print_result(result):
             for state in ("pending", "claimed", "answered",
                           "accepted", "joined", "consumed",
                           "unavailable_named", "expired"))))
+        funnel = counts.get("funnel") or {}
+        print("field %s funnel: %s" % (field, " ".join(
+            "%s=%d" % (stage, funnel.get(stage, 0))
+            for stage in ("answered", "accepted", "joined",
+                          "consumed", "affected"))))
     gate = result["gate"]
     if gate["state"] == "ready":
         print("analysis gate ready: every owner task terminal")
@@ -254,6 +301,9 @@ def main(argv=None):
     parser.add_argument("--agent")
     parser.add_argument("--evidence")
     parser.add_argument("--consumed")
+    parser.add_argument("--accepted")
+    parser.add_argument("--joined")
+    parser.add_argument("--affected")
     parser.add_argument("--now", type=float)
     parser.add_argument("--gate-only", action="store_true")
     args = parser.parse_args(argv)
@@ -271,15 +321,20 @@ def main(argv=None):
     if args.evidence:
         with open(args.evidence, encoding="utf-8") as handle:
             evidence = json.load(handle)
-    consumed_ids = None
-    if args.consumed:
-        with open(args.consumed, encoding="utf-8") as handle:
+    def _ids(path, key):
+        if not path:
+            return None
+        with open(path, encoding="utf-8") as handle:
             record = json.load(handle)
-        consumed_ids = (record.get("consumed_task_ids")
-                        if isinstance(record, dict) else record)
-    result = run_caller(args.run_dir, args.date, args.generation,
-                        pack, args.agent, evidence,
-                        consumed_ids=consumed_ids, now=args.now)
+        return record.get(key) if isinstance(record, dict) else record
+
+    result = run_caller(
+        args.run_dir, args.date, args.generation, pack, args.agent,
+        evidence, consumed_ids=_ids(args.consumed, "consumed_task_ids"),
+        now=args.now,
+        accepted_ids=_ids(args.accepted, "accepted_task_ids"),
+        joined_ids=_ids(args.joined, "joined_task_ids"),
+        affected_ids=_ids(args.affected, "affected_task_ids"))
     _print_result(result)
     if result["refused_unknown_queries"]:
         print("refused unknown evidence queries: %r"
