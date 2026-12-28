@@ -51,6 +51,8 @@ import glob
 import json
 import os
 import gzip
+import stat
+import tempfile
 from datetime import datetime, timezone
 
 from market_manifest import canonical_specifier
@@ -348,14 +350,42 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
 
 
 def write_scored_share(run_dir, census=None):
-    """Compute (unless given) and atomically write scored_share.json."""
+    """Compute (unless given) and atomically write scored_share.json.
+
+    The write goes through an exclusive temp inode in the run folder,
+    moved onto the target with os.replace, so a name planted at the
+    old fixed temp path is never written through. Inputs: run folder
+    and an optional precomputed census. Output: the census written.
+    Failure: any write or replace error propagates, the old target is
+    kept, and only this call's own temp file is removed.
+    """
     if census is None:
         census = compute_scored_share(run_dir)
-    path = os.path.join(os.path.abspath(run_dir), "scored_share.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(census, f, indent=2)
-    os.replace(tmp, path)
+    folder = os.path.abspath(run_dir)
+    path = os.path.join(folder, "scored_share.json")
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".scored-share-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(census, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     return census
 
 
