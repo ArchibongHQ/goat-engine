@@ -1,11 +1,13 @@
 // This module reads the summary records from the local daily board
 // run folders so the admin overview and board runs screens can show
 // real run history. It returns counts and status only. It never
-// returns slip codes, fixture picks, credentials, or file paths.
+// returns slip codes, fixture picks, or credentials. The one path it
+// returns is the configured run directory itself, named only when that
+// directory is missing, so an operator can fix the setting.
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { discoverDatedRuns } from './run-date.mjs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const MAX_RUNS = 14;
 
@@ -27,10 +29,13 @@ function countValue(value) {
   return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
-export function defaultDailyRunsDir(env = process.env) {
+export function defaultDailyRunsDir(env = process.env, home = homedir()) {
   if (env.GOAT_DAILY_RUNS_DIR) return env.GOAT_DAILY_RUNS_DIR;
   if (env.GOAT_BOARD_DIR) return dirname(env.GOAT_BOARD_DIR);
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
+  // The pipeline writes daily runs under the home workspace folder.
+  // The admin default must point at that same folder, never beside
+  // the checkout, or God Mode shows a silent blank history.
+  return join(home, 'workspace', 'daily-runs');
 }
 
 function summariseRun(root, runId, date) {
@@ -118,9 +123,11 @@ export function loadBoardRunHistory({ dir = defaultDailyRunsDir(), limit = MAX_R
   if (!dir || !existsSync(dir)) {
     return {
       status: 'not_configured',
+      reason: 'runs_dir_missing',
+      runsDir: dir || null,
       runs: [],
       incidents: [],
-      note: 'No local daily run folder was found, so the admin screens show an honest empty board history.',
+      note: `runs_dir_missing: the configured daily run folder ${dir || '(unset)'} does not exist, so the admin screens show an honest empty board history. Check GOAT_DAILY_RUNS_DIR against the pipeline run folder.`,
     };
   }
   let discovered;

@@ -2142,10 +2142,42 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const emptyNote = 'Local placeholder state. Empty until real records exist. Nothing here is invented.';
 
+  // Mutating posts must carry JSON and, when a browser sends an
+  // Origin header, that origin must be this admin itself or a
+  // configured admin origin. A hostile page in a local browser can
+  // then never drive setup, login, or any other admin post with a
+  // simple form body. The token lives in session storage, never a
+  // cookie, and this guard keeps that boundary honest.
+  const mutatingGuard = (req) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return null;
+    const mediaType = String(req.headers['content-type'] || '')
+      .split(';')[0].trim().toLowerCase();
+    if (mediaType !== 'application/json' && !mediaType.endsWith('+json')) {
+      return { code: 415, error: 'json_content_type_required',
+        hint: 'Admin posts must send application/json.' };
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      const configured = String(env.ADMIN_UI_ORIGIN || '')
+        .split(',').map((value) => value.trim()).filter(Boolean);
+      let sameHost = false;
+      try {
+        sameHost = new URL(origin).host === String(req.headers.host || '');
+      } catch { sameHost = false; }
+      if (!sameHost && !configured.includes(origin)) {
+        return { code: 403, error: 'origin_refused',
+          hint: 'This post came from another origin and was refused.' };
+      }
+    }
+    return null;
+  };
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
+      const guard = mutatingGuard(req);
+      if (guard) return fail(res, guard.code, guard.error, { hint: guard.hint });
       if (path === '/' && req.method === 'GET') {
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',

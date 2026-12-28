@@ -42,8 +42,17 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const count = (v) => (Array.isArray(v) ? v.length : null);
 const text = (v, limit = 160) => (typeof v === 'string' && v.trim()
   ? v.trim().slice(0, limit) : null);
-const readJson = (path) => {
-  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+// A file that exists but cannot be parsed is corrupt evidence, not
+// missing evidence. Callers name it unreadable so an operator never
+// reads a broken artifact as a stage that simply has not run yet.
+const readJsonState = (path) => {
+  let raw;
+  try { raw = readFileSync(path, 'utf8'); } catch {
+    return { value: null, unreadable: false };
+  }
+  try { return { value: JSON.parse(raw), unreadable: false }; } catch {
+    return { value: null, unreadable: true };
+  }
 };
 const readLines = (path, limit = 500) => {
   try {
@@ -72,22 +81,47 @@ function record(runDir, names, injectedValue, now) {
       freshness: { state: injectedValue ? 'fresh' : 'missing',
         ageMinutes: injectedValue ? 0 : null, mtimeMs: injectedValue ? now : null } };
   }
+  let unreadable = null;
   for (const name of names) {
     const path = join(runDir || '', name);
-    const value = readJson(path);
-    if (value !== null) return { value, source: name, freshness: fileMeta(path, now) };
+    const state = readJsonState(path);
+    if (state.value !== null) {
+      return { value: state.value, source: name, freshness: fileMeta(path, now) };
+    }
+    if (state.unreadable && !unreadable) {
+      unreadable = { value: null, source: name, unreadable: name,
+        freshness: fileMeta(path, now) };
+    }
   }
+  if (unreadable) return unreadable;
   return { value: null, source: names[0], freshness: fileMeta(join(runDir || '', names[0]), now) };
 }
 function stage(name, state, detail, rec, opts = {}) {
   const freshness = rec?.freshness || { state: 'missing', ageMinutes: null, mtimeMs: null };
   let finalState = state;
-  if (finalState === 'passed' && freshness.state === 'stale') finalState = 'stale';
+  const shownDetail = { ...detail };
+  if (rec?.unreadable) {
+    // Corrupt evidence is named and never earns passed or unknown.
+    shownDetail.unreadable = rec.unreadable;
+    if (finalState === 'passed' || finalState === 'unknown') {
+      finalState = 'failed';
+    }
+  }
+  if (freshness.state === 'stale' && finalState !== 'stale') {
+    // Old evidence reads stale whatever it once said, carrying the
+    // original state and age, so a three day old failure never looks
+    // like today's failure and an old pass never stays green.
+    shownDetail.originalState = finalState;
+    shownDetail.evidenceAgeMinutes = freshness.ageMinutes;
+    finalState = 'stale';
+  }
   if (finalState === 'passed' && freshness.state === 'missing') finalState = 'unknown';
   return {
-    name, state: finalState, detail, source: rec?.source || 'no record joined',
+    name, state: finalState, detail: shownDetail,
+    source: rec?.source || 'no record joined',
     freshness: { state: freshness.state, ageMinutes: freshness.ageMinutes },
-    lastSuccessAtWAT: finalState === 'passed' || finalState === 'stale'
+    lastSuccessAtWAT: state === 'passed'
+      && (finalState === 'passed' || finalState === 'stale')
       ? wat(opts.lastSuccessMs ?? freshness.mtimeMs) : null,
     durationMs: num(opts.durationMs), errorCount: num(opts.errorCount) ?? 0,
     affectedFixtures: arr(opts.affectedFixtures).slice(0, 20).map(String),
@@ -114,7 +148,8 @@ const reasonCounts = (rows, keys) => {
 };
 
 export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
-  injected = {}, deliveryLedger = null, deliveryLedgerFreshness = null } = {}) {
+  injected = {}, deliveryLedger = null, deliveryLedgerFreshness = null,
+  deliveryLedgerUnreadable = null } = {}) {
   const verdictsRec = record(runDir, ['verdicts.json'], injected.verdicts, now);
   const coverageRec = record(runDir, ['coverage.json', 'coverage_v2.json'],
     injected.coverage, now);
@@ -234,6 +269,12 @@ export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
   }
   const deliveryFailures = Object.values(channels)
     .reduce((sum, c) => sum + c.failed, 0);
+  // Every expected channel must show a sent entry or an explicit
+  // superseded replacement. One sent channel beside an intended one
+  // is partial delivery, never a green stage.
+  const missingChannels = Object.entries(channels)
+    .filter(([, c]) => !c.sent && !c.superseded)
+    .map(([kind]) => kind).sort();
   const scoring = obj(scoringRec.value);
   const accuracy = scoringRec.value ? {
     hitRate: num(scoring.hit_rate ?? scoring.hitRate),
@@ -370,22 +411,31 @@ export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
     nextAction: drops.length
       ? 'Review every dropped leg by name and prove reload identity before delivery.'
       : 'No action. Keep reload verification on every code.' }),
-    stage('delivery', !ledger ? 'unknown' : deliveryFailures ? 'failed'
-      : entries.some((e) => e?.status === 'SENT') ? 'passed' : 'unknown', {
+    stage('delivery', deliveryLedgerUnreadable ? 'failed'
+      : !ledger ? 'unknown'
+        : deliveryFailures || missingChannels.length ? 'failed'
+          : entries.some((e) => e?.status === 'SENT'
+            || e?.status === 'SUPERSEDED') ? 'passed' : 'unknown', {
       channels, receipts: entries.filter((e) => e?.status === 'SENT').length,
-      failures: deliveryFailures,
+      failures: deliveryFailures, missingChannels,
       withheldNotices: notices.filter((n) => /withheld/i.test(
         String(n?.kind || n?.artifact || ''))).length,
       duplicatePrevention: 'Ledger status and attempt count join here. Codes and chat identifiers are stripped.',
       dashboardReceipts: channels.dashboard ?? 'unknown',
       emailReceipts: channels.email ?? 'unknown',
-    }, { source: ledger ? 'delivery ledger' : 'delivery ledger not joined',
+    }, { source: ledger || deliveryLedgerUnreadable
+        ? 'delivery ledger' : 'delivery ledger not joined',
+      unreadable: deliveryLedgerUnreadable || undefined,
       freshness: deliveryLedgerFreshness || { state: ledger ? 'fresh' : 'missing', ageMinutes: null, mtimeMs: injected.deliveryLedger ? now : null } },
-    { errorCount: deliveryFailures,
-      nextAction: deliveryFailures
-        ? 'Retry only through the delivery ledger so a sent board is never duplicated.'
-        : ledger ? 'No action. Keep receipts by channel.'
-          : 'Join the delivery ledger. A job spec is not a receipt.' }),
+    { errorCount: deliveryFailures + missingChannels.length,
+      nextAction: deliveryLedgerUnreadable
+        ? 'The delivery ledger file cannot be read. Repair it by name before trusting delivery proof.'
+        : missingChannels.length
+          ? `Delivery is partial. Missing channel${missingChannels.length === 1 ? '' : 's'}: ${missingChannels.join(', ')}. Send only through the delivery ledger so a sent board is never duplicated.`
+          : deliveryFailures
+            ? 'Retry only through the delivery ledger so a sent board is never duplicated.'
+            : ledger ? 'No action. Keep receipts by channel.'
+              : 'Join the delivery ledger. A job spec is not a receipt.' }),
     stage('scoring', scoringRec.value && (num(scoring.decided_legs ?? scoring.decidedLegs ?? scoring.settled) || num(scoring.hit_rate ?? scoring.hitRate) !== null) ? 'passed' : 'unknown', {
       accuracy,
       note: scoringRec.value
@@ -502,12 +552,23 @@ export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
   deliveryLedgerPath = null, backupManifestPath = null } = {}) {
   const ledgerPath = deliveryLedgerPath || join(homedir(), 'workspace', 'goals',
     'daily-oracle-report-pipeline', 'hidden_files', 'delivery_ledger.json');
-  const deliveryLedger = injected.deliveryLedger ?? readJson(ledgerPath);
+  const ledgerState = injected.deliveryLedger
+    ? { value: injected.deliveryLedger, unreadable: false }
+    : readJsonState(ledgerPath);
+  const deliveryLedger = ledgerState.value;
+  // A missing run directory is named with its resolved path, so a
+  // blank operations screen can never be read as no pipeline activity.
+  const runsDir = dailyRunsDir && existsSync(dailyRunsDir)
+    ? { state: 'present', path: dailyRunsDir }
+    : { state: 'runs_dir_missing', path: dailyRunsDir || null,
+      note: 'The configured daily run directory does not exist, so no runs can be shown. Check GOAT_DAILY_RUNS_DIR against the pipeline run folder.' };
   const runs = discoverRuns(dailyRunsDir).map(({ runId, date }) => buildRunRecord({
     runDir: join(dailyRunsDir || '', runId), date, runId, now,
     injected: injected.runs?.[runId] || injected.runs?.[date] || {},
     deliveryLedger,
     deliveryLedgerFreshness: injected.deliveryLedger ? null : fileMeta(ledgerPath, now),
+    deliveryLedgerUnreadable: ledgerState.unreadable
+      ? 'delivery_ledger.json' : null,
   }));
   const modelReceipts = arr(injected.modelReceipts);
   const byModel = {};
@@ -570,6 +631,7 @@ export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
       : 'No model receipts joined yet, so pin usage reads unknown.' };
   return {
     runs,
+    runsDir,
     wall: {
       openIncidents: incidents.length,
       queueAgeMinutes: queues.reduce((max, q) =>
