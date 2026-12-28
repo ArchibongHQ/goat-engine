@@ -10,9 +10,9 @@ before the owner caller, for every missing field in the pack,
 expected goals first in pack order, never expected goals alone.
 
 Inputs: run folder, the pack file, the evidence file the evidence
-producer wrote, and the apply records the validator and apply
-path stamped (field, eventId, side, accepted, joined_bucket,
-consumed). Outputs: the consumed file the caller reads, carrying
+producer wrote, and the apply records from the validator and
+apply path (field, eventId, side, accepted, joined_bucket,
+consumed, each stage the exact 0 or 1 that path stamps). Outputs: the consumed file the caller reads, carrying
 accepted, joined and consumed task ids from the same records so
 the cron shape that passes only that file can open the gate, plus
 a provenance sidecar naming pack, evidence, apply and consumed
@@ -21,8 +21,19 @@ pending task counts. A task is
 consumed only when an apply record matches its event, field and
 side with accepted, joined and consumed all truthy and its exact
 query holds a verbatim answer in evidence. Consumed without
-evidence, a consumed record matching no pack task, and an
-ambiguous match refuse by name and write nothing. Absent apply
+evidence, a consumed record matching no pack task, an ambiguous
+match, a stage value that is not exact 0 or 1, a funnel that
+does not nest (joined without accepted, consumed without
+joined), and a consumed record still claiming still_missing
+refuse by name and write nothing.
+Authenticity limit, lane 4742 round 7: no signing secret exists
+for these records, so a writer who can replace every file in
+the run folder with a fully consistent forged apply trace,
+evidence, record and sidecar can still open the gate. That is a
+trusted run folder producer limit, named here as a decision.
+What this module enforces is that no single file, and no
+inconsistent set of files, opens the gate, and that every claim
+re-derives from the bound apply and evidence bytes. Absent apply
 records write empty consumed with provenance naming zero; the
 caller gate then waits, never ready by absence. Answered is never
 consumed. No agent product or model name is baked in.
@@ -121,8 +132,12 @@ def derive_consumed(tasks, evidence, records):
     The one derivation both the producer and the caller use, lane
     4726 authenticity: the caller re-derives from the digest bound
     apply and evidence files and refuses any record that differs,
-    so a forged record with a forged sidecar cannot open the gate.
-    Consumed needs accepted, joined and consumed truthy on a record
+    so a forged record with a forged sidecar alone cannot open
+    the gate. Lane 4742: stage values must be the exact 0 or 1
+    the apply path stamps, never merely truthy, and the funnel
+    must nest. A fully consistent forged set remains the trusted
+    run folder producer limit named in the module header.
+    Consumed needs accepted, joined and consumed all 1 on a record
     matching the task and a verbatim answer for its exact query in
     evidence. Refusals raise ValueError naming the fault.
     """
@@ -133,6 +148,43 @@ def derive_consumed(tasks, evidence, records):
     duplicates = 0
     joined_not_consumed = 0
     for record in records:
+        stages = {}
+        for key in ("accepted", "joined_bucket", "consumed",
+                    "consumed_verdict", "still_missing"):
+            value = record.get(key, 0)
+            if isinstance(value, bool):
+                value = int(value)
+            if not isinstance(value, int) or value not in (0, 1):
+                raise ValueError(
+                    "apply record field %r event %r stage %s %r "
+                    "is not exact 0 or 1: an inconsistent apply "
+                    "trace cannot open the gate"
+                    % (record.get("field"), record.get("eventId"),
+                       key, record.get(key)))
+            stages[key] = value
+        if stages["joined_bucket"] and not stages["accepted"]:
+            raise ValueError(
+                "apply record field %r event %r joined without "
+                "accepted: the funnel must nest"
+                % (record.get("field"), record.get("eventId")))
+        if stages["consumed"] and not stages["joined_bucket"]:
+            raise ValueError(
+                "apply record field %r event %r consumed without "
+                "joined: the funnel must nest"
+                % (record.get("field"), record.get("eventId")))
+        if stages["consumed"] and stages["still_missing"]:
+            raise ValueError(
+                "apply record field %r event %r consumed while "
+                "still_missing is 1: inconsistent apply trace"
+                % (record.get("field"), record.get("eventId")))
+        if "consumed_verdict" in record and \
+                stages["consumed_verdict"] != stages["consumed"]:
+            raise ValueError(
+                "apply record field %r event %r consumed_verdict "
+                "%r does not match consumed %r"
+                % (record.get("field"), record.get("eventId"),
+                   record.get("consumed_verdict"),
+                   record.get("consumed")))
         matched = [task for task in tasks if _matches(record, task)]
         # Lane 4714 cron seam: both cron bodies pass only the
         # consumed file, so accepted and joined proof rides in
@@ -251,6 +303,12 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
         "joined_not_consumed": joined_not_consumed,
         "pending_tasks": len(tasks) - len(consumed),
         "duplicates_deduped": duplicates,
+        # Lane 4742: the limit rides in the record itself, so a
+        # reader never mistakes consistency for authenticity.
+        "authenticity_limit": (
+            "trusted run folder producers: a fully consistent "
+            "forged apply, evidence, record and sidecar set is "
+            "not distinguishable without a signing secret"),
     }
     if out_path is None:
         out_path = os.path.join(run_dir, CONSUMED_NAME)
