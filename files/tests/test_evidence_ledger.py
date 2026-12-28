@@ -172,6 +172,47 @@ class EvidenceLedgerTests(unittest.TestCase):
         row["waiver_exact_words"] = "I waive A-1 for the spin."
         self.assertEqual(validate_row(row), [])
 
+    def test_expired_closed_row_refused_by_name(self):
+        row = make_row(verdict="closed")
+        row["expiry"] = "2026-12-27"
+        self.assertIn("PROD-001:evidence_expired",
+                      validate_row(row, now="2026-12-28 03:00 WAT"))
+        self.assertEqual(
+            validate_row(row, now="2026-12-27 23:59 WAT"), [])
+
+    def test_expired_waived_row_refused_and_counts_open(self):
+        row = make_row(verdict="waived")
+        row["waiver_exact_words"] = "I waive PROD-001 for the spin."
+        row["waiver_reason"] = "named reason"
+        row["waiver_compensating_control"] = "none"
+        row["expiry"] = "2026-12-27 12:00 WAT"
+        self.assertIn("PROD-001:evidence_expired",
+                      validate_row(row, now="2026-12-27 12:01 WAT"))
+        self.assertEqual(
+            subset_open_count([row], now="2026-12-27 12:01 WAT"), 1)
+        self.assertEqual(
+            subset_open_count([row], now="2026-12-27 11:59 WAT"), 0)
+
+    def test_expired_closed_row_counts_open_again(self):
+        row = make_row(verdict="closed")
+        row["expiry"] = "2026-12-27"
+        self.assertEqual(
+            subset_open_count([row], now="2026-12-28 03:00 WAT"), 1)
+        self.assertEqual(
+            subset_open_count([row], now="2026-12-27 03:00 WAT"), 0)
+
+    def test_expiry_before_proof_time_refused(self):
+        row = make_row(verdict="closed")
+        row["proof_time_wat"] = "2026-12-26 23:00 WAT"
+        row["expiry"] = "2026-12-26 22:00 WAT"
+        self.assertIn("PROD-001:expiry_before_proof_time",
+                      validate_row(row, now="2026-12-26 21:00 WAT"))
+
+    def test_unparsed_reference_time_fails_closed(self):
+        row = make_row(verdict="closed")
+        self.assertIn("PROD-001:reference_time_unparsed",
+                      validate_row(row, now="whenever"))
+
 
 if __name__ == "__main__":
     unittest.main()
