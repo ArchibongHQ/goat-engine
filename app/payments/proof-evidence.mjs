@@ -41,7 +41,12 @@
 // The main below is that entry: observed file plus payments store
 // file in, derived reconciliation, record out. The store is read
 // only on this path; a missing store file is empty state and reads
-// not proven, a corrupt store refuses by name.
+// not proven, a corrupt store refuses by name. Lane 4786 security
+// fix stacked on lane 4772: lane 4782 probe hung on FIFO observed
+// and store paths and parsed a 30MB store unbounded, so both files
+// must be regular files under a size cap before any blocking read.
+// Named limit: the store check and the boot reload are two opens,
+// so a same-folder swap between them sits inside run folder trust.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writePaystackProofRecord } from './proof-caller.mjs';
@@ -49,6 +54,7 @@ import { createPayments } from './payments.mjs';
 import { createFileStore } from './store.mjs';
 
 const MAX_OBSERVED_BYTES = 256 * 1024;
+const MAX_STORE_BYTES = 16 * 1024 * 1024;
 
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -133,6 +139,29 @@ export function recordPaystackProof(input = {}) {
   return writePaystackProofRecord({ evidence: built.evidence, outputPath });
 }
 
+// Open without blocking, then judge the opened file itself: a FIFO,
+// device, socket or directory refuses by name instead of hanging a
+// read, and size is capped before content is parsed. Returns the
+// stat, or a refusal name. Missing file is its own answer so the
+// caller can keep missing observed and missing store apart.
+function checkRegularFile(path, maxBytes, names) {
+  let fd;
+  try {
+    fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  } catch (e) {
+    return { refusal: e && e.code === 'ENOENT' ? 'missing' : names.unreadable };
+  }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { refusal: names.notRegular };
+    if (stat.size > maxBytes) return { refusal: names.tooLarge };
+    return { fd, stat };
+  } catch {
+    fs.closeSync(fd);
+    return { refusal: names.unreadable };
+  }
+}
+
 // Command line entry. Prints one verdict line with the verdict and
 // its reasons only, never the reference or any observed value.
 // Exit codes match the caller: 0 written proven, 4 written not
@@ -154,17 +183,28 @@ export function main(argv, io = {}) {
     return 1;
   }
 
-  let raw;
-  try {
-    const stat = fs.statSync(flags['--observed']);
-    if (stat.size > MAX_OBSERVED_BYTES) {
+  const observedCheck = checkRegularFile(flags['--observed'], MAX_OBSERVED_BYTES, {
+    unreadable: 'observed_unreadable',
+    notRegular: 'observed_not_regular_file',
+    tooLarge: 'observed_too_large',
+  });
+  if (observedCheck.refusal) {
+    if (observedCheck.refusal === 'observed_too_large') {
       stderr('evidence_refused: observed_too_large');
       return 2;
     }
-    raw = fs.readFileSync(flags['--observed'], 'utf8');
+    stderr(observedCheck.refusal === 'missing'
+      ? 'observed_unreadable' : observedCheck.refusal);
+    return 1;
+  }
+  let raw;
+  try {
+    raw = fs.readFileSync(observedCheck.fd, 'utf8');
   } catch {
     stderr('observed_unreadable');
     return 1;
+  } finally {
+    fs.closeSync(observedCheck.fd);
   }
   let observed;
   try {
@@ -178,6 +218,16 @@ export function main(argv, io = {}) {
   // provider, placeholder secrets that sign nothing on this path.
   // Boot reload fails closed on corrupt state; refuse by name and
   // echo no store detail.
+  const storeCheck = checkRegularFile(flags['--store'], MAX_STORE_BYTES, {
+    unreadable: 'payments_store_unreadable',
+    notRegular: 'payments_store_not_regular_file',
+    tooLarge: 'payments_store_too_large',
+  });
+  if (storeCheck.refusal && storeCheck.refusal !== 'missing') {
+    stderr(`evidence_refused: ${storeCheck.refusal}`);
+    return 2;
+  }
+  if (storeCheck.fd !== undefined) fs.closeSync(storeCheck.fd);
   let payments;
   try {
     payments = createPayments({
