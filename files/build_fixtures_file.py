@@ -68,7 +68,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import stat
 import sys
+import tempfile
 import zlib
 from datetime import datetime, timedelta, timezone
 
@@ -1174,6 +1176,43 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+
+def _atomic_write_json(path, doc):
+    """Atomic JSON write: readers never see a half written manifest.
+
+    Inputs: target path and the document dict. Outputs: none; the
+    file holds indent 1 JSON with sorted keys and no trailing
+    newline, exactly as before. Failure behaviour: the temp is an
+    exclusive mkstemp inode in the target folder, so a planted
+    link at a fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".fixtures-manifest-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=1, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 def write_determinism_manifest(run_dir, date, generated_at, written,
                                stats, early=False):
     """F-336 determinism proof manifest, written beside the output.
@@ -1222,10 +1261,7 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
     }
     stem = os.path.splitext(written[0])[0]
     path = stem + ".manifest.json"
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    _atomic_write_json(path, manifest)
     return path
 
 
