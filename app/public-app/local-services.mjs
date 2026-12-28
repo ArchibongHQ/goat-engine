@@ -1298,8 +1298,11 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     // Paystack webhook verified through the Secure Vault helper verify
     // API (secret never in this process, so HMAC cannot be computed
     // here; provider verify plus amount/currency/reference match is
-    // the proof). Entitlement only through this path.
-    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status, paidAt } = {}) {
+    // the proof). Entitlement only through this path. The verified
+    // currency must be present and match the original checkout for
+    // every status, including refunded, disputed and dispute won.
+    // A missing currency is never assumed to be naira.
+    grantVerifiedPaystack({ reference, amountMinor, currency, status, paidAt } = {}) {
       const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
       if (currency !== checkout.currency
@@ -1384,7 +1387,15 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       const reference = event.reference || event.data?.reference;
       const type = event.type || event.event;
       const amountMinor = event.amountMinor ?? event.data?.amount;
-      const currency = event.currency || event.data?.currency || 'NGN';
+      const reversalType = ['refund.processed', 'refund.success',
+        'charge.dispute.create', 'charge.dispute.resolve',
+        'charge.dispute.won', 'dispute.won'].includes(type);
+      // A signed reversal must name the original currency. Only a
+      // success event keeps the historical naira default. The
+      // refusal below happens before the event id is recorded, so
+      // a corrected event with the same id can still be processed.
+      const currency = event.currency ?? event.data?.currency
+        ?? (reversalType ? null : 'NGN');
       const mappedAction = ['refund.processed', 'refund.success'].includes(type)
         ? 'payment.refunded'
         : type === 'charge.dispute.create' ? 'payment.disputed'
@@ -1404,12 +1415,10 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       }
       const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
-      const reversal = ['refund.processed', 'refund.success', 'charge.dispute.create',
-        'charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type);
       if (currency !== checkout.currency
         || !Number.isInteger(amountMinor) || amountMinor <= 0
         || amountMinor > checkout.amountMinor
-        || (!reversal && amountMinor !== checkout.amountMinor)) {
+        || (!reversalType && amountMinor !== checkout.amountMinor)) {
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
       if (['refund.processed', 'refund.success'].includes(type)) {

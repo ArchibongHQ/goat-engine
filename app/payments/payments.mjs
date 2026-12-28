@@ -205,21 +205,47 @@ export function createPayments({
     extensionLedger = new Map((state.extensionLedger || [])
       .map(([, e]) => [`${e.userId}|${e.reference}`, e]));
   }
+  // Digest of the snapshot currently held in memory, when the
+  // adapter can report one. An unchanged snapshot skips the parse
+  // and validation on read paths. A changed snapshot always
+  // reloads before the answer is served, and a failed persist
+  // clears the digest so the next call reloads instead of trusting
+  // memory that may have diverged from the saved state.
+  let loadedDigest = null;
+  let digestKnown = false;
+  // The skip needs both halves of the digest pair. snapshotDigest
+  // alone cannot tell a deleted snapshot from a loaded digest of
+  // null, so an adapter without seenDigest always reloads.
+  const digestPair = () => typeof store.snapshotDigest === 'function'
+    && typeof store.seenDigest === 'function';
   function reload() {
     if (!store) return;
+    if (digestKnown && !dirty && typeof store.snapshotDigest === 'function'
+      && store.snapshotDigest() === loadedDigest) return;
     const state = store.load();
     if (state === null) {
       if (hadSavedState) throw corruptError('saved state disappeared');
+      loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+      digestKnown = digestPair();
       return;
     }
     loadState(state);
     hadSavedState = true;
+    loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+    digestKnown = digestPair();
   }
   function persist() {
     if (!store) return;
-    store.save(serialize());
+    try {
+      store.save(serialize());
+    } catch (e) {
+      digestKnown = false;
+      throw e;
+    }
     hadSavedState = true;
     dirty = false;
+    loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+    digestKnown = digestPair();
   }
   // One atomic reload, mutate, save section. Async callers commit
   // through here after their awaits, never across them.
@@ -1177,9 +1203,13 @@ export function createPayments({
         mismatches.push({ reference, reason: 'provider_mismatch', atMs: now() });
         return { ok: false, reason: 'provider_mismatch', entitlementGranted: false };
       }
+      // A signed reversal must name the original currency. A
+      // missing currency is a mismatch, not a silent assumption,
+      // and the refusal happens before the event id is burned so a
+      // corrected event with the same id can still be processed.
       if (['refund.processed', 'refund.success', 'charge.dispute.create',
         'charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type)
-        && data.currency && data.currency !== checkout.currency) {
+        && data.currency !== checkout.currency) {
         mismatches.push({ reference, reason: 'currency_mismatch', atMs: now() });
         return { ok: false, reason: 'amount_or_currency_mismatch',
           entitlementGranted: false, reference, userId: checkout.userId,
@@ -1704,8 +1734,11 @@ export function createPayments({
     for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'extendPassDays', 'revokeExtension',
       'restoreExtension', 'issueConfirmCard', 'redeemConfirmCard', 'adminGrant', 'adminRefund',
       'eraseUser']) wrapSync(n, true);
-    for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
-    for (const n of ['entitlementFor', 'mismatchQueue', 'reconciliationReport', 'hasPaidPassHistory', 'paidPassEvidence',
+    // Entitlement reads reload under the lock too: a refund landed
+    // by another instance on the same snapshot must be visible on
+    // the next read, never served stale from boot state.
+    for (const n of ['snapshot', 'subscriptionScreen', 'entitlementFor']) wrapSync(n, false, true);
+    for (const n of ['mismatchQueue', 'reconciliationReport', 'hasPaidPassHistory', 'paidPassEvidence',
       'pendingPaymentScreen', 'billingAudit', 'exportFor']) wrapSync(n, false);
     // Premium benefit mutations share the billing store commit:
     // reload, mutate entitlement and benefit record together, save.

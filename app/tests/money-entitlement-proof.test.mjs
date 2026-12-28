@@ -51,7 +51,7 @@ test('billing webhook grant unlocks the gating entitlement, refund revokes it', 
   const me = await (await fetch(`${base}/api/auth/me`, { headers: auth() })).json();
   assert.equal(me.entitlement?.tier, 'odogwu');
 
-  const refund = await signedHook({ id: 'evt_money_2', event: 'refund.processed', data: { reference: co.checkout.reference } });
+  const refund = await signedHook({ id: 'evt_money_2', event: 'refund.processed', data: { reference: co.checkout.reference, currency: 'NGN' } });
   assert.equal(refund.body.ok, true, JSON.stringify(refund.body));
   const afterRefund = await (await fetch(`${base}/api/payments/entitlement`, { headers: auth() })).json();
   assert.equal(afterRefund.entitlement, null);
