@@ -59,6 +59,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -477,6 +478,45 @@ def make_row(parsed, source, url, team=None):
 # changes); team-page discovery is cached 24h (new matches appear).
 # --------------------------------------------------------------------------
 
+def _atomic_write_json(path, obj):
+    """Write JSON through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written cache behind,
+    and a fixed temp name could be planted as a hardlink or symlink
+    and written through, so the temp file is created exclusively in
+    the target folder, flushed and fsynced, given the existing file
+    mode with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp and keeps
+    the old target, under the existing contract: errors propagate
+    to the caller, nothing is swallowed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".xg-cache-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=1, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
 class Cache:
     def __init__(self, path):
         self.path = path
@@ -492,10 +532,7 @@ class Cache:
 
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.data, f, indent=1, sort_keys=True)
-        os.replace(tmp, self.path)
+        _atomic_write_json(self.path, self.data)
 
     def get_match(self, source, url):
         return self.data["matches"].get(f"{source}|{url}")

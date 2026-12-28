@@ -35,7 +35,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "xg_fetcher.py": 1,
     "xg_join.py": 1,
     "xg_prep.py": 1,
     "xg_reprobe.py": 1,
