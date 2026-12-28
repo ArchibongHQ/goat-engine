@@ -71,7 +71,9 @@ import argparse
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import closing_odds as co_mod
@@ -334,6 +336,40 @@ def dedupe_cross_date(rows):
     return [best[k] for k in order]
 
 
+def _write_outcomes_atomic(path, data):
+    """Write outcomes bytes to path through an exclusive temp inode.
+
+    Inputs: target path and the exact bytes to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".learning-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def upsert_rows(new_rows, path):
     """Idempotent upsert by (date, eventId, type_key) -> (inserted, replaced).
 
@@ -368,10 +404,8 @@ def upsert_rows(new_rows, path):
             kept.append(json.dumps(r, ensure_ascii=False))
             inserted += 1
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(kept) + ("\n" if kept else ""))
-    os.replace(tmp, path)
+    data = ("\n".join(kept) + ("\n" if kept else "")).encode("utf-8")
+    _write_outcomes_atomic(path, data)
     return inserted, replaced, prob_differs
 
 
