@@ -253,6 +253,7 @@ const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
 // source, published on the public app). Re-exported for admin callers.
 export { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS, SUPPORT_MACROS } from '../support/src/articles.mjs';
+import { renderTemplate } from '../email/src/email.js';
 export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
@@ -479,7 +480,7 @@ const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue',
 // happened and a silent revert would contradict that record.
 const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, supportReplyEmail = null } = {}) {
   const state = createState(seed);
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
@@ -1878,7 +1879,36 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       thread.updatedAt = now().toISOString();
       writeSupportStore(store.data);
     };
-    return { item, thread, persist };
+    return { item, thread, persist, store };
+  };
+  // Account email support reply sender, lane 4635: one sender for
+  // the registry support_reply template, fired only after a staff
+  // reply really lands in a joined user thread. Placeholder
+  // queued-not-sent items, draft steps and refusals send nothing,
+  // and the user reply route in the public app never mails the
+  // user about their own message. This server holds no vendor
+  // keys by design, so transport is the injected supportReplyEmail
+  // seam, the same deploy plug shape as boardRunsLoader; absent,
+  // no mail is attempted and the send note says email stays
+  // gated. The account email comes from the stored user row by
+  // thread userId, never the request body. The reply text itself
+  // never rides the mail. Stable key from thread reference plus
+  // support message count, the registry basis. A failure never
+  // blocks the reply and the result is never read as receipt.
+  // Wired is not delivered: domain sender proof and deploy
+  // transport wiring stay named gates.
+  const sendSupportReplyEmail = async (thread, store) => {
+    if (typeof supportReplyEmail !== 'function') return 'gated';
+    const row = (store?.data?.users || []).find((u) => u.id === thread.userId);
+    if (!row?.email || !thread.reference) return 'no_email';
+    const replyCount = (thread.messages || [])
+      .filter((m) => m.from === 'support').length;
+    try {
+      await supportReplyEmail({ to: row.email,
+        ...renderTemplate('support_reply', { threadRef: thread.reference }),
+        idempotencyKey: `support_reply:${thread.reference}:${replyCount}` });
+      return 'queued';
+    } catch { return 'failed'; }
   };
   // Account record join: real users, entitlements, and checkouts are
   // read from the public app store and the billing store. The join is
@@ -4304,7 +4334,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'support' && seg[2] && seg[3] === 'send') {
           const session = gate(req, res, { minRole: 'support', stepUp: true, mutation: true, reason, permission: 'support:administer' }); if (!session) return;
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
-          const { item, thread } = resolved;
+          const { item, thread, store } = resolved;
           if (!isOwner(session.account.role)
             && !effectiveRestrictions(godModeRestrictions, now().getTime())
               .external_sharing.enabled) {
@@ -4338,10 +4368,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             item.status = 'answered'; item.draft = null; item.approvedBy = null; item.approvedByRole = null;
             item.messages = thread.messages;
             resolved.persist();
+            const emailState = await sendSupportReplyEmail(thread, store);
             const entry = audit(session, 'support.reply_sent', item.id, reason,
-              { sent: true, delivered: 'in_app_thread', reference: thread.reference });
+              { sent: true, delivered: 'in_app_thread', reference: thread.reference, email: emailState });
             return json(res, 200, { ok: true, item: maskIdentity(item, session), sent: true, delivered: 'in_app_thread',
-              note: `Reply delivered into the user thread ${thread.reference}. Email stays gated on the domain.`, auditId: entry.id });
+              note: `Reply delivered into the user thread ${thread.reference}. ${emailState === 'queued'
+                ? 'A reply-waiting email was queued; queued is not delivered.'
+                : emailState === 'failed'
+                  ? 'The reply-waiting email failed to queue; the in-app reply stands.'
+                  : 'Email stays gated on the domain.'}`, auditId: entry.id });
           }
           const snapshot = snapshotQueues();
           item.status = 'queued_not_sent';

@@ -6,9 +6,11 @@
 // template here carries a pick or a booking code.
 import { TEMPLATE_REGISTRY } from './email.js';
 
-// Templates with a sender caller in app/public-app/server.mjs. The census
-// test extracts every renderTemplate name from that file and asserts the
-// set equals this list exactly, so this record cannot drift from the code.
+// Templates with a sender caller in app/public-app/server.mjs, plus
+// support_reply in app/admin-ui/server.mjs where a staff reply is
+// posted. The census test extracts every renderTemplate name from
+// both files and asserts the set equals this list exactly, so this
+// record cannot drift from the code.
 export const WIRED_TEMPLATES = Object.freeze([
   'welcome',
   'trial_started',
@@ -18,6 +20,7 @@ export const WIRED_TEMPLATES = Object.freeze([
   'pass_expiring',
   'pass_expired',
   'support_ack',
+  'support_reply',
 ]);
 
 // Templates with no caller anywhere in app production code. Each entry
@@ -25,7 +28,6 @@ export const WIRED_TEMPLATES = Object.freeze([
 // deleting its entry here and adding it to WIRED_TEMPLATES in the same
 // change; adding a new unwired template fails the census test.
 export const UNWIRED_TEMPLATES = Object.freeze({
-  support_reply: 'support reply posted',
   self_exclusion_confirmed: 'self-exclusion set',
   export_ready: 'data export ready',
   account_deleted: 'account deleted',

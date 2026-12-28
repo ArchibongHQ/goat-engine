@@ -1,5 +1,5 @@
 // Census ratchet tests. The wired list must equal the renderTemplate
-// names actually present in the public app server, so wiring a template
+// names actually present in the public app and admin servers, so wiring a template
 // without shrinking the unwired list in the same change fails here, and
 // removing a caller without recording the template as unwired fails too.
 import { test } from 'node:test';
@@ -17,16 +17,16 @@ test('census covers every registry template exactly once', () => {
   assert(Object.isFrozen(UNWIRED_TEMPLATES));
 });
 
-// Test-change-reason, lane 4622: support_ack gained a real sender
-// caller in the public app server, so the frozen unwired list shrinks
-// from six to five in the same change, as the census ratchet requires.
-test('unwired list is the frozen five, each with its registry event', () => {
+// Test-change-reason, lane 4635: support_reply gained a real sender
+// caller in the admin server, where a staff reply is posted, so the
+// frozen unwired list shrinks from five to four in the same change,
+// as the census ratchet requires.
+test('unwired list is the frozen four, each with its registry event', () => {
   assert.deepEqual(Object.keys(UNWIRED_TEMPLATES).sort(), [
     'account_deleted',
     'export_ready',
     'legal_notice',
     'self_exclusion_confirmed',
-    'support_reply',
   ]);
   for (const [name, event] of Object.entries(UNWIRED_TEMPLATES)) {
     assert.equal(event, TEMPLATE_REGISTRY[name].event, name);
@@ -34,9 +34,10 @@ test('unwired list is the frozen five, each with its registry event', () => {
   }
 });
 
-test('wired list equals renderTemplate callers in the public app server', () => {
-  const server = readFileSync(new URL('../../public-app/server.mjs', import.meta.url), 'utf8');
-  const rendered = [...server.matchAll(/renderTemplate\('([a-z_]+)'/g)].map((m) => m[1]);
+test('wired list equals renderTemplate callers in public and admin servers', () => {
+  const rendered = ['../../public-app/server.mjs', '../../admin-ui/server.mjs']
+    .flatMap((rel) => [...readFileSync(new URL(rel, import.meta.url), 'utf8')
+      .matchAll(/renderTemplate\('([a-z_]+)'/g)].map((m) => m[1]));
   assert.deepEqual([...new Set(rendered)].sort(), [...WIRED_TEMPLATES].sort());
   for (const name of Object.keys(UNWIRED_TEMPLATES)) {
     assert(!rendered.includes(name), `${name} gained a caller; shrink the unwired list in the same change`);
