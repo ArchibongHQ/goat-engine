@@ -42,9 +42,11 @@
 // CommonJS either. A plain quoted outcome key is read as that
 // field, a unicode or hex escape spelling a letter is read as
 // that letter, a placeholder value joined from plain string
-// pieces or held in a template expression is read joined,
-// parentheses around an outcome value are stripped, and ok or
-// queued written as a negation of a plain literal, in any plain
+// pieces or held in a template expression is read joined, a
+// comment inside a template expression is blanked like any
+// other comment, parentheses around an outcome value are
+// stripped, and ok or queued written as a negation of a plain
+// literal, in any plain
 // number spelling, or of null, undefined, NaN or an empty array
 // counts, so
 // spelling the shape indirectly cannot hide a site either. Only this module own
@@ -395,28 +397,52 @@ function countSpreadSites(text, importedDefinitions = new Map()) {
 // Comments blanked out at the same offsets, so a mutation named in
 // prose never counts and every position still lines up with the
 // original text. Strings stay, because the assigned values live in
-// them.
+// them. A template expression is code, so a comment inside one is
+// blanked like any other comment, while the string parts of the
+// template stay exactly as written. The frame stack follows
+// nested templates, strings and braces inside an expression, so
+// only a real comment is ever blanked.
 function blankComments(text) {
-  const chars = [...text];
-  let mode = null;
+  const chars = text.split('');
+  const stack = [{ kind: 'code', braces: 0, expression: false }];
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     const next = text[i + 1] ?? '';
-    if (mode === 'line' || mode === 'block') {
+    const frame = stack[stack.length - 1];
+    if (frame.kind === 'line' || frame.kind === 'block') {
       if (ch !== '\n') chars[i] = ' ';
-      if (mode === 'line' && ch === '\n') mode = null;
-      else if (mode === 'block' && ch === '*' && next === '/') {
+      if (frame.kind === 'line' && ch === '\n') stack.pop();
+      else if (frame.kind === 'block' && ch === '*' && next === '/') {
         chars[i + 1] = ' ';
-        mode = null;
+        stack.pop();
         i += 1;
       }
-    } else if (mode === "'" || mode === '"' || mode === '`') {
+    } else if (frame.kind === 'string') {
       if (ch === '\\') i += 1;
-      else if (ch === mode) mode = null;
-      else if (mode !== '`' && ch === '\n') mode = null;
-    } else if (ch === '/' && next === '/') { mode = 'line'; chars[i] = ' '; }
-    else if (ch === '/' && next === '*') { mode = 'block'; chars[i] = ' '; }
-    else if (ch === "'" || ch === '"' || ch === '`') mode = ch;
+      else if (ch === frame.quote || ch === '\n') stack.pop();
+    } else if (frame.kind === 'template') {
+      if (ch === '\\') i += 1;
+      else if (ch === '`') stack.pop();
+      else if (ch === '$' && next === '{') {
+        stack.push({ kind: 'code', braces: 0, expression: true });
+        i += 1;
+      }
+    } else if (ch === '/' && next === '/') {
+      stack.push({ kind: 'line' });
+      chars[i] = ' ';
+    } else if (ch === '/' && next === '*') {
+      stack.push({ kind: 'block' });
+      chars[i] = ' ';
+    } else if (ch === "'" || ch === '"') {
+      stack.push({ kind: 'string', quote: ch });
+    } else if (ch === '`') {
+      stack.push({ kind: 'template' });
+    } else if (frame.expression && ch === '{') {
+      frame.braces += 1;
+    } else if (frame.expression && ch === '}') {
+      if (frame.braces === 0) stack.pop();
+      else frame.braces -= 1;
+    }
   }
   return chars.join('');
 }
