@@ -351,6 +351,7 @@
     "aimode_pack_producer.py",
     "aimode_evidence_producer.py",
     "aimode_consumed_producer.py",
+    "aimode_enrichment_owner.py",
     "oracle_native_slips.py",
     "oracle_native_plumbing.py",
     "board_generation.py",
