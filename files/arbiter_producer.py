@@ -1346,6 +1346,58 @@ def _dc_cover_record(row):
     return out
 
 
+def _dnb_recorded_split(row, outcome_text):
+    """Recorded Draw No Bet split for the chosen side, or None.
+
+    Lane 4408, 28 December 2026: promotion popped p_win and
+    p_draw for every push-capable leg without reading the row
+    record, so a fixture split already recorded on the board row
+    was thrown away and the edge suppressed as unknown. This
+    helper only carries a split the record proves. It never
+    derives one from odds or from a combined cover alone.
+
+    Sources, in order: the evaluated Double Chance cover record
+    through _dc_cover_record, which proves home, draw, and away
+    by plain arithmetic; else the row structured p_win and
+    p_draw, which describe the row side only, so they carry
+    only when that side is the chosen side. Returns a dict with
+    p_win, p_draw, and source, or None when no source proves a
+    split in range.
+    """
+    side = {"home": "home", "1": "home",
+            "away": "away", "2": "away"}.get(
+                str(outcome_text or "").strip().lower())
+    if side is None:
+        return None
+
+    def _valid(p_win, p_draw):
+        return (
+            isinstance(p_win, (int, float))
+            and not isinstance(p_win, bool)
+            and isinstance(p_draw, (int, float))
+            and not isinstance(p_draw, bool)
+            and 0.0 < float(p_win) <= 1.0
+            and 0.0 <= float(p_draw) < 1.0
+            and float(p_win) + float(p_draw) <= 1.0)
+
+    cover = _dc_cover_record(row)
+    if side in cover and "draw" in cover and _valid(
+            cover[side], cover["draw"]):
+        return {"p_win": float(cover[side]),
+                "p_draw": float(cover["draw"]),
+                "source": "recorded_cover_split"}
+    row_side = str(row.get("side") or "").strip().lower()
+    if row_side not in ("home", "away"):
+        row_outcome = str(row.get("outcome") or "").lower()
+        row_side = side if side in row_outcome else ""
+    if row_side == side and _valid(
+            row.get("p_win"), row.get("p_draw")):
+        return {"p_win": float(row["p_win"]),
+                "p_draw": float(row["p_draw"]),
+                "source": "recorded_row_split"}
+    return None
+
+
 def _enrich_card(card, row, event, pick, now_ts):
     """Joining metadata the board surfaces read from the final pick.
 
@@ -3003,17 +3055,52 @@ def apply_to_verdicts(result, rows, now=None):
                             new.pop("p_win", None)
                             new.pop("p_draw", None)
                     elif push_capable and not half_line:
-                        # A whole line can push and no source
-                        # record here proves the split. Name it
-                        # unknown so pricing suppresses the
-                        # claim instead of inventing a value.
-                        new.pop("p_push_pct", None)
-                        new.pop("p_push", None)
-                        new.pop("p_win", None)
-                        new.pop("p_draw", None)
-                        new["push_split_known"] = False
-                        new["push_split_source"] = \
-                            "promotion_no_push_record"
+                        # Lane 4408, 28 December 2026: a Draw
+                        # No Bet split already recorded on the
+                        # row was popped unread, so the edge
+                        # suppressed as unknown beside a record
+                        # that proved it. Carry that split when
+                        # the record proves it for the chosen
+                        # side. The chosen probability is the
+                        # conditional win chance, win given no
+                        # draw, while c_hat is unconditional, so
+                        # c_hat converts with the recorded draw
+                        # chance only and the conditional claim
+                        # stays in raw_prob. No recorded split,
+                        # or any other push family, keeps the
+                        # unknown stamp below. Nothing is
+                        # invented to satisfy a check.
+                        split = _dnb_recorded_split(
+                            row, outcome_text) \
+                            if family == "draw_no_bet" else None
+                        if split is not None:
+                            new["p_win"] = split["p_win"]
+                            new["p_draw"] = split["p_draw"]
+                            new["p_push"] = split["p_draw"]
+                            new["p_push_pct"] = \
+                                split["p_draw"] * 100.0
+                            new["push_split_known"] = True
+                            new["push_split_source"] = \
+                                split["source"]
+                            unconditional = probability * (
+                                1.0 - split["p_draw"])
+                            new["confidence"] = unconditional
+                            new["c_hat"] = unconditional
+                            new["confidence_calibrated"] = \
+                                unconditional
+                        else:
+                            # A whole line can push and no
+                            # source record here proves the
+                            # split. Name it unknown so pricing
+                            # suppresses the claim instead of
+                            # inventing a value.
+                            new.pop("p_push_pct", None)
+                            new.pop("p_push", None)
+                            new.pop("p_win", None)
+                            new.pop("p_draw", None)
+                            new["push_split_known"] = False
+                            new["push_split_source"] = \
+                                "promotion_no_push_record"
                     else:
                         new["p_push_pct"] = 0.0
                         new["p_push"] = 0.0
@@ -3022,8 +3109,13 @@ def apply_to_verdicts(result, rows, now=None):
                             "chosen_leg_no_push_outcome"
                         new["p_win"] = probability / 100.0
                         new.pop("p_draw", None)
+                    # Lose follows the unconditional c_hat
+                    # basis, so win, push, and lose sum to one
+                    # on a carried Draw No Bet split too. On
+                    # every other leg c_hat is the chosen
+                    # probability, so nothing else moves.
                     new["p_lose"] = max(
-                        0.0, 1.0 - probability / 100.0
+                        0.0, 1.0 - float(new["c_hat"]) / 100.0
                         - float(new.get("p_push_pct") or 0.0)
                         / 100.0)
                     # One canonical pricing repair recomputes
