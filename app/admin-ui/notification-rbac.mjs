@@ -110,6 +110,20 @@ export function inQuietHours(now = Date.now()) {
 const dedupeKey = (alert) => createHash('sha256')
   .update([alert.severity, alert.source, alert.section || '', alert.title]
     .join('|')).digest('hex').slice(0, 16);
+// Incident identity and state change (lane 4546 slice 2). One
+// alert per incident state change: deduplication keys on the
+// incident identity plus the state change, so distinct incidents
+// from one source never collapse into each other. Identity is a
+// plain bounded token from the detector, never caller prose.
+export const INCIDENT_STATE_CHANGES = Object.freeze(['opened', 'updated',
+  'worsened', 'acknowledged', 'escalated', 'resolved', 'healed', 'drill']);
+const OPENING_STATE_CHANGES = Object.freeze(['opened', 'updated', 'worsened']);
+const CLOSING_STATE_CHANGES = Object.freeze(['resolved', 'healed']);
+const validIncidentId = (value) => typeof value === 'string'
+  && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+const incidentDedupeKey = (incidentId, stateChange) => createHash('sha256')
+  .update(['incident', incidentId, stateChange].join('|'))
+  .digest('hex').slice(0, 16);
 // Alert titles are fixed server words by severity. A caller title or
 // detail never reaches Slack, sound, a lock screen or the audit
 // summary, so identity, a slip code or a pick cannot ride an alert.
@@ -171,20 +185,51 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const receipts = [...(initialState?.receipts || [])];
   const deadLetters = [...(initialState?.deadLetters || [])];
   const quietQueue = [...(initialState?.quietQueue || [])];
+  const suppressedEvents = [...(initialState?.suppressedEvents || [])];
   let seq = [...alerts.keys()].reduce((max, id) =>
     Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
   async function route({ severity, source, section = null,
-    soundUsers = [], force = false, existingAlert = null }) {
+    soundUsers = [], force = false, existingAlert = null,
+    incidentId = null, stateChange = 'opened' }) {
     const title = fixedAlertTitle(severity);
     source = safeSource(source);
     if (!SEVERITIES.includes(severity)) return { ok: false, error: 'unknown_severity' };
+    if (incidentId !== null && !validIncidentId(incidentId)) {
+      return { ok: false, error: 'invalid_incident_identity' };
+    }
+    if (!INCIDENT_STATE_CHANGES.includes(stateChange)) {
+      return { ok: false, error: 'unknown_state_change' };
+    }
     const at = now();
     const canonical = canonicalSection(section);
-    const key = dedupeKey({ severity, source, section: canonical, title });
+    // A resolved or healed notice routes only where an opening
+    // alert for the same incident was delivered or dead-lettered
+    // by name. Otherwise nothing sends and the reason is recorded,
+    // so a closing notice can never invent an incident.
+    if (CLOSING_STATE_CHANGES.includes(stateChange) && !existingAlert) {
+      const opening = incidentId ? [...alerts.values()].find((a) =>
+        a.incidentId === incidentId
+        && OPENING_STATE_CHANGES.includes(a.stateChange)) : null;
+      const openingRouted = opening && (receipts.some((r) =>
+        r.alertId === opening.id)
+        || deadLetters.some((d) => d.alertId === opening.id));
+      if (!openingRouted) {
+        const suppressed = { incidentId, stateChange, source,
+          section: canonical || null,
+          reason: 'no_delivered_or_dead_lettered_opening',
+          at: new Date(at).toISOString() };
+        suppressedEvents.push(suppressed);
+        return { ok: true, delivered: false, state: 'suppressed_no_opening',
+          deduplicated: false, alert: null, receipts: [], suppressed };
+      }
+    }
+    const key = incidentId ? incidentDedupeKey(incidentId, stateChange)
+      : dedupeKey({ severity, source, section: canonical, title });
     const existing = [...alerts.values()].find((a) => a.dedupeKey === key
       && !a.acknowledgedAt && at - a.createdMs < 3600000);
     if (existing) {
       existing.occurrences += 1;
+      existing.lastSeenAt = new Date(at).toISOString();
       return { ok: true, delivered: false, state: 'deduplicated', deduplicated: true, alert: existing, receipts: [] };
     }
     if (existingAlert) {
@@ -197,6 +242,9 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       title, detail: null,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
       occurrences: 1, section: canonical || null,
+      incidentId, stateChange,
+      firstSeenAt: new Date(at).toISOString(),
+      lastSeenAt: new Date(at).toISOString(),
       soundUsers: Array.isArray(soundUsers) ? soundUsers : [],
       acknowledgedAt: null, acknowledgedBy: null,
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
@@ -371,7 +419,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   }
   return { route, acknowledge, escalateOverdue, releaseQuietQueue,
     state: () => ({ alerts: [...alerts.values()], receipts: [...receipts],
-      deadLetters: [...deadLetters], quietQueue: [...quietQueue], registry }) };
+      deadLetters: [...deadLetters], quietQueue: [...quietQueue],
+      suppressedEvents: [...suppressedEvents], registry }) };
 }
 
 // Role based access control for every dashboard section and
