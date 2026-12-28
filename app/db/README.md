@@ -76,3 +76,17 @@ one public application writer. A second writer causes a version
 conflict and fails closed until it reloads stored state. Direct
 user-role reads still need the Clerk to Neon user identifier mapping;
 service reads always carry an owner filter in the repository.
+
+## Migration 0005, identity map
+
+`migrations/0005_identity_map.sql` binds external sign-in subject,
+application owner identifier and Neon universally unique identifier
+exactly once. `src/identity-mapping.mjs` validates that binding,
+builds a row security context only for the expected role, and counts
+unmapped owners, unknown mapped owners and duplicates for cutover.
+Direct user-role reads stay closed until every application owner maps
+exactly once. The administrator composition root in
+`app/admin-main.mjs` loads administrator audit, controls, records and
+the named support, Challenge, Code Hub and account joins through the
+same subscriber snapshot seam. The seam remains single-writer across
+the public and administrator processes until per-record updates land.

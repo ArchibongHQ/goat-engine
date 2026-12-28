@@ -336,8 +336,27 @@ presence and mobile layout rules. These suites also run in App CI through
 
 Vendor status lists every placeholder with the env var name its key will use.
 Keys plug in through the secure vault at deploy, never in code, chat or logs.
-State moves to the real database, sessions to the real auth provider, and
-the surface stays off the public internet.
+Sessions move to the real auth provider, and the surface stays off the
+public internet.
+
+Deployed administrator starts through `app/admin-main.mjs`. That
+composition root loads the Neon subscriber snapshot before boot and
+injects administrator audit, controls, records and the named support,
+Challenge, Code Hub and account joins through the same storage seam as
+the public application. Staging and production refuse local or memory
+administrator storage. Local development storage keeps an explicit
+local development label in health. Named local audit, controls,
+records, public database and payments paths refuse beside snapshot
+storage because they would split truth. Health reports mode, label,
+version, cutover counts and the single-writer limit. One active writer
+only is allowed across public and administrator processes until
+per-record updates land. A second writer fails closed on version
+conflict and must restart to reload stored state. Deployed Neon boot
+also refuses local paths for access, agent repair, incident queue,
+autonomous operations and Paperclip mappings, because those stores are
+not yet snapshot wired. Health names them and fails closed when one is
+corrupt. Administrator sessions are the one named memory exception,
+because restart ending sessions is a safe failure.
 
 ## Operations and accountability console
 
