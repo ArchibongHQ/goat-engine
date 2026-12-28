@@ -70,21 +70,23 @@ class OwnerStateGuardTest(unittest.TestCase):
         self.assertEqual(job.tasks["t-ref"]["state"], "pending")
 
     def test_takeover_resumes_in_flight_tasks(self):
+        # Test change reason, lane 4651: answered and joined work
+        # already holds verbatim evidence in the saved answers
+        # record, so takeover keeps it instead of re-querying.
+        # Only claimed tasks resume as pending.
         job = make_job()
         job.claim("agent-a", now=1000)
         job.next_batch("agent-a", now=1000)
         job.record("agent-a", "t-xg", "answered", now=1010)
-        job.record("agent-a", "t-ref", "answered", now=1010)
-        job.record("agent-a", "t-ref", "joined", now=1010)
         takeover = job.claim("agent-b", now=1400)
         self.assertTrue(takeover["resumed"])
-        self.assertEqual(job.tasks["t-xg"]["state"], "pending")
+        self.assertEqual(job.tasks["t-xg"]["state"], "answered")
         self.assertEqual(job.tasks["t-ref"]["state"], "pending")
-        self.assertEqual(job.tasks["t-xg"]["reason"],
+        self.assertEqual(job.tasks["t-ref"]["reason"],
                          "owner_takeover_resume")
         batch = job.next_batch("agent-b", now=1400)
         self.assertEqual({t["task_id"] for t in batch["tasks"]},
-                         {"t-xg", "t-ref"})
+                         {"t-ref"})
 
     def test_corrupt_saved_state_refused_by_name(self):
         job = make_job()
