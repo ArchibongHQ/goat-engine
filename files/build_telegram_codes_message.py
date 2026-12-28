@@ -525,18 +525,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
         if not raw_code:
             _sl = slips_by_name.get(name) or {}
             if _sl.get("category") == "singles_basket":
-                _numbered = []
-                for _k in sorted(codes):
-                    _tail = str(_k).rsplit(" ", 1)[-1]
-                    _itail = str(_k).rsplit("_", 1)[-1]
-                    if codes.get(_k) and (
-                            (str(_k).startswith("Singles Basket")
-                             and _tail.isdigit())
-                            or (str(_k).startswith("singles_basket_")
-                                and _itail.isdigit())):
-                        if codes[_k] not in _numbered:
-                            _numbered.append(codes[_k])
-                raw_code = ", ".join(_numbered)
+                raw_code = ", ".join(
+                    str(value) for value in
+                    booking_links.numbered_basket_values(codes))
             elif _sl.get("category"):
                 raw_code = codes.get(_sl["category"])
         code = raw_code.strip() if isinstance(raw_code, str) else ""
@@ -659,10 +650,16 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # sharing only some emitted codes keeps its new parts
         # and drops the emitted ones, first spelling and order
         # kept, so no code renders twice (lane 4773).
-        _all_code_parts = booking_links.split_codes(code)
+        # Recorded code parts partition valid from corrupt
+        # (lane 4956): valid parts keep exact links, corrupt
+        # parts count for a shape-only note in the block and
+        # never crash code_text or echo into the message.
+        _all_code_parts, _invalid_code_count = \
+            booking_links.partition_code_parts(code)
         _code_parts = [c for c in _all_code_parts
                        if c.upper() not in _emitted_codes]
-        if code and _all_code_parts and not _code_parts:
+        if code and _all_code_parts and not _code_parts \
+                and not _invalid_code_count:
             continue
         if code and (heading, tuple(
                 c.upper() for c in _code_parts)) \
@@ -681,6 +678,20 @@ def build(run_dir, date, old_code_specs=None, now=None):
                    board_presentation.slip_label_lines(slip_cat, heading)):
                 if plain_heading not in trial_names:
                     trial_names.append(plain_heading)
+        if not _code_parts and _invalid_code_count:
+            _heading = board_presentation.plain_slip_heading(
+                heading, legs=n_legs, odds=odds)
+            empty_entries.append((
+                board_presentation.slip_order_key(
+                    slip_cat or BOOKING_KEYS.get(name)
+                    or _norm_key(name),
+                    _heading, has_code=False, is_empty=True),
+                _heading,
+                "No code. %d recorded code%s not a valid booking "
+                "code shape and not linked."
+                % (_invalid_code_count,
+                   "s are" if _invalid_code_count != 1 else " is")))
+            continue
         if not code:
             # F-267: an explicitly unbooked slip renders its reason
             # instead of refusing. Empty slips are grouped at the
@@ -732,6 +743,12 @@ def build(run_dir, date, old_code_specs=None, now=None):
             for _index, _part in enumerate(_code_parts, 1):
                 block.append("%d. %s" % (
                     _index, booking_links.code_text(_part)))
+        if _invalid_code_count:
+            block.append(
+                "%d recorded code%s not a valid booking code "
+                "shape and not linked."
+                % (_invalid_code_count,
+                   "s are" if _invalid_code_count != 1 else " is"))
         for _basket_alias in _basket_aliases:
             if _basket_alias.get("alias_disclosure"):
                 block.append(_basket_alias["alias_disclosure"])
@@ -890,14 +907,25 @@ def build(run_dir, date, old_code_specs=None, now=None):
                 _safety_parts.append(part)
     # Peter, 15 Dec 2026: a code without its SportyBet load link
     # beside it is a lost delivery element, same class as a lost code.
-    for part in _safety_parts:
+    _safety_valid, _safety_invalid = \
+        booking_links.partition_code_parts(
+            ", ".join(_safety_parts))
+    for part in _safety_valid:
         if booking_links.code_text(part) not in text and \
                 ("%s %s" % (part, booking_links.load_url(part))) \
                 not in text:
             missing.append(part + " (SportyBet load link)")
-    for part in _safety_parts:
+    for part in _safety_valid:
         if part not in text:
             missing.append(part)
+    # Corrupt recorded parts are accounted by the shape-only
+    # note in the message (lane 4956), never by echoing the
+    # corrupt value. No note means the part was lost silently.
+    if _safety_invalid and \
+            "not a valid booking code shape" not in text:
+        missing.append(
+            "%d recorded code(s) not a valid booking code shape"
+            % _safety_invalid)
     if missing:
         raise SystemExit("codes lost while building the message: %s"
                          % ", ".join(missing))

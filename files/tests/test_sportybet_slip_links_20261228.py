@@ -412,6 +412,65 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             booking={"steady_5": {"booked": 2, "code": "aaa111"}})
         self.assertEqual(text.count("SportyBet code: AAA111"), 1)
 
+    def test_corrupt_booked_code_never_crashes_or_links(self):
+        # Lane 4956 blocker 1: corrupt non-alias booked code
+        # crashed the whole report through codes_html.
+        slips = [slip("Steady 5", "steady_5"),
+                 slip("Bold 10", "bold_10")]
+        html = build_report.slip_table(
+            slips, {"Steady 5": '"><script>x</script>',
+                    "Bold 10": "GOOD10"}, display={})
+        self.assertNotIn("<script>", html)
+        self.assertIn("not a valid booking code", html)
+        self.assertIn("shareCode=GOOD10", html)
+
+    def test_mixed_booked_codes_keep_valid_link(self):
+        slips = [slip("Steady 5", "steady_5")]
+        html = build_report.slip_table(
+            slips, {"Steady 5": "GOOD11, BAD CODE!"}, display={})
+        self.assertIn("shareCode=GOOD11", html)
+        self.assertIn("data-copy='GOOD11'", html)
+        self.assertNotIn("BAD CODE!", html)
+        self.assertIn("not a valid booking code", html)
+
+    def test_telegram_corrupt_code_named_not_linked(self):
+        text = self._telegram_text(
+            {"Steady 5": "BAD CODE!", "Bold 10": "GOOD10"},
+            [self._tg_slip("Steady 5", "steady_5"),
+             self._tg_slip("Bold 10", "bold_10")])
+        self.assertNotIn("BAD CODE!", text)
+        self.assertIn("not a valid booking code", text)
+        self.assertIn("shareCode=GOOD10", text)
+
+    def test_telegram_mixed_codes_keep_valid_link(self):
+        text = self._telegram_text(
+            {"Steady 5": "GOOD11, BAD CODE!"},
+            [self._tg_slip("Steady 5", "steady_5")])
+        self.assertIn("shareCode=GOOD11", text)
+        self.assertNotIn("BAD CODE!", text)
+        self.assertIn("not a valid booking code", text)
+
+    def test_numbered_basket_codes_numeric_order(self):
+        # Lane 4956 blocker 2: lexical order put 10, 11, 12
+        # before 2 in copy buttons and links.
+        import re
+        slips = [slip("Singles Basket", "singles_basket", legs=12)]
+        codes = {"Singles Basket %d" % i: "BK%04d" % i
+                 for i in range(1, 13)}
+        html = build_report.slip_table(slips, codes, display={})
+        order = re.findall(r"data-copy='(BK\d+)'", html)
+        self.assertEqual(order, ["BK%04d" % i for i in range(1, 13)])
+
+    def test_telegram_numbered_basket_numeric_order(self):
+        import re
+        codes = {"Singles Basket %d" % i: "BK%04d" % i
+                 for i in range(1, 13)}
+        text = self._telegram_text(
+            codes, [self._tg_slip("Singles Basket", "singles_basket",
+                                  legs=12)])
+        order = re.findall(r"SportyBet code: (BK\d+)", text)
+        self.assertEqual(order, ["BK%04d" % i for i in range(1, 13)])
+
 
 if __name__ == "__main__":
     unittest.main()
