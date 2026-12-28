@@ -17,7 +17,7 @@ the date, as in acquire.py); --date / GOAT_RUN_DATE override it.
 No calendar date is hardcoded: the windows are derived from the
 run date, so a stale date can never silently sweep the wrong day.
 """
-import json, os, subprocess, sys, time
+import json, os, stat, subprocess, sys, tempfile, time
 from datetime import datetime, timezone, timedelta
 
 # The run folder is the date (acquire.py convention): --date /
@@ -302,10 +302,41 @@ if surv:
 log("SRL verification: 0 SRL eventIds in kept fixtures")
 
 def atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write a JSON doc through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written fixtures file
+    behind, and a fixed temp name could be planted as a hardlink or
+    symlink and written through, so the temp file is created
+    exclusively in the target folder, flushed and fsynced, given the
+    existing file mode with special bits masked (0o644 for a new file
+    or a symlink target), then moved over the target with os.replace.
+    The byte format is unchanged. A failure removes only this temp,
+    keeps the old target, and re-raises under the existing contract.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".sweep-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 atomic_write(os.path.join(WORK, "fixtures.json"), kept)
 # D-16: per-run sidecar snapshot of this run's fixture capture
