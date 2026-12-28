@@ -129,6 +129,44 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  // Cache allowed true is a security decision, so an unconfigured
+  // cache allows traffic only in an explicit local mode named in
+  // config, GOAT_ENV set to local. Absence of config, or absence of
+  // a production flag on a deployed box, must never read as success.
+  const explicitLocal = env.GOAT_ENV === 'local';
+  const cacheUnconfigured = (remaining) => (explicitLocal
+    ? placeholder('upstash', { allowed: true, remaining })
+    : { ok: false, mode: 'vendor-error', vendor: 'cache',
+      reason: 'vendor_not_configured', allowed: false, remaining: 0 });
+  // The increment plus expire pipeline reply is checked whole, not
+  // just the count. A failed expire step left a counter with no
+  // expiry, so that key stayed limited forever while the call read
+  // as success. Redis returns exactly 0 or 1 for EXPIRE, and a fresh
+  // counter must show 1, because 0 there means no expiry was set.
+  // An existing counter may show 0, its window already has an
+  // expiry, or 1, this call healed a counter that had none.
+  const cacheCount = (data, amount) => {
+    const bad = () => { throw new Error('upstash_bad_reply'); };
+    if (!Array.isArray(data) || data.length !== 2) bad();
+    const [countEntry, expireEntry] = data;
+    for (const entry of [countEntry, expireEntry])
+      if (!entry || typeof entry !== 'object' || 'error' in entry) bad();
+    const count = countEntry.result;
+    const expire = expireEntry.result;
+    if (!Number.isSafeInteger(count) || count < amount
+      || (expire !== 0 && expire !== 1)
+      || (count === amount && expire !== 1)) bad();
+    return count;
+  };
+  // The over-limit rollback reply is checked too. A rollback that
+  // did not land leaves the user charged for a denied request, so
+  // it must fail closed instead of reading as a clean denial.
+  const cacheRollback = (data, expected) => {
+    if (!Array.isArray(data) || data.length !== 1
+      || !data[0] || typeof data[0] !== 'object' || 'error' in data[0]
+      || data[0].result !== expected)
+      throw new Error('upstash_bad_reply');
+  };
   const production = isProductionEnv(env);
   const validation = validateVendorEnv(env);
   // Fail closed: partial or malformed config never falls back to a
@@ -290,22 +328,24 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!key || !Number.isSafeInteger(limit) || limit <= 0
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
-        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return placeholder('upstash', { allowed: true, remaining: limit });
+        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN)
+          return cacheUnconfigured(limit);
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
           const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
-          const count = Number(data[0]?.result);
-          if (!Number.isFinite(count) || count < 1) throw new Error('upstash_bad_reply');
+          const count = cacheCount(data, 1);
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
         } catch {
           // A rate limiter that cannot count must not wave traffic through.
           return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
         }
       },
-      // Tier quota charge: one atomic pipeline, over-limit rolls back,
-      // a counter that cannot count denies. Same fail-closed rule as
-      // rateLimit, for query and conversion quotas.
+      // Tier quota charge: one pipeline, over-limit rolls back, a
+      // counter that cannot count denies. A pipeline runs in order
+      // but is not a transaction, so every reply entry is checked.
+      // Same fail-closed rule as rateLimit, for query and
+      // conversion quotas.
       async chargeQuota({ key, amount = 1, limit, windowSec = 86400 } = {}) {
         const gated = gate('cache', { allowed: false, remaining: 0 }); if (gated) return gated;
         if (!key || !Number.isSafeInteger(amount) || amount <= 0
@@ -313,16 +353,16 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
         if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN)
-          return placeholder('upstash', { allowed: true, remaining: limit - amount });
+          return cacheUnconfigured(Math.max(0, limit - amount));
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
           const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache',
             body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
-          const count = Number(data[0]?.result);
-          if (!Number.isFinite(count) || count < amount) throw new Error('upstash_bad_reply');
+          const count = cacheCount(data, amount);
           if (count > limit) {
-            await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
+            const rollback = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
+            cacheRollback(rollback, count - amount);
             return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
           }
           return { ok: true, mode: 'vendor', allowed: true, remaining: limit - count };
