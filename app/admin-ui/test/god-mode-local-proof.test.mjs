@@ -9,9 +9,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createApp, hashLocalPassword } from '../server.mjs';
 import { createFakePaperclipClient } from '../paperclip-dispatch.mjs';
 
@@ -71,8 +68,6 @@ function fakeSnapshotStorage(adminState = null) {
 function deployedEnv(extra = {}) {
   return {
     GOAT_ENV: 'staging',
-    GOAT_KILL_SWITCH_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'kill.json'),
-    GOAT_ANNOUNCEMENTS_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'announcements.json'),
     GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests',
     ADMIN_UI_ACCOUNT_PASSWORD_HASHES: JSON.stringify({
       owner: hashLocalPassword(PASSWORD),
