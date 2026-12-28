@@ -402,12 +402,12 @@ class TestXgSlipProof(unittest.TestCase):
             self.assertIn("odds_age_missing", exclusion["reason"])
             self.assertIsNone(exclusion["replacement_quality"])
 
-    def test_board_has_21_slips_in_board_order_flag_off(self):
-        # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, so the flag-OFF board is
-        # the twenty-one active slips in board order.
+    def test_board_has_26_slips_in_board_order_flag_off(self):
+        # Test-change-reason: Peter added Best 40 five optional
+        # on 28 Dec 2026, so the flag-OFF board is the
+        # twenty-six active slips in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 21)
+        self.assertEqual(len(self.built), 26)
 
 
 class TestHasXgBackfillShapes(unittest.TestCase):

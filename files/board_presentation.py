@@ -133,6 +133,9 @@ SLIP_PRESENTATION_ORDER = (
     "clean_sheet", "corners_10", "halves_10", "ev_plus_six",
     "bold_10", "bold_20", "long_50", "long_100", "singles_basket",
     "xg_10", "nonsenior", "overnight", "lottery_ticket",
+    # Best 40 five, Peter 28 Dec 2026, optional class.
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40",
 )
 _SLIP_ORDER_INDEX = {name: i for i, name in enumerate(SLIP_PRESENTATION_ORDER)}
 

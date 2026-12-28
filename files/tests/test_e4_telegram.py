@@ -602,14 +602,14 @@ class TestCodesMessageBuilder(unittest.TestCase):
                     for part in code.split(","):
                         self.assertIn(part.strip(), text)
             # Test-change-reason: the canonical order now
-            # carries all twenty-one active display names
-            # (Peter, 23 Dec 2026 18:22 WAT), including
+            # carries all twenty-six active display names
+            # (Peter, 28 Dec 2026 Best 40 five), including
             # Corners Rush 10, Double Pick, Single Pick,
             # Singles Basket, EV+ Six and 3.0 Odds Enhanced.
             # A historical 1 Dec board must still render every
             # active name, booked or grouped empty, with every
             # code present and the message inside one send.
-            self.assertEqual(len(bcm.CATEGORY_ORDER), 21)
+            self.assertEqual(len(bcm.CATEGORY_ORDER), 26)
             for retired in ("Corners 10", "Steady 2",
                             "Verified Three", "Plus-Line Away Five"):
                 self.assertNotIn(retired, bcm.CATEGORY_ORDER)

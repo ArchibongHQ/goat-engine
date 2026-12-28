@@ -337,8 +337,10 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
         # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026, leaving twenty-one active slips.
-        self.assertEqual(len(out), 21)
+        # 23 Dec 2026, then added Best 40 five optional on
+        # 28 Dec 2026, leaving twenty-six active slips. Best 40
+        # rows record empty with the builder pending reason.
+        self.assertEqual(len(out), 26)
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)

@@ -291,6 +291,12 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    # Best 40 five, Peter 28 Dec 2026, optional class.
+    "Oracle only Best 40": "oracle_best_40",
+    "GOAT only Best 40": "goat_best_40",
+    "Oracle and GOAT Best 40": "oracle_goat_best_40",
+    "Oracle and GOAT Agreement 40": "agreement_best_40",
+    "Arbiter Best 40": "arbiter_best_40",
     "Single Pick": "single_pick", "Double Pick": "steady_2",
     # Historical aliases only for categories retired on
     # 23 Dec 2026. A new board carrying one is refused below.
@@ -341,7 +347,7 @@ def booking_order_slips(slips, cfg=None, slips_doc=None):
     Three Odds books first, Lottery second, other core next and
     optional after core, so optional booking or refill cannot
     starve a core slip. A board carrying the current frozen
-    empty-majority record must contain only the twenty-one
+    empty-majority record must contain only the twenty-six
     active categories. Historical boards without that record
     remain readable and keep their recorded order after active
     categories.
@@ -351,7 +357,7 @@ def booking_order_slips(slips, cfg=None, slips_doc=None):
     rank = {name: index for index, name in enumerate(build_order)}
     frozen = (slips_doc or {}).get("empty_majority_gate") or {}
     current = frozen.get("config_version") == \
-        "empty-majority-core-2026-12-23-v1"
+        "empty-majority-core-2026-12-28-v2"
     active = set(build_order)
     retired = {
         "top_3_slip_score", "top_5_slip_score",

@@ -1202,10 +1202,14 @@ if __name__ == "__main__":
 # Peter decision, 23 Dec 2026 18:22 WAT: optional categories
 # are exempt only from the three-appearance overlap cap.
 # Lottery and Singles Basket keep their existing exemption.
+# Thirteen optional categories including Best 40 five
+# (Peter, 28 Dec 2026), plus Lottery and Singles Basket.
 OVERLAP_EXEMPT = frozenset({
     "three_odds_enhanced", "halves_10", "value_picks",
     "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
-    "overnight", "lottery_ticket", "singles_basket"})
+    "overnight", "oracle_best_40", "goat_best_40",
+    "oracle_goat_best_40", "agreement_best_40",
+    "arbiter_best_40", "lottery_ticket", "singles_basket"})
 DEFAULT_CAP = 3
 
 
