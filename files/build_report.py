@@ -2930,6 +2930,18 @@ def slip_table(slips, codes, display=None, booked_names=None,
                             _numbered.append(codes[_k])
                 if _numbered:
                     code = live_code(", ".join(_numbered))
+        if _is_alias and not code:
+            # Peter, 28 Dec 2026: every slip category card
+            # carries its SportyBet click-to-book link. An
+            # alias category claims no second code, but the
+            # canonical exact code is still the code its
+            # reader books, so resolve it for the link.
+            code = live_code(_alias_entry.get("code"))
+        if _basket_alias_entries and not code:
+            code = live_code(", ".join(
+                str(entry.get("code") or "")
+                for entry in _basket_alias_entries
+                if entry.get("code")))
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
         # NE27: the code cell must never show a "not booked yet"
@@ -2947,6 +2959,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 or "Alias disclosure only. This category has the "
                    "identical leg set as the canonical category and "
                    "is not a separate category claim.")
+            if code:
+                code_cell += "<br>" + booking_links.codes_html(code)
         elif s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code. It was already booked, "
@@ -3115,9 +3129,11 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "<div class='code'><div>%s</div><div>%s</div></div>"
             % (code_cell, copy_buttons)) if code else (
             "<div class='empty'>%s</div>" % code_cell)
-        status = "Booked" if code else (
-            "Alias" if (_is_alias or _basket_alias_entries) else
-            "Empty" if not s["legs"] else "Code pending")
+        status = ("Alias" if (_is_alias or _basket_alias_entries)
+                  and not (s.get("category") == "singles_basket"
+                           and code and not _is_alias)
+                  else "Booked" if code else
+                  "Empty" if not s["legs"] else "Code pending")
         code_parts = booking_links.split_codes(code)
         metric_count = len(code_parts) if (
             s.get("category") == "singles_basket" and code_parts) else booked_legs
