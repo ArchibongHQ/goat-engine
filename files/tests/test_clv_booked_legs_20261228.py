@@ -201,3 +201,44 @@ class Lane5162FixTest(unittest.TestCase):
         r = recompute_booked_legs([leg(event=7)], [closing(event=7)],
                                   STAMP)
         self.assertEqual(r["dispositions"]["consumed"], 1)
+
+
+class Lane5176FixTest(unittest.TestCase):
+    """Lane 5176 two blockers: digit edged variants, invisible identity."""
+
+    def test_variant_refusal_digit_edges_stem_and_fullwidth(self):
+        for name in ("booking_old2.json", "old2026_booking.json",
+                     "booking_2old.json", "booking.bak2",
+                     "booking_bak2026.json", "booking_superseding.json",
+                     "booking_superseded.json",
+                     "booking_\uff42\uff41\uff43\uff4b\uff55\uff50.json",
+                     "booking_\uff4f\uff4c\uff44.json"):
+            with self.assertRaises(ValueError, msg=name):
+                recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+        for name in ("booking.json", "golden.json", "holdings.json",
+                     "folder.json", "bakery.json", "scaffold.json"):
+            r = recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+            self.assertEqual(r["dispositions"]["consumed"], 1, name)
+
+    def test_invisible_identity_never_joins_or_consumes(self):
+        for invisible in ("\u200b", "\ufeff", "\u00ad", "\u2800",
+                          "\x00", "\u200d", "\u2060"):
+            r = recompute_booked_legs(
+                [leg(event=invisible, market=invisible,
+                     outcome=invisible)],
+                [closing(event=invisible, market=invisible,
+                         outcome=invisible)],
+                STAMP)
+            self.assertEqual(r["dispositions"]["consumed"], 0,
+                             repr(invisible))
+            self.assertEqual(r["dispositions"]["missing_closing_row"], 1)
+            self.assertEqual(r["coverage"]["denominator"], 1)
+        # Blank specifier, honest identity and integer eventId stay lawful.
+        r = recompute_booked_legs([leg(specifier="\u200b")],
+                                  [closing(specifier="\u200b")], STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+        r = recompute_booked_legs([leg(event=7)], [closing(event=7)],
+                                  STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)

@@ -3,8 +3,8 @@
 Due booked legs are counted once by canonical identity: eventId plus
 market plus specifier plus outcome, each field plain typed so 1, True
 and 1.0 never match each other, however many slips carry the leg, and
-event, market and outcome text must be non-blank so blank text never
-invents an identity. The price basis is the reload-verified booked
+event, market and outcome text must carry a visible character so
+blank or invisible text never invents an identity. The price basis is the reload-verified booked
 price only; a built price
 never substitutes, and a leg with no lawful reload price is named
 reload_price_missing. Unbooked rows are named and never enter the
@@ -31,7 +31,7 @@ DISPOSITIONS = ("consumed", "missing_closing_row", "closing_unusable",
                 "incomplete_outcome_set", "reload_price_missing")
 
 REFUSED_INPUT_TOKENS = ("old", "bak")
-REFUSED_INPUT_JOINED = ("backup", "repair", "supersede", "copy",
+REFUSED_INPUT_JOINED = ("backup", "repair", "supersed", "copy",
                         "preverifier")
 
 MAX_ODDS = 1000000
@@ -43,14 +43,19 @@ OTHER_REASONS = "other_reasons"
 def _identity_field(value, allow_int=False, allow_blank=False):
     """One identity field as a typed key part, or None when malformed.
 
-    Text fields must be plain strings, non-blank after strip unless
-    blank is lawful for the field, so blank text never invents an
+    Text fields must be plain strings carrying at least one visible
+    character, a character whose unicode category is not control,
+    format or separator and not the braille blank, unless blank is
+    lawful for the field, so blank or invisible text never invents an
     identity that joins. The event identity may also be a plain
     integer. The type name rides in the key so values that compare
     equal across types never join.
     """
     if type(value) is str:
-        if not allow_blank and not value.strip():
+        if not allow_blank and not any(
+                ch != "\u2800"
+                and unicodedata.category(ch)[0] not in "CZ"
+                for ch in value):
             return None
         return ("str", value)
     if allow_int and type(value) is int:
@@ -91,19 +96,23 @@ def _check_input_names(names):
     never echoing the raw name into the error.
 
     Matching is normalised so separator choice cannot evade it:
-    format and control characters are removed, the name is split on
-    non alphanumeric separators, whole tokens old and bak refuse,
-    and the joined token form refuses backup, repair, supersede,
-    copy and preverifier however they were separated. Honest names
-    such as booking.json and golden.json stay kept, because old
-    only refuses as a whole token.
+    the name is NFKC folded so fullwidth letters read plain, format
+    and control characters are removed, the name is split on non
+    alphanumeric separators, tokens old and bak refuse with digit
+    edges stripped so old2, 2old and bak2026 refuse, and the joined
+    token form refuses backup, repair, the stem supersed so
+    supersede, superseded and superseding refuse, copy and
+    preverifier however they were separated. Honest names such as
+    booking.json, golden.json and bakery.json stay kept, because
+    old and bak only refuse as a token once digit edges are gone.
     """
     if type(names) not in (list, tuple) or any(
             type(name) is not str for name in names):
         raise ValueError("input_names_must_be_list_of_text")
     for name in names:
+        folded = unicodedata.normalize("NFKC", name).lower()
         cleaned = "".join(
-            ch for ch in name.lower()
+            ch for ch in folded
             if unicodedata.category(ch)[0] != "C")
         tokens = []
         current = []
@@ -116,7 +125,8 @@ def _check_input_names(names):
         if current:
             tokens.append("".join(current))
         joined = "".join(tokens)
-        if any(token in REFUSED_INPUT_TOKENS for token in tokens) \
+        if any(token.strip("0123456789") in REFUSED_INPUT_TOKENS
+               for token in tokens) \
                 or any(marker in joined
                        for marker in REFUSED_INPUT_JOINED):
             raise ValueError("refused_input_variant")
