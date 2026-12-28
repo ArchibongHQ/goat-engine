@@ -13,7 +13,9 @@ file from the gate module manifest and stays different.
 import argparse
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 WAT = timezone(timedelta(hours=1))
@@ -135,6 +137,43 @@ def validate_manifest(manifest):
     return True
 
 
+def _atomic_write_text(path, text):
+    """Write text to path through an exclusive temp inode.
+
+    Inputs: target path and the exact text to write. Outputs:
+    none. Failure behaviour: the temp is an exclusive mkstemp
+    inode in the target folder, so a planted link at the old
+    fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created, so a missing target folder raises as the
+    old fixed name open did.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".coverage-manifest-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Coverage manifest")
     ap.add_argument("--sources", required=True,
@@ -161,10 +200,7 @@ def main(argv=None):
         return 1
     text = json.dumps(manifest, indent=2, sort_keys=True)
     if args.out:
-        tmp = args.out + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text + "\n")
-        os.replace(tmp, args.out)
+        _atomic_write_text(args.out, text + "\n")
         # Producer stamping phase one (lane 133).
         try:
             import generation_producers as _generation_producers
