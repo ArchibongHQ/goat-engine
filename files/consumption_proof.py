@@ -76,9 +76,10 @@ the ruling, so unverified proof never reads present. Mechanism names
 are canonicalised by stripping surrounding whitespace on every path,
 record and gate alike, so a padded name cannot skip verification.
 Gate values compare by exact type, so boolean true never matches
-integer one on disk, and a reflection string zero is zero. Hostile
-ledger shapes that cannot be stamp hashed refuse by name, and
-failure messages bound and clean every echoed value. Paths must
+integer one on disk, and a reflection string zero is zero in
+every finite spelling. Hostile ledger shapes that cannot be
+stamp hashed refuse by name, a null stamp hash never matches
+them, and failure messages bound and clean every echoed value. Paths must
 stay inside the run folder. Requeries are accepted at the gate
 only from the named census artefact field, never from the count
 alone. The judging date is the Nigerian date taken internally.
@@ -159,7 +160,6 @@ STATUS_WORDS = ("present", "merged", "shadow", "wired",
 PROOF_FIELDS = ("caller_trace", "artefact", "board_reflection",
                 "mutation_control")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
-_ZERO_TEXT = re.compile(r"^[+-]?0+(\.0+)?([eE][+-]?\d+)?$")
 _MESSAGE_LIMIT = 600
 _MECHANISM_LIMIT = 120
 
@@ -231,10 +231,21 @@ def _is_scalar(value):
 def _is_reflection_value(value):
     if not _is_scalar(value) or value in (0, False):
         return False
+    if not isinstance(value, str):
+        return True
     # A string zero is the zero this check exists to refuse, in
-    # plain, decimal and exponent spellings alike.
-    return not (isinstance(value, str)
-                and _ZERO_TEXT.match(value.strip()))
+    # every finite spelling: plain, decimal point on either side,
+    # exponent and unicode digit forms alike. A non-finite numeric
+    # spelling refuses the same way a float nan or infinity does.
+    # Non-numeric text is a reflection value, and an honest nonzero
+    # number stays kept.
+    text = unicodedata.normalize("NFKC", value.strip())
+    text = text.replace("\u2212", "-")
+    try:
+        number = float(text)
+    except ValueError:
+        return True
+    return math.isfinite(number) and number != 0
 
 
 def _today_lagos():
@@ -265,7 +276,9 @@ def stamp_ledger(ledger, producer, generated_from):
 
     generated_from names each source artefact with its sha256.
     The stamp hash covers the whole ledger, so any later edit to a
-    row, count or binding refuses at check time.
+    row, count or binding refuses at check time. A ledger that
+    cannot be hashed raises ValueError instead of minting a null
+    hash.
     """
     try:
         stamped = copy.deepcopy(ledger)
@@ -275,7 +288,16 @@ def stamp_ledger(ledger, producer, generated_from):
         "producer": producer,
         "generated_from": generated_from,
     }
-    stamped["producer_stamp"]["stamp_sha256"] = _stamp_hash(stamped)
+    digest = _stamp_hash(stamped)
+    if digest is None:
+        # Never mint a null hash: a ledger that cannot be hashed
+        # cannot be stamped, and the producer must hear that here
+        # rather than ship a stamp the checker has to refuse.
+        raise ValueError(
+            "ledger cannot be stamp hashed: it carries a value "
+            "with no JSON form, a circular reference, or nesting "
+            "too deep to hash")
+    stamped["producer_stamp"]["stamp_sha256"] = digest
     return stamped
 
 
@@ -296,7 +318,13 @@ def _check_stamp(ledger, failures):
         _fail(failures, "", "producer_stamp_sources_invalid",
               "The producer stamp does not name source artefacts "
               "with sha256 hashes.")
-    if stamp.get("stamp_sha256") != _stamp_hash(ledger):
+    claimed = stamp.get("stamp_sha256")
+    computed = _stamp_hash(ledger)
+    # A null claimed hash must never equal the None an unhashable
+    # ledger computes to. Only a plain 64 hex claimed hash that
+    # equals a computed hash passes.
+    if type(claimed) is not str or not _is_hash(claimed) \
+            or computed is None or claimed != computed:
         _fail(failures, "", "producer_stamp_mismatch",
               "The stamp hash does not match the ledger bytes. "
               "The ledger was edited after stamping, or the stamp "
