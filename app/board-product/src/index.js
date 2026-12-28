@@ -530,6 +530,20 @@ const boundText = (value, max = 240) => typeof value === 'string'
   && !scriptScheme(value) ? value : null;
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+// Lane 4893: generated time is a timestamp, never free text.
+// Only an ISO shape with sane fields serves, so a newline or
+// a bidi override can never print verbatim in generatedAt or
+// generated_at_utc on any served path sharing this helper.
+const boundTimestamp = (value) => {
+  if (typeof value !== 'string' || value.length > 64) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
+    .exec(value);
+  if (!m) return null;
+  const [, , mo, d, h, mi, s] = m;
+  return +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31
+    && +h <= 23 && +mi <= 59 && (s === undefined || +s <= 60)
+    ? value : null;
+};
 const boundId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !scriptScheme(value) ? value : null;
@@ -543,10 +557,22 @@ const boundIds = (value) => Array.isArray(value)
 // are named by the caller, never a silent shrink of the
 // booked surface, and a hostile ownKeys or descriptor trap
 // fails closed to no keys.
+// Lane 4893: every iteration counts, own plus inherited, and
+// the walk fails closed past a named total bound, so an
+// inherited enumerable flood cannot walk unbounded while the
+// own cap stays unmet. Named limit: a proxy ownKeys trap
+// returning a huge array is materialised by the trap itself
+// before the first key yields, and no enumeration API avoids
+// that; production codes arrive as parsed JSON, and the total
+// bound still refuses by name after materialisation.
 const boundedOwnKeys = (obj, cap) => {
   const keys = [];
+  const totalCap = Math.max(cap * 4, 1024);
+  let seen = 0;
   try {
     for (const key in obj) {
+      seen += 1;
+      if (seen > totalCap) return { keys, excess: true };
       if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
       if (keys.length >= cap) return { keys, excess: true };
       keys.push(key);
@@ -626,7 +652,7 @@ function cleanCodesDoc(doc) {
     const v = boundId(readField(doc, f));
     if (v) out[f] = v;
   }
-  const generated = boundText(readField(doc, 'generated_at_utc'), 64);
+  const generated = boundTimestamp(readField(doc, 'generated_at_utc'));
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
@@ -660,7 +686,7 @@ function cleanVerdictsDoc(doc) {
     const v = boundId(readField(doc, f));
     if (v) out[f] = v;
   }
-  const generated = boundText(readField(doc, 'generated_at_utc'), 64);
+  const generated = boundTimestamp(readField(doc, 'generated_at_utc'));
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
@@ -682,7 +708,7 @@ export function sanitizeBoardPayload(payload) {
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
   if (hasField(payload, 'generatedAt')) {
-    out.generatedAt = boundText(readField(payload, 'generatedAt'), 64);
+    out.generatedAt = boundTimestamp(readField(payload, 'generatedAt'));
   }
   if (hasField(payload, 'synthetic')) out.synthetic = readField(payload, 'synthetic') === true;
   if (hasField(payload, 'codeLabel')) {
@@ -838,8 +864,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   const synthetic = readField(codesJson, 'synthetic') === true;
   return {
-    date, generatedAt: boundText(
-      readField(codesJson, 'generated_at_utc'), 64),
+    date, generatedAt: boundTimestamp(
+      readField(codesJson, 'generated_at_utc')),
     synthetic,
     codeLabel: synthetic
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
