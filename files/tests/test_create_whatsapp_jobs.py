@@ -394,3 +394,72 @@ class VerifyJobsContent(JobsCase):
         os.unlink(fx)
         os.symlink(board, fx)
         self.assertEqual(self._verify(), (True, False))
+
+
+class ExclusiveTempWriters(unittest.TestCase):
+    """Lane 4539: a planted hardlink or symlink at the old fixed
+    .tmp name must never be written through."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.outside = os.path.join(self.tmp, "outside.txt")
+        with open(self.outside, "w", encoding="utf-8") as f:
+            f.write("outside original\n")
+
+    def _outside_intact(self):
+        with open(self.outside, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "outside original\n")
+
+    def test_write_job_planted_tmp_hardlink_not_written_through(self):
+        crons = os.path.join(self.tmp, "crons")
+        os.makedirs(crons)
+        path = cw.job_file(crons, "goat-board-whatsapp-2026-12-10",
+                           "2026-12-10T06:10:00")
+        os.link(self.outside, path + ".tmp")
+        cw.write_job(crons, "goat-board-whatsapp-2026-12-10",
+                     "2026-12-10T06:10:00", "Board", "body text", False)
+        self._outside_intact()
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("body text", f.read())
+
+    def test_write_job_planted_tmp_symlink_not_written_through(self):
+        crons = os.path.join(self.tmp, "crons")
+        os.makedirs(crons)
+        path = cw.job_file(crons, "goat-board-whatsapp-2026-12-10",
+                           "2026-12-10T06:10:00")
+        os.symlink(self.outside, path + ".tmp")
+        cw.write_job(crons, "goat-board-whatsapp-2026-12-10",
+                     "2026-12-10T06:10:00", "Board", "body text", False)
+        self._outside_intact()
+        self.assertFalse(os.path.islink(path))
+
+    def test_write_job_specs_planted_tmp_hardlink_not_written_through(self):
+        run = os.path.join(self.tmp, "run")
+        os.makedirs(run)
+        os.link(self.outside,
+                os.path.join(run, "whatsapp_job_specs.json.tmp"))
+        cw.write_job_specs(run, DATE, [{"id": "job-1"}])
+        self._outside_intact()
+        with open(os.path.join(run, "whatsapp_job_specs.json"),
+                  encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["jobs"], [{"id": "job-1"}])
+
+    def test_write_job_preserves_existing_mode(self):
+        crons = os.path.join(self.tmp, "crons")
+        os.makedirs(crons)
+        path = cw.job_file(crons, "goat-board-whatsapp-2026-12-10",
+                           "2026-12-10T06:10:00")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("old\n")
+        os.chmod(path, 0o640)
+        cw.write_job(crons, "goat-board-whatsapp-2026-12-10",
+                     "2026-12-10T06:10:00", "Board", "body text", True)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+
+    def test_no_fixed_tmp_writer_remains_in_module(self):
+        src = open(os.path.join(FILES, "create_whatsapp_jobs.py"),
+                   encoding="utf-8").read()
+        self.assertNotIn('+ ".tmp"', src)
+        self.assertNotIn("path + '.tmp'", src)
