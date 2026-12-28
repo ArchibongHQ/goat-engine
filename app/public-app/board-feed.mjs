@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -258,12 +258,10 @@ function buildBoard(codes, verdictsDoc, dir, source) {
       ?? validBookingCode(codeById.get(category));
     // Lane 4826: every recorded source is checked, so a
     // canonical slip link cannot mask a forged codes map link.
-    // Lane 4848: forward the slip own recordedLinks too. The
-    // shared helper names any source past its bound mismatch.
-    const extra = field(slip, 'recordedLinks');
-    const recorded = [field(slip, 'loadUrl'), field(slip, 'load_url'),
-      ...(Array.isArray(extra) ? snapshotRows(extra, 2001)
-        : (extra === null || extra === undefined || extra === '' ? [] : [extra])),
+    // Lane 4848: forward the slip own recordedLinks too.
+    // Lane 4864: one shared helper, each field read once, so a
+    // shrinking-length proxy cannot hide a source past bound.
+    const recorded = [...recordedLinkSources(slip),
       field(field(codes, 'loadUrls'), category),
       field(field(codes, 'load_urls'), category)];
     return cleanServedRow({
@@ -474,10 +472,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
           linkStatus: linkStatusFor(freeTrialSlip?.code,
-            [field(freeTrialSlip, 'loadUrl'), field(freeTrialSlip, 'load_url'),
-              ...(Array.isArray(field(freeTrialSlip, 'recordedLinks'))
-                ? snapshotRows(field(freeTrialSlip, 'recordedLinks'), 2001)
-                : [field(freeTrialSlip, 'recordedLinks')])],
+            recordedLinkSources(freeTrialSlip),
             field(freeTrialSlip, 'linkStatus')),
           legs: validBookingCode(freeTrialSlip?.code) ? boundLegs(freeTrialSlip?.legs) : 0,
           combinedOdds: validBookingCode(freeTrialSlip?.code)
@@ -493,10 +488,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
             linkStatus: linkStatusFor(x.code,
-              [field(x, 'loadUrl'), field(x, 'load_url'),
-                ...(Array.isArray(field(x, 'recordedLinks'))
-                  ? snapshotRows(field(x, 'recordedLinks'), 2001)
-                  : [field(x, 'recordedLinks')])],
+              recordedLinkSources(x),
               field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
