@@ -403,9 +403,23 @@ const hasField = (row, field) => {
 // odds are numbers or nothing, labels bounded, the SportyBet
 // link rebuilt from a shape valid code only. Hostile getters
 // read as null through readField, never a throw.
+// Lane 4859: one guarded, capped count for every served legs
+// and counts field. A proxy length trap reads as zero, never a
+// throw, and no hostile array or number serves an unbounded
+// count. The cap matches the snapshot bound: slips hold at
+// most 50 legs, and the wider counts this helper also serves
+// stay inside the same 2000 row surface bound.
+export const MAX_SERVED_COUNT = 2000;
 export function boundLegs(value) {
-  if (Array.isArray(value)) return value.length;
-  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+  try {
+    if (Array.isArray(value)) {
+      const len = value.length;
+      return Number.isFinite(len) && len > 0
+        ? Math.min(Math.floor(len), MAX_SERVED_COUNT) : 0;
+    }
+  } catch { return 0; }
+  return Number.isFinite(value) && value >= 0
+    ? Math.min(Math.floor(value), MAX_SERVED_COUNT) : 0;
 }
 export function boundOdds(value) {
   return Number.isFinite(value) && value > 0 ? value : null;
@@ -783,7 +797,14 @@ export const BOOKMAKER_WALL = Object.freeze([
 const lagosDate = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
 
 export function boardFromCodes(codesJson, { selections = [], feelingLucky = null, earlyReport = null } = {}) {
-  if (!codesJson?.date || !codesJson?.codes) throw new Error('codesJson with date and codes required');
+  // Lane 4859: date and codes read through the guarded field
+  // reader, so a throwing getter gives the named refusal
+  // below, never its own trap error.
+  const date = readField(codesJson, 'date');
+  const codes = readField(codesJson, 'codes');
+  if (!date || !codes || typeof codes !== 'object') {
+    throw new Error('codesJson with date and codes required');
+  }
   const slipById = new Map();
   const present = new Map();
   const unknown = [];
@@ -795,7 +816,14 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
     if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
   const codeById = new Map();
-  for (const [key, code] of Object.entries(codesJson.codes)) {
+  // Lane 4859: codes entries read by guarded keys, capped like
+  // every served container. An ownKeys trap fails closed to no
+  // map codes, slips still serve, and one throwing value
+  // getter drops only its own entry.
+  let codeKeys = [];
+  try { codeKeys = Object.keys(codes).slice(0, 512); } catch { codeKeys = []; }
+  for (const key of codeKeys) {
+    const code = readField(codes, key);
     if (key.trim() === 'NONSENIOR') { unknown.push({ category: key, name: key }); continue; }
     const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
     if (!def) { unknown.push({ category: key, name: key }); continue; }
@@ -827,9 +855,9 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
     }, { category, name: approvedName });
   };
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
-  const synthetic = codesJson.synthetic === true;
+  const synthetic = readField(codesJson, 'synthetic') === true;
   return {
-    date: codesJson.date, generatedAt: codesJson.generated_at_utc ?? null,
+    date, generatedAt: readField(codesJson, 'generated_at_utc') ?? null,
     synthetic,
     codeLabel: synthetic
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
@@ -846,7 +874,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       .map(cleanSelection).filter(Boolean),
     feelingLucky: cleanFeelingLucky(feelingLucky),
     earlyReport: cleanEarlyReport(earlyReport
-      ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
+      ?? { date, note: 'Early report: first look before the full board.' }),
   };
 }
 
@@ -908,9 +936,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       : def.category === 'overnight' ? earlyRow : live.get(def.category);
     if (source && typeof source === 'object') {
       const code = readField(source, 'code');
-      const legsRaw = readField(source, 'legs');
-      const legs = Array.isArray(legsRaw) ? legsRaw.length
-        : (Number.isFinite(legsRaw) && legsRaw >= 0 ? legsRaw : 0);
+      // Lane 4859: surface legs route through the same guarded
+      // capped helper as every other served row.
+      const legs = boundLegs(readField(source, 'legs'));
       if (validBookingCode(code)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
