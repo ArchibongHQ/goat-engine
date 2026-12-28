@@ -298,8 +298,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // newer active pass sends nothing, and only an email consent
   // channel account is mailed. Stable key from reference plus
   // Lagos expiry date, stored user row email only. The send
-  // result is never read as receipt. Billing store rows are not
-  // in this collection, a named companion still owed.
+  // result is never read as receipt. Lane 4612 merges billing
+  // store rows into the same sweep below.
   const sendPassExpiredEmail = async (entitlement) => {
     const user = db.data.users.find((u) => u.id === entitlement.userId);
     if (!user?.email) return false;
@@ -398,9 +398,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const passExpiredSent = new Set();
   const runPassExpiredSweep = async () => {
     const t = now().getTime();
-    for (const entitlement of db.data.entitlements || []) {
+    // Lane 4612: stored rows and billing store rows in one sweep,
+    // deduped by reference so one pass never mails twice. A revoked
+    // row is a refund or dispute, not an expiry, and never mails.
+    // Several expired rows for one user mail only the latest expiry.
+    const candidates = [];
+    const seenReferences = new Set();
+    for (const entitlement of [...(db.data.entitlements || []), ...billing.listEntitlements()]) {
       if (!entitlement?.reference || !Number.isFinite(entitlement.expiresAt)) continue;
+      if (entitlement.revoked) continue;
+      if (seenReferences.has(entitlement.reference)) continue;
+      seenReferences.add(entitlement.reference);
       if (entitlement.expiresAt > t || t - entitlement.expiresAt > 7 * 24 * 3600e3) continue;
+      candidates.push(entitlement);
+    }
+    const latestByUser = new Map();
+    for (const entitlement of candidates) {
+      const latest = latestByUser.get(entitlement.userId);
+      if (!latest || entitlement.expiresAt > latest.expiresAt) latestByUser.set(entitlement.userId, entitlement);
+    }
+    for (const entitlement of latestByUser.values()) {
       if (passExpiredSent.has(entitlement.reference)) continue;
       const active = payments.entitlementFor(entitlement.userId);
       if (active && active.reference !== entitlement.reference && !active.grace) continue;

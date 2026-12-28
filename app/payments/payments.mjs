@@ -492,6 +492,25 @@ export function createPayments({
       };
     },
 
+    // Every stored pass row, head and queued chain, as normalised
+    // copies in the local payments shape. Lane 4612: the expired
+    // mail sweep must see a billing pass after it ends, when
+    // entitlementFor and snapshot already read null and free-trial.
+    // Copies only, so a caller can never mutate the store.
+    listEntitlements() {
+      const rows = [];
+      for (const head of entitlements.values()) {
+        for (let e = head; e; e = e.queued) {
+          rows.push({
+            userId: e.userId, tier: e.tier, reference: e.reference,
+            grantedAt: e.grantedAtMs, expiresAt: e.expiresAtMs,
+            revoked: e.revoked === true, source: e.source,
+          });
+        }
+      }
+      return rows;
+    },
+
     async startCheckout({ userId, tier, days, provider = 'paystack', email, fx = null } = {}) {
       if (!userId) return { ok: false, reason: 'auth_required' };
       const plan = planFor(tier, days);

@@ -269,3 +269,44 @@ test('expired mail says access stopped, carries no code', () => {
   assert.match(mail.text, /access has stopped/);
   assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
 });
+
+// Billing expired, lane 4612: billing store rows join the lane 4607
+// sweep. The payments seam lists head and queued rows as copies, the
+// sweep dedupes by reference, skips revoked rows, and mails only the
+// latest expiry per user.
+test('billing seam lists expired rows as copies, queued chain included', async () => {
+  const { createPayments } = await import('../../payments/payments.mjs');
+  const { createHmac } = await import('node:crypto');
+  let t = Date.UTC(2026, 11, 16, 7, 0, 0);
+  const pay = createPayments({ now: () => t, webhookSecret: 'fake_test_secret', confirmSecret: 'test-confirm' });
+  const grant = async (tier, days) => {
+    const co = await pay.startCheckout({ userId: 'u1', tier, days, provider: 'paystack', email: 'a@example.invalid' });
+    assert.equal(co.ok, true, JSON.stringify(co));
+    const raw = JSON.stringify({ id: `evt_${co.checkout.reference}`, event: 'charge.success', data: { reference: co.checkout.reference, amount: co.checkout.amountMinor, currency: 'NGN', status: 'success' } });
+    const sig = createHmac('sha512', 'fake_test_secret').update(raw).digest('hex');
+    assert.equal(pay.handleWebhook(raw, sig, { provider: 'paystack' }).entitlementGranted, true);
+    return co.checkout.reference;
+  };
+  const headRef = await grant('odogwu', 1);
+  const queuedRef = await grant('jjc', 1);
+  t += 3 * 24 * 3600e3;
+  const rows = pay.listEntitlements();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.reference), [headRef, queuedRef]);
+  assert.equal(rows[0].userId, 'u1');
+  assert.equal(rows[0].tier, 'odogwu');
+  assert.equal(Number.isFinite(rows[0].expiresAt), true);
+  assert.equal(rows[0].revoked, false);
+  rows[0].tier = 'mutated';
+  assert.equal(pay.listEntitlements()[0].tier, 'odogwu');
+});
+
+test('expired sweep merges billing rows, dedupes, skips revoked, latest only', () => {
+  const sweep = server.slice(server.indexOf('runPassExpiredSweep'));
+  const body = sweep.slice(0, sweep.indexOf('\n  };'));
+  assert.match(body, /billing\.listEntitlements\(\)/);
+  assert.match(body, /seenReferences/);
+  assert.match(body, /entitlement\.revoked/);
+  assert.match(body, /latestByUser/);
+  assert(!/queued|delivered/.test(body.replace(/queued chain/g, '')));
+});
