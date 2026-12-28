@@ -40,6 +40,10 @@ Only plain int, float, str, dict and list shapes read as lawful values, so a hos
 subclass counts malformed instead of raising or lying. Plain shape checks run before
 any truthiness test on supplied data, so a value whose bool raises counts malformed
 or empty instead of raising out of replay, lane 4887.
+Output allowlist, lane 4913: a present market_id that is
+not bounded non blank text or None is not accepted here
+either, mirroring the builder identity_fault exclusion,
+so replay pool counts never diverge from category legs.
 """
 import best40_builder
 
@@ -231,9 +235,11 @@ def _accepted(leg, engine):
 
     Same shape as the builder clean leg rule: a dict, origin
     reading exactly the pool engine, complete identity, no
-    booking identity fault, real odds above 1 and a real
-    probability between 0 and 1. Pool counts use this so a
-    malformed persisted leg never inflates the headline pool.
+    booking identity fault, a present market_id only as
+    bounded non blank text or None, lane 4913, real odds
+    above 1 and a real probability between 0 and 1. Pool
+    counts use this so a malformed persisted leg never
+    inflates the headline pool.
     """
     if type(leg) is not dict \
             or type(leg.get("engine")) is not str \
@@ -243,6 +249,12 @@ def _accepted(leg, engine):
         return False
     if _fault_named(leg.get("booking_identity_fault")):
         return False
+    if "market_id" in leg:
+        market_id = leg["market_id"]
+        if market_id is not None and (
+                not _bounded_text(market_id)
+                or not market_id.strip()):
+            return False
     odds, probability = leg.get("odds"), leg.get("probability")
     return (_is_number(odds) and odds > 1.0
             and _is_number(probability) and 0.0 < probability < 1.0)
