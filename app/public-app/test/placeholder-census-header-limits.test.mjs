@@ -26,7 +26,7 @@ test('header names every unread shape from lane 4791', () => {
     'a double negation of an empty object',
     'an outcome written as a boolean call',
     'a mode written with string.raw',
-    'a tracked field written as a double negation',
+    'a tracked field written as a double negation of a hex number',
   ]) {
     assert.ok(header.includes(phrase), `header must name: ${phrase}`);
   }
@@ -37,6 +37,6 @@ test('named limit shapes count zero as documented', () => {
   assert.deepEqual(counts(wrap('!void 0', "'placeholder'")), {});
   assert.deepEqual(counts(wrap('!!{}', "'placeholder'")), {});
   assert.deepEqual(counts(wrap('Boolean(true)', "'placeholder'")), {});
-  assert.deepEqual(counts(wrap('true', 'string.raw`placeholder`')), {});
+  assert.deepEqual(counts(wrap('true', 'String.raw`placeholder`')), {});
   assert.deepEqual(counts("export const r = { tracked: !!0x1, mode: 'placeholder' };\n"), {});
 });
