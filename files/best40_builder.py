@@ -20,6 +20,11 @@ identity. The combined category takes Oracle best 20 plus GOAT
 best 20 with one leg per fixture and refill. Agreement takes
 exact identity only, ranked by the weaker engine probability.
 
+Hybrid fix, lane 4816: dedupe is cycle safe and prefers a
+usable duplicate over a malformed copy, one leg event per
+engine pool with repeats counted, and agreement near reasons
+name an event mismatch first.
+
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
 field validation recomputed from leg fields with invalid fields
@@ -37,7 +42,6 @@ invented. Oracle No bet contributes no Oracle leg and no
 agreement leg.
 """
 import copy
-import json
 import math
 
 CAP = 40
@@ -80,8 +84,11 @@ def _num(value):
 
 
 def _identity(leg):
-    return (str(leg.get("event_id")), leg.get("market"),
-            leg.get("specifier") or "", leg.get("outcome"))
+    # Text form for every part, so a hostile non text market or
+    # outcome sorts safely instead of crashing the ranking.
+    return (str(leg.get("event_id")), str(leg.get("market") or ""),
+            str(leg.get("specifier") or ""),
+            str(leg.get("outcome") or ""))
 
 
 def _edge(leg):
@@ -109,21 +116,54 @@ def _fixture_event(row):
     return None
 
 
-def _dedupe_rows(rows, event_of):
+def _canonical(value, seen=()):
+    """Cycle safe canonical text form, never raises on shape.
+
+    Dict keys sort by type name and text form, so mixed type
+    keys never compare against each other. A value already on
+    the current path renders as a cycle marker instead of
+    recursing forever. Used only to choose between duplicates
+    deterministically, never printed to a reader.
+    """
+    if isinstance(value, dict):
+        if id(value) in seen:
+            return "{cycle}"
+        seen = seen + (id(value),)
+        items = sorted(
+            ((_canonical(key, seen), _canonical(item, seen))
+             for key, item in value.items()),
+            key=lambda pair: pair[0])
+        return "{" + ",".join(
+            key + ":" + item for key, item in items) + "}"
+    if isinstance(value, (list, tuple)):
+        if id(value) in seen:
+            return "[cycle]"
+        seen = seen + (id(value),)
+        return "[" + ",".join(
+            _canonical(item, seen) for item in value) + "]"
+    if isinstance(value, (set, frozenset)):
+        return "{" + ",".join(sorted(
+            _canonical(item, seen) for item in value)) + "}"
+    return type(value).__name__ + ":" + repr(value)
+
+
+def _dedupe_rows(rows, event_of, score_of=None):
     """One row per event identity, duplicates counted.
 
     Duplicate rows would allow one fixture twice in one slip.
-    The kept row is chosen by canonical content, never input
-    position, so a shuffled input keeps the same row. Rows
-    without an event identity stay for the malformed path.
+    A usable row beats a malformed copy: score_of counts the
+    usable legs a row carries, higher wins in either input
+    position, and canonical content breaks ties so a shuffled
+    input keeps the same row. Rows without an event identity
+    stay for the malformed path.
     Returns (kept rows, duplicate count).
     """
-    ordered = sorted(
-        rows, key=lambda row: (
-            event_of(row) or "",
-            json.dumps(row, sort_keys=True, default=str)))
+    def order(row):
+        score = score_of(row) if score_of else 0
+        return (event_of(row) or "", -score, _canonical(row))
+
     kept, seen, duplicates = [], set(), 0
-    for row in ordered:
+    for row in sorted(rows, key=order):
         event = event_of(row)
         if event is not None:
             if event in seen:
@@ -168,6 +208,49 @@ def _clean_leg(leg, engine, census):
     return out
 
 
+def _usable(leg, engine):
+    """True when a leg cleans usable, census discarded."""
+    if leg is None:
+        return False
+    census = {"unknown_origin": 0, "identity_fault": 0,
+              "malformed": 0}
+    return _clean_leg(leg, engine, census) is not None
+
+
+def _fixture_score(row):
+    """Usable engine legs in a fixture row, for dedupe choice."""
+    return sum(1 for engine in ("goat", "oracle")
+               if _usable(row.get(engine), engine))
+
+
+def _final_score(pick):
+    """One when an Arbiter final is signed shape and usable."""
+    if pick.get("source") != "arbiter_final":
+        return 0
+    leg = dict(pick)
+    leg["engine"] = "arbiter"
+    return 1 if _usable(leg, "arbiter") else 0
+
+
+def _unique_events(legs, census):
+    """One leg per event identity in one engine pool.
+
+    The same leg event under two fixture rows is one fixture,
+    however the rows named it. First leg in deterministic
+    fixture order wins, repeats counted by name.
+    """
+    kept, seen = [], set()
+    for leg in legs:
+        if leg["event_id"] in seen:
+            census["duplicate_leg_events"] = \
+                census.get("duplicate_leg_events", 0) + 1
+            continue
+        seen.add(leg["event_id"])
+        kept.append(leg)
+    census.setdefault("duplicate_leg_events", 0)
+    return kept
+
+
 def _probability_key(leg):
     return (-leg["probability"], -_edge(leg), _kickoff(leg),
             leg["event_id"], _identity(leg))
@@ -187,6 +270,11 @@ def _ranked_oracle(legs, census):
         # Data tier is zero based in the slice 1 persisted shape.
         invalid = []
         tier = leg.get("data_tier")
+        # An integral float tier, as JSON numbers can arrive,
+        # reads as that tier. Boolean and non integral values
+        # stay unrankable with the field named.
+        if isinstance(tier, float) and tier.is_integer():
+            tier = int(tier)
         if isinstance(tier, bool) or not isinstance(tier, int) \
                 or tier < 0:
             invalid.append("data_tier")
@@ -270,7 +358,7 @@ def build_best40(engine_legs_by_fixture, final_picks):
     fixtures = [row for row in (engine_legs_by_fixture or [])
                 if isinstance(row, dict)]
     fixtures, duplicate_fixtures = _dedupe_rows(
-        fixtures, _fixture_event)
+        fixtures, _fixture_event, _fixture_score)
     goat_census = {"unknown_origin": 0, "identity_fault": 0,
                    "malformed": 0, "no_bet": 0,
                    "duplicate_fixtures": duplicate_fixtures}
@@ -289,6 +377,8 @@ def build_best40(engine_legs_by_fixture, final_picks):
             leg = _clean_leg(row["oracle"], "oracle", oracle_census)
             if leg:
                 oracle_legs.append(leg)
+    goat_legs = _unique_events(goat_legs, goat_census)
+    oracle_legs = _unique_events(oracle_legs, oracle_census)
     ranked_goat = _ranked_probability(goat_legs)
     ranked_oracle = _ranked_oracle(oracle_legs, oracle_census)
 
@@ -382,8 +472,11 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
               "goat_pool": len(ranked_goat),
               "oracle_half": len(oracle_half),
               "goat_half": len(goat_half),
-              "shared_fixtures": len(oracle_keeps | goat_keeps),
+              "shared_fixtures": len(
+                  set(oracle_rank) & set(goat_rank)),
               "shared_fixture_ids": sorted(
+                  set(oracle_rank) & set(goat_rank)),
+              "contested_fixture_ids": sorted(
                   oracle_keeps | goat_keeps),
               "rank_ties_kept_by_oracle": sorted(rank_ties),
               "refills": refills,
@@ -416,6 +509,8 @@ def _agreement(fixtures, duplicate_fixtures=0):
               "duplicate_fixtures": duplicate_fixtures,
               "near_reasons": {}}
     legs = []
+    seen_exact = set()
+    census["duplicate_leg_events"] = 0
     for row in fixtures:
         goat_raw, oracle_raw = row.get("goat"), row.get("oracle")
         if oracle_raw is None:
@@ -430,7 +525,9 @@ def _agreement(fixtures, duplicate_fixtures=0):
             continue
         if _identity(goat) != _identity(oracle):
             census["near_excluded"] += 1
-            if goat["market"] != oracle["market"]:
+            if goat["event_id"] != oracle["event_id"]:
+                reason = "different_event"
+            elif goat["market"] != oracle["market"]:
                 reason = "different_market"
             elif (goat.get("specifier") or "") != \
                     (oracle.get("specifier") or ""):
@@ -440,8 +537,15 @@ def _agreement(fixtures, duplicate_fixtures=0):
             near = census["near_reasons"]
             near[reason] = near.get(reason, 0) + 1
             continue
+        if oracle["event_id"] in seen_exact:
+            census["duplicate_leg_events"] = \
+                census.get("duplicate_leg_events", 0) + 1
+            continue
+        seen_exact.add(oracle["event_id"])
         census["exact"] += 1
-        detail = row.get("agreement") or {}
+        detail = row.get("agreement")
+        if not isinstance(detail, dict):
+            detail = {}
         leg = dict(oracle)
         leg["engine"] = "agreement"
         leg["goat_probability"] = goat["probability"]
@@ -491,7 +595,7 @@ def _arbiter(final_picks):
              if isinstance(pick, dict)]
     picks, census["duplicate_finals"] = _dedupe_rows(
         picks, lambda pick: str(pick["event_id"])
-        if pick.get("event_id") else None)
+        if pick.get("event_id") else None, _final_score)
     legs = []
     for pick in picks:
         if pick.get("source") != "arbiter_final":
