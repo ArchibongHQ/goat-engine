@@ -69,7 +69,9 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
@@ -1410,11 +1412,38 @@ def _enrich_card(card, row, event, pick, now_ts):
 
 
 def _write_json(path, document):
-    """Atomic JSON write: readers never see a half written board."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(document, fh, ensure_ascii=False)
-    os.replace(tmp, path)
+    """Atomic JSON write: readers never see a half written board.
+
+    Inputs: target path and the document dict. Outputs: none; the
+    file holds ensure_ascii False JSON with no indent and no
+    trailing newline, exactly as before. Failure behaviour: the
+    temp is an exclusive mkstemp inode in the target folder, so a
+    planted link at a fixed temp name or at the target is never
+    written through. Existing permission bits are preserved with
+    special bits masked, a new file gets 0o644, and a failed write
+    removes only its own temp, keeps the old target, and re-raises.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".arbiter-producer-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(document, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def run_names(early=False):
