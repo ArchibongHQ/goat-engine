@@ -33,6 +33,8 @@ the safe shape, and the self-check below is the arbiter.
 import json
 import os
 import re
+import stat
+import tempfile
 
 BOOKING_CODE_RE = re.compile(r"\b[A-Z0-9]{6}\b")
 # Strings that must never appear in a WITHHELD page (leg data vocabulary).
@@ -118,9 +120,22 @@ def self_check_page(html):
 
 def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
                          event_type="WITHHELD"):
-    """Write withheld_<date>.json (the watcher's trigger). Atomic write.
-    Returns the event path. A WITHHELD without an event is itself a gate
-    failure, so the orchestrator calls this before returning exit 1."""
+    """Write withheld_<date>.json through an exclusive temp inode.
+
+    Inputs: run folder, date, run id, failing check codes, verdict
+    path, and event type. Outputs: the event path. A WITHHELD
+    without an event is itself a gate failure, so the orchestrator
+    calls this before returning exit 1. Failure behaviour: the
+    event is serialised first, so unserialisable data raises before
+    the run folder is touched. The temp is an exclusive mkstemp
+    inode in the run folder, so a planted link at the old fixed
+    temp name or at the target is never written through. Existing
+    permission bits are preserved with special bits masked, a new
+    file gets 0o644, and a failed write removes only its own temp,
+    keeps the old target, and re-raises. No folder is created, so
+    a missing run folder raises as the old open did. Bytes are
+    json.dump with indent 1 and sort_keys True, exactly as before.
+    """
     from datetime import datetime, timezone
     event = {
         "date": date,
@@ -133,10 +148,29 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
         "fix_attempts": [],
     }
     path = os.path.join(run_dir, "withheld_%s.json" % date)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(event, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    text = json.dumps(event, indent=1, sort_keys=True)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".goat-verifier-withheld-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 
