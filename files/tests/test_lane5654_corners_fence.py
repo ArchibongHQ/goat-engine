@@ -144,6 +144,25 @@ the bounded text guard, so a deep container, a wide
 flood, a colliding stamp key or an oversized printed
 string fails closed at every public presentation
 entry point without raising.
+
+Lane 5875 security review and the lane 5874 fresh
+probe found wider shapes in the classes lane 5870
+opened: nested wide containers allocated whole
+through the text and repr readings because only the
+outer width was judged, stamp key suffix search was
+quadratic under colliding keys, and printed rationale,
+board header times and audit label text passed
+oversized whole. Lane 5879 closes them at the shared
+roots, total container nodes judged iteratively
+before text or repr allocation, stamp suffix
+assignment linear, and printed rationale, header and
+audit label text capped through the bounded text
+guard. Clean dashes stays a whole document transform
+for string input, because report builders pass the
+finished document through it, so its output is the
+caller document with dashes replaced and never
+amplified, while container input to it reads as no
+text past the node bound.
 """
 import copy
 import json
@@ -1394,6 +1413,125 @@ class TestTextBreadthStampPrintLane5870(unittest.TestCase):
             [{"eventId": "sr:match:1"},
              {"eventId": "sr:match:1"}], [], [])
         self.assertIn("sr:match:1", honest["problems"][0])
+
+
+class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
+    def test_nested_wide_container_text_repr_refused(self):
+        # Lanes 5874 and 5875: only the outer container
+        # width was judged, so width nested one level
+        # down allocated its whole repr before any cap.
+        nested_list = [[0] * 2000 for _ in range(2000)]
+        nested_dict = {"k%d" % i: [0] * 2000
+                       for i in range(2000)}
+        small_outer = {"a": [0] * 200000}
+        shared = [0]
+        for _ in range(30):
+            shared = [shared, shared]
+        for nested in (nested_list, nested_dict, small_outer,
+                       shared, {"a": "x" * 200000}):
+            self.assertEqual(
+                board_presentation.clean_dashes(nested), "")
+            self.assertEqual(
+                board_presentation._safe_repr(nested),
+                "not recorded")
+            self.assertLess(len(
+                board_presentation.slip_display_name(
+                    name=nested)), 5000)
+            self.assertLess(len(
+                board_presentation.scrub_rationale(nested)),
+                5000)
+            header = board_presentation.board_data(
+                [], nested)["header"]
+            self.assertLess(len(header["build_time"]), 5000)
+        # Honest small container readings stay exact.
+        self.assertEqual(
+            board_presentation.clean_dashes({"a": [1, 2]}),
+            "{'a': [1, 2]}")
+        self.assertEqual(
+            board_presentation._safe_repr({"a": [1, 2]}),
+            "{'a': [1, 2]}")
+
+    def test_stamp_colliding_keys_linear_unique(self):
+        # Lanes 5874 and 5875: suffix search restarted
+        # at 2 per collision, so colliding keys inside
+        # the node bound took seconds. Assignment is
+        # linear now and keys stay unique in json form.
+        import time
+        stamp = board_presentation._stamp_record
+        capped = {"x" * 600 + str(i): i for i in range(3000)}
+        start = time.time()
+        out = stamp(capped)
+        self.assertEqual(len(out), 3000)
+        self.assertLess(time.time() - start, 1.0)
+        self.assertEqual(len(json.loads(json.dumps(out))), 3000)
+        fallback = {(i,): i for i in range(3000)}
+        start = time.time()
+        out = stamp(fallback)
+        self.assertEqual(len(out), 3000)
+        self.assertLess(time.time() - start, 1.0)
+        # Honest and literal suffix readings stay exact
+        # or unique beside the counter.
+        self.assertEqual(stamp({"a": 1, "b": 2}),
+                         {"a": 1, "b": 2})
+        mixed = stamp({"x" * 600: "a", "x" * 600 + "y": "b",
+                       "x" * 508 + " #2": "literal"})
+        self.assertEqual(len(mixed), 3)
+        self.assertEqual(sorted(mixed.values()),
+                         ["a", "b", "literal"])
+
+    def test_printed_rationale_header_audit_capped(self):
+        # Lanes 5874 and 5875: printed rationale, board
+        # header times and audit label text passed
+        # oversized whole at those public surfaces.
+        oversized = "x" * 200000
+        self.assertLess(len(
+            board_presentation.scrub_rationale(oversized)),
+            5000)
+        header = board_presentation.board_data(
+            [], oversized, delivery_time=oversized,
+            cutoff_time=oversized)["header"]
+        for key in ("build_time", "delivery_time",
+                    "cutoff_time"):
+            self.assertLess(len(header[key]), 5000)
+        row = corners_row(arbiter_final=False, arbiter=None,
+                          evidence_verdict=oversized,
+                          goal_verifier=None)
+        self.assertLess(len(
+            board_presentation.accepted_audit_label(row)
+            or ""), 5000)
+        self.assertLess(len(
+            board_presentation.watchlist_reason(row, NOW)),
+            5000)
+        board = board_presentation.board_data([row], NOW)
+        self.assertLess(
+            len(json.dumps(board)), 50000)
+        self.assertLess(len(json.dumps(
+            board_presentation.ranking_labels(
+                {"labels": [oversized]}))), 4000)
+        self.assertLess(len(json.dumps(
+            board_presentation.no_bet_reason(
+                {"verdict": "NO_BET",
+                 "reason": oversized}))), 4000)
+        self.assertLess(len(json.dumps(
+            board_presentation.presentation_violations(
+                oversized))), 4000)
+        # Honest printed readings beside the caps stay
+        # exact, and clean dashes keeps transforming a
+        # whole string document without truncation.
+        self.assertEqual(
+            board_presentation.scrub_rationale(
+                "Strong home form. Bookie Nigeria price."),
+            "Strong home form. the bookmaker price.")
+        header = board_presentation.board_data(
+            [corners_row()], NOW)["header"]
+        self.assertIn("2026", header["build_time"])
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row()), "UNVERIFIABLE")
+        document = ("a\u2014b " * 2000)
+        self.assertEqual(
+            board_presentation.clean_dashes(document),
+            "a-b " * 2000)
 
 
 if __name__ == "__main__":

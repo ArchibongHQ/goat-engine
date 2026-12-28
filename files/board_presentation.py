@@ -19,26 +19,65 @@ import re
 from datetime import datetime, timedelta, timezone
 
 
+_TEXT_NODE_BOUND = 10000
+
+
+def _container_text_bounded(value):
+    """Total container size reading, lane 5879: width
+    nested one level down defeats an outer width guard,
+    so total nodes are judged iteratively before str
+    or repr allocates the container whole. Width is
+    judged against the remaining node budget before
+    children are pushed, a shared reference counts at
+    every expansion because repr expands it too, and
+    an oversized string or bytes leaf refuses, so a
+    nested wide, cyclic or shared flood reads as past
+    the bound without allocating its repr."""
+    budget = _TEXT_NODE_BOUND
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        budget -= 1
+        if budget < 0:
+            return False
+        if isinstance(item, (str, bytes)):
+            if len(item) > _TEXT_NODE_BOUND:
+                return False
+            continue
+        if isinstance(item, dict):
+            if 2 * len(item) > budget:
+                return False
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            if len(item) > budget:
+                return False
+            stack.extend(item)
+    return True
+
+
 def _text(value, cap=None):
-    """Safe text reading, lane 5841, lane 5861 and lane
-    5870: a huge integer, or a container holding one,
-    refuses text conversion past the digit limit, a
-    container nested deep enough refuses conversion by
-    recursion, and a container wider than the stamp
-    node bound would allocate its whole repr before any
-    cap could judge it, so each reads as no text, never
-    raises. A lone surrogate reads as the replacement
-    character, so printed text stays encodable on the
-    next utf-8 write. Honest values read exactly as
-    str() read them, capped only where the caller names
-    a bound, and the cap slices before encoding so an
-    oversized string is never encoded whole."""
+    """Safe text reading, lane 5841, lane 5861, lane
+    5870 and lane 5879: a huge integer, or a container
+    holding one, refuses text conversion past the
+    digit limit, a container nested deep enough
+    refuses conversion by recursion, and a container
+    past the total node bound would allocate its whole
+    repr before any cap could judge it, so each reads
+    as no text, never raises. A lone surrogate reads
+    as the replacement character, so printed text
+    stays encodable on the next utf-8 write. Honest
+    values read exactly as str() read them, capped
+    only where the caller names a bound, and the cap
+    slices before encoding so an oversized string is
+    never encoded whole."""
     if value is None:
         return ""
     if isinstance(value, str):
         text = value
     elif isinstance(value, (dict, list, tuple, set,
-                            frozenset)) and len(value) > 10000:
+                            frozenset)) \
+            and not _container_text_bounded(value):
         return ""
     else:
         try:
@@ -52,15 +91,16 @@ def _text(value, cap=None):
 
 
 def _safe_repr(value):
-    """Problem message reading, lane 5841 and lane 5870:
-    a record holding a huge integer refuses repr past
-    the digit limit and a record nested deep enough
-    refuses repr by recursion, so each reads as not
-    recorded, never raises. A container wider than the
-    stamp node bound reads the same way before repr
-    allocates it whole."""
+    """Problem message reading, lane 5841, lane 5870
+    and lane 5879: a record holding a huge integer
+    refuses repr past the digit limit and a record
+    nested deep enough refuses repr by recursion, so
+    each reads as not recorded, never raises. A
+    container past the total node bound reads the
+    same way before repr allocates it whole."""
     if isinstance(value, (dict, list, tuple, set,
-                          frozenset)) and len(value) > 10000:
+                          frozenset)) \
+            and not _container_text_bounded(value):
         return "not recorded"
     try:
         return _text(repr(value), _STAMP_TEXT_CAP)
@@ -139,8 +179,9 @@ def _stamp_record(value):
     its json form inside one record: a capped, empty
     or fallback key that would collide takes a bounded
     numbered suffix instead of silently overwriting a
-    field. A shared reference stamps once through the
-    memo."""
+    field, assigned from one forward counter so
+    colliding keys stay linear, lane 5879. A shared
+    reference stamps once through the memo."""
     holder = {}
     memo = {}
     ancestors = set()
@@ -180,6 +221,12 @@ def _stamp_record(value):
             if isinstance(item, dict):
                 entries = []
                 used_json_keys = set()
+                # Linear suffix assignment, lane 5879:
+                # one forward counter per record, never
+                # restarting at 2, so each skipped
+                # candidate is a distinct used key and
+                # colliding keys cannot rescan quadratically.
+                next_suffix = 2
                 for item_key, item_value in item.items():
                     stamp_key = _stamp_scalar(item_key)
                     if isinstance(stamp_key, bool):
@@ -194,24 +241,24 @@ def _stamp_record(value):
                         stamp_key = "not_recorded"
                         json_key = stamp_key
                     if json_key in used_json_keys:
-                        # Unique stamped keys, lane 5870:
-                        # a collision takes a bounded
-                        # numbered suffix, trimming the
-                        # base to the cap, so no field is
-                        # silently overwritten. A numeric
-                        # key colliding with an earlier
-                        # string key stamps under the
-                        # suffixed string form.
+                        # Unique stamped keys, lane 5870
+                        # and lane 5879: a collision takes
+                        # a bounded numbered suffix from
+                        # the forward counter, trimming
+                        # the base to the cap, so no field
+                        # is silently overwritten. A
+                        # numeric key colliding with an
+                        # earlier string key stamps under
+                        # the suffixed string form.
                         base = json_key
-                        suffix = 2
                         while True:
-                            tail = " #%d" % suffix
+                            tail = " #%d" % next_suffix
+                            next_suffix += 1
                             candidate = base[
                                 :_STAMP_TEXT_CAP - len(tail)] \
                                 + tail
                             if candidate not in used_json_keys:
                                 break
-                            suffix += 1
                         stamp_key = candidate
                         json_key = candidate
                     used_json_keys.add(json_key)
@@ -296,7 +343,14 @@ def clean_dashes(text):
 
     Generators call this at the output boundary, so template
     text and recorded reason text alike ship with a plain
-    hyphen. None renders as empty, never invented.
+    hyphen. None renders as empty, never invented. String
+    input is a whole document transform, lane 5879:
+    report builders pass the finished document through
+    here, so the output is that document with dashes
+    replaced, same length class, never amplified and
+    never truncated. Container input past the total
+    node bound reads as empty through _text, and
+    printed callers cap their own short text.
     """
     if text is None:
         return ""
@@ -578,7 +632,8 @@ def parse_time(value):
     else:
         try:
             dt = datetime.fromisoformat(
-                _text(value).strip().replace("Z", "+00:00"))
+                _text(value, _STAMP_TEXT_CAP).strip()
+                .replace("Z", "+00:00"))
         except ValueError:
             return None
     return dt if dt.tzinfo else dt.replace(tzinfo=WAT)
@@ -684,7 +739,10 @@ def _labels(v):
             # side, lane 5758: a string stale label must not
             # evade the board stale fence.
             if val.strip():
-                out.append(val.strip())
+                # Label text capped, lane 5879: known
+                # labels are short, and an oversized
+                # label never carries whole downstream.
+                out.append(val.strip()[:_STAMP_TEXT_CAP])
         elif isinstance(val, (list, tuple, set, frozenset, dict)):
             # A dict reads as its keys, the same reading
             # leg_parity.gate_label_list applies on the slip
@@ -693,8 +751,10 @@ def _labels(v):
             # Real string items strip like the string form,
             # lane 5779: a padded list stale label must not
             # evade the fence its string form triggers.
-            out.extend(x.strip() if isinstance(x, str)
-                       else _text(x) for x in val)
+            out.extend(x.strip()[:_STAMP_TEXT_CAP]
+                       if isinstance(x, str)
+                       else _text(x, _STAMP_TEXT_CAP)
+                       for x in val)
             out = [x for x in out if x]
     return out
 
@@ -806,7 +866,7 @@ def audit_state(v):
                 "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
         if v.get(key):
-            direct.append(_text(v[key]).upper())
+            direct.append(_text(v[key], _STAMP_TEXT_CAP).upper())
     gv = v.get("goal_verifier") or {}
     # Every recorded audit location counts (20 Dec drift port):
     # top level, goal_verifier and engine_selfcheck, both audit
@@ -821,7 +881,8 @@ def audit_state(v):
                        and holder.get(name)]
     bound = next((a for a in audits if _audit_bound(a, v)), None)
     audit_labels = [_text(a.get("verdict_before_downgrade")
-                        or a.get("verdict") or "").upper()
+                        or a.get("verdict") or "",
+                        _STAMP_TEXT_CAP).upper()
                     for a in audits]
     if "NOT_SUPPORTED" in direct or "NOT_SUPPORTED" in audit_labels:
         # A NOT_SUPPORTED stamp in any recorded location is
@@ -842,7 +903,8 @@ def audit_state(v):
                     "bound": True, "audit": bound}
         label = bound.get("verdict_before_downgrade") \
             or bound.get("verdict")
-        return {"label": _text(label).upper() if label else None,
+        return {"label": _text(label, _STAMP_TEXT_CAP).upper()
+                if label else None,
                 "stale": False, "bound": True, "audit": bound}
     if audits:
         preferred = gv.get("swap_target_audit") \
@@ -852,7 +914,8 @@ def audit_state(v):
         audit = preferred if isinstance(preferred, dict) \
             and preferred else audits[0]
         original = _text(audit.get("verdict_before_downgrade")
-                       or audit.get("verdict") or "").upper()
+                       or audit.get("verdict") or "",
+                       _STAMP_TEXT_CAP).upper()
         stamped = any(_audit_key(a) is not None for a in audits)
         if "UNVERIFIABLE" in direct and not stamped:
             return {"label": "UNVERIFIABLE", "stale": False,
@@ -885,6 +948,10 @@ def audit_state(v):
 
 
 def accepted_audit_label(v):
+    """Accepted audit label, capped at the audit state
+    root, lane 5879: known labels are short, and an
+    oversized recorded label never prints or stamps
+    whole through watchlist or board data."""
     return audit_state(v)["label"]
 
 
@@ -937,7 +1004,8 @@ def audit_stale(v):
         # stamped mismatch audit_state calls stale.
         return any(
             _text(a.get("verdict_before_downgrade")
-                or a.get("verdict") or "").upper()
+                or a.get("verdict") or "",
+                _STAMP_TEXT_CAP).upper()
             != "NOT_SUPPORTED" for a in stamped)
     return False
 
@@ -1673,7 +1741,8 @@ PLACEHOLDER_ID_RE = re.compile(r"^sr:match:11111111")
 def is_placeholder_id(event_id):
     """True for sr:match:11111111-prefixed placeholder ids."""
     return bool(event_id) and bool(
-        PLACEHOLDER_ID_RE.match(_text(event_id)))
+        PLACEHOLDER_ID_RE.match(
+            _text(event_id, _STAMP_TEXT_CAP)))
 
 
 def is_srl_row(row):
@@ -2022,8 +2091,9 @@ def future_selections(verdicts, now):
             and v.get("verdict") == "SELECTION"
             and bookable(v, now)]
     return sorted(rows, key=lambda v: (
-        _text(v.get("kickoff_wat") or v.get("kickoff") or ""),
-        _text(v.get("eventId") or "")))
+        _text(v.get("kickoff_wat") or v.get("kickoff") or "",
+              _STAMP_TEXT_CAP),
+        _text(v.get("eventId") or "", _STAMP_TEXT_CAP)))
 
 
 def future_selection_index(verdicts, now, anchor_by_id=None):
@@ -2073,8 +2143,10 @@ def presentation_order(fixtures, verdicts_by_id, now):
             rank = 1
         else:
             rank = 2
-        return (rank, _text(probe["kickoff_wat"] or ""),
-                _text(fx.get("eventId") or ""))
+        return (rank, _text(probe["kickoff_wat"] or "",
+                            _STAMP_TEXT_CAP),
+                _text(fx.get("eventId") or "",
+                      _STAMP_TEXT_CAP))
 
     return sorted([f for f in _rows(fixtures)
                    if isinstance(f, dict)], key=key)
@@ -2085,7 +2157,8 @@ def postmortem_label(run_date):
     dt = parse_time(run_date)
     if dt is None:
         try:
-            dt = datetime.strptime(_text(run_date), "%Y-%m-%d")
+            dt = datetime.strptime(
+                _text(run_date, _STAMP_TEXT_CAP), "%Y-%m-%d")
         except (TypeError, ValueError):
             return "Yesterday"
     try:
@@ -2348,13 +2421,20 @@ def story_conflict_line(v):
     return " ".join(parts)
 
 
+_RATIONALE_TEXT_CAP = 2000
+
+
 def scrub_rationale(text):
     """Drop stored doctrine or Assigned-market sentences at render
-    time, so an unregenerated rationale cannot print old claims."""
+    time, so an unregenerated rationale cannot print old claims.
+    Printed rationale is capped, lane 5879: an oversized
+    recorded rationale never prints whole, while an honest
+    plain reason under the cap reads exactly as before."""
     if not text:
         return ""
     keep = []
-    for sentence in _text(text).replace("\n", " ").split(". "):
+    for sentence in _text(text, _RATIONALE_TEXT_CAP) \
+            .replace("\n", " ").split(". "):
         low = sentence.lower()
         if "every-fixture doctrine" in low or "assigned market" in low \
                 or "every fixture" in low and "doctrine" in low:
@@ -2368,7 +2448,7 @@ def scrub_rationale(text):
             ("sportradar gismo", "season data source"),
             ("xG", "expected goals data")):
         text = text.replace(old, new)
-    return text
+    return text[:_RATIONALE_TEXT_CAP]
 
 
 def _fmt_signed(value):
@@ -2679,10 +2759,15 @@ def board_data(verdicts, build_time, delivery_time=None,
         % reconciliation
     return {
         "header": {
-            "build_time": _text(build_time) or "not recorded",
-            "delivery_time": (_text(delivery_time) or None)
+            # Header times capped, lane 5879: an
+            # oversized recorded time never stamps whole.
+            "build_time": _text(build_time, _STAMP_TEXT_CAP)
+                          or "not recorded",
+            "delivery_time": (_text(delivery_time,
+                                    _STAMP_TEXT_CAP) or None)
                              if delivery_time else None,
-            "cutoff_time": (_text(cutoff_time) or None)
+            "cutoff_time": (_text(cutoff_time,
+                                  _STAMP_TEXT_CAP) or None)
                            if cutoff_time else None,
             "bookable_rule": "kickoff more than %d minutes after "
                              "booking" % BOOKABLE_BUFFER_MINUTES,
@@ -2725,7 +2810,7 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     # with no excluded file, so the surface never hides them.
     derived = []
     for f in unexplained:
-        eid = _text(f.get("eventId") or "")
+        eid = _text(f.get("eventId") or "", _STAMP_TEXT_CAP)
         if eid.startswith("sr:match:11111111"):
             derived.append({
                 "eventId": eid, "home": _stamp_scalar(f.get("home")),
