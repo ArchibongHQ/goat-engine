@@ -143,7 +143,9 @@ export function recordPaystackProof(input = {}) {
 // device, socket or directory refuses by name instead of hanging a
 // read, and size is capped before content is parsed. Returns the
 // stat, or a refusal name. Missing file is its own answer so the
-// caller can keep missing observed and missing store apart.
+// caller can keep missing observed and missing store apart. A
+// refusal closes the descriptor it opened, so repeated refusals
+// in one process cannot exhaust descriptors.
 function checkRegularFile(path, maxBytes, names) {
   let fd;
   try {
@@ -151,14 +153,19 @@ function checkRegularFile(path, maxBytes, names) {
   } catch (e) {
     return { refusal: e && e.code === 'ENOENT' ? 'missing' : names.unreadable };
   }
+  let keep = false;
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { refusal: names.notRegular };
     if (stat.size > maxBytes) return { refusal: names.tooLarge };
+    keep = true;
     return { fd, stat };
   } catch {
-    fs.closeSync(fd);
     return { refusal: names.unreadable };
+  } finally {
+    if (!keep) {
+      try { fs.closeSync(fd); } catch { /* already closed */ }
+    }
   }
 }
 
