@@ -35,7 +35,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "refetch_s4.py": 1,
     "release_gates.py": 1,
     "rss_news.py": 1,
     "run-archive/fix_no_bet_codes.py": 1,

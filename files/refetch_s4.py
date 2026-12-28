@@ -8,10 +8,13 @@ cached. Retry with escalating backoff (10s/20s/40s) and 6s pacing
 between events; events still 19411 after 3 attempts are left for a
 later repair round and their raw bodies are evicted.
 Phantom 11111111 eventIds are skipped (dropped at staging regardless).
-Writes updated early_events.json (atomic) + refetch_s4.log.
+Writes updated early_events.json atomically through an exclusive temp
+inode in the run folder, moved onto the target with os.replace, so a
+name planted at the old fixed temp path is never written through, plus
+refetch_s4.log.
 Run: python3 refetch_s4.py
 """
-import json, os, subprocess, sys, time
+import json, os, stat, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -72,6 +75,38 @@ def flatten(data):
                      "group": m.get("group"), "status": m.get("status"), "outcomes": outs})
     return flat
 
+def write_early_events(path, events):
+    """Write events as JSON to path atomically through an exclusive inode.
+
+    Inputs: target path and JSON-serialisable events. Output: none.
+    Failure: any write or replace error propagates, the old target is
+    kept, and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".refetch-s4-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(events, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
 def main():
     events = json.load(open(os.path.join(WORK, "early_events.json")))
     targets = [e for e in events
@@ -105,10 +140,7 @@ def main():
             log(f"  [{i}/{len(targets)}] OTHER bizCode {bc} {eid} {e['home']} v {e['away']}")
         if i < len(targets):
             time.sleep(6)
-    tmp = os.path.join(WORK, "early_events.json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(events, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, os.path.join(WORK, "early_events.json"))
+    write_early_events(os.path.join(WORK, "early_events.json"), events)
     log(f"DONE repaired={len(repaired)} still_19411={len(still_limited)} other={len(other)}")
     with open(os.path.join(WORK, "refetch_s4.log"), "w", encoding="utf-8") as f:
         f.write("\n".join(LOG) + "\n")
