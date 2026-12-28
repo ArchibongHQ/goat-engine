@@ -35,3 +35,40 @@ test('send failure never blocks registration, result not read as receipt', () =>
   assert.match(send, /catch \(e\) \{ await vendors\.errors\.capture/);
   assert(!/queued|delivered/.test(send));
 });
+
+// Trial sender, lane 4557: trial_started fires only on a real trial
+// start, from both start routes, through one sender. The code stays
+// on the dashboard, never in email, per Peter four steps.
+test('registry names the trial caller event and retry basis', () => {
+  const info = templateInfo('trial_started');
+  assert.equal(info.event, 'trial started');
+  assert.equal(info.idempotencyBasis, 'account id plus trial start date');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires trial_started with account and start date key', () => {
+  assert.match(server, /renderTemplate\('trial_started'\)/);
+  assert.match(server, /idempotencyKey: `trial_started:\$\{user\.id\}:\$\{started\.row\.boardDate\}`/);
+  assert.equal(server.match(/renderTemplate\('trial_started'\)/g).length, 1);
+});
+
+test('both trial start routes send only on a real start', () => {
+  const clerk = server.slice(server.indexOf("'/api/auth/clerk-session'"));
+  assert.match(clerk.slice(0, clerk.indexOf("'/api/auth/logout'")),
+    /const started = product\.startTrial\(r\.user\.id\);[\s\S]*?await sendTrialStartedEmail\(r\.user, started\)/);
+  const start = server.slice(server.indexOf("'/api/trial/start'"));
+  assert.match(start.slice(0, start.indexOf("'/api/referral/claim'")),
+    /const r = product\.startTrial\(user\.id\);[\s\S]*?await sendTrialStartedEmail\(user, r\)/);
+  assert.match(server, /if \(!started\?\.ok \|\| !user\?\.email\) return;/);
+});
+
+test('trial mail names the dashboard, carries no code, failure captured', () => {
+  const { subject, text } = renderTemplate('trial_started');
+  assert.match(text, /dashboard/);
+  assert.match(text, /not sent by email/);
+  assert(!/booking code is|your code is/i.test(subject + text));
+  const sender = server.slice(server.indexOf('sendTrialStartedEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'trial-started-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});

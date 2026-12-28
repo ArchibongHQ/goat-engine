@@ -190,6 +190,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  // Account email trial sender, lane 4557: one sender for both trial
+  // start routes. Sends the registry trial_started template only on
+  // a real start, stable retry key from account id plus the Lagos
+  // trial start date per lane 4533, so a retry never sends a second
+  // copy. The mail names the dashboard and never carries the code.
+  // The send result is never read as receipt, and a failure never
+  // blocks trial start or sign-in.
+  const sendTrialStartedEmail = async (user, started) => {
+    if (!started?.ok || !user?.email) return;
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('trial_started'), idempotencyKey: `trial_started:${user.id}:${started.row.boardDate}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'trial-started-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -710,7 +722,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
         // A deleted identity that rejoins starts no second trial.
-        if (!r.trialAlreadyUsed) product.startTrial(r.user.id);
+        if (!r.trialAlreadyUsed) {
+          const started = product.startTrial(r.user.id);
+          await sendTrialStartedEmail(r.user, started);
+        }
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
@@ -1355,6 +1370,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (path === '/api/trial/start' && req.method === 'POST') {
           const r = product.startTrial(user.id);
+          await sendTrialStartedEmail(user, r);
           return json(res, r.ok ? 201 : 422, r);
         }
         if (path === '/api/referral/claim' && req.method === 'POST') {
