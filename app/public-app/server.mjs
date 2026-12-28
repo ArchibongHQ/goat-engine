@@ -336,11 +336,25 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   });
 
   // CP-39: rate limits per address, account and key on the
-  // abuse-prone writes. Local memory counter until deploy swaps in
-  // the edge or Upstash counter behind the same policies. Tests may
+  // abuse-prone writes. Lane 4571, from lane 4554 slice B: when
+  // cache config is present the gate awaits the vendor multi-key
+  // counter, so counts are shared across instances. Deployed mode
+  // with no cache config goes through the same vendor call, which
+  // fails closed by name with zero network, instead of silently
+  // counting in local memory. Non-deployed local mode keeps the
+  // in-memory counter, the explicit local placeholder path. A
+  // vendor error denies through the normal 429 shape, the client
+  // fail-closed rule; local fallback on vendor error is a Peter
+  // ruling still owed, not a default invented here. Tests may
   // tighten a policy through rateLimits; a bad override fails
   // closed inside the limiter, never open.
   const rateLimiter = createRateLimiter({ now: () => now().getTime() });
+  const cacheConfigured = Boolean(env.UPSTASH_REDIS_REST_URL
+    && env.UPSTASH_REDIS_REST_TOKEN);
+  const rateLimitBackend = cacheConfigured
+    ? 'upstash_configured_not_verified'
+    : (deployed || env.UPSTASH_REDIS_REST_URL || env.UPSTASH_REDIS_REST_TOKEN)
+      ? 'unconfigured_fail_closed' : 'local_memory';
   // CP-35: API keys hashed at rest, idempotent convert replays.
   // Local memory until durable storage lands at deploy.
   const apiKeys = createApiKeyStore({ now: () => now().getTime() });
@@ -384,8 +398,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           if (user) identities.push(`account:${user.id}`);
         }
         if (req.headers['x-api-key']) identities.push(`key:${req.headers['x-api-key']}`);
-        const verdict = rateLimiter.checkAll(policy.name, identities,
-          rateLimits?.[policy.name] ?? policy);
+        const effectivePolicy = rateLimits?.[policy.name] ?? policy;
+        // Vendor keys are policy name plus the same sha256 hex the
+        // local limiter stores, so no raw address, account id or
+        // API key ever leaves the process.
+        const verdict = rateLimitBackend === 'local_memory'
+          ? rateLimiter.checkAll(policy.name, identities, effectivePolicy)
+          : await vendors.cache.rateLimitAll({
+            keys: identities.map((id) => `${policy.name}:${
+              createHash('sha256').update(String(id)).digest('hex')}`),
+            limit: effectivePolicy?.limit,
+            windowMs: effectivePolicy?.windowMs });
         res.setHeader('ratelimit-limit', String(verdict.limit));
         res.setHeader('ratelimit-remaining', String(verdict.remaining));
         res.setHeader('ratelimit-reset', String(Math.ceil(verdict.resetAt / 1000)));
@@ -617,7 +640,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = ledger.satisfySupportThread(user.id, body);
         return json(res, r.ok ? 200 : r.reason === 'thread_not_found' ? 404 : 422, r);
       }
-      if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
+      if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), rateLimiter: { backend: rateLimitBackend }, note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
       // C-27 account recovery. Sign-in identity is Clerk, so the
       // first recovery path is Clerk itself: sign in again with the
       // same Google, Apple, Facebook, X, phone or username method,
