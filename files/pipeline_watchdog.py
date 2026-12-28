@@ -41,7 +41,9 @@ import re
 import subprocess
 import json
 import os
+import stat
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -177,24 +179,53 @@ def load_state(run_dir):
         return {}
 
 
+def _write_json_exclusive(path, record):
+    """Write record as JSON to path through an exclusive temp inode.
+
+    Why: a fixed temp name built from path can be planted as a
+    hardlink or symlink, and opening it for writing truncates the
+    outside file it points at. mkstemp creates a fresh inode nobody
+    else can pre-plant, in the target folder so os.replace stays on
+    one filesystem and swaps over the target name itself. Existing
+    target permission bits are kept, a new file gets 0o644, and a
+    failure removes only the temp this run created, keeps the old
+    target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    prefix = ".%s." % os.path.basename(path)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=2, sort_keys=True)
+        if os.path.islink(path) or not os.path.exists(path):
+            mode = 0o644
+        else:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def save_state(run_dir, state):
+    """Save watchdog state JSON in run_dir, atomically by replace."""
     path = os.path.join(run_dir, STATE_FILENAME)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    _write_json_exclusive(path, state)
 
 
 def write_alert(run_dir, alerts_dir, record):
+    """Write one alert record JSON; return its path."""
     os.makedirs(alerts_dir, exist_ok=True)
     fname = "alert_{date}_{stage}_{ts}.json".format(
         date=record["run_date"], stage=record["stage"],
         ts=record["detected_at_utc"].replace(":", "").replace("-", ""))
     path = os.path.join(alerts_dir, fname)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    _write_json_exclusive(path, record)
     return path
 
 
@@ -526,10 +557,8 @@ def _health_state(health_runner):
 
 
 def _write_json_atomic(path, record):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    """Write record as JSON to path; see _write_json_exclusive."""
+    _write_json_exclusive(path, record)
 
 
 
