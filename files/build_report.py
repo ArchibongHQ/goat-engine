@@ -2853,6 +2853,207 @@ def _joint_pct(value):
     return "%.1f%%" % (100.0 * float(value))
 
 
+# Report 51 surface, lane 4867, slice F of the 51 live plan
+# (Peter, 28 Dec 2026): the report presents every slip category,
+# Oracle native 25, GOAT core 13, GOAT optional 8, Best 40 five.
+# Feeling Lucky stays separate on WhatsApp only. At the landing
+# slot this list is reconciled to the one shared 51 contract
+# from slice A, never kept as a second source of truth.
+# Booking class: eligible rows may carry a booked code and its
+# SportyBet link. Print only and benchmark rows never carry a
+# code or link, even if one is planted for them in recorded data.
+REPORT51_CONTRACT = (
+    ("STATS_BEST", "Stats Best 40", "oracle_native", "eligible"),
+    ("STATS_BEST_TOP5", "Stats Best 40 (Top 5)", "oracle_native",
+     "eligible"),
+    ("STATS_BEST_TOP10", "Stats Best 40 (Top 10)", "oracle_native",
+     "eligible"),
+    ("STATS_GOALS", "Stats: Goals", "oracle_native", "eligible"),
+    ("STATS_BTTS", "Both teams to score (BTTS)", "oracle_native",
+     "eligible"),
+    ("STATS_TEAM_GOALS", "Stats: Team goals", "oracle_native",
+     "eligible"),
+    ("STATS_RESULT_HANDICAP", "Stats: Result & handicap",
+     "oracle_native", "eligible"),
+    ("STATS_HALVES", "Stats: Halves", "oracle_native", "eligible"),
+    ("STATS_CORRECT_SCORE", "Stats: Correct score",
+     "oracle_native", "eligible"),
+    ("STATS_CORNERS", "Stats: Corners", "oracle_native",
+     "eligible"),
+    ("STATS_CARDS", "Stats: Cards", "oracle_native", "eligible"),
+    ("STATS_SHOTS", "Stats: Shots", "oracle_native", "eligible"),
+    ("STATS_FOULS", "Stats: Fouls", "oracle_native", "eligible"),
+    ("STATS_OFFSIDES", "Stats: Offsides", "oracle_native",
+     "eligible"),
+    ("STATS_PLAYER_SHOTS", "Stats: Player shots", "oracle_native",
+     "eligible"),
+    ("LADDER_OVER15", "Ladder: Over 1.5 goals", "oracle_native",
+     "eligible"),
+    ("LADDER_OVER25", "Ladder: Over 2.5 goals", "oracle_native",
+     "eligible"),
+    ("LADDER_WEH", "Ladder: Either team to win a half",
+     "oracle_native", "eligible"),
+    ("STATS_TOP20", "Top 20", "oracle_native", "eligible"),
+    ("STATS_ODDS100", "100 odds target", "oracle_native",
+     "eligible"),
+    ("STATS_ODDS1000", "1,000 odds target", "oracle_native",
+     "eligible"),
+    ("MORNING_KO", "Morning kickoffs", "oracle_native",
+     "eligible"),
+    ("EVENING_KO", "Evening kickoffs", "oracle_native",
+     "eligible"),
+    ("NONSENIOR", "Women's, youth & reserve", "oracle_native",
+     "print_only"),
+    ("TOP39_PRICE_ONLY", "Top best 40 (price only)",
+     "oracle_native", "benchmark"),
+    ("three_odds", "3 odds", "goat_core", "eligible"),
+    ("lottery_ticket", "Lottery ticket", "goat_core", "eligible"),
+    ("steady_2", "Double Pick", "goat_core", "eligible"),
+    ("steady_5", "Steady 5", "goat_core", "eligible"),
+    ("bold_10", "Bold 10", "goat_core", "eligible"),
+    ("bold_20", "Bold 20", "goat_core", "eligible"),
+    ("long_50", "Long 50", "goat_core", "eligible"),
+    ("long_100", "Long 100+", "goat_core", "eligible"),
+    ("goal_rush", "Goal Rush", "goat_core", "eligible"),
+    ("corners_10", "Corners Rush 10", "goat_core", "eligible"),
+    ("banker_treble", "Banker Treble", "goat_core", "eligible"),
+    ("single_pick", "Single Pick", "goat_core", "eligible"),
+    ("singles_basket", "Singles Basket", "goat_core", "eligible"),
+    ("three_odds_enhanced", "3.0 Odds Enhanced", "goat_optional",
+     "eligible"),
+    ("halves_10", "Halves 10", "goat_optional", "eligible"),
+    ("value_picks", "Value Picks", "goat_optional", "eligible"),
+    ("clean_sheet", "Clean Sheet", "goat_optional", "eligible"),
+    ("ev_plus_six", "EV+ Six", "goat_optional", "eligible"),
+    ("xg_10", "xG 10", "goat_optional", "eligible"),
+    ("nonsenior", "NONSENIOR", "goat_optional", "eligible"),
+    ("overnight", "Overnight", "goat_optional", "eligible"),
+    ("oracle_best_40", "Oracle only Best 40", "best_40",
+     "eligible"),
+    ("goat_best_40", "GOAT only Best 40", "best_40", "eligible"),
+    ("oracle_goat_best_40", "Oracle and GOAT Best 40", "best_40",
+     "eligible"),
+    ("agreement_best_40", "Oracle and GOAT Agreement 40",
+     "best_40", "eligible"),
+    ("arbiter_best_40", "Arbiter Best 40", "best_40", "eligible"),
+)
+_REPORT51_BY_CATEGORY = {row[0]: row for row in REPORT51_CONTRACT}
+_REPORT51_NEVER_BOOK = {
+    row[0]: row[3] for row in REPORT51_CONTRACT if row[3] != "eligible"}
+
+
+def _report51_bounded_text(value, fallback="", limit=160):
+    """Bounded plain text for a report row field, never a crash.
+
+    Recorded slip rows are data, not trusted copy. A non text or
+    unbounded value falls back instead of echoing into the report.
+    """
+    if not isinstance(value, str):
+        return fallback
+    text = " ".join(value.split())
+    return text[:limit] if text else fallback
+
+
+def _report51_safe_row(row, contract_row=None):
+    """One slip row with the fields slip_table reads made safe.
+
+    Honest rows keep their values. Missing or hostile fields get
+    empty defaults, so one corrupt row cannot crash the report
+    or invent legs, odds, or a hit rate.
+    """
+    safe = dict(row)
+    category = row.get("category")
+    safe["category"] = category if isinstance(category, str) \
+        and len(category) <= 80 else ""
+    fallback_name = contract_row[1] if contract_row else "Slip"
+    safe["name"] = _report51_bounded_text(
+        row.get("name"), fallback_name)
+    legs = row.get("legs")
+    safe["legs"] = legs if isinstance(legs, list) else []
+    summaries = row.get("leg_summaries")
+    safe["leg_summaries"] = [
+        _report51_bounded_text(item, "", 300)
+        for item in summaries] if isinstance(summaries, list) else []
+    for field in ("hit_rate", "combined_odds"):
+        value = row.get(field)
+        safe[field] = value if isinstance(value, (int, float)) \
+            and not isinstance(value, bool) else None
+    safe["empty_reason"] = _report51_bounded_text(
+        row.get("empty_reason"), "", 300) or None
+    safe["note"] = _report51_bounded_text(row.get("note"), "", 300)
+    return safe
+
+
+def ensure_report51_slips(slips):
+    """The 51 report rows, in contract layer order, plus unknowns.
+
+    A contract category missing from the slips record gets an
+    honest empty row with a plain reason and no legs, so Oracle
+    native and Best 40 names are never silently dropped from
+    the report. Nothing is invented: a missing row carries no
+    code and no link, and a booked row that arrives in the
+    record renders through slip_table with its exact SportyBet
+    link. Unknown extra rows are kept after the 51, named, not
+    dropped. A duplicate contract row keeps the first row and
+    names the duplicate count in its note.
+    """
+    incoming = slips if isinstance(slips, (list, tuple)) else []
+    found = {}
+    duplicates = Counter()
+    unknown = []
+    for row in incoming:
+        if not isinstance(row, dict):
+            continue
+        category = row.get("category")
+        contract_row = _REPORT51_BY_CATEGORY.get(category) \
+            if isinstance(category, str) else None
+        if contract_row is None:
+            unknown.append(_report51_safe_row(row))
+        elif category in found:
+            duplicates[category] += 1
+        else:
+            found[category] = _report51_safe_row(row, contract_row)
+    rows = []
+    for category, display, layer, booking in REPORT51_CONTRACT:
+        row = found.get(category)
+        if row is None:
+            if booking == "print_only":
+                reason = ("Print only. No code and no SportyBet "
+                          "link for this row.")
+            elif booking == "benchmark":
+                reason = ("Price benchmark only. No code and no "
+                          "SportyBet link for this row.")
+            else:
+                reason = ("Not populated on this board yet. No "
+                          "slip has been invented for this "
+                          "category.")
+            row = {
+                "category": category,
+                "name": display,
+                "legs": [],
+                "leg_summaries": [],
+                "hit_rate": None,
+                "combined_odds": None,
+                "empty_reason": reason,
+                "note": "",
+                "report51_layer": layer,
+                "report51_state": booking,
+            }
+        else:
+            row = dict(row)
+            row.setdefault("report51_layer", layer)
+            row.setdefault("report51_state", booking)
+            if duplicates.get(category):
+                note = ("%d duplicate row%s for this category "
+                        "in the slips record, shown once."
+                        % (duplicates[category],
+                           "s" if duplicates[category] != 1 else ""))
+                row["note"] = (row["note"] + " " + note).strip() \
+                    if row.get("note") else note
+        rows.append(row)
+    return rows + unknown
+
+
 def slip_table(slips, codes, display=None, booked_names=None,
                verdicts=None, booked_entries=None,
                cancelled_codes=None):
@@ -2880,10 +3081,23 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 if part.strip():
                     cancelled_upper.add(part.strip().upper())
 
+    # Lane 4867: a code planted on a print only or benchmark
+    # booked entry must not leak onto another row through a
+    # shared display name, for example native NONSENIOR beside
+    # GOAT nonsenior. Strip those exact codes everywhere.
+    never_book_codes = {
+        part.strip().upper()
+        for entry in booked_entries or []
+        if isinstance(entry, dict)
+        and entry.get("category") in _REPORT51_NEVER_BOOK
+        for part in str(entry.get("code") or "").split(",")
+        if part.strip()}
+
     def live_code(value):
         parts = [part.strip() for part in str(value or "").split(",")
                  if part.strip()
-                 and part.strip().upper() not in cancelled_upper]
+                 and part.strip().upper() not in cancelled_upper
+                 and part.strip().upper() not in never_book_codes]
         return ", ".join(parts)
 
     def alias_code(value):
@@ -2906,7 +3120,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
         invalid = 0
         for part in str(value or "").split(","):
             part = part.strip()
-            if not part or part.upper() in cancelled_upper:
+            if not part or part.upper() in cancelled_upper \
+                    or part.upper() in never_book_codes:
                 continue
             try:
                 booking_links.validate_share_code(part)
@@ -2927,6 +3142,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "cancelled", "canceled", "superseded")}
     for i, s in enumerate(slips, 1):
         code = ""
+        # Lane 4867: print only and benchmark rows never carry
+        # a code or link, even if recorded data plants one.
+        _never_book = _REPORT51_NEVER_BOOK.get(s.get("category"))
         _alias_entry = booked_by_category.get(s.get("category")) or {}
         _is_alias = (_alias_entry.get("code_claim") is False
                      or bool(_alias_entry.get("alias_of")))
@@ -2938,7 +3156,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 "singles_basket")
             and (entry.get("code_claim") is False
                  or entry.get("alias_of"))]
-        if codes and not _is_alias:
+        if codes and not _is_alias and not _never_book:
             # D-21: resolve across the three codes-map keyings
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
@@ -2963,6 +3181,10 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 if _numbered:
                     code = live_code(", ".join(_numbered))
         _alias_invalid = 0
+        if _never_book:
+            _is_alias = False
+            _basket_alias_entries = []
+            code = ""
         if _is_alias and not code:
             # Peter, 28 Dec 2026: every slip category card
             # carries its SportyBet click-to-book link. An
@@ -2985,7 +3207,13 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # legged slip with no code yet says so in accurate wording — no
         # stale 06:00 reference, since this board may be delivered at
         # any hour (the regen board went out at ~14:00 WAT).
-        if _is_alias or (_basket_alias_entries and not code):
+        if _never_book:
+            code_cell = "<i>%s</i>" % esc(
+                "Print only. No code and no SportyBet link for "
+                "this row." if _never_book == "print_only" else
+                "Price benchmark only. No code and no SportyBet "
+                "link for this row.")
+        elif _is_alias or (_basket_alias_entries and not code):
             _disclosure = _alias_entry.get("alias_disclosure") or " ".join(
                 str(entry.get("alias_disclosure") or "")
                 for entry in _basket_alias_entries)
@@ -3058,6 +3286,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
         _canonical_entry = booked_by_category.get(
             s.get("category")) or {}
         for _alias_category in (
+                [] if _never_book else
                 _canonical_entry.get("alias_categories") or []):
             _alias = booked_by_category.get(_alias_category) or {}
             _alias_name = (_alias.get("display_name")
@@ -3176,7 +3405,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "<div class='code'><div>%s</div><div>%s</div></div>"
             % (code_cell, copy_buttons)) if code else (
             "<div class='empty'>%s</div>" % code_cell)
-        status = ("Alias" if (_is_alias or _basket_alias_entries)
+        status = ("Print only" if _never_book == "print_only" else
+                  "Benchmark" if _never_book == "benchmark" else
+                  "Alias" if (_is_alias or _basket_alias_entries)
                   and not (s.get("category") == "singles_basket"
                            and code and not _is_alias)
                   else "Booked" if code else
@@ -3237,6 +3468,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
             ("Booked slips", ("Booked",)),
             ("Alias disclosures", ("Alias",)),
             ("Code pending", ("Code pending",)),
+            ("Print only and benchmark",
+             ("Print only", "Benchmark")),
             ("No code today", ("Empty",))):
         cards = [card for _key, status, card in rows if status in statuses]
         if cards:
@@ -6889,7 +7122,7 @@ load link. Empty and short slips keep their plain reason on the card.</p>
 <p class="lede">{esc(_support_composition_line(slips))}</p>
 <p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
 {_cancelled_codes_html(codes_raw, [early_codes])}
-{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
+{slip_table(ensure_report51_slips(slips), codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
 </section>
 
 <section id="fixtures"><h2>Fixtures, {len(verdicts_sorted)} in kickoff order</h2>
