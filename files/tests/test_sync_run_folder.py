@@ -353,5 +353,142 @@ class SyncCase(unittest.TestCase):
 
 
 
+
+
+class SyncHardlinkRaceCase(SyncCase):
+    """Lane 4467 slice A: hardlink source, swap races, and the
+    backup and test-sync destination shapes lane 4458 audited.
+    Each test is red on the lane 4434 base."""
+
+    def _outside(self, content="outside = True\n"):
+        path = os.path.join(self.tmp, "outside.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return path
+
+    def test_source_hardlink_refuses_by_name(self):
+        outside = self._outside()
+        os.link(outside, os.path.join(self.live, "mod.py"))
+        m = _manifest(self.tmp, ["mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("mod.py", copied)
+        self.assertTrue(any("mod.py" in f and "hardlink" in f
+                            for f in failures), failures)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.run, "mod.py")))
+
+    def test_source_symlink_swap_after_guard_refuses(self):
+        self.write_live("mod.py", "inside = True\n")
+        outside = self._outside()
+        real_guard = sync_mod.path_failures
+
+        def swapping_guard(names, live_dir, run_dir):
+            result = real_guard(names, live_dir, run_dir)
+            os.unlink(os.path.join(live_dir, "mod.py"))
+            os.symlink(outside, os.path.join(live_dir, "mod.py"))
+            return result
+
+        sync_mod.path_failures = swapping_guard
+        self.addCleanup(setattr, sync_mod, "path_failures", real_guard)
+        m = _manifest(self.tmp, ["mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("mod.py", copied)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.run, "mod.py")))
+
+    def test_destination_parent_swap_after_guard_refuses(self):
+        os.makedirs(os.path.join(self.live, "engine"))
+        self.write_live(os.path.join("engine", "mod.py"))
+        os.makedirs(os.path.join(self.run, "engine"))
+        escape = os.path.join(self.tmp, "escape")
+        os.makedirs(escape)
+        real_guard = sync_mod.path_failures
+
+        def swapping_guard(names, live_dir, run_dir):
+            result = real_guard(names, live_dir, run_dir)
+            os.rmdir(os.path.join(run_dir, "engine"))
+            os.symlink(escape, os.path.join(run_dir, "engine"))
+            return result
+
+        sync_mod.path_failures = swapping_guard
+        self.addCleanup(setattr, sync_mod, "path_failures", real_guard)
+        m = _manifest(self.tmp, ["engine/mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("engine/mod.py", copied)
+        self.assertEqual(os.listdir(escape), [])
+
+    def test_destination_hardlink_replaced_outside_untouched(self):
+        # The backup copy shape: a hardlink planted at the
+        # destination name must be replaced itself, and the
+        # outside file it links to must keep its bytes.
+        self.write_live("mod.py", "new = True\n")
+        victim = self._outside("victim = True\n")
+        os.link(victim, os.path.join(self.run, "mod.py"))
+        digest = sync_mod.copy_guarded(self.live, "mod.py", self.run)
+        self.assertTrue(digest)
+        with open(victim, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "victim = True\n")
+        with open(os.path.join(self.run, "mod.py"),
+                  encoding="utf-8") as f:
+            self.assertEqual(f.read(), "new = True\n")
+        self.assertEqual(
+            os.stat(os.path.join(self.run, "mod.py")).st_nlink, 1)
+
+    def test_check_only_destination_hardlink_refuses(self):
+        self.write_live("mod.py", "same = True\n")
+        m = _manifest(self.tmp, ["mod.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        outside = self._outside("same = True\n")
+        os.unlink(os.path.join(self.run, "mod.py"))
+        os.link(outside, os.path.join(self.run, "mod.py"))
+        ok, failures, _ = sync_mod.sync(
+            self.live, self.run, m, check_only=True)
+        self.assertFalse(ok)
+        self.assertTrue(any("mod.py" in f and "hardlink" in f
+                            for f in failures), failures)
+
+    def test_sync_tests_destination_hardlink_outside_untouched(self):
+        import sync_live_from_repo as live_mod
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(repo, "tests"))
+        with open(os.path.join(repo, "tests", "test_x.py"), "w",
+                  encoding="utf-8") as f:
+            f.write("new = True\n")
+        os.makedirs(os.path.join(self.live, "tests"))
+        victim = self._outside("victim = True\n")
+        os.link(victim, os.path.join(self.live, "tests", "test_x.py"))
+        copied, _removed = live_mod.sync_tests(repo, self.live)
+        self.assertIn("tests/test_x.py", copied)
+        with open(victim, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "victim = True\n")
+        with open(os.path.join(self.live, "tests", "test_x.py"),
+                  encoding="utf-8") as f:
+            self.assertEqual(f.read(), "new = True\n")
+
+    def test_sync_tests_source_symlink_refuses(self):
+        import sync_live_from_repo as live_mod
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(repo, "tests"))
+        outside = self._outside()
+        os.symlink(outside, os.path.join(repo, "tests", "test_x.py"))
+        with self.assertRaises(OSError):
+            live_mod.sync_tests(repo, self.live)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.live, "tests", "test_x.py")))
+
+    def test_lawful_link_count_one_nested_still_syncs(self):
+        os.makedirs(os.path.join(self.live, "engine"))
+        self.write_live(os.path.join("engine", "mod.py"), "x = 3\n")
+        self.assertEqual(os.stat(os.path.join(
+            self.live, "engine", "mod.py")).st_nlink, 1)
+        m = _manifest(self.tmp, ["engine/mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        self.assertIn("engine/mod.py", copied)
+
 if __name__ == "__main__":
     unittest.main()
