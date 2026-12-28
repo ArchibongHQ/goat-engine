@@ -55,7 +55,9 @@ scoring: callers wrap settle_run and warn.
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -199,11 +201,37 @@ def _read_jsonl(path):
 
 
 def _write_jsonl(path, rows):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    """Write rows as JSON lines to path, one sorted-keys row per line.
+
+    Atomic write through an exclusive mkstemp inode in the target
+    folder, so a planted link at the old fixed temp name or at the
+    target is never written through. Existing permission bits are
+    preserved with special bits masked, a new file gets 0o644, and
+    a failed write removes only its own temp, keeps the old target,
+    and re-raises. The parent folder is not created.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".paired-settlement-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, sort_keys=True) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _is_repo_files_dir(run_dir):
