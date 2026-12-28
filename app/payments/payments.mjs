@@ -535,14 +535,23 @@ export function createPayments({
 
     confirmFromClient() { return { ok: false, reason: 'webhook_only', entitlementGranted: false }; },
 
-    // Q58: raw-body HMAC, constant-time compare, timestamp window,
-    // event-id replay guard, redacted audit (no card or secret data
-    // is ever stored from a webhook body).
+    // Q58: raw-body HMAC over the exact bytes received, constant-time
+    // compare, timestamp window where a signed stamp exists, event
+    // replay guard, redacted audit (no card or secret data is ever
+    // stored from a webhook body). Real provider shapes, lane 4485:
+    // charge.success nests authorization and customer objects and
+    // carries paid_at as an ISO string with no signed timestamp, and
+    // the provider retries deliveries, so paid_at age is never a
+    // freshness gate. Refund and dispute events nest the original
+    // transaction under data.transaction.
     handleWebhook(rawBody, signature, { provider = 'paystack' } = {}) {
       if (!['paystack', 'bachs', 'second-ngn'].includes(provider)) {
         return { ok: false, reason: 'unknown_provider', entitlementGranted: false };
       }
-      const raw = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
+      // Verify over the bytes as received. Decoding then re-encoding
+      // could change the bytes, and a re-serialized body must fail.
+      const rawBytes = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody || ''), 'utf8');
+      const raw = rawBytes.toString('utf8');
       // Each rail verifies with its own secret. A Paystack signature
       // must never satisfy the Bachs route, or the other way round.
       // The second naira rail (Flutterwave shape) sends a shared
@@ -553,16 +562,16 @@ export function createPayments({
           return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
         }
         if (!secondRail.verifyWebhookHash(signature)) {
-          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
+          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(rawBytes) });
           return { ok: false, reason: 'bad_signature', entitlementGranted: false };
         }
       } else {
         const secret = provider === 'bachs' ? bachsWebhookSecret : webhookSecret;
         if (!secret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
         const algo = provider === 'bachs' ? 'sha256' : 'sha512';
-        const expected = createHmac(algo, secret).update(raw).digest('hex');
+        const expected = createHmac(algo, secret).update(rawBytes).digest('hex');
         if (!constantTimeEqual(signature, expected)) {
-          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
+          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(rawBytes) });
           return { ok: false, reason: 'bad_signature', entitlementGranted: false };
         }
       }
@@ -578,11 +587,20 @@ export function createPayments({
         return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
       }
       const eventId = String(rawEventId);
-      if (seenEvents.has(`${provider}:${eventId}`)) return { ok: true, deduped: true, entitlementGranted: false };
       const type = event.event || event.type;
       const data = event.data || event;
+      // Charge, refund and dispute ids are separate object
+      // namespaces, so the replay key carries the event type. A
+      // refund id equal to an earlier charge id must still revoke.
+      const seenKey = `${provider}:${type || 'unknown'}:${eventId}`;
+      if (seenEvents.has(seenKey)) return { ok: true, deduped: true, entitlementGranted: false };
       // Flutterwave shape: tx_ref is our reference, amount is naira.
-      const reference = provider === 'second-ngn' ? data.tx_ref : data.reference;
+      // Paystack charge.success carries data.reference, while refund
+      // and dispute events nest it under data.transaction. The flat
+      // shape stays accepted so existing local callers do not break.
+      const reference = provider === 'second-ngn'
+        ? data.tx_ref
+        : data.reference || data.transaction?.reference || data.transaction_reference;
       const checkout = checkouts.get(reference);
       if (!checkout) {
         mismatches.push({ reference: reference || null, reason: 'unknown_reference', atMs: now() });
@@ -595,7 +613,15 @@ export function createPayments({
         mismatches.push({ reference, reason: 'provider_mismatch', atMs: now() });
         return { ok: false, reason: 'provider_mismatch', entitlementGranted: false };
       }
-      seenEvents.add(`${provider}:${eventId}`);
+      // Live money stays gated until its own activation slice. An
+      // explicit live domain refuses by name before the event id is
+      // burned, so nothing is granted and nothing is swallowed. An
+      // absent domain is the local flat shape and stays accepted.
+      if (provider === 'paystack' && data.domain !== undefined && data.domain !== 'test') {
+        mismatches.push({ reference, reason: 'live_money_gated', atMs: now() });
+        return { ok: false, reason: 'live_money_gated', entitlementGranted: false };
+      }
+      seenEvents.add(seenKey);
       if (type === 'refund.processed' || type === 'refund.success') return revokeForReference(reference, 'payment.refunded');
       if (type === 'charge.dispute.create') {
         disputes.set(checkout.userId, (disputes.get(checkout.userId) || 0) + 1);
@@ -628,7 +654,10 @@ export function createPayments({
         audit(checkout.userId, 'payment.amount_mismatch', { reference });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
-      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook' });
+      // Currency must be present and match. Defaulting an absent
+      // currency to NGN would grant on a body that never stated it;
+      // real provider fixtures always carry the field.
+      return settleSuccess(checkout, { amountMinor, currency: data.currency, source: 'webhook' });
     },
 
     // Q23: pending checkouts older than 10 minutes are verified with
