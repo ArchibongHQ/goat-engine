@@ -145,6 +145,19 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
   // counter must show 1, because 0 there means no expiry was set.
   // An existing counter may show 0, its window already has an
   // expiry, or 1, this call healed a counter that had none.
+  // Namespace guard (lane 4466 gap 6): caller keys never reach the
+  // shared database bare. The client prefixes goat:<environment>:
+  // so a test run cannot move a production limit, and a caller key
+  // that already carries the goat: prefix is refused, so nobody
+  // forges another environment namespace by hand. Unsafe shapes
+  // (whitespace, glob characters, empty segments, overlong keys)
+  // refuse before any network call and never wave traffic through.
+  const cacheNamespace = /^[a-z][a-z0-9-]{0,31}$/.test(env.GOAT_ENV || '')
+    ? env.GOAT_ENV : (isProductionEnv(env) ? 'production' : 'local');
+  const cacheKey = (key) => (typeof key === 'string' && key.length <= 200
+    && /^[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)*$/.test(key)
+    && !key.startsWith('goat:')
+    ? `goat:${cacheNamespace}:${key}` : null);
   const cacheCount = (data, amount) => {
     const bad = () => { throw new Error('upstash_bad_reply'); };
     if (!Array.isArray(data) || data.length !== 2) bad();
@@ -325,7 +338,8 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     cache: {
       async rateLimit({ key, limit = 60, windowSec = 60 } = {}) {
         const gated = gate('cache', { allowed: false, remaining: 0 }); if (gated) return gated;
-        if (!key || !Number.isSafeInteger(limit) || limit <= 0
+        const namespaced = cacheKey(key);
+        if (!namespaced || !Number.isSafeInteger(limit) || limit <= 0
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
         if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN)
@@ -333,7 +347,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', namespaced], ['EXPIRE', namespaced, String(windowSec), 'NX']] });
           const count = cacheCount(data, 1);
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
         } catch {
@@ -348,7 +362,8 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // conversion quotas.
       async chargeQuota({ key, amount = 1, limit, windowSec = 86400 } = {}) {
         const gated = gate('cache', { allowed: false, remaining: 0 }); if (gated) return gated;
-        if (!key || !Number.isSafeInteger(amount) || amount <= 0
+        const namespaced = cacheKey(key);
+        if (!namespaced || !Number.isSafeInteger(amount) || amount <= 0
           || !Number.isSafeInteger(limit) || limit <= 0
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
@@ -358,10 +373,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
           const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache',
-            body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
+            body: [['INCRBY', namespaced, String(amount)], ['EXPIRE', namespaced, String(windowSec), 'NX']] });
           const count = cacheCount(data, amount);
           if (count > limit) {
-            const rollback = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
+            const rollback = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', namespaced, String(amount)]] });
             cacheRollback(rollback, count - amount);
             return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
           }

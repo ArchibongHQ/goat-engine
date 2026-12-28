@@ -294,3 +294,48 @@ test('unconfigured cache in explicit local mode is a placeholder, zero network',
   assert.deepEqual([q.ok, q.mode, q.allowed], [true, 'local-placeholder', true]);
   assert.equal(calls.length, 0);
 });
+
+// Lane 4534 namespace guard: caller keys never reach the shared
+// database bare. The client prefixes goat:<environment>: so a test
+// run cannot move a production limit, and a caller cannot forge
+// another environment namespace by hand.
+const nsCacheEnv = (extra = {}) => ({ UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok', ...extra });
+const nsPipelineFetch = (calls, results = [[{ result: 1 }, { result: 1 }]]) => async (url, opts = {}) => {
+  calls.push({ url, opts });
+  const body = results[Math.min(calls.length - 1, results.length - 1)];
+  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+};
+
+test('cache keys carry the environment namespace, same caller key counts apart', async () => {
+  const prodCalls = [];
+  const prod = createVendorClients({ env: nsCacheEnv({ GOAT_ENV: 'production' }), fetchImpl: nsPipelineFetch(prodCalls) });
+  assert.equal((await prod.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 })).allowed, true);
+  assert.deepEqual(JSON.parse(prodCalls[0].opts.body),
+    [['INCR', 'goat:production:chat:u1'], ['EXPIRE', 'goat:production:chat:u1', '60', 'NX']]);
+  const localCalls = [];
+  const local = createVendorClients({ env: nsCacheEnv({ GOAT_ENV: 'local' }), fetchImpl: nsPipelineFetch(localCalls) });
+  await local.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
+  assert.equal(JSON.parse(localCalls[0].opts.body)[0][1], 'goat:local:chat:u1');
+});
+
+test('cache keys refuse forged namespace and unsafe shapes, zero network', async () => {
+  for (const key of ['goat:production:chat:u1', 'chat:u 1', 'chat:*', 'chat::u1', ':chat', 'chat:', 'a'.repeat(201), 42]) {
+    const calls = [];
+    const v = createVendorClients({ env: nsCacheEnv({ GOAT_ENV: 'production' }), fetchImpl: nsPipelineFetch(calls) });
+    const rl = await v.cache.rateLimit({ key, limit: 10, windowSec: 60 });
+    assert.deepEqual([rl.ok, rl.allowed], [false, false], String(key));
+    const q = await v.cache.chargeQuota({ key, amount: 1, limit: 10, windowSec: 60 });
+    assert.deepEqual([q.ok, q.allowed], [false, false], String(key));
+    assert.equal(calls.length, 0, String(key));
+  }
+});
+
+test('quota charge and rollback carry the same namespaced key', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: nsCacheEnv({ GOAT_ENV: 'staging' }),
+    fetchImpl: nsPipelineFetch(calls, [[{ result: 4 }, { result: 1 }], [{ result: 2 }]]) });
+  const q = await v.cache.chargeQuota({ key: 'quota:u1:2026-12-28', amount: 2, limit: 3, windowSec: 60 });
+  assert.equal(q.allowed, false);
+  assert.equal(JSON.parse(calls[0].opts.body)[0][1], 'goat:staging:quota:u1:2026-12-28');
+  assert.deepEqual(JSON.parse(calls[1].opts.body), [['DECRBY', 'goat:staging:quota:u1:2026-12-28', '2']]);
+});
