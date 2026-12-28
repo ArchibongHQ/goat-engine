@@ -17,6 +17,71 @@ export const CATEGORY_DEFS = Object.freeze([
   ['clean_sheet', 'Clean Sheet'], ['lottery_ticket', 'Lottery ticket'],
 ].map(([category, name]) => Object.freeze({ category, name })));
 export const CATEGORIES_13 = Object.freeze(CATEGORY_DEFS.map((c) => c.name));
+
+// Lane 4674 dashboard 51 contract: the expected daily inventory in
+// layer order, Oracle native 25, GOAT core 13, GOAT optional 8,
+// Best 40 five. This contract names every expected row so the
+// sanitiser can name a row it cannot serve yet instead of dropping
+// it silently. Live rows stay the approved 13 plus 3 odds and
+// Overnight until Peter layer and tier table lands; naming a row
+// here never serves it with a code.
+export const BOARD_51_VERSION = 'dashboard-51-v1';
+const BOARD_51_ROWS = [
+  ['stats_best_40', 'Stats Best 40', 'oracle-native'],
+  ['stats_best_40_top_5', 'Stats Best 40 (Top 5)', 'oracle-native'],
+  ['stats_best_40_top_10', 'Stats Best 40 (Top 10)', 'oracle-native'],
+  ['stats_goals', 'Stats: Goals', 'oracle-native'],
+  ['stats_btts', 'Both teams to score (BTTS)', 'oracle-native'],
+  ['stats_team_goals', 'Stats: Team goals', 'oracle-native'],
+  ['stats_result_handicap', 'Stats: Result & handicap', 'oracle-native'],
+  ['stats_halves', 'Stats: Halves', 'oracle-native'],
+  ['stats_correct_score', 'Stats: Correct score', 'oracle-native'],
+  ['stats_corners', 'Stats: Corners', 'oracle-native'],
+  ['stats_cards', 'Stats: Cards', 'oracle-native'],
+  ['stats_shots', 'Stats: Shots', 'oracle-native'],
+  ['stats_fouls', 'Stats: Fouls', 'oracle-native'],
+  ['stats_offsides', 'Stats: Offsides', 'oracle-native'],
+  ['stats_player_shots', 'Stats: Player shots', 'oracle-native'],
+  ['ladder_over_15', 'Over 1.5 goals', 'oracle-native'],
+  ['ladder_over_25', 'Over 2.5 goals', 'oracle-native'],
+  ['ladder_either_half', 'Either team to win a half', 'oracle-native'],
+  ['top_20', 'Top 20', 'oracle-native'],
+  ['target_100_odds', '100 odds target', 'oracle-native'],
+  ['target_1000_odds', '1,000 odds target', 'oracle-native'],
+  ['morning_kickoffs', 'Morning kickoffs', 'oracle-native'],
+  ['evening_kickoffs', 'Evening kickoffs', 'oracle-native'],
+  ['womens_youth_reserve', "Women's, youth & reserve", 'oracle-native'],
+  ['top_best_40_price_only', 'Top best 40 (price only)', 'oracle-native'],
+  ['three_odds', '3 odds', 'goat-core'],
+  ['lottery_ticket', 'Lottery ticket', 'goat-core'],
+  ['double_pick', 'Double Pick', 'goat-core'],
+  ['steady_5', 'Steady 5', 'goat-core'],
+  ['bold_10', 'Bold 10', 'goat-core'],
+  ['bold_20', 'Bold 20', 'goat-core'],
+  ['long_50', 'Long 50', 'goat-core'],
+  ['long_100', 'Long 100+', 'goat-core'],
+  ['goal_rush', 'Goal Rush', 'goat-core'],
+  ['corners_rush_10', 'Corners Rush 10', 'goat-core'],
+  ['banker_treble', 'Banker Treble', 'goat-core'],
+  ['single_pick', 'Single Pick', 'goat-core'],
+  ['singles_basket', 'Singles Basket', 'goat-core'],
+  ['three_odds_enhanced', '3.0 Odds Enhanced', 'goat-optional'],
+  ['halves_10', 'Halves 10', 'goat-optional'],
+  ['value_picks', 'Value Picks', 'goat-optional'],
+  ['clean_sheet', 'Clean Sheet', 'goat-optional'],
+  ['ev_plus_six', 'EV+ Six', 'goat-optional'],
+  ['xg_10', 'xG 10', 'goat-optional'],
+  ['nonsenior', 'NONSENIOR', 'goat-optional'],
+  ['overnight', 'Overnight', 'goat-optional'],
+  ['oracle_best_40', 'Oracle only Best 40', 'best-40'],
+  ['goat_best_40', 'GOAT only Best 40', 'best-40'],
+  ['oracle_goat_best_40', 'Oracle and GOAT Best 40', 'best-40'],
+  ['agreement_best_40', 'Oracle and GOAT Agreement 40', 'best-40'],
+  ['arbiter_best_40', 'Arbiter Best 40', 'best-40'],
+];
+export const BOARD_51_DEFS = Object.freeze(BOARD_51_ROWS
+  .map(([category, name, layer]) => Object.freeze({ category, name, layer })));
+
 export const SPECIALIST_CATEGORIES = Object.freeze(
   ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
 export const SHADOW_CATEGORIES = Object.freeze(['xG 10', 'NONSENIOR']);
@@ -60,17 +125,55 @@ function mergeStripped(existing, found, kind) {
   }
   return ALL_DEFS.filter(([id, , k]) => k === kind && byId.has(id)).map((def) => byId.get(def[0]));
 }
+
+// Unknown row naming: a category the live rows cannot serve is
+// named here with its code stripped, never dropped silently and
+// never shown with a code. A row inside the 51 contract carries
+// its layer, so not yet live is visible as a named gap.
+function resolve51(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const byId = BOARD_51_DEFS.find((d) => entry.category && norm(entry.category) === norm(d.category));
+  if (byId) return byId;
+  const label = entry.display_name ?? entry.name;
+  return BOARD_51_DEFS.find((d) => label && norm(label) === norm(d.name)) ?? null;
+}
+export function unknownCategoryRow(entry) {
+  const def51 = resolve51(entry);
+  const category = def51?.category
+    ?? (typeof entry?.category === 'string' && entry.category.trim() ? entry.category.trim() : null);
+  const name = def51?.name
+    ?? (typeof (entry?.display_name ?? entry?.name) === 'string'
+      && (entry.display_name ?? entry.name).trim()
+      ? (entry.display_name ?? entry.name).trim() : category ?? 'Unnamed category');
+  return {
+    category, name, layer: def51?.layer ?? null, code: null, legs: 0,
+    status: 'unknown-stripped',
+    label: def51
+      ? `Named in the 51 contract (${def51.layer}) but not a live dashboard row yet. Reported here, never shown with a code.`
+      : 'Unknown category: not in the 51 contract. Reported here, never shown with a code.',
+  };
+}
+export function mergeUnknownRows(existing, found) {
+  const byKey = new Map();
+  for (const row of [...(existing ?? []), ...found]) {
+    const named = unknownCategoryRow(row);
+    const key = norm(named.category ?? named.name);
+    if (key && !byKey.has(key)) byKey.set(key, named);
+  }
+  return [...byKey.values()];
+}
+
 // One fence for every surface: approved user rows only, Overnight moved
 // to its early row, shadow and retired codes dropped and reported.
 export function sanitizeBoardPayload(payload) {
   const out = structuredClone(payload);
   const seen = new Set();
   const categories = [];
-  const shadow = [], retired = [];
+  const shadow = [], retired = [], unknown = [];
   let early = out.earlyOvernight ?? null;
   for (const row of out.categories ?? []) {
     const def = resolveDef(row);
-    if (!def) continue;
+    if (!def) { unknown.push(row); continue; }
     if (def[2] === 'shadow') { shadow.push(row); continue; }
     if (def[2] === 'retired') { retired.push(row); continue; }
     if (def[2] === 'early') { early = early ?? { ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] }; continue; }
@@ -84,6 +187,7 @@ export function sanitizeBoardPayload(payload) {
   }
   out.categories = categories;
   out.earlyOvernight = early;
+  out.unknownRows = mergeUnknownRows(out.unknownRows, unknown);
   out.shadowStripped = mergeStripped(out.shadowStripped, shadow, 'shadow');
   out.retiredStripped = mergeStripped(out.retiredStripped, retired, 'retired');
   return out;
@@ -98,16 +202,17 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   if (!codesJson?.date || !codesJson?.codes) throw new Error('codesJson with date and codes required');
   const slipById = new Map();
   const present = new Map();
+  const unknown = [];
   for (const slip of codesJson.slips ?? []) {
     const def = resolveDef(slip);
-    if (!def) continue;
+    if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
     if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
   const codeById = new Map();
   for (const [key, code] of Object.entries(codesJson.codes)) {
     const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) continue;
+    if (!def) { unknown.push({ category: key, name: key }); continue; }
     present.set(def[0], def);
     if (code && !codeById.has(def[0])) codeById.set(def[0], code);
   }
@@ -133,6 +238,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     categories,
+    unknownRows: mergeUnknownRows([], unknown),
     freeTrialSlip: rowFor(FREE_TRIAL_DEF),
     earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
     shadowStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'shadow')
