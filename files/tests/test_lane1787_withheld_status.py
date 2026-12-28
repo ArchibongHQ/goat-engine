@@ -204,9 +204,11 @@ class WithheldStatusWriterTest(unittest.TestCase):
             self.assertEqual(fh.read(), "sentinel")
 
     def test_fallback_swap_after_validation_cannot_redirect_write(self):
-        # Lane 2640: validation passes, then a link is swapped in as the
-        # temporary path before the fallback write. The fallback open
-        # must refuse the link instead of writing through it.
+        # Lane 2640, updated lane 4393: validation passes, then a link
+        # is swapped in at the old fixed temporary name before the
+        # fallback write. The writer now creates a unique exclusive
+        # temp, so the planted link is never opened: the event lands
+        # inside the run folder and the outside file stays untouched.
         outside = os.path.join(self.dir, "outside.txt")
         with open(outside, "w", encoding="utf-8") as fh:
             fh.write("sentinel")
@@ -231,8 +233,7 @@ class WithheldStatusWriterTest(unittest.TestCase):
         sys.modules["engine.goat_verifier_withheld"] = types.ModuleType(
             "engine.goat_verifier_withheld")
         try:
-            with self.assertRaises(OSError):
-                agent._write_withheld_event(["X"])
+            agent_path = agent._write_withheld_event(["X"])
         finally:
             verifier_agent._validate_withheld_run_dir = (
                 real_agent_validate)
@@ -240,8 +241,10 @@ class WithheldStatusWriterTest(unittest.TestCase):
                 del sys.modules["engine.goat_verifier_withheld"]
             else:
                 sys.modules["engine.goat_verifier_withheld"] = saved
-        self.assertFalse(os.path.exists(
-            os.path.join(agent_dir, "withheld_%s.json" % DATE)))
+        self.assertEqual(
+            agent_path,
+            os.path.join(agent_dir, "withheld_%s.json" % DATE))
+        self.assertTrue(os.path.exists(agent_path))
 
         cli_dir = os.path.join(self.dir, "cli-run")
         os.makedirs(cli_dir)
@@ -257,13 +260,82 @@ class WithheldStatusWriterTest(unittest.TestCase):
         cli.run_id = "r"
         mod._validate_withheld_run_dir = swap_after(
             mod._validate_withheld_run_dir)
-        with self.assertRaises(OSError):
-            cli._write_withheld_event(["X"])
-        self.assertFalse(os.path.exists(
-            os.path.join(cli_dir, "withheld_%s.json" % DATE)))
+        cli_path = cli._write_withheld_event(["X"])
+        self.assertTrue(os.path.exists(cli_path))
 
         with open(outside, "r", encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "sentinel")
+
+    def test_hardlink_tmp_cannot_truncate_outside_file(self):
+        # Lane 4393, lane 4325 finding: O_NOFOLLOW stops symlink swap,
+        # not a hardlink. A hardlink planted at the old fixed temp
+        # name shared the outside inode, and the write truncated it.
+        # Every writer must leave the outside file byte-identical.
+        # The event itself may land inside the run folder; what must
+        # never happen is writing through the planted link.
+        outside = os.path.join(self.dir, "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("sentinel")
+
+        def plant(run_dir):
+            os.makedirs(run_dir)
+            os.link(
+                outside,
+                os.path.join(run_dir, "withheld_%s.json.tmp" % DATE))
+
+        engine_dir = os.path.join(self.dir, "engine-run")
+        plant(engine_dir)
+        write_withheld_event(engine_dir, DATE, "r", ["X"], "")
+
+        agent_dir = os.path.join(self.dir, "agent-run")
+        plant(agent_dir)
+        saved = sys.modules.get("engine.goat_verifier_withheld")
+        sys.modules["engine.goat_verifier_withheld"] = types.ModuleType(
+            "engine.goat_verifier_withheld")
+        try:
+            self._agent(agent_dir)._write_withheld_event(["X"])
+        finally:
+            if saved is None:
+                del sys.modules["engine.goat_verifier_withheld"]
+            else:
+                sys.modules["engine.goat_verifier_withheld"] = saved
+
+        cli_dir = os.path.join(self.dir, "cli-run")
+        plant(cli_dir)
+        self._cli(cli_dir)._write_withheld_event(["X"])
+
+        with open(outside, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "sentinel")
+        for run_dir in (engine_dir, agent_dir, cli_dir):
+            with open(os.path.join(
+                    run_dir, "withheld_%s.json" % DATE),
+                    "r", encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh).get("status"), "withheld")
+
+    def test_shell_hardlink_tmp_cannot_truncate_outside_file(self):
+        fake = os.path.join(self.dir, "agent")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "goat_verify"), "w") as fh:
+            fh.write("import sys\nsys.exit(3)\n")
+        run_dir = os.path.join(self.dir, "run")
+        os.makedirs(run_dir)
+        outside = os.path.join(self.dir, "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("sentinel")
+        os.link(
+            outside,
+            os.path.join(run_dir, "withheld_%s.json.tmp" % DATE))
+        proc = subprocess.run(
+            ["bash", os.path.join(FILES, "run_verifier_agent.sh"),
+             "--date", DATE, "--run-dir", run_dir,
+             "--verifier-dir", self.dir, "--agent-dir", fake],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        with open(outside, "r", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "sentinel")
+        with open(os.path.join(run_dir, "withheld_%s.json" % DATE),
+                  "r", encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh).get("status"), "withheld")
 
     def test_shell_crash_writer_refuses_bad_run_folder(self):
         fake = os.path.join(self.dir, "agent")
