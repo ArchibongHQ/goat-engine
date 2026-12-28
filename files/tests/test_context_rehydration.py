@@ -1395,3 +1395,107 @@ class Lane5378Fix2Test(unittest.TestCase):
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertIn("deferral_incomplete", self.codes(result),
                           owner)
+
+
+class Lane5395Fix3Test(unittest.TestCase):
+    """Lane 5387 security reaffirm on 6cf10a48: split token judging
+    joins adjacent tokens while the joined length stays inside the
+    existing cap with no fixed chunk count on both scans, and
+    build_pack and make_acknowledgement run the plain shape guard
+    over every input riding inside the pack or acknowledgement."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_split_tokens_beyond_four_chunks_refuse(self):
+        for owner in ("pl ac eh ol der", "un as si gn ed",
+                      "un as si gn ed owner",
+                      "so me bo dy el se", "place holder owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Peter Archibong", "catalogue owner",
+                      "team lead", "Xavier owner",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("An up pe rb ou nd of two legs per league.",
+                     "No mo re th an two legs per league.",
+                     "A lo we rb ou nd of two legs per league.",
+                     "At mo st two legs per league."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Write the census beside the slips.",
+                     "Team lead writes catalogue notes.",
+                     "Upper terrace bound for the home stand."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+
+    def test_build_and_ack_hostile_shapes_refuse_by_name(self):
+        hostile_builds = [
+            {"summary_text": "bad \ud800 summary"},
+            {"summary_text": 123},
+            {"recorded_owners": [123]},
+            {"recorded_coordinators": [123]},
+            {"recorded_owners": ["bad \ud800 owner"]},
+            {"recorded_coordinators": ["bad \ud800 coordinator"]},
+            {"heads": ["not", "an", "object"]},
+            {"heads": {"note": "bad \ud800 head"}},
+            {"generation_state": ["not", "an", "object"]},
+            {"artefact_paths": [123]},
+            {"artefact_paths": ["bad \ud800 path"]},
+            {"registry_path": 123},
+            {"registry_path": os.fsencode(self.matrix_path)},
+            {"registry_path": ""},
+        ]
+        for kwargs in hostile_builds:
+            kwargs.setdefault("matrix_path", self.matrix_path)
+            kwargs.setdefault("artefact_paths", [])
+            with self.assertRaises(ValueError, msg=repr(kwargs)):
+                build_pack(**kwargs)
+        for matrix_path in (123, os.fsencode(self.matrix_path), "",
+                            "bad \ud800 path", None):
+            with self.assertRaises(ValueError, msg=repr(matrix_path)):
+                build_pack(matrix_path=matrix_path, artefact_paths=[])
+        pack = build_pack(matrix_path=self.matrix_path,
+                          artefact_paths=[self.artefact],
+                          summary_text="Honest summary.",
+                          recorded_owners=["catalogue owner"],
+                          recorded_coordinators=["coordinator"])
+        self.assertTrue(pack["pack_sha256"])
+        self.assertEqual(pack["pack_sha256"], pack_sha256(pack))
+        for agent in ("lane \ud800", 123, "", "   "):
+            with self.assertRaises(ValueError, msg=repr(agent)):
+                make_acknowledgement(pack, agent)
+        ack = make_acknowledgement(pack, "lane 5395")
+        self.assertEqual(ack["agent"], "lane 5395")

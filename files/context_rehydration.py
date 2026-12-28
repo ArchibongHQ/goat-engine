@@ -453,15 +453,28 @@ def _str_set(value):
     """Set of strings, or None when the shape is malformed. Only
     bounded list, tuple and set shapes read; a generator or any
     other iterable refuses instead of materialising without
-    bound, and membership stays safe against unhashable values."""
+    bound, and membership stays safe against unhashable values.
+    Every item runs the plain shape guard, so a lone surrogate
+    identity refuses here instead of riding into a pack that
+    hashes nothing."""
     if not isinstance(value, (list, tuple, set, frozenset)):
         return None
     if len(value) > MAX_ROWS:
         return None
-    if not all(isinstance(item, str) and len(item) <= MAX_STRING
+    if not all(isinstance(item, str) and _plain_shape_ok(item)
                for item in value):
         return None
     return set(value)
+
+
+def _plain_path(value):
+    """A bounded plain string path, or None for every other shape.
+    A bytes or integer path riding inside a pack hashes nothing or
+    crashes the bounded read unnamed; a lone surrogate path does
+    the same. Paths refuse by name at the caller instead."""
+    if isinstance(value, str) and value and _plain_shape_ok(value):
+        return value
+    return None
 
 
 def _safe_rows(pack):
@@ -566,12 +579,19 @@ def _answerable_owner(owner):
     # Split token spellings judge as the listed word they spell:
     # unk nown, some body and place holder refuse, while honest
     # pendingford and unknownson keep passing because the joined
-    # shape is no listed word. The joined length cap keeps the
+    # shape is no listed word. Adjacent tokens join while the
+    # joined length stays inside the cap, with no fixed chunk
+    # count: a listed word split into five chunks is the same
+    # evasion as four. Digit-only tokens drop out before joining
+    # so they cannot stretch the scan, and every joined token
+    # contributes at least one character, so the cap keeps the
     # scan linear on hostile token counts.
-    for start in range(len(tokens)):
+    letter_tokens = [token.rstrip("0123456789") for token in tokens]
+    letter_tokens = [token for token in letter_tokens if token]
+    for start in range(len(letter_tokens)):
         joined_token = ""
-        for token in tokens[start:start + 4]:
-            joined_token += token.rstrip("0123456789")
+        for end in range(start, len(letter_tokens)):
+            joined_token += letter_tokens[end]
             if len(joined_token) > 13:
                 break
             if _is_placeholder_token(joined_token):
@@ -611,6 +631,10 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     plan. Both lists ride inside the pack hash, so the expected pack
     hash recorded outside agent-writable files binds them; editing
     either list and rehashing fails that recorded hash.
+    Every input riding inside the pack runs the plain shape guard
+    first, and matrix, registry and artefact paths must be
+    bounded plain strings: a hostile shape refuses by name here
+    instead of building a pack that hashes nothing.
     """
     if not isinstance(artefact_paths, (list, tuple)) \
             or len(artefact_paths) > MAX_ARTEFACTS:
@@ -626,9 +650,17 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         raise ValueError(
             "malformed_pack recorded owners and coordinators must "
             "be bounded lists of identity strings")
+    if _plain_path(matrix_path) is None \
+            or (registry_path is not None
+                and _plain_path(registry_path) is None):
+        raise ValueError(
+            "malformed_pack matrix and registry paths must be "
+            "bounded plain strings")
     if not isinstance(summary_text, str) \
-            or len(summary_text) > MAX_STRING \
+            or not _plain_shape_ok(summary_text) \
+            or not isinstance(heads, (dict, type(None))) \
             or not _plain_shape_ok(heads or {}) \
+            or not isinstance(generation_state, (dict, type(None))) \
             or not _plain_shape_ok(generation_state or {}):
         raise ValueError(
             "malformed_pack summary, heads and generation state "
@@ -637,7 +669,7 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     _refuse_duplicates(matrix_rows, matrix_path)
     registry_rows = []
     registry_record = None
-    if registry_path:
+    if registry_path is not None:
         _, registry_rows = _load_rows(registry_path)
         _refuse_duplicates(registry_rows, registry_path)
         registry_record = {
@@ -646,7 +678,7 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     rows, registry_conflicts = _derive_rows(matrix_rows, registry_rows)
     artefacts = []
     for path in artefact_paths:
-        if not isinstance(path, str) or not os.path.isfile(path):
+        if _plain_path(path) is None or not os.path.isfile(path):
             raise ValueError(
                 "artefact_missing %s. Refusing to build a pack over "
                 "bytes that do not exist." % _echo(path))
@@ -683,6 +715,13 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         "generation_state": generation_state or {},
     }
     pack["pack_sha256"] = pack_sha256(pack)
+    if pack["pack_sha256"] is None:
+        # A built pack always carries a real hash. Anything that
+        # slipped past the input guards refuses by name here
+        # instead of handing back a pack that can never verify.
+        raise ValueError(
+            "malformed_pack built pack is not a bounded plain "
+            "shape, so it carries no pack hash")
     return pack
 
 
@@ -1174,17 +1213,21 @@ def _restriction_hit(text):
         return True
     # Split token spellings judge as the listed word they spell:
     # ca ps, lim its and up per bound state a restriction with
-    # the separator doing the hiding. Adjacent tokens join under
-    # a length cap, so the scan stays linear on hostile text,
-    # and only a whole joined shape matching a listed word or
-    # phrase refuses, never a substring of an honest word.
+    # the separator doing the hiding. Adjacent tokens join while
+    # the joined length stays inside the cap, with no fixed chunk
+    # count: upper bound split into five chunks states the same
+    # restriction as four. Every joined token contributes at
+    # least one character, so the cap keeps the scan linear on
+    # hostile text, and only a whole joined shape matching a
+    # listed word or phrase refuses, never a substring of an
+    # honest word.
     tokens = _owner_tokens(text)
     phrases = {"atmost", "nomorethan", "atleast", "upperbound",
                "lowerbound"}
     for start in range(len(tokens)):
         joined_token = ""
-        for token in tokens[start:start + 4]:
-            joined_token += token
+        for end in range(start, len(tokens)):
+            joined_token += tokens[end]
             if len(joined_token) > 24:
                 break
             if joined_token in phrases or \
@@ -1406,12 +1449,15 @@ def check_plan(pack, plan, now=None,
 
 
 def make_acknowledgement(pack, agent):
-    """The record an agent writes after rereading the pack."""
+    """The record an agent writes after rereading the pack. The
+    agent identity runs the plain shape guard, so a lone surrogate
+    identity refuses here instead of only refusing at verify time,
+    when the acknowledgement is already written."""
     if not isinstance(pack, dict):
         raise ValueError(
             "malformed_pack acknowledgement needs a pack object")
     if not isinstance(agent, str) or not agent.strip() \
-            or len(agent) > MAX_STRING:
+            or not _plain_shape_ok(agent):
         raise ValueError(
             "malformed_plan acknowledgement needs an agent identity")
     if not _plain_shape_ok(pack):
