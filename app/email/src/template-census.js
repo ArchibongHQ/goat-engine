@@ -17,6 +17,7 @@ export const WIRED_TEMPLATES = Object.freeze([
   'referral_credit',
   'pass_expiring',
   'pass_expired',
+  'support_ack',
 ]);
 
 // Templates with no caller anywhere in app production code. Each entry
@@ -24,7 +25,6 @@ export const WIRED_TEMPLATES = Object.freeze([
 // deleting its entry here and adding it to WIRED_TEMPLATES in the same
 // change; adding a new unwired template fails the census test.
 export const UNWIRED_TEMPLATES = Object.freeze({
-  support_ack: 'support message created',
   support_reply: 'support reply posted',
   self_exclusion_confirmed: 'self-exclusion set',
   export_ready: 'data export ready',

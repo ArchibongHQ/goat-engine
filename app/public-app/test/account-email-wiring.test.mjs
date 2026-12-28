@@ -310,3 +310,59 @@ test('expired sweep merges billing rows, dedupes, skips revoked, latest only', (
   assert.match(body, /latestByUser/);
   assert(!/queued|delivered/.test(body.replace(/queued chain/g, '')));
 });
+
+// Support sender, lane 4622: support_ack fires only when a support
+// thread really opens, through one sender. support_reply stays
+// unwired: its event is a staff reply in the admin queue, and the
+// user reply route must never mail the user about their own message.
+test('registry names the support ack caller event and retry basis', () => {
+  const info = templateInfo('support_ack');
+  assert.equal(info.event, 'support message created');
+  assert.equal(info.idempotencyBasis, 'support thread reference');
+  assert.equal(info.carriesCode, false);
+  assert.equal(templateInfo('support_reply').event, 'support reply posted');
+});
+
+test('one sender wires support_ack with thread reference key', () => {
+  assert.equal(server.match(/renderTemplate\('support_ack'/g).length, 1);
+  assert.match(server, /idempotencyKey: `support_ack:\$\{item\.reference\}`/);
+  assert(!server.includes("renderTemplate('support_reply'"));
+});
+
+test('sender fires only on an opened thread to the stored account email', () => {
+  const sender = server.slice(server.indexOf('sendSupportAckEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!item\?\.reference \|\| !user\?\.id\) return;/);
+  assert.match(body, /db\.data\.users\.find\(\(u\) => u\.id === user\.id\)/);
+  assert.match(body, /if \(!row\?\.email\) return;/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'support-ack-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('tier comes from entitlement truth, unknown falls to slowest window', () => {
+  const sender = server.slice(server.indexOf('sendSupportAckEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /payments\.entitlementFor\(user\.id\)\?\.tier/);
+  assert.match(body, /'obong-owo': 'obong_owo'/);
+  assert.match(body, /\|\| 'free_trial'/);
+  // The template throws on an unknown tier, so the map must never
+  // pass a raw entitlement tier name through.
+  assert.throws(() => renderTemplate('support_ack', { tier: 'obong-owo' }), /unknown tier/);
+  assert.match(renderTemplate('support_ack', { tier: 'obong_owo' }).text, /within 4 hours/);
+  assert.match(renderTemplate('support_ack', { tier: 'free_trial' }).text, /within 24 hours/);
+});
+
+test('report route sends after a real open, refusal and user reply send nothing', () => {
+  const route = server.slice(server.indexOf("'/api/support/report-problem'"));
+  const body = route.slice(0, route.indexOf("'/api/support/threads'"));
+  assert.match(body, /if \(item\.ok === false\) return json\(res, 429, item\);[\s\S]*?await sendSupportAckEmail\(user, item\);[\s\S]*?return json\(res, 201, \{ ok: true, item \}\);/);
+  const reply = server.slice(server.indexOf("'/api/support/threads/reply'"));
+  assert(!reply.slice(0, reply.indexOf("'/api/support/threads/satisfaction'")).includes('sendSupportAckEmail'));
+});
+
+test('support ack mail confirms receipt only, carries no code', () => {
+  const { subject, text } = renderTemplate('support_ack', { tier: 'jjc', threadRef: 'SUP-20261228-0001' });
+  assert.match(text, /confirms receipt only/);
+  assert.match(text, /SUP-20261228-0001/);
+  assert(!/booking code is|your code is/i.test(subject + text));
+});

@@ -308,6 +308,30 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_expired', { plan: entitlement.tier }), idempotencyKey: `pass_expired:${entitlement.reference}:${endsOn}` }); return true; }
     catch (e) { await vendors.errors.capture(e, { route: 'pass-expired-email' }); return false; }
   };
+  // Account email support sender, lane 4622: one sender for the
+  // registry support_ack template, fired only when a support thread
+  // really opens, so the too-many-open-threads refusal sends nothing.
+  // Stable retry key from the thread reference, the basis lane 4533
+  // named, so a retry never sends a second copy. The response window
+  // comes from entitlement truth, never the request body: tier names
+  // map to the template window names, and no entitlement or an
+  // unknown tier falls back to the slowest window so the mail never
+  // overpromises. The account email comes from the stored user row.
+  // Ledger references are SUP plus hex while the template prints a
+  // dated reference shape, so it falls back to its generic thread
+  // line; aligning the shapes is a named companion, not done here.
+  // support_reply stays unwired: a staff reply is posted from the
+  // admin queue, not this server. The send result is never read as
+  // receipt, and a failure never blocks the thread reply.
+  const sendSupportAckEmail = async (user, item) => {
+    if (!item?.reference || !user?.id) return;
+    const row = db.data.users.find((u) => u.id === user.id);
+    if (!row?.email) return;
+    try {
+      const tier = { odogwu: 'odogwu', 'obong-owo': 'obong_owo', jjc: 'jjc' }[payments.entitlementFor(user.id)?.tier] || 'free_trial';
+      await vendors.email.send({ to: row.email, ...renderTemplate('support_ack', { tier, threadRef: item.reference }), idempotencyKey: `support_ack:${item.reference}` });
+    } catch (e) { await vendors.errors.capture(e, { route: 'support-ack-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -746,6 +770,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const item = ledger.openSupportThread(user.id, { tag: body.tag,
           summary: String(body.summary).trim().slice(0, 500) });
         if (item.ok === false) return json(res, 429, item);
+        await sendSupportAckEmail(user, item);
         return json(res, 201, { ok: true, item });
       }
       // CP-18: the support thread stays in the app under one
