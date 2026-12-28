@@ -21,7 +21,9 @@ import json
 import math
 import sys
 
-from report_claim_linter import lint_coordinator_draft
+from report_claim_linter import (
+    _hostile_code_char, lint_coordinator_draft,
+    read_bounded_regular_file)
 
 MAX_DRAFT_BYTES = 1024 * 1024
 MAX_FACTS_BYTES = 64 * 1024
@@ -32,6 +34,7 @@ GRANT_NAMES = ("merge", "enablement", "booking", "delivery", "halt_lift")
 FACT_KEYS = frozenset((
     "three_odds_manifest", "merged_scope", "oracle_views",
     "expected_goals_consumed", "merged", "live", "delivered", "proven",
+    "audience_names",
 ))
 
 
@@ -48,11 +51,11 @@ def _invalid(detail):
 
 
 def _read_bounded(path, limit, label):
-    with open(path, "rb") as handle:
-        raw = handle.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError(label + " is larger than " + str(limit) + " bytes")
-    return raw.decode("utf-8")
+    # Lane 5429, lane 5401 blocker 5: one bounded read helper
+    # requiring a regular file serves the gate and the checker
+    # command line, so a named pipe refuses by bound name
+    # instead of blocking either surface.
+    return read_bounded_regular_file(path, limit, label)
 
 
 def _unknown_detail(label, unknown):
@@ -133,11 +136,15 @@ def _parse_facts(raw):
 
 
 def _check_codes(codes):
+    # Lane 5429, lane 5401 blocker 3: only characters below 32
+    # refused, so a code carrying a bidi override or a C1
+    # control read as a lawful shape at the gate too. The gate
+    # shares the checker hostile character root, length only.
     if len(codes) > MAX_CODES:
         raise ValueError("at most " + str(MAX_CODES) + " exact codes")
     for code in codes:
         if not code or len(code) > MAX_CODE_CHARS or any(
-                ord(char) < 32 for char in code):
+                _hostile_code_char(char) for char in code):
             raise ValueError("exact code shape is invalid")
 
 
