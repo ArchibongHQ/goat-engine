@@ -332,6 +332,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       await vendors.email.send({ to: row.email, ...renderTemplate('support_ack', { tier, threadRef: item.reference }), idempotencyKey: `support_ack:${item.reference}` });
     } catch (e) { await vendors.errors.capture(e, { route: 'support-ack-email' }); }
   };
+  // Account email export sender, lane 4653: one sender for the
+  // registry export_ready template, fired only after a real export
+  // is built, so a null export sends nothing. The export itself
+  // never rides the mail. No export record or export id exists yet,
+  // so the stable key is account id plus Lagos export date and
+  // same day repeats dedupe into one mail; a real export id is a
+  // companion when exports become stored records. The account email
+  // comes from the stored user row. The send result is never read
+  // as receipt, and a failure never blocks the export reply.
+  const sendExportReadyEmail = async (user, exported) => {
+    if (!exported?.exportedAt || !user?.id) return;
+    const row = db.data.users.find((u) => u.id === user.id);
+    if (!row?.email) return;
+    const exportDate = new Date(exported.exportedAt)
+      .toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+    try { await vendors.email.send({ to: row.email, ...renderTemplate('export_ready'), idempotencyKey: `export_ready:${user.id}:${exportDate}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'export-ready-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -1659,7 +1677,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/dashboard/pause' && req.method === 'POST') return json(res, 200, dashboard.pause(user.id));
         if (path === '/api/dashboard/self-exclude' && req.method === 'POST') return json(res, 200, dashboard.selfExclude(user.id));
-        if (path === '/api/dashboard/export' && req.method === 'GET') return json(res, 200, dashboard.exportData(user.id));
+        if (path === '/api/dashboard/export' && req.method === 'GET') {
+          const exported = dashboard.exportData(user.id);
+          if (exported?.exportedAt) await sendExportReadyEmail(user, exported);
+          return json(res, 200, exported);
+        }
         if (path === '/api/dashboard/account' && req.method === 'DELETE') return json(res, 200, dashboard.deleteAccount(user.id));
         if (path === '/api/dashboard/conversations/export' && req.method === 'GET') return json(res, 200, dashboard.exportConversations(user.id));
         if (path === '/api/dashboard/conversations' && req.method === 'DELETE') return json(res, 200, dashboard.deleteConversations(user.id));

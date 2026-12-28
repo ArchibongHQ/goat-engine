@@ -366,3 +366,40 @@ test('support ack mail confirms receipt only, carries no code', () => {
   assert.match(text, /SUP-20261228-0001/);
   assert(!/booking code is|your code is/i.test(subject + text));
 });
+
+// Export sender, lane 4653: export_ready fires only after a real
+// export is built, through one sender. The export never rides the
+// mail. No export record or export id exists yet, so the stable key
+// is account id plus Lagos export date and same day repeats dedupe.
+test('registry names the export caller event and retry basis', () => {
+  const info = templateInfo('export_ready');
+  assert.equal(info.event, 'data export ready');
+  assert.equal(info.idempotencyBasis, 'export id');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires export_ready with account and date key', () => {
+  assert.equal(server.match(/renderTemplate\('export_ready'\)/g).length, 1);
+  assert.match(server, /idempotencyKey: `export_ready:\$\{user\.id\}:\$\{exportDate\}`/);
+});
+
+test('export route sends only after a real export is built', () => {
+  const route = server.slice(server.indexOf("'/api/dashboard/export' && req.method === 'GET'"));
+  const body = route.slice(0, route.indexOf("'/api/dashboard/account'"));
+  assert.match(body, /const exported = dashboard\.exportData\(user\.id\);/);
+  assert.match(body, /if \(exported\?\.exportedAt\) await sendExportReadyEmail\(user, exported\);/);
+  assert.match(body, /return json\(res, 200, exported\);/);
+});
+
+test('export mail carries no export and no code, failure captured', () => {
+  const { subject, text } = renderTemplate('export_ready');
+  assert.match(text, /not attached/);
+  assert(!/booking code is|your code is/i.test(subject + text));
+  const sender = server.slice(server.indexOf('sendExportReadyEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!exported\?\.exportedAt \|\| !user\?\.id\) return;/);
+  assert.match(body, /db\.data\.users\.find\(\(u\) => u\.id === user\.id\)/);
+  assert.match(body, /if \(!row\?\.email\) return;/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'export-ready-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});

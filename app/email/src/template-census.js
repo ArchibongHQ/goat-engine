@@ -23,6 +23,7 @@ export const WIRED_TEMPLATES = Object.freeze([
   'support_ack',
   'support_reply',
   'self_exclusion_confirmed',
+  'export_ready',
 ]);
 
 // Templates with no caller anywhere in app production code. Each entry
@@ -30,7 +31,6 @@ export const WIRED_TEMPLATES = Object.freeze([
 // deleting its entry here and adding it to WIRED_TEMPLATES in the same
 // change; adding a new unwired template fails the census test.
 export const UNWIRED_TEMPLATES = Object.freeze({
-  export_ready: 'data export ready',
   account_deleted: 'account deleted',
   legal_notice: 'legal document version published',
 });
