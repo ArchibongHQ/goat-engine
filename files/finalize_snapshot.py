@@ -10,7 +10,7 @@ A fixture with no valid cached body is recorded as an error row
 Run: python3 finalize_snapshot.py [--dry-run]  (cwd = run folder)
   --dry-run writes /tmp/snapshot_dryrun_2026-12-06.json instead.
 """
-import json, os, sys
+import json, os, stat, sys, tempfile
 from datetime import datetime, timezone
 
 WORK = os.environ.get("GOAT_RUN_DIR") or "/home/hatch/workspace/daily-runs/2026-12-06"
@@ -34,6 +34,40 @@ def market_count(js):
     if not data:
         return None
     return len(data.get("markets") or [])
+
+def _write_snapshot_atomic(path, text):
+    """Write snapshot text to path through an exclusive temp inode.
+
+    Inputs: target path and the exact text to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created, so a missing
+    target folder raises as the old fixed name open did.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".finalize-snapshot-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 def main():
     dry = "--dry-run" in sys.argv
@@ -76,10 +110,8 @@ def main():
            "rows": rows}
     dest = ("/tmp/snapshot_dryrun_2026-12-06.json" if dry
             else os.path.join(WORK, f"snapshot_odds_{DATE}.json"))
-    tmp = dest + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, dest)
+    _write_snapshot_atomic(dest, json.dumps(out, ensure_ascii=False,
+                                            indent=1))
     print(f"wrote {dest}: {totals}")
     return 0
 
