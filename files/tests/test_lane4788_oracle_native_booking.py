@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819, 4844 and 4861 fixes: resolver.
+"""Lane 4788 plus lane 4819, 4844, 4861 and 4869 fixes: resolver.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -420,6 +420,71 @@ class Lane4861FixThreeTests(unittest.TestCase):
             [shots, fouls], {"slips": {"STATS_SHOTS": other}})
         self.assertEqual(rows[0]["state"], "held")
         self.assertEqual(rows[1]["state"], "ready_to_book")
+
+class Lane4869FixFourTests(unittest.TestCase):
+    """Lane 4866 probe shapes: hostile dunders and key bound."""
+
+    def test_hostile_equality_and_length_hold_never_crash(self):
+        class Boom:
+            def __eq__(self, other):
+                raise RuntimeError("boom")
+            def __bool__(self):
+                return True
+        class BoomStr(str):
+            def __len__(self):
+                raise RuntimeError("boomlen")
+        cases = []
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], market_name=Boom()); cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], selection_desc=Boom()); cases.append(odd)
+        odd = leg(); odd["eventId"] = Boom(); cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], market_name=BoomStr("Shots")); cases.append(odd)
+        odd = leg(); odd["eventId"] = BoomStr("E1"); cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], specifier=BoomStr("total=4.5")); cases.append(odd)
+        for odd in cases:
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "held")
+            self.assertIsNone(rows[0]["code"])
+            self.assertEqual(rows[0]["leg_identities"], [])
+            with self.assertRaises(ValueError):
+                native_booking.journal_record_for(
+                    entry("STATS_SHOTS", [odd]), "ABC123")
+
+    def test_reload_hostile_leg_unverified_never_crash(self):
+        class Boom:
+            def __eq__(self, other):
+                raise RuntimeError("boom")
+            def __bool__(self):
+                return True
+        shots = entry("STATS_SHOTS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        bad = leg(); bad["book_as"] = dict(bad["book_as"], market_name=Boom())
+        rows = native_booking.resolve_native_booking(
+            [shots], {"slips": {"STATS_SHOTS": record}},
+            reload_legs={"ABC123": [bad]})
+        self.assertEqual(rows[0]["state"], "booked_unverified")
+        self.assertFalse(rows[0]["reload_verified"])
+
+    def test_key_fallback_obeys_identity_bound(self):
+        big = "M" * 300
+        for key in (big + "|total=4.5|Over",
+                    "Shots|total=4.5|" + "O" * 300,
+                    "Shots|" + "s" * 300 + "|Over"):
+            odd = {"eventId": "E1", "odds": 1.9, "key": key}
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "held", key[:20])
+            self.assertIsNone(rows[0]["code"])
+            self.assertEqual(rows[0]["leg_identities"], [])
+            with self.assertRaises(ValueError):
+                native_booking.journal_record_for(
+                    entry("STATS_SHOTS", [odd]), "ABC123")
+        honest = {"eventId": "E1", "odds": 1.9,
+                  "key": "Shots on Target|total=4.5|Over"}
+        rows = native_booking.resolve_native_booking(
+            [entry("STATS_SHOTS", [honest])], {})
+        self.assertEqual(rows[0]["state"], "ready_to_book")
+
 
 if __name__ == "__main__":
     unittest.main()
