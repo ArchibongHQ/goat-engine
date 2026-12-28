@@ -204,9 +204,10 @@ def partition_code_parts(code, exclude_upper=None):
     one corrupt part must never crash a report or message
     through link validation (lane 4956). Valid parts dedupe
     case insensitively, first spelling and order kept, matching
-    split_codes. Invalid parts are counted once each by exact
-    text and named by shape only by callers, never echoed or
-    linked. Excluded parts (cancelled codes) drop silently.
+    split_codes. Invalid parts are distinct parts after that
+    case insensitive dedupe, named by shape only by callers,
+    never echoed or linked. Excluded parts (cancelled codes)
+    drop silently.
     """
     valid = []
     seen = set()
@@ -232,19 +233,25 @@ def numbered_basket_values(codes):
     Numbered keys sort on their numeric tail, so 2 comes
     before 10 in copy buttons, links and telegram lines
     (lane 4956). Duplicate values keep first position.
+    A tail counts only as bounded ASCII digits: isdigit also
+    accepts shapes int refuses, such as a superscript, and a
+    huge digit tail passes the int conversion limit, so one
+    corrupt key crashed the whole report (lane 4983). Corrupt
+    tails drop here, honest numbering sits far below the bound.
     """
     numbered = []
     for key in codes or {}:
+        if not codes.get(key):
+            continue
         text = str(key)
-        tail = text.rsplit(" ", 1)[-1]
-        itail = text.rsplit("_", 1)[-1]
-        if codes.get(key) and (
-                (text.startswith("Singles Basket")
-                 and tail.isdigit())
-                or (text.startswith("singles_basket_")
-                    and itail.isdigit())):
-            number = int(tail if tail.isdigit() else itail)
-            numbered.append((number, text, codes[key]))
+        if text.startswith("Singles Basket "):
+            tail = text.rsplit(" ", 1)[-1]
+        elif text.startswith("singles_basket_"):
+            tail = text.rsplit("_", 1)[-1]
+        else:
+            continue
+        if tail.isascii() and tail.isdigit() and len(tail) <= 6:
+            numbered.append((int(tail), text, codes[key]))
     values = []
     for _number, _key, value in sorted(numbered):
         if value not in values:

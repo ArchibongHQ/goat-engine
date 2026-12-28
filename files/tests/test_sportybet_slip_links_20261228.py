@@ -471,6 +471,45 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         order = re.findall(r"SportyBet code: (BK\d+)", text)
         self.assertEqual(order, ["BK%04d" % i for i in range(1, 13)])
 
+    def _corrupt_basket_codes(self):
+        # Lane 4983 blocker: a superscript tail passes isdigit
+        # but int refuses it, and a 5,000 digit tail passes the
+        # Python int conversion limit. Both crashed the whole
+        # report and telegram message through the basket helper.
+        codes = {"Singles Basket %d" % i: "BK%04d" % i
+                 for i in range(1, 13)}
+        codes["Singles Basket \u00b2"] = "EVIL01"
+        codes["Singles Basket " + "9" * 5000] = "EVIL02"
+        codes["singles_basket_\u00b2"] = "EVIL03"
+        codes["singles_basket_" + "9" * 5000] = "EVIL04"
+        return codes
+
+    def test_corrupt_basket_key_tails_never_crash_report(self):
+        import re
+        slips = [slip("Singles Basket", "singles_basket", legs=12)]
+        html = build_report.slip_table(
+            slips, self._corrupt_basket_codes(), display={})
+        order = re.findall(r"data-copy='(BK\d+)'", html)
+        self.assertEqual(order, ["BK%04d" % i for i in range(1, 13)])
+        for evil in ("EVIL01", "EVIL02", "EVIL03", "EVIL04"):
+            self.assertNotIn(evil, html)
+
+    def test_corrupt_basket_key_tails_never_crash_telegram(self):
+        import re
+        text = self._telegram_text(
+            self._corrupt_basket_codes(),
+            [self._tg_slip("Singles Basket", "singles_basket",
+                           legs=12)])
+        order = re.findall(r"shareCode=(BK\d+)", text)
+        self.assertEqual(order, ["BK%04d" % i for i in range(1, 13)])
+        # Extra recorded codes survive by design, so no code is
+        # lost, but a corrupt huge category name never echoes
+        # into the message and bloats it past one telegram text.
+        for evil in ("EVIL01", "EVIL02", "EVIL03", "EVIL04"):
+            self.assertIn(evil, text)
+        self.assertNotIn("9" * 100, text)
+        self.assertLess(len(text), 4096)
+
 
 if __name__ == "__main__":
     unittest.main()
