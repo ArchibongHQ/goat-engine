@@ -819,7 +819,14 @@ def build_funnel_census(board):
         # warning and the board prints the category
         # unavailable with no code. Missing or inconsistent
         # proof keeps the alarm.
-        duplicate = "identical leg set" in text
+        # Lane 4328, 28 Dec 2026: the gate shape can carry
+        # the duplicate wording in the slip note while
+        # empty_reason is absent. That is the same lawful
+        # duplicate, not a funnel collapse.
+        duplicate = ("identical leg set" in text
+                     or ("identical to " in text
+                         and "not booked separately" in text)
+                     or bool(slip.get("duplicate_of")))
         lawful_band = None
         if not duplicate:
             lawful_band = _lawful_band_unreachable(

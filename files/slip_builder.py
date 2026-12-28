@@ -1953,6 +1953,51 @@ def _assert_exact_signed_odds(built, verdicts):
     return True
 
 
+def _bind_exact_signed_legs(built, verdicts):
+    """Bind every exact signed leg to the signed row claim.
+
+    Lane 4328, 28 Dec 2026: constructors bind at build time,
+    but allocation, bridge and contract passes can emit an
+    exact-identity leg copied from an evaluated line whose
+    probability differs from the signed card claim. The
+    release gate then named 63 probability mismatch rows on
+    one board. This final pass is the single source rule
+    applied to the finished composition: exact legs read
+    odds and claim from the signed row, synthetic legs on
+    another identity keep their own numbers untouched.
+    Returns the count of legs bound.
+    """
+    finals = {str(v.get("eventId") or ""): v
+              for v in _signed_final_rows(verdicts)}
+    bound = 0
+    for _name, leg in _built_leg_rows(built):
+        verdict = finals.get(str(leg.get("eventId")
+                                 or leg.get("event_id") or ""))
+        if verdict is None:
+            continue
+        if _is_exact_signed_leg(leg, verdict):
+            _bind_exact_signed_odds(leg, verdict)
+            bound += 1
+    # Lane 4369 review: binding can change a leg price, so a
+    # combined odds stamped before this pass would print a
+    # stale product. Recompute it from the bound legs. A slip
+    # whose combined odds is None by design, such as the
+    # singles basket with separate codes, stays None.
+    for _info in (built or {}).values():
+        if not isinstance(_info, dict):
+            continue
+        _legs = _info.get("legs") or []
+        if _legs and _info.get("combined_odds") is not None \
+                and all(_odds_number(_leg.get("odds"))
+                        for _leg in _legs
+                        if isinstance(_leg, dict)) \
+                and len(_legs) == len(
+                    [_leg for _leg in _legs
+                     if isinstance(_leg, dict)]):
+            _info["combined_odds"] = combined_odds(_legs)
+    return bound
+
+
 def _cross_market_synthetic(leg, verdict):
     """True for a synthetic leg in a different canonical
     market than the signed verdict on the same fixture.
@@ -11095,6 +11140,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         if isinstance(_info.get("pool_counts"), dict):
             _info["pool_counts"]["legs"] = len(
                 _info.get("legs") or [])
+    # Lane 4328 final bind, before the label refresh below so
+    # below-floor labels and combined odds read bound values.
+    _bind_exact_signed_legs(out, verdicts)
     # Final below-floor label refresh. Bridge, contract and
     # coverage passes can add or remove legs after the first
     # label was stamped, so the printed label and the leg
