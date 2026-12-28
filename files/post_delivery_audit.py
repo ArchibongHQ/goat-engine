@@ -23,7 +23,13 @@ Artefacts assembled here:
   root. A saved scan report is never read.
 
 The verdict, findings and artefact inventory are written to
-<run>/post_delivery_audit.json. Exit 0 PASS or WARN, 1 FAIL (or
+<run>/post_delivery_audit.json through an exclusive mkstemp inode
+in the run folder plus os.replace, so a planted link at the old
+fixed temp name or at the target itself is never written through.
+Existing permission bits are preserved with special bits masked
+and a replaced link gets 0o644. A write failure removes only its
+own temp, keeps the old target, and propagates. Exit 0 PASS or
+WARN, 1 FAIL (or
 WARN with --fail-on-warn), 2 usage. A FAIL here never triggers a
 resend: delivery already happened, so the fix is a correction
 note to Peter and a fix agent, recorded in the audit file.
@@ -31,8 +37,10 @@ note to Peter and a fix agent, recorded in the audit file.
 import argparse
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -134,11 +142,31 @@ def main(argv=None):
                 register_path=args.register,
                 repo_root=args.repo_root)
     out = os.path.join(args.run_dir, "post_delivery_audit.json")
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=1, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, out)
+    folder = os.path.dirname(os.path.abspath(out))
+    try:
+        st = os.lstat(out)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=folder,
+                                   prefix=".post-delivery-audit-",
+                                   suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, out)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     for did, row in sorted(doc["directives"].items()):
         print("%s [%s]: %s" % (did, row["status"], row["verdict"]))
     for finding in doc["findings"]:
