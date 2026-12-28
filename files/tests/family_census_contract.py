@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import decision_sources as ds
 import endpoint_family_census as core
 import family_census_fixtures as fx
 import restored_endpoint_families as ref
@@ -27,7 +28,11 @@ def census_contract_tests(mod):
             spec = ref.REGISTRY[FAMILY]
             self.assertEqual(mod.GROUP, spec["group"])
             self.assertEqual(mod.ROLE, spec["role"])
-            self.assertEqual(mod.NAMED_WEIGHT, spec["weight"])
+            if mod.ROLE == "decision_maker":
+                self.assertEqual(
+                    mod.NAMED_WEIGHT, ds.FAMILY_WEIGHTS[FAMILY])
+            else:
+                self.assertEqual(mod.NAMED_WEIGHT, spec["weight"])
             self.assertTrue(mod.EFFECT)
             self.assertTrue(mod.LAWFUL_UNAVAILABLE)
             for code, text in mod.LAWFUL_UNAVAILABLE.items():
