@@ -495,8 +495,12 @@ export function createLocalDb({
     }
     renameSync(tmp, path);
     if (onRenamed) onRenamed();
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    // Directory fsync is unavailable on Windows (EPERM on a read-only
+    // directory handle). POSIX keeps the durability fence.
+    if (process.platform !== 'win32') {
+      const dirFd = openSync(dirname(path), 'r');
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    }
     return true;
   };
   const save = ({ transient = false } = {}) => {
