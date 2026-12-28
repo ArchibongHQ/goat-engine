@@ -457,3 +457,56 @@ test('numbered singles basket suffix is bounded, honest numbers keep', () => {
     assert.ok(rows.every((r) => r.code === null));
   }
 });
+
+// Lane 5924: lane 5919 fresh and lane 5920 security shapes.
+// The repeated digit run discount was not limited to the
+// honest title form, so a category digit run repeated anywhere
+// in the name was removed from the cross field total and a
+// strict six sequence printed in order across the two fields.
+test('repeated digit run discount only for honest title form', () => {
+  const bad = [
+    { category: 'fans_12', name: 'ABxy 12' },
+    { category: 'fans_2', name: 'ABCD 2' },
+    { category: 'fans_1', name: 'ABCD 1' },
+    { category: 'AB_2', name: 'Fans 20' },
+    { category: 'ABcd_2', name: 'Wonder 20' },
+    { category: 'abcd_20', name: 'Wonder 200' },
+    { category: 'ab1_cd2', name: 'ABC 1 2' },
+    { category: 'a1_b2_c3', name: 'DE 1 2 3' },
+  ];
+  for (const row of bad) {
+    const rows = mergeUnknownRows([], [{ ...row, code: 'LEAK6' }]);
+    const joined = rows.map((r) => `${r.category ?? ''}${r.name ?? ''}`)
+      .join('').replace(/[^A-Z0-9]/g, '');
+    assert.ok(joined.length < 6, `${JSON.stringify(row)} joined ${joined}`);
+    assert.equal(rows[0]?.name, 'Unnamed category', JSON.stringify(row));
+    assert.ok(rows.every((r) => r.code === null), JSON.stringify(row));
+  }
+});
+
+test('honest title form rows beside digit repeat shapes still named', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'xg_fans_10', name: 'xG Fans 10' },
+    { category: 'u21_fans', name: 'U21 Fans' },
+    { category: 'fans_20', name: 'Fans 20' },
+    { category: 'mystery', name: 'Mystery' },
+    { category: 'goat_fans', name: 'GOAT Fans' },
+    { category: 'ai_mode_fans', name: 'AI Mode Fans' },
+    { category: 'singles_basket_01', name: 'Singles Basket' },
+    { category: 'double_pick', name: 'Double Pick' },
+    { category: 'NONSENIOR', name: 'NONSENIOR' },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.category, r.name]), [
+    ['top_20_fans', 'Top 20 Fans'],
+    ['xg_fans_10', 'xG Fans 10'],
+    ['u21_fans', 'U21 Fans'],
+    ['fans_20', 'Fans 20'],
+    ['mystery', 'Mystery'],
+    ['goat_fans', 'GOAT Fans'],
+    ['ai_mode_fans', 'AI Mode Fans'],
+    ['singles_basket_01', 'Singles Basket'],
+    ['steady_2', 'Double Pick'],
+    ['NONSENIOR', "Women's, youth & reserve"],
+  ]);
+});

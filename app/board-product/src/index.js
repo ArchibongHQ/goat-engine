@@ -269,6 +269,20 @@ function safeName(v) {
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
 }
 const upperDigitCount = (v) => (v?.match(/[A-Z0-9]/g) ?? []).length;
+// The honest title form of a category is the same words in
+// the same order read without case, top_20_fans beside
+// Top 20 Fans, xg_fans_10 beside xG Fans 10, u21_fans
+// beside U21 Fans. Only that form earns the repeated digit
+// run discount below. A name carrying different words, a
+// longer digit run, or several separate digit runs is not
+// the same honest number printed twice.
+const titleTokens = (v) => v.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+function honestTitleForm(category, name) {
+  const a = titleTokens(category);
+  const b = titleTokens(name);
+  return a.length > 0 && a.length === b.length
+    && a.every((token, i) => token === b[i]);
+}
 export function unknownCategoryRow(entry) {
   const row = snapRow(entry);
   const def51 = resolve51(row);
@@ -296,14 +310,20 @@ export function unknownCategoryRow(entry) {
   // closed on a row never shown with a code. Contract
   // rows and honest numbered rows resolve before this
   // guard and keep their contract name.
-  // A digit run in the category that repeats in the name
-  // is the same honest number printed twice, top_20_fans
-  // beside Top 20 Fans, and counts in the name only. Any
-  // other category digit is a fresh code piece, AB1
-  // beside CD2, and counts with the category letters.
+  // A digit run in the category counts in the name only
+  // when the kept name is the honest title form of the
+  // kept category, top_20_fans beside Top 20 Fans, where
+  // it is the same honest number printed twice. In every
+  // other case the category digits count in full: a run
+  // repeated anywhere else in the name, fans_12 beside
+  // ABxy 12, a run that is only part of a longer run,
+  // AB_2 beside Fans 20, and several separate runs,
+  // ab1_cd2 beside ABC 1 2, are fresh code pieces, AB1
+  // beside CD2, and count with the category letters.
   const categoryCount = explicitName && category
-    ? upperDigitCount(category.replace(/\d+/g,
-      (run) => (derivedName.includes(run) ? '' : run)))
+    ? upperDigitCount(honestTitleForm(category, derivedName)
+      ? category.replace(/\d+/g, '')
+      : category)
     : 0;
   const crossField = !def51 && category && derivedName
     && categoryCount
