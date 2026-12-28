@@ -494,9 +494,9 @@ test('review regressions: pending partial clawback, verified replay, email backo
   payments.simulateProviderSuccess(checkout.reference);
   const quarter = checkout.amountMinor / 4;
   const first = payments.grantVerifiedPaystack({ reference: checkout.reference,
-    amountMinor: quarter, status: 'refunded' });
+    amountMinor: quarter, currency: 'NGN', status: 'refunded' });
   const replay = payments.grantVerifiedPaystack({ reference: checkout.reference,
-    amountMinor: quarter, status: 'refunded' });
+    amountMinor: quarter, currency: 'NGN', status: 'refunded' });
   assert.equal(first.cumulativeRefundMinor, quarter);
   assert.equal(replay.deduped, true);
   assert.equal(replay.cumulativeRefundMinor, quarter);

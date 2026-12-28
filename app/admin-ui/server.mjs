@@ -2121,6 +2121,79 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return canonical(env.GOAT_LOCAL_DB);
   })() : null;
   class SupportStoreCorrupt extends Error {}
+  // A same-field race between the admin read and the admin write is
+  // an explicit conflict refusal, never a silent overwrite. The
+  // handler maps this to a plain 409 the operator can retry after
+  // reloading, and the file keeps the newer writer copy untouched.
+  class SupportStoreConflict extends Error {
+    constructor(recordId, fields) {
+      super(`support store conflict on ${recordId}: ${fields.join(', ')}`);
+      this.code = 'support_store_conflict';
+      this.recordId = recordId;
+      this.fields = fields;
+    }
+  }
+  const canonicalJson = (value) => {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    if (value && typeof value === 'object') {
+      return `{${Object.keys(value).sort()
+        .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
+  };
+  const sameJson = (a, b) => canonicalJson(a) === canonicalJson(b);
+  // Three-way field merge for one changed record. Base is the copy
+  // admin read, admin is the mutated copy, fresh is what is on disk
+  // under the save lock. A field only admin changed takes the admin
+  // value. A field only the public app changed keeps the fresh
+  // value. A field both changed to different values refuses the
+  // whole write, except the updated time freshness marker, where
+  // the later plausible time is the truthful merge. Decision times
+  // such as the moderation time are facts and refuse on a race. A
+  // record the public app deleted while admin worked refuses too,
+  // so a delete is never resurrected, and a record recreated under
+  // the same identifier for a different identity refuses as well.
+  const mergeChangedRecord = (base, admin, fresh) => {
+    if (!fresh) {
+      if (base) throw new SupportStoreConflict(admin.id, ['record_deleted']);
+      return admin;
+    }
+    if (base) {
+      const identityFields = ['userId', 'reference', 'createdAt', 'submitterId']
+        .filter((key) => key in base && !sameJson(fresh[key], base[key]));
+      if (identityFields.length) {
+        throw new SupportStoreConflict(admin.id, identityFields);
+      }
+    }
+    if (base && sameJson(fresh, base)) return admin;
+    if (!base) {
+      if (sameJson(fresh, admin)) return fresh;
+      const fields = [...new Set([...Object.keys(fresh), ...Object.keys(admin)])]
+        .filter((key) => !sameJson(fresh[key], admin[key]));
+      throw new SupportStoreConflict(admin.id, fields);
+    }
+    const merged = { ...fresh };
+    const conflicts = [];
+    for (const key of new Set([...Object.keys(base), ...Object.keys(admin)])) {
+      if (sameJson(admin[key], base[key])) continue;
+      if (sameJson(fresh[key], base[key]) || sameJson(fresh[key], admin[key])) {
+        if (key in admin) merged[key] = admin[key];
+        else delete merged[key];
+        continue;
+      }
+      const adminTime = Date.parse(admin[key]);
+      const freshTime = Date.parse(fresh[key]);
+      const plausible = (time) => Number.isFinite(time)
+        && time <= Date.now() + 5 * 60 * 1000;
+      if (key === 'updatedAt' && plausible(adminTime) && plausible(freshTime)) {
+        merged[key] = adminTime >= freshTime ? admin[key] : fresh[key];
+        continue;
+      }
+      conflicts.push(key);
+    }
+    if (conflicts.length) throw new SupportStoreConflict(admin.id, conflicts);
+    return merged;
+  };
   const readSupportStore = () => {
     if (adminStorage) {
       const data = joinedLocalDb;
@@ -2140,7 +2213,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     data.supportThreads = data.supportThreads || [];
     return { data, threads: data.supportThreads };
   };
-  const writeSupportStore = (data, changedIds = null) => {
+  const writeSupportStore = (data, changedIds = null, baseData = null, collection = null) => {
     if (adminStorage) {
       if (data !== joinedLocalDb) {
         for (const key of Object.keys(joinedLocalDb)) delete joinedLocalDb[key];
@@ -2148,6 +2221,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       markStorageDirty();
       return;
+    }
+    // No changed record list, no base copy to merge against, or no
+    // named target collection means the write cannot prove it is
+    // not overwriting a newer public app update. Refuse explicitly
+    // instead of guessing. The merge touches the target collection
+    // only, so the same identifier in another collection can
+    // neither block nor enter this write.
+    if (!Array.isArray(changedIds) || !changedIds.length || !baseData
+      || !['supportThreads', 'codeHubEntries', 'challengeEntries'].includes(collection)) {
+      throw new SupportStoreConflict('unknown', ['missing_merge_base']);
     }
     mkdirSync(dirname(supportStorePath), { recursive: true });
     // Same short save lock the public app takes on every local
@@ -2215,25 +2298,51 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           throw new SupportStoreCorrupt('support store shape is wrong');
         }
       }
+      // A present collection with a corrupt shape fails the whole
+      // write closed. It is never reset to an empty list, and the
+      // neighbouring collections are preserved exactly as found.
       for (const key of ['supportThreads', 'codeHubEntries', 'challengeEntries']) {
-        if (!Array.isArray(data[key])) continue;
-        if (!changedIds) { fresh[key] = data[key]; continue; }
-        const merged = Array.isArray(fresh[key]) ? [...fresh[key]] : [];
-        for (const record of data[key]) {
-          if (!changedIds.includes(record?.id)) continue;
-          const index = merged.findIndex((row) => row?.id === record.id);
-          if (index >= 0) merged[index] = record;
-          else merged.push(record);
+        if (fresh[key] !== undefined && !Array.isArray(fresh[key])) {
+          throw new SupportStoreCorrupt(`support store ${key} shape is wrong`);
         }
-        fresh[key] = merged;
       }
+      if (!Array.isArray(data[collection])) {
+        throw new SupportStoreCorrupt(`support store ${collection} shape is wrong`);
+      }
+      const merged = Array.isArray(fresh[collection]) ? [...fresh[collection]] : [];
+      const countById = (rows, id) => (Array.isArray(rows)
+        ? rows.filter((row) => row?.id === id).length : 0);
+      for (const record of data[collection]) {
+        if (!changedIds.includes(record?.id)) continue;
+        // A duplicate identifier in any copy makes the merge target
+        // ambiguous. Refuse instead of hybridising two records.
+        if (countById(data[collection], record.id) > 1
+          || countById(baseData[collection], record.id) > 1
+          || countById(merged, record.id) > 1) {
+          throw new SupportStoreConflict(record.id, ['duplicate_record_id']);
+        }
+        const base = Array.isArray(baseData[collection])
+          ? baseData[collection].find((row) => row?.id === record.id) : undefined;
+        const index = merged.findIndex((row) => row?.id === record.id);
+        const mergedRecord = mergeChangedRecord(
+          base, record, index >= 0 ? merged[index] : undefined);
+        if (index >= 0) merged[index] = mergedRecord;
+        else merged.push(mergedRecord);
+      }
+      fresh[collection] = merged;
       const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(fresh, null, 2));
       let lockOwner = null;
       try { lockOwner = JSON.parse(readFileSync(lockPath, 'utf8')); } catch { /* lost */ }
       let hardlinked = false;
       try { hardlinked = statSync(supportStorePath).nlink > 1; } catch { /* new file */ }
-      if (lockOwner?.token !== token || hardlinked) {
+      if (hardlinked) {
+        try { unlinkSync(tmp); } catch { /* gone */ }
+        const err = new Error('store_hardlinked: the local database file has an extra link');
+        err.code = 'store_hardlinked';
+        throw err;
+      }
+      if (lockOwner?.token !== token) {
         try { unlinkSync(tmp); } catch { /* gone */ }
         const err = new Error('local_db_locked: another writer owns the local database save lock');
         err.code = 'local_db_locked';
@@ -2338,6 +2447,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     catch { fail(res, 503, 'support_store_corrupt'); return null; }
     const thread = store.threads.find((t) => t.id === id && isQueueThread(t));
     if (!thread) { fail(res, 404, 'item_not_found'); return null; }
+    // Base copy for the three-way field merge at persist time. It
+    // must be taken before the route mutates the thread.
+    const baseData = structuredClone(store.data);
     const item = threadItem(thread);
     const persist = () => {
       // Backfill a bare cancellation record into a thread the user
@@ -2364,7 +2476,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       thread.approvedByRole = item.approvedByRole || null;
       thread.preparedBy = item.preparedBy || null;
       thread.updatedAt = now().toISOString();
-      writeSupportStore(store.data, [thread.id]);
+      writeSupportStore(store.data, [thread.id], baseData, 'supportThreads');
     };
     return { item, thread, persist };
   };
@@ -5006,6 +5118,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               catch { return fail(res, 503, isChallenge ? 'challenge_store_corrupt' : 'code_hub_store_corrupt'); }
               const entry = store.entries.find((e) => e.id === seg[3]);
               if (!entry) return fail(res, 404, 'item_not_found');
+              const baseData = structuredClone(store.data);
               const view = isChallenge ? challengeItem : codeHubItem;
               const item = view(entry);
               if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
@@ -5024,7 +5137,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               entry.moderatedBy = session.account.id; entry.moderatedAt = at;
               entry.moderationHistory = [...(entry.moderationHistory || []),
                 { decision: body.decision, by: session.account.id, at, reason }];
-              writeSupportStore(store.data, [entry.id]);
+              writeSupportStore(store.data, [entry.id], baseData,
+                isChallenge ? 'challengeEntries' : 'codeHubEntries');
               const auditEntry = audit(session, action, entry.id, reason, { decision: body.decision });
               return json(res, 200, { ok: true, item: view(entry), auditId: auditEntry.id });
             }
@@ -5306,6 +5420,31 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
 
       return fail(res, 404, 'not_found');
     } catch (e) {
+      // Lock and merge refusals fail closed: nothing was written.
+      // They are plain retryable client errors, not server faults,
+      // so the operator sees what happened and what to do next.
+      if (e && e.code === 'local_db_locked') {
+        return fail(res, 409, 'store_locked', {
+          message: 'Another writer is saving right now. Nothing was changed. Wait a moment and try again.',
+        });
+      }
+      if (e && e.code === 'store_hardlinked') {
+        return fail(res, 409, 'store_hardlinked', {
+          message: 'The shared store file has an extra link, so saving could split it into two copies. Nothing was changed. Remove the extra link, then try again.',
+        });
+      }
+      if (e && e.code === 'support_store_conflict') {
+        return fail(res, 409, 'support_store_conflict', {
+          message: 'This record changed while you were working. Nothing was overwritten. Reload the record and try again.',
+          recordId: e.recordId || null,
+          fields: Array.isArray(e.fields) ? e.fields : [],
+        });
+      }
+      if (e instanceof SupportStoreCorrupt) {
+        return fail(res, 503, 'support_store_corrupt', {
+          message: 'The shared store could not be read. Nothing was changed.',
+        });
+      }
       return fail(res, 500, 'internal_error', { detail: String(e && e.message || e) });
     }
   });
