@@ -642,7 +642,12 @@ class TestSlipTableCodeResolution(unittest.TestCase):
         self.assertIn("Alias disclosure: Bold 10", html)
         self.assertIn(disclosure, html)
         self.assertEqual(html.count("data-copy='L5TVY8'"), 1)
-        self.assertEqual(html.count("Load: https://www.sportybet.com/ng/?shareCode=L5TVY8"), 1)
+        # Test-change-reason: Peter, 28 Dec 2026, identical leg
+        # set alias card carries the canonical code and load
+        # link, still clickable from the alias card. One code
+        # claim stands above; the load link prints on both the
+        # canonical card and the alias disclosure card.
+        self.assertEqual(html.count("Load: https://www.sportybet.com/ng/?shareCode=L5TVY8"), 2)
 
     def test_no_code_is_never_invented(self):
         slip = self._slip("4.83 odds", "hundred_odds")

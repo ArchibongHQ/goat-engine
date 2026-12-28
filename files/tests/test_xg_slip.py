@@ -166,10 +166,11 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_21_slips(self):
-        # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active.
-        self.assertEqual(len(self.cfg["approved_slips"]), 21)
+    def test_config_loads_and_has_26_slips(self):
+        # Test-change-reason: Peter added the Best 40 five
+        # optional categories on 28 Dec 2026, leaving
+        # twenty-six active slips in the config.
+        self.assertEqual(len(self.cfg["approved_slips"]), 26)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -203,7 +204,7 @@ class TestXgConfig(unittest.TestCase):
         # Three Odds first, Lottery second, remaining core next
         # and optional categories after core. Expected Goals 10
         # is optional, so it builds after EV+ Six and before
-        # Nonsenior, at position nineteen of twenty-one.
+        # Nonsenior, at position nineteen of twenty-six.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order[:2], ["three_odds", "lottery_ticket"])
         self.assertEqual(order.index("xg_10"), 18)
@@ -402,12 +403,12 @@ class TestXgSlipProof(unittest.TestCase):
             self.assertIn("odds_age_missing", exclusion["reason"])
             self.assertIsNone(exclusion["replacement_quality"])
 
-    def test_board_has_21_slips_in_board_order_flag_off(self):
-        # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, so the flag-OFF board is
-        # the twenty-one active slips in board order.
+    def test_board_has_26_slips_in_board_order_flag_off(self):
+        # Test-change-reason: Peter added Best 40 five optional
+        # on 28 Dec 2026, so the flag-OFF board is the
+        # twenty-six active slips in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 21)
+        self.assertEqual(len(self.built), 26)
 
 
 class TestHasXgBackfillShapes(unittest.TestCase):

@@ -1189,6 +1189,8 @@ _LEG_FIELDS = (
     "kickoff_wat", "league", "market", "market_family", "market_id",
     "odds", "outcome", "p_model_pct", "pivoted", "raw_edge", "raw_prob",
     "sourced_from", "specifier", "thin_data",
+    "engine_origin", "goat_probability", "oracle_probability",
+    "agreement_gap", "agreement_stamped", "chosen_engine",
     # Rank verification fields (11 Dec fresh-board checklist): the
     # leg's OWN calibrated edge / c_hat / bookAs must ride into
     # slips.json — family best-line and Tier 1 synthetic legs are
@@ -2947,6 +2949,13 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 or "Alias disclosure only. This category has the "
                    "identical leg set as the canonical category and "
                    "is not a separate category claim.")
+            # Alias card carries the canonical SportyBet code
+            # and load link, Peter 28 Dec 2026: identical leg
+            # set, one code, still clickable from this card.
+            _alias_code = live_code(_alias_entry.get("code"))
+            if _alias_code:
+                code_cell += "<br>" + booking_links.codes_html(
+                    _alias_code)
         elif s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code. It was already booked, "
@@ -3069,6 +3078,22 @@ def slip_table(slips, codes, display=None, booked_names=None,
                            if v.get("specifier") else "")
                         + f" @ {fmt_odds(v.get('odds'))}, different "
                           "from this slip leg.")
+                # Best 40 legs print engine origin; agreement
+                # legs print both chances, gap and stamped
+                # flag, Peter 28 Dec 2026.
+                _origin = (leg or {}).get("engine_origin") \
+                    if isinstance(leg, dict) else None
+                if _origin:
+                    suffix += " Engine: %s." % _origin
+                    if _origin == "agreement":
+                        suffix += (
+                            " GOAT chance %s, Oracle chance %s, "
+                            "gap %s, stamped %s." % (
+                                leg.get("goat_probability"),
+                                leg.get("oracle_probability"),
+                                leg.get("agreement_gap"),
+                                "yes" if leg.get(
+                                    "agreement_stamped") else "no"))
                 items += f"<li>{esc(summary + suffix)}</li>"
             if len(s["leg_summaries"]) > len(s.get("legs") or []):
                 items += "".join(

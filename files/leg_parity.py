@@ -411,6 +411,11 @@ CLEAN_CATEGORIES = frozenset({
     # Shadow slips stay clean; retired names stay listed so
     # historical boards are judged by the same floor.
     "xg_10", "nonsenior",
+    # Best 40 categories, Peter 28 Dec 2026: clean floor like
+    # every other active category, never label-only. Only
+    # lottery_ticket and overnight stay label-only.
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40",
     "three_odds", "three_odds_enhanced", "top_5", "hundred_odds", "thousand_odds",
     "twenty_thousand_odds", "defensible_10", "match_result_10"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship

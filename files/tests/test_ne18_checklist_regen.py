@@ -55,14 +55,17 @@ import repro_b15  # staged; SHOTS-heavy packet mirroring sr:match:72221446
 # Test-change-reason: Peter retired Top 3, Short 5, Top 8,
 # Non-Under Three, Verified Three and Plus-Line Away Five on
 # 23 Dec 2026 and renamed Corners 10 display to Corners Rush
-# 10. Twenty-one active categories remain.
-APPROVED_21 = ["3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20",
+# 10, leaving twenty-one. Peter added five Best 40 categories
+# 28 Dec 2026 for twenty-six active categories in total.
+APPROVED_26 = ["3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20",
                "Long 50", "Long 100+", "Goal Rush", "Corners Rush 10",
                "Halves 10", "Value Picks", "Banker Treble",
                "Clean Sheet", "Single Pick",
                "Singles Basket (separate codes)",
                "EV+ Six", "Lottery ticket", "xG 10",
-               "NONSENIOR", "Overnight"]
+               "NONSENIOR", "Overnight", "Oracle only Best 40",
+               "GOAT only Best 40", "Oracle and GOAT Best 40",
+               "Oracle and GOAT Agreement 40", "Arbiter Best 40"]
 RETIRED = ["Strongest 5", "Top 3 treble", "3 odds slip", "Top 10 singles",
            "Best value 5", "Value acca, max 10", "Top Best 20", "40 best",
            "Goals", "Match result", "Handicap & DNB", "BTTS", "Halves",
@@ -182,8 +185,8 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
 
-    def test_all_twenty_one_approved_names_pass(self):
-        self.slips = self._slips(APPROVED_21)
+    def test_all_twenty_six_approved_names_pass(self):
+        self.slips = self._slips(APPROVED_26)
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
@@ -192,7 +195,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Strongest 5"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 21", items["slip-build"]["evidence"])
+        self.assertIn("approved 26", items["slip-build"]["evidence"])
         self.assertIn("Strongest 5", items["slip-build"]["evidence"])
 
     def test_every_retired_name_fails(self):
@@ -207,7 +210,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Mystery slip"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 21", items["slip-build"]["evidence"])
+        self.assertIn("approved 26", items["slip-build"]["evidence"])
 
     def test_rerun_categories_still_allowed(self):
         self.slips = self._slips(["top_10", "top_40", "over15_3odds"])

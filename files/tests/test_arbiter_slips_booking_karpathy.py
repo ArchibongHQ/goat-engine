@@ -62,10 +62,11 @@ def live_from(picks, odds_scale=1.0):
 def test_final_set_one_name_one_definition():
     defs = slips_mod.definitions()
     keys = [d["key"] for d in defs]
-    # Twenty-one active board categories plus Feeling Lucky
-    # as a separate WhatsApp-only special. Six categories
-    # retired on 23 Dec 2026 never build.
-    assert len(keys) == len(set(keys)) == 22
+    # Twenty-six active board categories plus Feeling Lucky
+    # as a separate WhatsApp-only special, Peter 28 Dec 2026
+    # Best 40 five included. Six categories retired on
+    # 23 Dec 2026 never build.
+    assert len(keys) == len(set(keys)) == 27
     assert "steady_2" in keys and "double_pick" not in keys
     assert "short_5" not in keys and "top_5" not in keys
     assert not set(keys) & {
@@ -73,11 +74,12 @@ def test_final_set_one_name_one_definition():
         "top_8_slip_score", "non_under_three",
         "verified_three", "plus_line_away_five"}
     board = [d for d in defs if d["gate_class"] != "special"]
-    assert len(board) == 21
+    assert len(board) == 26
     assert sum(d["gate_class"] == "core" for d in board) == 13
-    assert sum(d["gate_class"] == "optional" for d in board) == 8
+    assert sum(d["gate_class"] == "optional" for d in board) == 13
     assert all(d["slip_key"].startswith("arbiter-v2:") for d in defs)
-    assert all(d["pool"] == "arbiter_final_only" for d in defs)
+    assert all(d["pool"] == "arbiter_final_only" for d in defs
+               if not d["key"].endswith("best_40"))
     assert not set(keys) & set(slips_mod.PRESENTATION)
 
 

@@ -226,6 +226,7 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 # broken run folder and fails loud, never a silent unranked pool.
 import claimed_probability as _claimed_probability
 import one_engine  # Slice A: published score ranking
+import best40_builder as _best40
 import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
@@ -318,12 +319,20 @@ DEFAULT_LEAGUE_TABLE_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "league_base_rates.json")
 
 VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
-                     "composite_first_reach", "accumulate")
+                     "composite_first_reach", "accumulate",
+                     "best40")
+# Best 40 engine pools, Peter 28 Dec 2026. Slice 2 defined
+# and validated them; the slice 3 builder builds the legs.
+VALID_BEST40_POOLS = ("oracle", "goat", "oracle_goat",
+                      "agreement", "arbiter_final")
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
                    "calibrated_p", "story_conviction", "confidence",
-                   "ev", "slip_score")
+                   "ev", "slip_score",
+                   # Best 40 settled rankings, Peter 28 Dec 2026.
+                   "oracle_rank", "probability",
+                   "hybrid_oracle_goat", "weaker_probability")
 # Audit section 5 (18 Dec 2026): generic per-category leg filters,
 # named in build.filters. Unknown keys fail config validation, so a
 # typo can never silently widen a pool. See _leg_filters_ok.
@@ -480,7 +489,7 @@ def load_config(path=None):
                 _empty_gate.OPTIONAL_CATEGORIES):
             raise SlipConfigError(
                 f"{path}: empty-majority optional list does not "
-                "match the approved eight optional categories")
+                "match the approved thirteen optional categories")
         if list(gate_spec.get("retired") or []) != list(
                 _empty_gate.RETIRED_CATEGORIES):
             raise SlipConfigError(
@@ -489,7 +498,7 @@ def load_config(path=None):
         if set(approved) != set(_empty_gate.ACTIVE_CATEGORIES):
             raise SlipConfigError(
                 f"{path}: approved slips must be exactly the "
-                "twenty-one active categories")
+                "twenty-six active categories")
         retired_defs = {
             c.get("name"): c
             for c in cfg.get("retired_categories") or []
@@ -505,7 +514,7 @@ def load_config(path=None):
             (glob.get("overlap_cap") or {}).get("exempt") or [])
         if overlap_exempt != set(_empty_gate.OVERLAP_EXEMPT_CATEGORIES):
             raise SlipConfigError(
-                f"{path}: overlap exemption must be the eight "
+                f"{path}: overlap exemption must be the thirteen "
                 "optional categories plus Lottery and Singles Basket")
     for cat in cats:
         name = cat["name"]
@@ -583,6 +592,17 @@ def load_config(path=None):
                 raise SlipConfigError(
                     f"{path}: category {name!r} references unknown family "
                     f"{fam!r}")
+        elif kind == "best40":
+            # Best 40 definitions, Peter 28 Dec 2026. Engine pool
+            # and cap are the definition; the builder is slice 3.
+            if build.get("engine_pool") not in VALID_BEST40_POOLS:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} best40 needs "
+                    f"engine_pool in {sorted(VALID_BEST40_POOLS)}")
+            if build.get("n") != 40 or max_legs != 40:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} best40 cap is "
+                    f"forty legs, a cap and never a quota")
         elif kind == "accumulate":
             # NE24: an accumulate build accumulates eligible legs until
             # the running product first reaches the config target.
@@ -8436,7 +8456,8 @@ OVERLAP_PRIORITY = ("long_100", "long_50", "bold_20", "bold_10",
                     "corners_10", "goal_rush", "steady_5",
                     "single_pick", "steady_2", "banker_treble",
                     "three_odds")
-# Peter decision, 23 Dec 2026 18:22 WAT: the eight optional
+# Peter decision, 23 Dec 2026 18:22 WAT, extended 28 Dec 2026
+# with the Best 40 five: the thirteen optional
 # categories are exempt only from the three-appearance overlap
 # cap. Lottery and Singles Basket keep their existing exemption.
 # Exempt slips do not spend core appearances. Every other fence,
@@ -10167,6 +10188,69 @@ def _complete_fixture_coverage(built, verdicts, eligible,
     }
 
 
+def _best40_rows_from_verdicts(verdicts):
+    """Best 40 rows from verdict Arbiter stamps, or (None, {}).
+
+    Slice 1 persists full engine legs on the stamp. Arbiter
+    finals are the chosen engine leg of each signed selection
+    verdict, exact identity, never an unsigned engine leg.
+    """
+    engine_legs, finals, by_event = [], [], {}
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        by_event[str(v.get("eventId"))] = v
+        stamp = v.get("arbiter") or {}
+        legs = stamp.get("engine_legs")
+        if isinstance(legs, dict):
+            engine_legs.append(legs)
+            chosen = stamp.get("chosen_engine")
+            if chosen in ("goat", "oracle") \
+                    and v.get("verdict") == "SELECTION" \
+                    and isinstance(legs.get(chosen), dict):
+                final = dict(legs[chosen])
+                final["source"] = "arbiter_final"
+                final["chosen_engine"] = chosen
+                finals.append(final)
+    if not engine_legs:
+        return None, {}
+    return _best40.build_best40(engine_legs, finals), by_event
+
+
+def _best40_generic_leg(leg, by_event):
+    """One Best 40 leg in the generic builder leg shape.
+
+    Engine origin stamps on the leg and prints on the report card.
+    Identity, odds and probability carry exactly as persisted.
+    """
+    v = by_event.get(str(leg["event_id"])) or {}
+    out = {
+        "eventId": leg["event_id"], "home": v.get("home"),
+        "away": v.get("away"), "league": v.get("league"),
+        "kickoff_wat": v.get("kickoff_wat") or leg.get("kickoff"),
+        "verdict": "SELECTION", "market": leg["market"],
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg["outcome"], "odds": float(leg["odds"]),
+        "raw_prob": round(float(leg["probability"]) * 100.0, 4),
+        "confidence": round(float(leg["probability"]) * 100.0, 4),
+        "engine_origin": leg["engine"],
+        "sourced_from": "best40:%s" % leg["engine"],
+        "early_pass_done": False,
+    }
+    if leg.get("market_id"):
+        out["market_id"] = str(leg["market_id"])
+        out["bookAs"] = {"market_id": str(leg["market_id"]),
+                         "market_name": leg["market"],
+                         "specifier": leg.get("specifier") or "",
+                         "selection_desc": leg["outcome"]}
+    for key in ("goat_probability", "oracle_probability",
+                "agreement_gap", "agreement_stamped",
+                "agreement_strong", "chosen_engine"):
+        if key in leg:
+            out[key] = leg[key]
+    return out
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -10394,7 +10478,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
-        if _parity is not None and legs:
+        if _parity is not None and legs and \
+                _build.get("kind") != "best40":
             _by_id = {str(v.get("eventId")): v for v in verdicts
                       if isinstance(v, dict)}
             _kept = []
@@ -10469,7 +10554,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
         if _doctrine is not None and legs and name not in (
-                "singles_basket", "lottery_ticket") and not _build.get(
+                "singles_basket", "lottery_ticket") and \
+                _build.get("kind") != "best40" and not _build.get(
                 "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
@@ -10515,8 +10601,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # slip, enforced here with story-aligned alternatives from
         # the eligible pool; quota/band slips preserve count and
         # label UNMET. Carried Overnight is already booked.
-        if legs and not (name == "overnight" and any(
-                v.get("early_pass_done") for v in legs)):
+        if legs and _build.get("kind") != "best40" and not (
+                name == "overnight" and any(
+                    v.get("early_pass_done") for v in legs)):
             notes = list(notes or [])
             # Story-aligned alternatives first, then the rest of
             # the eligible pool: restricting to story-aligned only
@@ -10677,6 +10764,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         }
 
     _GOAL_RUSH_WITHOUT[0] = None  # B34: no stale stash across boards
+    _best40_cache = []
     for name in build_order:
         if name not in approved:
             # Phase 4: a phase4_only category (top_5) is not built
@@ -10704,6 +10792,30 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     ["Carried verbatim from the early pass "
                      "(early_slips.json), already booked, never "
                      "re-booked."])
+        elif kind == "best40":
+            # Best 40 builder, slice 3, Peter 28 Dec 2026.
+            # Engine legs ride the Arbiter stamp slice 1
+            # persists on each verdict. The settled ranking,
+            # refill and exact agreement build the row; booking
+            # and SportyBet links landed in slice 4 downstream.
+            # No stamp records empty with the reason named,
+            # never filled from the eligible pool, never padded.
+            # Optional class: never withholds the board.
+            if not _best40_cache:
+                _best40_cache.append(
+                    _best40_rows_from_verdicts(verdicts))
+            _rows, _by_event = _best40_cache[0]
+            if _rows is None:
+                _record(name, [], 0,
+                        "no engine legs supplied: Best 40 pool "
+                        "absent, empty with reason named",
+                        ["no engine legs supplied, never padded"])
+            else:
+                _row = _rows[name]
+                _legs = [_best40_generic_leg(leg, _by_event)
+                         for leg in _row["legs"]]
+                _record(name, _legs, _row["qualified"],
+                        _row["shortfall"], list(_row["notes"]))
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
                 cat, ranked_eligible, cfg, verdicts=verdicts)

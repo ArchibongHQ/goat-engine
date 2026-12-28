@@ -2711,6 +2711,13 @@ def apply_to_verdicts(result, rows, now=None):
                     record.get("strong_agreement") is True,
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
+                # Best 40 slice 1: full engine legs persist
+                # beside the identity picks, which stay as they
+                # are for existing readers. An older fixture
+                # record without engine legs stamps None, never
+                # a rebuilt guess.
+                "engine_legs": copy.deepcopy(
+                    fixture.get("engine_legs")),
                 "goat_decision": fixture["goat_card"].get("decision"),
                 "oracle_decision":
                     fixture["oracle_card"].get("decision"),

@@ -248,6 +248,11 @@ STAGE_FILES = (
     # staged run folder died on import at the slips step. The
     # imported Oracle tree it reads already stages below.
     "oracle_native_slips.py",
+    # 28 Dec 2026: slip_builder hard imports best40_builder for
+    # the five Best 40 categories. Unstaged, a staged run folder
+    # dies on import at the slips step before any gate can judge
+    # the board, so it stages with the chain.
+    "best40_builder.py",
 )
 
 

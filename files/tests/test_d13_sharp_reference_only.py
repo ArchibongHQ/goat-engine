@@ -46,10 +46,15 @@ APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_1
             "long_50", "long_100", "goal_rush", "corners_10",
             "halves_10", "value_picks", "banker_treble",
             "clean_sheet", "single_pick", "singles_basket", "ev_plus_six",
-            "lottery_ticket", "xg_10", "nonsenior", "overnight"]
+            "lottery_ticket", "xg_10", "nonsenior", "overnight",
+            "oracle_best_40", "goat_best_40",
+            "oracle_goat_best_40", "agreement_best_40",
+            "arbiter_best_40"]
 # Test-change-reason: Peter retired six categories on
-# 23 Dec 2026 at 18:22 WAT. The board is the twenty-one
-# active categories above, thirteen core and eight optional.
+# 23 Dec 2026 at 18:22 WAT, leaving twenty-one.
+# Test-change-reason: Peter added five Best 40 categories
+# 28 Dec 2026, twenty-six active, thirteen core and thirteen
+# optional. Stale twenty-one count updated to the true 26.
 # Retired categories must not build on a new board.
 # Audit 18 Dec 2026: ev_plus_six, verified_three and
 # plus_line_away_five joined, taking the board to 19 categories.

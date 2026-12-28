@@ -47,22 +47,23 @@ def _template_item(items, item_id):
 
 
 class TestChecklistTemplateThirteenSlips(unittest.TestCase):
-    def test_template_says_twenty_one(self):
-        # Peter retired six categories on 23 Dec 2026 at 18:22 WAT,
-        # leaving twenty-one active categories. Template is generated
+    def test_template_says_twenty_six(self):
+        # Test-change-reason: Peter added Best 40 five optional
+        # categories 28 Dec 2026, twenty-six active. Template is generated
         # from slips_config.json so the count can never drift again.
         template = _load_json("run_checklist.json")
         slip_build = _template_item(template["items"], "slip-build")
-        self.assertIn("21 categories", slip_build["title"])
-        self.assertIn("approved 21", slip_build["verify"])
+        self.assertIn("26 categories", slip_build["title"])
+        self.assertIn("approved 26", slip_build["verify"])
         self.assertNotIn("approved 11", slip_build["verify"])
         self.assertNotIn("11 categories", slip_build["title"])
 
-    def test_code_config_template_agree_on_twenty_one(self):
+    def test_code_config_template_agree_on_twenty_six(self):
+        # Test-change-reason: Peter 28 Dec 2026 Best 40 five.
         # run_checklist.py code list (display names) -> normalized names
         # must equal slips_config.json approved_slips exactly, in order.
         cfg = _load_json("slips_config.json")
-        self.assertEqual(len(rc.APPROVED_CATEGORIES), 21)
+        self.assertEqual(len(rc.APPROVED_CATEGORIES), 26)
         self.assertIn("Banker Treble", rc.APPROVED_CATEGORIES)
         self.assertIn("NONSENIOR", rc.APPROVED_CATEGORIES)
         self.assertIn("xG 10", rc.APPROVED_CATEGORIES)
@@ -76,16 +77,22 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
                                 "Singles Basket (separate codes)",
                                 "EV+ Six",
                                 "Lottery ticket",
-                                "xG 10", "NONSENIOR", "Overnight")]
+                                "xG 10", "NONSENIOR", "Overnight",
+                                "Oracle only Best 40",
+                                "GOAT only Best 40",
+                                "Oracle and GOAT Best 40",
+                                "Oracle and GOAT Agreement 40",
+                                "Arbiter Best 40")]
         self.assertEqual(normalized, cfg["approved_slips"])
 
-    def test_approved_internal_is_exactly_the_approved_twenty_one(self):
+    def test_approved_internal_is_exactly_the_approved_twenty_six(self):
         # The display map also carries retired names so old boards can
         # be resolved. Resolving a name must not approve it: the
-        # internal approved set is the approved 21 and nothing else.
+        # internal approved set is the approved 26 and nothing else.
+        # Test-change-reason: Peter 28 Dec 2026 Best 40 five.
         cfg = _load_json("slips_config.json")
         self.assertEqual(rc.APPROVED_INTERNAL, set(cfg["approved_slips"]))
-        self.assertEqual(len(rc.APPROVED_INTERNAL), 21)
+        self.assertEqual(len(rc.APPROVED_INTERNAL), 26)
         for retired in ("top_5", "hundred_odds",
                         "thousand_odds", "twenty_thousand_odds",
                         "defensible_10", "match_result_10"):

@@ -48,13 +48,18 @@ RELEASE_CHECKS = frozenset((
     "funnel_census", "aimode_consumption_census"))
 CHECKLIST_STATUSES = frozenset(
     ("PASS", "FAIL", "WARN", "PENDING", "N/A"))
+# Twenty-six active categories: the twenty-one approved slips
+# plus the five Best 40 categories Peter added 28 Dec 2026.
+# A board missing any row, Best 40 included, cannot be stamped.
 ACTIVE_CATEGORIES = frozenset((
     "three_odds", "lottery_ticket", "steady_2", "steady_5",
     "bold_10", "bold_20", "long_50", "long_100",
     "banker_treble", "single_pick", "singles_basket",
     "goal_rush", "corners_10", "three_odds_enhanced",
     "halves_10", "value_picks", "clean_sheet", "ev_plus_six",
-    "xg_10", "nonsenior", "overnight"))
+    "xg_10", "nonsenior", "overnight",
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40"))
 ACCEPTANCE_STAGES = frozenset((
     "acquisition", "arbiter", "verifier", "slips",
     "validator_checklist", "release", "suite", "booking_reload",
@@ -328,7 +333,7 @@ def _derived_counts(artefacts, generation, hashes, failures,
     if set(categories) != set(ACTIVE_CATEGORIES):
         failures.append(
             "board slip categories are not exactly the active "
-            "twenty-one categories")
+            "twenty-six categories")
     counts = {
         "fixture_count": len(verdict_rows),
         "selection_count": len(selection_ids),

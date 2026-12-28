@@ -45,7 +45,9 @@ class TestShortSlipsBoard(unittest.TestCase):
         for name in RETIRED:
             self.assertIn("23 Dec 2026", retired[name]["retired_reason"])
         cats = {c["name"]: c for c in cfg["categories"]}
-        self.assertEqual(len(cats), 21)
+        # Test-change-reason: five Best 40 categories added
+        # 28 Dec 2026, twenty-six active in total.
+        self.assertEqual(len(cats), 26)
         self.assertTrue(cats["singles_basket"]["singles"])
         self.assertNotIn("double_pick", cfg["approved_slips"])
         self.assertEqual(cats["steady_2"]["display"], "Double Pick")
@@ -66,7 +68,9 @@ class TestShortSlipsBoard(unittest.TestCase):
 
     def test_active_short_shapes_and_every_slip_metrics(self):
         built = build(pool(60))
-        self.assertEqual(len(built), 21)
+        # Test-change-reason: five Best 40 rows build beside
+        # the twenty-one, twenty-six built rows in total.
+        self.assertEqual(len(built), 26)
         self.assertTrue(set(RETIRED).isdisjoint(built))
         shapes = {n: len(built[n]["legs"]) for n in SHORT}
         self.assertEqual(shapes, {
@@ -91,7 +95,7 @@ class TestShortSlipsBoard(unittest.TestCase):
         self.assertEqual(
             built["single_pick"]["empty_majority_gate"]
             ["config_version"],
-            "empty-majority-core-2026-12-23-v1")
+            "empty-majority-core-2026-12-28-v2")
 
     def test_gate_failed_never_pads_and_no_bet_list(self):
         vs = pool(2) + [leg(9, conf=99.0, thin_data=True),
@@ -126,7 +130,7 @@ class TestShortSlipsBoard(unittest.TestCase):
         self.assertEqual(doc["board_type"], "main")
         self.assertEqual(
             doc["empty_majority_gate"]["config_version"],
-            "empty-majority-core-2026-12-23-v1")
+            "empty-majority-core-2026-12-28-v2")
 
 
 if __name__ == "__main__":

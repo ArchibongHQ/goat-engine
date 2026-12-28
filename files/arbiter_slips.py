@@ -1,11 +1,17 @@
 """Final Arbiter slip set, live build.
 
-Owner decision 23 Dec 2026 18:22 WAT: twenty-one active
-categories, thirteen core and eight optional. Six categories
+Owner decision 23 Dec 2026 18:22 WAT, extended 28 Dec 2026:
+twenty-six active categories, thirteen core and thirteen
+optional including the five Best 40 categories. Six categories
 are retired and must not build on a new board. Feeling Lucky
 remains a separate WhatsApp-only special, not a board category.
-Arbiter final picks are the only booked pool. Engine picks print
-unbooked. One name, one definition, one pool. Layout version is
+Arbiter final picks are the booked pool for the existing
+categories. The Best 40 engine pool categories are the owner
+named exception, defined here with their pool and ranking named;
+their builder landed in slice 3 and builds them from the
+persisted engine legs, never from Arbiter finals. Booking
+landed in slice 4: a Best 40 row with legs is bookable, an
+empty row carries the reason named and no code. One name, one definition, one pool. Layout version is
 part of every slip key. Live by owner order 20 Dec 2026.
 """
 import json
@@ -13,6 +19,7 @@ import math
 import os
 
 import arbiter_card
+import best40_builder
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "arbiter_config.json")
@@ -40,8 +47,26 @@ _DEFS = [
     ("nonsenior", "NONSENIOR", "optional", 40, 40, "booked", "nonsenior"),
     ("overnight", "Overnight", "optional", 40, 40, "early", "overnight"),
     ("xg_10", "xG 10", "optional", 10, 10, "booked", "xg"),
+    # Best 40 five, Peter 28 Dec 2026. Status booked: built
+    # by the slice 3 builder from engine legs and booked in
+    # slice 4, never filled from Arbiter finals.
+    ("oracle_best_40", "Oracle only Best 40", "optional", 40, 40, "booked", "best40"),
+    ("goat_best_40", "GOAT only Best 40", "optional", 40, 40, "booked", "best40"),
+    ("oracle_goat_best_40", "Oracle and GOAT Best 40", "optional", 40, 40, "booked", "best40"),
+    ("agreement_best_40", "Oracle and GOAT Agreement 40", "optional", 40, 40, "booked", "best40"),
+    ("arbiter_best_40", "Arbiter Best 40", "optional", 40, 40, "booked", "best40"),
     ("feeling_lucky", "Feeling Lucky", "special", 10, 10, "whatsapp_only", None),
 ]
+
+# Best 40 pool and settled ranking per category, Peter
+# 28 Dec 2026. Forty is a cap, never a quota, none padded.
+BEST40_POOLS = {
+    "oracle_best_40": ("oracle", "oracle_rank"),
+    "goat_best_40": ("goat", "probability"),
+    "oracle_goat_best_40": ("oracle_goat", "hybrid_oracle_goat"),
+    "agreement_best_40": ("agreement", "weaker_probability"),
+    "arbiter_best_40": ("arbiter_final", "probability"),
+}
 
 RETIRED_KEYS = frozenset([
     "strongest_5", "top_3_treble", "three_odds_slip",
@@ -93,7 +118,8 @@ def definitions(cfg=None):
             "target": target,
             "status": status,
             "pool_tag": tag,
-            "pool": "arbiter_final_only",
+            "pool": BEST40_POOLS.get(key, ("arbiter_final_only", None))[0],
+            "rank_method": BEST40_POOLS.get(key, (None, None))[1],
             "trial": dict(trial) if status == "trial" else None,
         })
     validate_definitions(out)
@@ -220,7 +246,7 @@ def slip_metrics(legs, exposure):
     }
 
 
-def build_slips(final_picks, cfg=None):
+def build_slips(final_picks, cfg=None, engine_legs=None):
     """Build the final set from Arbiter final picks only.
 
     Three Odds allocates first, Lottery second, other core next
@@ -253,7 +279,54 @@ def build_slips(final_picks, cfg=None):
         "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
         "overnight", "lottery_ticket", "singles_basket",
         "feeling_lucky"}
+    best40_rows = None
+    if engine_legs is not None:
+        best40_rows = best40_builder.build_best40(
+            engine_legs, final_picks)
     for definition in sorted(definitions(cfg), key=allocation_rank):
+        if definition["pool_tag"] == "best40":
+            # Best 40 builder slice 3, booking slice 4, Peter
+            # 28 Dec 2026. Legs build from the persisted engine
+            # pools with the settled ranking, refill and exact
+            # agreement. A row with legs is bookable; an empty
+            # row is not, and carries no code and no link. No engine legs
+            # supplied records empty with the reason named,
+            # never filled from Arbiter finals, never padded.
+            # Optional class, so this never withholds.
+            if best40_rows is None:
+                row = {"legs": [], "qualified": 0, "census": {},
+                       "notes": [],
+                       "shortfall": "no engine legs supplied: "
+                                    "Best 40 pool absent, empty "
+                                    "with reason named"}
+            else:
+                row = best40_rows[definition["key"]]
+            legs = [_stamp_clean_floor(dict(leg), cfg)
+                    for leg in row["legs"]]
+            for leg in legs:
+                exposure[leg_identity(leg)] = exposure.get(
+                    leg_identity(leg), 0) + 1
+            slips.append({
+                "key": definition["key"],
+                "slip_key": definition["slip_key"],
+                "display": definition["display"],
+                "group": definition["group"],
+                "status": definition["status"],
+                "bookable": bool(legs),
+                "leg_identity_set": sorted(
+                    list(leg_identity(leg)) for leg in legs),
+                "legs": legs,
+                "qualified": row["qualified"],
+                "census": row["census"],
+                "notes": list(row["notes"]) + (
+                    [row["shortfall"]] if row["shortfall"] else []),
+                "empty_reason": row["shortfall"] if not legs else None,
+                "ships_short": len(legs) < definition["max_legs"],
+                "labelled_lottery": False,
+                "trial": None,
+                "metrics": slip_metrics(legs, exposure),
+            })
+            continue
         legs, seen_events = [], set()
         for pick in ranked:
             if len(legs) >= definition["max_legs"]:

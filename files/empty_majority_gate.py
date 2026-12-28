@@ -1,10 +1,12 @@
 """Shared feasible-core empty-majority gate.
 
-Peter decision, 23 Dec 2026 18:22 WAT: twenty-one active slip
-categories. Thirteen core categories carry the daily product
-promise and form the only empty-majority denominator. Eight
-optional categories still build and book when lawful, need a plain
-reason when empty, and never dilute or trigger the majority count.
+Peter decision, 23 Dec 2026 18:22 WAT, extended 28 Dec 2026:
+twenty-six active slip categories. Thirteen core categories
+carry the daily product promise and form the only empty-majority
+denominator. Thirteen optional categories, including the five
+Best 40 categories, still build and book when lawful, need a
+plain reason when empty, and never dilute or trigger the
+majority count. Oracle thin alone never blocks the board.
 Six categories are retired for new boards. Historical rows stay
 readable when the board record predates this config version.
 
@@ -19,7 +21,7 @@ import math
 import re
 
 
-CONFIG_VERSION = "empty-majority-core-2026-12-23-v1"
+CONFIG_VERSION = "empty-majority-core-2026-12-28-v2"
 CORE_CATEGORIES = (
     "three_odds", "lottery_ticket", "steady_2", "steady_5",
     "bold_10", "bold_20", "long_50", "long_100",
@@ -30,6 +32,14 @@ OPTIONAL_CATEGORIES = (
     "three_odds_enhanced", "halves_10", "value_picks",
     "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
     "overnight",
+    # Best 40 five, Peter 28 Dec 2026. Optional gate class:
+    # short or empty with the reason named, never withhold.
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40",
+)
+BEST40_CATEGORIES = (
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40",
 )
 RETIRED_CATEGORIES = (
     "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
@@ -95,10 +105,19 @@ DISPLAY_ALIASES = {
     "value_picks": "value_picks", "clean_sheet": "clean_sheet",
     "xg_10": "xg_10", "nonsenior": "nonsenior",
     "overnight": "overnight",
+    "oracle_best_40": "oracle_best_40",
+    "oracle_only_best_40": "oracle_best_40",
+    "goat_best_40": "goat_best_40",
+    "goat_only_best_40": "goat_best_40",
+    "oracle_goat_best_40": "oracle_goat_best_40",
+    "oracle_and_goat_best_40": "oracle_goat_best_40",
+    "agreement_best_40": "agreement_best_40",
+    "oracle_and_goat_agreement_40": "agreement_best_40",
+    "arbiter_best_40": "arbiter_best_40",
 }
 # Legacy rerun categories are historical records, not daily
 # board categories. They stay readable in partial old files and
-# never enter the twenty-one category denominator.
+# never enter the active category denominator.
 HISTORICAL_RERUN_CATEGORIES = frozenset({
     "top_10", "top_40", "over15_3odds", "top_5", "hundred_odds",
     "thousand_odds", "twenty_thousand_odds", "defensible_10",

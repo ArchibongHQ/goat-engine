@@ -12,8 +12,10 @@ class TestGoalRush(unittest.TestCase):
 
     def test_total_slips(self):
         # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active.
-        self.assertEqual(len(self.cfg["approved_slips"]), 21)
+        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active,
+        # then added five Best 40 categories 28 Dec 2026 for
+        # twenty-six active in total.
+        self.assertEqual(len(self.cfg["approved_slips"]), 26)
         self.assertIn("goal_rush", self.cfg["approved_slips"])
         self.assertEqual(self.cats["goal_rush"]["display"], "Goal Rush")
         self.assertEqual(self.cats["goal_rush"]["max_legs"], 8)

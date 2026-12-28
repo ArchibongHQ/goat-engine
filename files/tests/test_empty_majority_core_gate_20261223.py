@@ -1,6 +1,7 @@
 """Empty-majority core gate, Peter decision 23 Dec 2026 18:22 WAT.
 
-Twenty-one active categories: thirteen core, eight optional and
+Twenty-six active categories since Peter 28 Dec 2026 Best 40
+five joined optional: thirteen core, thirteen optional and
 overlap exempt, six retired. One empty slip must not withhold a
 board. Optional slips must neither rescue nor sink the core.
 Feasibility is recomputed from the frozen lawful pool, never from
@@ -75,10 +76,12 @@ def feasible_pool():
 
 
 class ClassificationTest(unittest.TestCase):
-    def test_config_has_twenty_one_active_and_six_retired(self):
+    def test_config_has_twenty_six_active_and_six_retired(self):
+        # Test-change-reason: Peter 28 Dec 2026 Best 40 five
+        # joined the optional class, 21 active became 26.
         cfg = slip_builder.load_config(
             os.path.join(STAGE, "slips_config.json"))
-        self.assertEqual(len(cfg["approved_slips"]), 21)
+        self.assertEqual(len(cfg["approved_slips"]), 26)
         self.assertEqual(
             {c["name"] for c in cfg["categories"]
              if c.get("gate_class") == "core"},
@@ -121,7 +124,9 @@ class GateRuleTest(unittest.TestCase):
             doc(filled, pool=feasible_pool()), stage="prebooking")
         self.assertTrue(result["passed"], result["failures"])
         self.assertEqual(result["empty_core"], ["goal_rush"])
-        self.assertEqual(len(result["optional_empty"]), 8)
+        # Test-change-reason: thirteen optional since
+        # Peter 28 Dec 2026 Best 40 five.
+        self.assertEqual(len(result["optional_empty"]), 13)
 
     def test_optional_full_and_collapsed_core_is_information(self):
         # Test-change-reason: Peter 24 Dec 2026 discard
@@ -403,7 +408,9 @@ class SurfaceRegressionTest(unittest.TestCase):
     def test_arbiter_builder_has_only_active_board_categories(self):
         definitions = arbiter_slips.definitions()
         board = [d for d in definitions if d["gate_class"] != "special"]
-        self.assertEqual(len(board), 21)
+        # Test-change-reason: twenty-six active since
+        # Peter 28 Dec 2026 Best 40 five.
+        self.assertEqual(len(board), 26)
         self.assertEqual({d["key"] for d in board
                           if d["gate_class"] == "core"},
                          set(gate.CORE_CATEGORIES))
@@ -460,8 +467,10 @@ class SurfaceRegressionTest(unittest.TestCase):
             cfg, board)
         self.assertEqual([row["category"] for row in ordered[:2]],
                          ["three_odds", "lottery_ticket"])
+        # Test-change-reason: thirteen optional since
+        # Peter 28 Dec 2026 Best 40 five.
         self.assertEqual(
-            {row["category"] for row in ordered[-8:]},
+            {row["category"] for row in ordered[-13:]},
             set(gate.OPTIONAL_CATEGORIES))
 
     def test_early_board_honest_empty_not_main(self):

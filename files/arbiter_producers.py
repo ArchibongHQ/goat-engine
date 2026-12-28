@@ -1494,6 +1494,21 @@ def _produce_oracle_card(packet, event_id, now_ts, verified):
         if _is_number(chosen.get("push")) else None,
         "oracle_odds": chosen.get("odds"),
         "oracle_chosen_by": chosen.get("chosen_by"),
+        # Best 40 slice 1: Oracle rank fields travel as named
+        # core fields, read from Oracle's chosen record exactly
+        # as supplied. Missing or malformed values stay None so
+        # the persisted leg can name itself unrankable instead
+        # of ranking on an invented number.
+        "oracle_data_tier": chosen.get("data_tier")
+        if isinstance(chosen.get("data_tier"), int)
+        and not isinstance(chosen.get("data_tier"), bool) else None,
+        "oracle_story_family": story if isinstance(story, str)
+        and story.strip() else None,
+        "oracle_story_strength": float(strength)
+        if _is_number(strength) else None,
+        "oracle_p_stats": _probability(chosen.get("p_stats")),
+        "oracle_delta_p": float(chosen["delta_p"])
+        if _is_number(chosen.get("delta_p")) else None,
         "oracle_caveats": chosen.get("caveats") or [],
     })
     if _is_number(chosen.get("ev")):

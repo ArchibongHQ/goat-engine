@@ -132,6 +132,10 @@ class TestRegenDriverWiring(unittest.TestCase):
             # board generation identity beside slip_builder, so
             # the fake live dir stages it too or the run folder
             # import dies before the fallback path is proven.
+            # Test-change-reason: slip_builder hard-imports
+            # best40_builder since the five Best 40 categories
+            # landed 28 Dec 2026, so the fake live dir stages
+            # it too or the run-folder import dies.
             # Test-change-reason: lane 1133 makes the driver
             # hard import booking_journal for duplicate-key
             # journal refusal, and booking_journal imports
@@ -139,7 +143,8 @@ class TestRegenDriverWiring(unittest.TestCase):
             for mod in ("market_register.py", "one_engine.py",
                         "empty_majority_gate.py", "run_date.py",
                         "board_generation.py",
-                        "claimed_probability.py", "booking_journal.py",
+                        "claimed_probability.py", "best40_builder.py",
+                        "booking_journal.py",
                         "booking_links.py"):
                 shutil.copy(os.path.join(STAGE, mod),
                             os.path.join(live, mod))

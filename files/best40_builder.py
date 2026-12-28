@@ -1,0 +1,938 @@
+"""Best 40 builder, slice 3, Peter 28 Dec 2026.
+
+Builds the five Best 40 categories from the engine legs slice 1
+persists per fixture and from Arbiter final signed selections.
+Settled rules, lane 4659 and lane 4681: forty is a cap, never a
+quota, none padded from another engine, short or empty rows
+print the reason named, optional gate class so a thin day never
+withholds the board, and Oracle thin alone never blocks through
+the core gate. Booking, report naming and SportyBet links are
+slice 4, so rows built here carry no code and no link.
+
+Ranking is exactly the settled hybrid. Oracle legs rank by the
+Oracle rank method: data tier first, lower tier better, then
+story strength percentile inside its own story family, then
+stats chance, then event identity, with the data tier, stats
+chance, delta fallback where story strength is absent.
+Probability is never substituted for the Oracle rank. GOAT and
+Arbiter legs rank by probability, ties by edge, kickoff, event
+identity. The combined category takes Oracle best 20 plus GOAT
+best 20 with one leg per fixture and refill. Agreement takes
+exact identity only, ranked by the weaker engine probability.
+
+Hybrid fix, lane 4816: dedupe is cycle safe and prefers a
+usable duplicate over a malformed copy, one leg event per
+engine pool with repeats counted, and agreement near reasons
+name an event mismatch first. Hybrid fix 2, lane 4831:
+canonical form is depth bounded with a safe repr fallback, so
+deep or hostile extra fields never raise, and identity parts
+must be bounded text in leg cleaning, so a non text market,
+outcome or specifier counts malformed and never coerces into
+an exact agreement. Hybrid fix 3, lane 4850: event identity
+keeps the settled frozen record shape, a bounded integer
+event and its text form are the same event normalised once
+by magnitude bound before any text conversion, kickoff reads
+through a safe text bound, and canonical dict order includes
+the value form so deep key collisions order deterministically
+under shuffle. Hybrid fix 4, lane 4873: only plain int,
+float, str and dict shapes read as lawful values, so a
+hostile subclass whose text, magnitude, comparison or hash
+raises or lies counts malformed or unrankable instead of
+raising out of the builder or inventing identity.
+Security fix 4, lane 4876: known fields data tier, story
+family and kickoff clean in leg cleaning, so an unclean
+value drops at the shared root instead of echoing into
+agreement, Arbiter or GOAT legs. Hybrid fix 5, lane 4887:
+plain shape checks run before any truthiness test on
+supplied data, so a value whose bool raises fails closed
+as a named fault or an empty container instead of raising
+out of the builder. Security fix 5, lane 4894: rankable
+travels only as a plain boolean and chosen_engine only as
+exact goat or oracle text, cleaned in leg cleaning like
+the other known fields, so an unclean value drops at the
+shared root instead of echoing into Oracle, agreement or
+Arbiter legs. Output allowlist, lane 4913, Option A from
+lanes 4906 and 4910: leg cleaning rebuilds each leg field
+by field from the exact allowlist a named consumer reads,
+so no unnamed field travels and cleaning known fields one
+by one is no longer the closure proof. A present
+market_id travels only as bounded text or None, and any
+other shape excludes the leg counted identity_fault,
+because booking identity that cannot bind exactly fails
+closed. Honest shape change: a direct supplied integer or
+oversized market_id excludes the leg, and Arbiter row
+legs lose core final fields such as claimed_probability,
+slip_score and tags. Core slips, finals, verdicts and the
+persisted engine leg record keep every field. Only Best
+40 builder output legs change, and scoring reads claimed
+probability from the board record final, never a slip leg.
+Allowlist security fix, lane 4936: kept text fields refuse
+control, format and default ignorable characters at the
+shared cleaning root, so a bidi override, zero width shape
+or newline in identity, market_id, kickoff or story family
+never echoes into a category row, and every kept numeric
+field carries a named sane range, so odds, edge, rank
+numbers and lower bound ev cannot echo huge or overflow
+combined odds to infinity. Honest accented and decomposed
+text stays lawful.
+
+Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
+into this builder are the midrank story percentile, Oracle rank
+field validation recomputed from leg fields with invalid fields
+named, deterministic duplicate fixture and final dedupe, rank
+rule and gate class printed on every row, agreement near reason
+classification with odds mismatch named, and combined refill
+census detail. Slice 1 input shape, wiring and expected return
+edge stay Muse. PR 1150 stays unmerged extraction source.
+
+Pure and deterministic: no file, network or clock reads. A leg
+whose origin is unknown, whose identity is incomplete, or
+whose booking identity fault is named is excluded and counted
+in the census, never dressed as another engine and never
+invented. Oracle No bet contributes no Oracle leg and no
+agreement leg.
+"""
+import math
+import unicodedata
+
+CAP = 40
+HALF = 20
+
+CATEGORIES = ("oracle_best_40", "goat_best_40",
+              "oracle_goat_best_40", "agreement_best_40",
+              "arbiter_best_40")
+
+GATE_CLASS = "optional"
+
+# Rank rule printed on every row so no reader guesses the order.
+RANK_RULES = {
+    "oracle_best_40": "oracle rank: data tier, story strength "
+                      "percentile inside its own story family, "
+                      "stats chance, event identity; fallback "
+                      "without strength: data tier, stats chance, "
+                      "delta, event identity",
+    "goat_best_40": "goat probability, then edge, kickoff, "
+                    "event identity",
+    "oracle_goat_best_40": "oracle best 20 by oracle rank plus "
+                           "goat best 20 by probability, one leg "
+                           "per fixture with refill from the "
+                           "same half",
+    "agreement_best_40": "weaker engine probability, then mean "
+                         "chance, edge, kickoff, event identity; "
+                         "exact identity only",
+    "arbiter_best_40": "arbiter final probability, then edge, "
+                       "kickoff, event identity",
+}
+
+
+def _num(value):
+    """Finite number or None. Booleans are never numbers here.
+
+    A huge integer is refused by magnitude first, because the
+    finite check converts to float and that conversion raises
+    before any bound can refuse the value.
+    """
+    # Plain shapes only. A subclass can lie about magnitude
+    # or raise on comparison, so it is never a number here.
+    if type(value) is int:
+        if abs(value) >= 10 ** 308:
+            return None
+        return float(value)
+    if type(value) is float and math.isfinite(value):
+        return value
+    return None
+
+
+# Longest lawful identity part, same bound replay applies.
+MAX_IDENTITY_TEXT = 256
+
+# Named sane numeric ranges, lane 4936. The odds cap keeps
+# forty capped legs combined finite, 1e6 to the 40 is 1e240.
+# Edge and lower bound ev are expected value fractions, so
+# the same cap bounds them. Delta p is a probability
+# difference. Story strength ranks by percentile inside its
+# family, so a wide named bound keeps honest scores and
+# refuses echo shapes. Data tiers are small rank classes.
+MAX_ODDS = 1_000_000.0
+NUMERIC_RANGES = {
+    "edge": (-1.0, MAX_ODDS),
+    "lower_bound_ev": (-1.0, MAX_ODDS),
+    "story_strength": (-1_000_000.0, 1_000_000.0),
+    "p_stats": (0.0, 1.0),
+    "delta_p": (-1.0, 1.0),
+}
+MAX_DATA_TIER = 1000
+
+# Default ignorable shapes outside the refused unicode
+# categories, lane 4936: combining grapheme joiner, Hangul
+# fillers, Khmer inherent, Mongolian variation selectors,
+# braille blank, Hangul filler letters, variation
+# selectors and the variation selector supplement. Honest
+# combining accents are not in this set and stay lawful.
+_IGNORABLE_RANGES = (
+    (0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+    (0xE0100, 0xE01EF),
+)
+_REFUSED_CATEGORIES = frozenset(
+    ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+
+
+def _clean_text(value):
+    """True where plain text carries no spoofing shape.
+
+    Control, format, surrogate, private use, unassigned and
+    unicode line or paragraph separator characters refuse,
+    with the default ignorable set above. Markup text stays
+    data for consumers to escape, as earlier lanes named.
+    """
+    if type(value) is not str:
+        return False
+    for char in value:
+        if unicodedata.category(char) in _REFUSED_CATEGORIES:
+            return False
+        code = ord(char)
+        if any(low <= code <= high
+               for low, high in _IGNORABLE_RANGES):
+            return False
+    return True
+
+
+def _event_key(event):
+    """Bounded text key for an event identity, or None.
+
+    Settled frozen record shape: event identity arrives as
+    text or as an integer, and both forms name the same
+    event, so a bounded integer normalises to its text form
+    here, once. The integer is refused by magnitude first,
+    because converting a huge integer to text raises before
+    any length check can run. Bool, empty text, oversized
+    text and every other shape read None, malformed.
+    """
+    if type(event) is str:
+        if event and len(event) <= MAX_IDENTITY_TEXT \
+                and _clean_text(event):
+            return event
+        return None
+    if type(event) is not int:
+        return None
+    if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
+        return None
+    return str(event)
+
+
+def _fault_named(value):
+    """True where a booking identity fault is named.
+
+    Plain falsy shapes, None, False, zero and empty text,
+    name no fault. Every other shape fails closed as a
+    named fault, and truthiness is never tested on supplied
+    data, so a value whose bool raises cannot escape.
+    """
+    if value is None or value is False:
+        return False
+    if type(value) in (int, float, str) and not value:
+        return False
+    return True
+
+
+def _plain_rows(value):
+    """Rows from a plain list or tuple container, else empty.
+
+    A hostile container subclass whose bool or iteration
+    raises reads empty here instead of raising, because
+    truthiness and iteration never run on supplied shapes.
+    """
+    return value if type(value) in (list, tuple) else []
+
+
+def _identity(leg):
+    # Cleaned legs only: leg cleaning normalises the event
+    # key once and requires exact bounded text for market,
+    # specifier and outcome, so nothing coerces here.
+    return (leg.get("event_id") or "", leg.get("market") or "",
+            leg.get("specifier") or "",
+            leg.get("outcome") or "")
+
+
+def _edge(leg):
+    """Recorded edge, else probability times odds minus one."""
+    edge = _num(leg.get("edge"))
+    if edge is not None:
+        return edge
+    p, odds = _num(leg.get("probability")), _num(leg.get("odds"))
+    if p is None or odds is None:
+        return 0.0
+    return p * odds - 1.0
+
+
+def _kickoff(leg):
+    """Kickoff sort text, sentinel last for every other shape.
+
+    Only plain bounded text ranks as itself. A hostile or
+    non text kickoff never converts, so ranking never raises
+    on an extra field, and the leg ranks last on this tie
+    break instead of dropping.
+    """
+    value = leg.get("kickoff")
+    if type(value) is str and value and len(value) <= 64:
+        return value
+    return "9999"
+
+
+def _fixture_event(row):
+    """Event identity of a fixture row from its engine legs."""
+    for engine in ("goat", "oracle"):
+        leg = row.get(engine)
+        if type(leg) is dict:
+            key = _event_key(leg.get("event_id"))
+            if key is not None:
+                return key
+    return None
+
+
+_CANONICAL_DEPTH = 32
+
+
+def _safe_repr(value):
+    """Repr text, or the type name when repr itself raises."""
+    try:
+        return repr(value)
+    except Exception:
+        return "<unrepresentable>"
+
+
+def _canonical(value, seen=(), depth=0):
+    """Cycle safe canonical text form, never raises on shape.
+
+    Dict entries sort by key form and value form together,
+    so mixed type keys never compare against each other and
+    deep keys with one shared truncated form still order
+    deterministically under insertion shuffle. A value already on
+    the current path renders as a cycle marker instead of
+    recursing forever. Nesting past the depth bound renders
+    as a deep marker, and a value whose repr raises renders
+    by type name, so hostile extra fields never raise out of
+    the builder. Used only to choose between duplicates
+    deterministically, never printed to a reader.
+    """
+    if depth > _CANONICAL_DEPTH:
+        return "{deep}"
+    try:
+        if isinstance(value, dict):
+            if id(value) in seen:
+                return "{cycle}"
+            seen = seen + (id(value),)
+            items = sorted(
+                ((_canonical(key, seen, depth + 1),
+                  _canonical(item, seen, depth + 1))
+                 for key, item in list(value.items())))
+            return "{" + ",".join(
+                key + ":" + item for key, item in items) + "}"
+        if isinstance(value, (list, tuple)):
+            if id(value) in seen:
+                return "[cycle]"
+            seen = seen + (id(value),)
+            return "[" + ",".join(
+                _canonical(item, seen, depth + 1)
+                for item in value) + "]"
+        if isinstance(value, (set, frozenset)):
+            return "{" + ",".join(sorted(
+                _canonical(item, seen, depth + 1)
+                for item in value)) + "}"
+    except Exception:
+        return type(value).__name__ + ":<unreadable>"
+    return type(value).__name__ + ":" + _safe_repr(value)
+
+
+def _dedupe_rows(rows, event_of, score_of=None):
+    """One row per event identity, duplicates counted.
+
+    Duplicate rows would allow one fixture twice in one slip.
+    A usable row beats a malformed copy: score_of counts the
+    usable legs a row carries, higher wins in either input
+    position, and canonical content breaks ties so a shuffled
+    input keeps the same row. Rows without an event identity
+    stay for the malformed path.
+    Returns (kept rows, duplicate count).
+    """
+    def order(row):
+        score = score_of(row) if score_of else 0
+        return (event_of(row) or "", -score, _canonical(row))
+
+    kept, seen, duplicates = [], set(), 0
+    for row in sorted(rows, key=order):
+        event = event_of(row)
+        if event is not None:
+            if event in seen:
+                duplicates += 1
+                continue
+            seen.add(event)
+        kept.append(row)
+    return kept, duplicates
+
+
+def _clean_leg(leg, engine, census):
+    """One usable leg copy, or None with the exclusion counted.
+
+    Origin must read exactly the pool engine, identity must be
+    complete, odds and probability must be real numbers, and a
+    named booking identity fault fails closed. Nothing is
+    repaired by guessing.
+    """
+    if type(leg) is not dict:
+        census["malformed"] += 1
+        return None
+    if type(leg.get("engine")) is not str \
+            or leg.get("engine") != engine:
+        census["unknown_origin"] += 1
+        return None
+    # Exact identity means exact market, specifier and
+    # outcome text. A non text market, outcome or specifier
+    # counts malformed here and never coerces into an exact
+    # agreement downstream. The event key normalises the
+    # settled integer form once, by magnitude bound. Each
+    # part is bounded so identity output stays bounded.
+    event_key = _event_key(leg.get("event_id"))
+    market, outcome = leg.get("market"), leg.get("outcome")
+    specifier = leg.get("specifier")
+    if event_key is None \
+            or type(market) is not str or not market \
+            or len(market) > MAX_IDENTITY_TEXT \
+            or not _clean_text(market) \
+            or type(outcome) is not str or not outcome \
+            or len(outcome) > MAX_IDENTITY_TEXT \
+            or not _clean_text(outcome) \
+            or not (specifier is None
+                    or type(specifier) is str) \
+            or len(specifier or "") > MAX_IDENTITY_TEXT \
+            or not _clean_text(specifier or ""):
+        census["malformed"] += 1
+        return None
+    if _fault_named(leg.get("booking_identity_fault")):
+        census["identity_fault"] += 1
+        return None
+    # Market identity binds exactly or not at all, lane
+    # 4913. A present market_id travels only as bounded
+    # non blank text, or None where the producer recorded
+    # none. An integer, oversized, blank or hostile shape
+    # excludes the leg counted identity_fault, because the
+    # generic leg builder would otherwise stringify it
+    # into a booking identity no source stated.
+    if "market_id" in leg:
+        market_id = leg["market_id"]
+        if market_id is not None and (
+                type(market_id) is not str
+                or not market_id.strip()
+                or len(market_id) > MAX_IDENTITY_TEXT
+                or not _clean_text(market_id)):
+            census["identity_fault"] += 1
+            return None
+    odds, p = _num(leg.get("odds")), _num(leg.get("probability"))
+    if odds is None or odds <= 1.0 or odds > MAX_ODDS \
+            or p is None \
+            or not 0.0 < p < 1.0:
+        census["malformed"] += 1
+        return None
+    # Output allowlist, lane 4913 Option A. The leg is
+    # rebuilt field by field from the exact list lanes
+    # 4906 and 4910 proved against real consumers. Nothing
+    # unnamed travels, so a huge, hostile or markup extra
+    # field cannot echo into a category row, and the
+    # rankable and chosen_engine cleaning lane 4894 added
+    # in place is subsumed here, never cleaned twice.
+    # booking_identity_fault and unrankable_reason drop:
+    # a named fault already excluded the leg above, and
+    # census unrankable_reasons is the named surface.
+    out = {"engine": engine, "event_id": event_key,
+           "market": market, "specifier": specifier or "",
+           "outcome": outcome, "odds": odds, "probability": p}
+    if "market_id" in leg:
+        out["market_id"] = leg["market_id"]
+    # Known numeric fields travel only as finite numbers. A
+    # huge integer edge or rank value is dropped here, never
+    # echoed into an output leg where serialising it raises,
+    # and the rank gate still names a dropped rank field.
+    # lower_bound_ev stays finite or dropped, because the
+    # clean floor stamp in arbiter_slips reads it and
+    # dropping an honest value would stamp the leg below
+    # floor.
+    numeric = ("edge",) + (
+        ("story_strength", "p_stats", "delta_p")
+        if engine == "oracle" else
+        ("lower_bound_ev",) if engine == "arbiter" else ())
+    for name in numeric:
+        if name in leg:
+            number = _num(leg[name])
+            low, high = NUMERIC_RANGES[name]
+            # Probability shaped fields sit strictly inside
+            # their range, the rank gate rule for p_stats.
+            inside = number is not None and (
+                low < number < high if name == "p_stats"
+                else low <= number <= high)
+            if inside:
+                out[name] = number
+    # Data tier, story family and kickoff travel only in
+    # their clean shape, lane 4876. An unclean value drops
+    # here at the shared root and the rank gate still names
+    # a dropped rank field, so nothing is repaired by
+    # guessing and no category invents the field back. A
+    # text data tier on an Arbiter final drops with the
+    # other core final fields.
+    if engine == "oracle" and "data_tier" in leg:
+        tier = leg["data_tier"]
+        if (type(tier) is int
+                and 0 <= tier <= MAX_DATA_TIER) \
+                or (type(tier) is float
+                    and math.isfinite(tier)
+                    and tier.is_integer()
+                    and 0 <= tier <= MAX_DATA_TIER):
+            out["data_tier"] = tier
+    if engine == "oracle" and "story_family" in leg:
+        family = leg["story_family"]
+        if type(family) is str and family.strip() \
+                and len(family) <= MAX_IDENTITY_TEXT \
+                and _clean_text(family):
+            out["story_family"] = family
+    if "kickoff" in leg:
+        kickoff = leg["kickoff"]
+        if type(kickoff) is str and kickoff \
+                and len(kickoff) <= 64 and _clean_text(kickoff):
+            out["kickoff"] = kickoff
+    # Rankable travels only as a plain boolean and
+    # chosen_engine only as exact goat or oracle text, lane
+    # 4894, so the rank gate still names rankable_flag for
+    # plain false and census split and the leg agree.
+    if engine == "oracle" and "rankable" in leg \
+            and type(leg["rankable"]) is bool:
+        out["rankable"] = leg["rankable"]
+    if engine == "arbiter" and "chosen_engine" in leg:
+        chosen = leg["chosen_engine"]
+        if type(chosen) is str and chosen in ("goat", "oracle"):
+            out["chosen_engine"] = chosen
+    # Signed final provenance travels on Arbiter legs only,
+    # exact text, so no engine leg can dress itself as a
+    # signed final on the row.
+    if engine == "arbiter" \
+            and type(leg.get("source")) is str \
+            and leg["source"] == "arbiter_final":
+        out["source"] = "arbiter_final"
+    return out
+
+
+def _usable(leg, engine):
+    """True when a leg cleans usable, census discarded."""
+    if leg is None:
+        return False
+    census = {"unknown_origin": 0, "identity_fault": 0,
+              "malformed": 0}
+    return _clean_leg(leg, engine, census) is not None
+
+
+def _fixture_score(row):
+    """Usable engine legs in a fixture row, for dedupe choice."""
+    return sum(1 for engine in ("goat", "oracle")
+               if _usable(row.get(engine), engine))
+
+
+def _final_score(pick):
+    """One when an Arbiter final is signed shape and usable."""
+    if type(pick.get("source")) is not str \
+            or pick.get("source") != "arbiter_final":
+        return 0
+    leg = dict(pick)
+    leg["engine"] = "arbiter"
+    return 1 if _usable(leg, "arbiter") else 0
+
+
+def _unique_events(legs, census):
+    """One leg per event identity in one engine pool.
+
+    The same leg event under two fixture rows is one fixture,
+    however the rows named it. First leg in deterministic
+    fixture order wins, repeats counted by name.
+    """
+    kept, seen = [], set()
+    for leg in legs:
+        if leg["event_id"] in seen:
+            census["duplicate_leg_events"] = \
+                census.get("duplicate_leg_events", 0) + 1
+            continue
+        seen.add(leg["event_id"])
+        kept.append(leg)
+    census.setdefault("duplicate_leg_events", 0)
+    return kept
+
+
+def _probability_key(leg):
+    return (-leg["probability"], -_edge(leg), _kickoff(leg),
+            leg["event_id"], _identity(leg))
+
+
+def _ranked_probability(legs):
+    return sorted(legs, key=_probability_key)
+
+
+def _ranked_oracle(legs, census):
+    """Oracle rank method exactly, unrankable excluded named."""
+    rankable = []
+    reasons = census.setdefault("unrankable_reasons", {})
+    for leg in legs:
+        # Recompute the rank gate from leg fields so a stale
+        # rankable flag cannot dress an invalid leg as rankable.
+        # Data tier is zero based in the slice 1 persisted shape.
+        invalid = []
+        tier = leg.get("data_tier")
+        # An integral float tier, as JSON numbers can arrive,
+        # reads as that tier. Boolean and non integral values
+        # stay unrankable with the field named.
+        if type(tier) is float and tier.is_integer():
+            tier = int(tier)
+        if type(tier) is not int \
+                or tier < 0 or tier > MAX_DATA_TIER:
+            # Magnitude bound before any text conversion or
+            # output echo, same bound as identity parts.
+            invalid.append("data_tier")
+        family = leg.get("story_family")
+        if type(family) is not str or not family.strip() \
+                or len(family) > MAX_IDENTITY_TEXT:
+            invalid.append("story_family")
+        p_stats = _num(leg.get("p_stats"))
+        if p_stats is None or not 0.0 < p_stats < 1.0:
+            invalid.append("p_stats")
+        delta = _num(leg.get("delta_p"))
+        if delta is None or not -1.0 <= delta <= 1.0:
+            invalid.append("delta_p")
+        if leg.get("rankable") is False and not invalid:
+            invalid.append("rankable_flag")
+        if invalid:
+            census["unrankable"] += 1
+            for name in invalid:
+                reasons[name] = reasons.get(name, 0) + 1
+            continue
+        leg["data_tier"], leg["story_family"] = tier, family
+        rankable.append(leg)
+    families = {}
+    for leg in rankable:
+        strength = _num(leg.get("story_strength"))
+        if strength is not None:
+            families.setdefault(leg["story_family"], []).append(strength)
+    for values in families.values():
+        values.sort()
+
+    def percentile(leg):
+        # Midrank percentile: equal strengths share one value and
+        # a family with one measured leg gives it 0.5, so a
+        # singleton family never inflates to the top.
+        values = families.get(leg["story_family"]) or []
+        strength = _num(leg.get("story_strength"))
+        if strength is None or not values:
+            return None
+        below = sum(1 for v in values if v < strength)
+        equal = sum(1 for v in values if v == strength)
+        return (below + 0.5 * equal) / len(values)
+
+    def key(leg):
+        pct = percentile(leg)
+        if pct is not None:
+            return (int(leg["data_tier"]), 0, -pct,
+                    -float(leg["p_stats"]), 0.0,
+                    leg["event_id"], _identity(leg))
+        # Settled fallback where story strength is absent:
+        # data tier, stats chance, delta. Never probability.
+        return (int(leg["data_tier"]), 1, 0.0,
+                -float(leg["p_stats"]), -float(leg["delta_p"]),
+                leg["event_id"], _identity(leg))
+
+    return sorted(rankable, key=key)
+
+
+def _row(category, legs, qualified, census, shortfall, notes):
+    return {"legs": legs, "qualified": qualified,
+            "census": census, "shortfall": shortfall,
+            "notes": notes, "gate_class": GATE_CLASS,
+            "cap": CAP, "rank_rule": RANK_RULES[category],
+            "leg_identities": [_identity(leg) for leg in legs]}
+
+
+def _shortfall(name, legs, pool_label, pool_count):
+    if len(legs) >= CAP:
+        return None
+    return ("%s short: %d leg(s) from %s %d, cap %d is never "
+            "a quota, none padded"
+            % (name, len(legs), pool_label, pool_count, CAP))
+
+
+def build_best40(engine_legs_by_fixture, final_picks):
+    """Build the five Best 40 rows.
+
+    Inputs: per fixture engine leg records in the slice 1
+    persisted shape, each a dict with goat, oracle and
+    agreement keys, and Arbiter final signed picks. Returns a
+    dict keyed by category with legs, qualified pool count,
+    census, shortfall reason or None, notes, and the leg
+    identity set slice 4 alias binding reads.
+    """
+    fixtures = [row for row in _plain_rows(engine_legs_by_fixture)
+                if type(row) is dict]
+    fixtures, duplicate_fixtures = _dedupe_rows(
+        fixtures, _fixture_event, _fixture_score)
+    goat_census = {"unknown_origin": 0, "identity_fault": 0,
+                   "malformed": 0, "no_bet": 0,
+                   "duplicate_fixtures": duplicate_fixtures}
+    oracle_census = dict(goat_census, unrankable=0)
+    goat_legs, oracle_legs = [], []
+    for row in fixtures:
+        if row.get("goat") is None:
+            goat_census["no_bet"] += 1
+        else:
+            leg = _clean_leg(row["goat"], "goat", goat_census)
+            if leg:
+                goat_legs.append(leg)
+        if row.get("oracle") is None:
+            oracle_census["no_bet"] += 1
+        else:
+            leg = _clean_leg(row["oracle"], "oracle", oracle_census)
+            if leg:
+                oracle_legs.append(leg)
+    goat_legs = _unique_events(goat_legs, goat_census)
+    oracle_legs = _unique_events(oracle_legs, oracle_census)
+    ranked_goat = _ranked_probability(goat_legs)
+    ranked_oracle = _ranked_oracle(oracle_legs, oracle_census)
+
+    out = {}
+    legs = ranked_oracle[:CAP]
+    notes = []
+    if oracle_census["unrankable"]:
+        notes.append("%d Oracle leg(s) unrankable, excluded with "
+                     "the reason named, never ranked on probability"
+                     % oracle_census["unrankable"])
+    out["oracle_best_40"] = _row(
+        "oracle_best_40",
+        legs, len(ranked_oracle), dict(oracle_census),
+        _shortfall("Oracle only Best 40", legs, "oracle pool",
+                   len(ranked_oracle)), notes)
+
+    legs = ranked_goat[:CAP]
+    out["goat_best_40"] = _row(
+        "goat_best_40",
+        legs, len(ranked_goat), dict(goat_census),
+        _shortfall("GOAT only Best 40", legs, "goat pool",
+                   len(ranked_goat)), [])
+
+    out["oracle_goat_best_40"] = _combined(
+        ranked_oracle, ranked_goat, oracle_census, goat_census,
+        duplicate_fixtures)
+    out["agreement_best_40"] = _agreement(fixtures,
+                                          duplicate_fixtures)
+    out["arbiter_best_40"] = _arbiter(final_picks)
+    return out
+
+
+def _combined(ranked_oracle, ranked_goat, oracle_census,
+              goat_census, duplicate_fixtures=0):
+    """Oracle best 20 plus GOAT best 20, one leg per fixture.
+
+    A shared fixture stays with the half where it ranks higher
+    inside its own half. The losing half refills with its next
+    best candidate that does not collide with a fixture already
+    in the slip. No cross engine number is ever compared: rank
+    position inside each half is the only comparison.
+    """
+    oracle_rank = {leg["event_id"]: i
+                   for i, leg in enumerate(ranked_oracle)}
+    goat_rank = {leg["event_id"]: i
+                 for i, leg in enumerate(ranked_goat)}
+    shared = {event for event in oracle_rank
+              if event in goat_rank
+              and oracle_rank[event] < HALF + len(ranked_goat)
+              and goat_rank[event] < HALF + len(ranked_oracle)}
+    # A fixture only contests when both halves would take it
+    # before refill, meaning inside each half best 20 window
+    # widened by the collisions ahead of it. The greedy fill
+    # below settles the rest by construction.
+    oracle_keeps, goat_keeps = set(), set()
+    rank_ties = []
+    for event in shared:
+        if oracle_rank[event] < HALF and goat_rank[event] < HALF:
+            if oracle_rank[event] <= goat_rank[event]:
+                oracle_keeps.add(event)
+                if oracle_rank[event] == goat_rank[event]:
+                    rank_ties.append(event)
+            else:
+                goat_keeps.add(event)
+
+    refills = {"oracle": [], "goat": []}
+    collisions = {"oracle": [], "goat": []}
+
+    def fill(ranked, keeps, taken, half):
+        legs = []
+        for index, leg in enumerate(ranked):
+            if len(legs) >= HALF:
+                break
+            event = leg["event_id"]
+            if event in taken or (
+                    event in (oracle_keeps | goat_keeps)
+                    and event not in keeps):
+                collisions[half].append(event)
+                continue
+            legs.append(leg)
+            taken.add(event)
+            if index >= HALF:
+                refills[half].append(event)
+        return legs
+
+    taken = set()
+    oracle_half = fill(ranked_oracle, oracle_keeps, taken, "oracle")
+    goat_half = fill(ranked_goat, goat_keeps, taken, "goat")
+    legs = oracle_half + goat_half
+    census = {"oracle_pool": len(ranked_oracle),
+              "goat_pool": len(ranked_goat),
+              "oracle_half": len(oracle_half),
+              "goat_half": len(goat_half),
+              "shared_fixtures": len(
+                  set(oracle_rank) & set(goat_rank)),
+              "shared_fixture_ids": sorted(
+                  set(oracle_rank) & set(goat_rank)),
+              "contested_fixture_ids": sorted(
+                  oracle_keeps | goat_keeps),
+              "rank_ties_kept_by_oracle": sorted(rank_ties),
+              "refills": refills,
+              "collisions_skipped": collisions,
+              "duplicate_fixtures": duplicate_fixtures,
+              "oracle_unrankable": oracle_census["unrankable"]}
+    short_parts = []
+    if len(oracle_half) < HALF:
+        short_parts.append(
+            "oracle half short: %d of %d from oracle pool %d"
+            % (len(oracle_half), HALF, len(ranked_oracle)))
+    if len(goat_half) < HALF:
+        short_parts.append(
+            "goat half short: %d of %d from goat pool %d"
+            % (len(goat_half), HALF, len(ranked_goat)))
+    shortfall = ("Oracle and GOAT Best 40 short: "
+                 + "; ".join(short_parts)
+                 + ", none padded across engines"
+                 if short_parts else None)
+    return _row("oracle_goat_best_40", legs,
+                len(ranked_oracle) + len(ranked_goat),
+                census, shortfall, [])
+
+
+def _agreement(fixtures, duplicate_fixtures=0):
+    """Exact agreement only, weaker probability first."""
+    census = {"exact": 0, "near_excluded": 0, "oracle_no_bet": 0,
+              "goat_no_bet": 0, "unknown_origin": 0,
+              "identity_fault": 0, "malformed": 0,
+              "duplicate_fixtures": duplicate_fixtures,
+              "near_reasons": {}}
+    legs = []
+    seen_exact = set()
+    census["duplicate_leg_events"] = 0
+    for row in fixtures:
+        goat_raw, oracle_raw = row.get("goat"), row.get("oracle")
+        if oracle_raw is None:
+            census["oracle_no_bet"] += 1
+            continue
+        if goat_raw is None:
+            census["goat_no_bet"] += 1
+            continue
+        goat = _clean_leg(goat_raw, "goat", census)
+        oracle = _clean_leg(oracle_raw, "oracle", census)
+        if not goat or not oracle:
+            continue
+        if _identity(goat) != _identity(oracle):
+            census["near_excluded"] += 1
+            if goat["event_id"] != oracle["event_id"]:
+                reason = "different_event"
+            elif goat["market"] != oracle["market"]:
+                reason = "different_market"
+            elif (goat.get("specifier") or "") != \
+                    (oracle.get("specifier") or ""):
+                reason = "different_line"
+            else:
+                reason = "different_outcome"
+            near = census["near_reasons"]
+            near[reason] = near.get(reason, 0) + 1
+            continue
+        if oracle["event_id"] in seen_exact:
+            census["duplicate_leg_events"] = \
+                census.get("duplicate_leg_events", 0) + 1
+            continue
+        seen_exact.add(oracle["event_id"])
+        census["exact"] += 1
+        detail = row.get("agreement")
+        if type(detail) is not dict:
+            detail = {}
+        leg = dict(oracle)
+        leg["engine"] = "agreement"
+        leg["goat_probability"] = goat["probability"]
+        leg["oracle_probability"] = oracle["probability"]
+        leg["agreement_gap"] = abs(goat["probability"]
+                                   - oracle["probability"])
+        leg["weaker_probability"] = min(goat["probability"],
+                                        oracle["probability"])
+        leg["mean_probability"] = (goat["probability"]
+                                   + oracle["probability"]) / 2.0
+        # Odds mismatch named with both odds. Oracle odds stay
+        # on the leg for booking, never silently replaced.
+        leg["odds_mismatch"] = (
+            [goat["odds"], oracle["odds"]]
+            if goat["odds"] != oracle["odds"] else None)
+        leg["agreement_stamped"] = detail.get("stamped") is True
+        leg["agreement_strong"] = detail.get("strong") is True
+        legs.append(leg)
+
+    def key(leg):
+        weaker = min(leg["goat_probability"],
+                     leg["oracle_probability"])
+        mean = (leg["goat_probability"]
+                + leg["oracle_probability"]) / 2.0
+        return (-weaker, -mean, -_edge(leg), _kickoff(leg),
+                leg["event_id"], _identity(leg))
+
+    legs = sorted(legs, key=key)[:CAP]
+    notes = []
+    if census["near_excluded"]:
+        notes.append("%d near agreement fixture(s) excluded, "
+                     "exact identity only, never padded"
+                     % census["near_excluded"])
+    return _row("agreement_best_40", legs, census["exact"], census,
+                _shortfall("Oracle and GOAT Agreement 40", legs,
+                           "exact agreement pool from oracle pool",
+                           census["exact"]),
+                notes)
+
+
+def _arbiter(final_picks):
+    """Arbiter final signed selections only, probability first."""
+    census = {"unknown_origin": 0, "identity_fault": 0,
+              "malformed": 0, "duplicate_finals": 0,
+              "chosen_engine_split": {"goat": 0, "oracle": 0}}
+    picks = [pick for pick in _plain_rows(final_picks)
+             if type(pick) is dict]
+    picks, census["duplicate_finals"] = _dedupe_rows(
+        picks, lambda pick: _event_key(pick.get("event_id")),
+        _final_score)
+    legs = []
+    for pick in picks:
+        if type(pick.get("source")) is not str \
+                or pick.get("source") != "arbiter_final":
+            census["unknown_origin"] += 1
+            continue
+        leg = dict(pick)
+        leg["engine"] = "arbiter"
+        clean = _clean_leg(leg, "arbiter", census)
+        if clean:
+            legs.append(clean)
+    pool = len(legs)
+    legs = _ranked_probability(legs)[:CAP]
+    for leg in legs:
+        chosen = leg.get("chosen_engine")
+        if type(chosen) is str \
+                and chosen in census["chosen_engine_split"]:
+            census["chosen_engine_split"][chosen] += 1
+    return _row("arbiter_best_40", legs, pool, census,
+                _shortfall("Arbiter Best 40", legs,
+                           "arbiter final pool", pool), [])

@@ -130,7 +130,7 @@ _SCORE_KEYS = ("data_score_published", "story_data_score",
 _LEGACY_SCORE_KEYS = ("verdict_data_score", "data_score")
 # Categories exempt from the overlap cap are imported above
 # from empty_majority_gate, the one shared definition: the
-# eight optional categories plus Lottery and Singles Basket.
+# thirteen optional categories plus Lottery and Singles Basket.
 # The repetition warning counts only the categories the
 # overlap cap counted, or a lawful optional halves slip
 # and the overlap exempt Lottery inflate the warning.
