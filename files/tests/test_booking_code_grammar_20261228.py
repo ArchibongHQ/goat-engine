@@ -61,6 +61,22 @@ class BookingCodeGrammarTest(unittest.TestCase):
         self.assertEqual(
             booking_links.validate_share_code("FAILED"), "FAILED")
 
+    def test_trailing_newline_and_carriage_return_refuse(self):
+        # Lane 4962: Python dollar matches before a trailing
+        # newline, so match with a dollar anchor let a code
+        # plus newline validate and build a quoted link.
+        # fullmatch closes it. Whitespace refuses, as the
+        # docstring has always claimed.
+        for shape in ("ABC123\n", "ABC123\r", "ABC123\r\n",
+                      "\nABC123", "ABC123 ", " ABC123"):
+            with self.assertRaises(ValueError):
+                booking_links.validate_share_code(shape)
+            with self.assertRaises(ValueError):
+                booking_links.load_url(shape)
+            with self.assertRaises(ValueError):
+                booking_links.validated_code_info(
+                    {"shareCode": shape})
+
     def test_mint_response_outside_grammar_stores_no_code(self):
         # A share response outside the grammar raises by shape
         # only, so validated_code_info returns no code to store.

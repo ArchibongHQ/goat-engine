@@ -9,6 +9,7 @@
 // instead of hiding it. Proof of booking stays journal,
 // reload identity and the fresh board link click.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   cleanServedRow, dashboard51Surface, linkStatusFor,
@@ -27,6 +28,7 @@ const REFUSED = [
   '----', // four hyphens
   '1234', // four digits
   'STEADY5', // seven character fake code shape
+  'ABC123\n', // trailing newline
 ];
 
 test('non grammar shapes refuse: no code, no link, code_refused', () => {
@@ -82,4 +84,55 @@ test('dashboard 51 surface strips a non grammar code with invalid reason', () =>
   assert.equal(steady.loadUrl, null);
   assert.notEqual(steady.status, 'booked');
   assert.match(steady.label, /invalid/i);
+});
+
+// Lane 4962: the public app client is the last fence. Server
+// stripping cannot help a served row that still carries a
+// wide shape, so sportyLink and slipCards in app.js share
+// the same strict six grammar. The render functions are
+// lifted from the shipped client source, never copied, so
+// this test fails if the client grammar drifts wide again.
+function clientRender() {
+  const src = readFileSync(
+    new URL('../public-app/app.js', import.meta.url), 'utf8');
+  const explainer = src.slice(
+    src.indexOf('const explainerLink='),
+    src.indexOf('let token='));
+  const render = src.slice(
+    src.indexOf('const esc='), src.indexOf('function bindCopy'));
+  assert.ok(explainer.length > 0 && render.length > 0);
+  const localStorage = { getItem: () => null };
+  return new Function(
+    'localStorage',
+    `${explainer}\n${render}\nreturn { sportyLink, slipCards };`,
+  )(localStorage);
+}
+
+test('client render refuses non grammar shapes, honest still books', () => {
+  const { sportyLink, slipCards } = clientRender();
+  for (const shape of REFUSED) {
+    assert.equal(sportyLink({ code: shape }), '', shape);
+    const html = slipCards(
+      [{ name: 'Steady 5', code: shape, legs: 5 }]);
+    assert.equal(html.includes(shape), false, shape);
+    assert.equal(html.includes('data-copy'), false, shape);
+    assert.equal(html.includes('sportybet.com'), false, shape);
+    const lottery = slipCards(
+      [{ name: 'Lottery', code: shape, legs: 40, lottery: true }]);
+    assert.equal(lottery.includes('data-lottery-ack'), false, shape);
+    assert.equal(lottery.includes(shape), false, shape);
+  }
+  for (const shape of ['ABC123', 'VKJLYH']) {
+    assert.match(
+      sportyLink({ code: shape }),
+      new RegExp(`shareCode=${shape}`));
+    const html = slipCards(
+      [{ name: 'Steady 5', code: shape, legs: 5 }]);
+    assert.ok(html.includes(`data-copy="${shape}"`), shape);
+    assert.ok(html.includes(`shareCode=${shape}`), shape);
+    const lottery = slipCards(
+      [{ name: 'Lottery', code: shape, legs: 40, lottery: true }]);
+    assert.ok(
+      lottery.includes(`data-lottery-ack="${shape}"`), shape);
+  }
 });
