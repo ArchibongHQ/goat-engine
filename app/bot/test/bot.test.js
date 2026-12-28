@@ -12,13 +12,58 @@ test('config without token is stub mode', () => {
   assert.equal(c.mode, 'stub');
   assert.equal(c.hasToken, false);
 });
-test('config with token is live-capable but token not exposed in summary', () => {
+// Test-change-reason: lane 4515 slice B. Token shape alone no longer reads
+// live, a dated getMe record for this bot must join first.
+test('config with token alone is configured_not_verified, token not in summary', () => {
   const c = loadConfig({ TELEGRAM_BOT_TOKEN: '123456:' + 'A'.repeat(35) });
-  assert.equal(c.mode, 'live');
+  assert.equal(c.mode, 'configured_not_verified');
+  assert.equal(c.summary().verified, false);
+  assert.equal(c.summary().reason, 'verified_record_missing');
   assert.equal(JSON.stringify(c.summary()).includes('AAAA'), false);
 });
 test('malformed token falls back to stub, does not throw', () => {
-  assert.equal(loadConfig({ TELEGRAM_BOT_TOKEN: 'not a token' }).mode, 'stub');
+  const c = loadConfig({ TELEGRAM_BOT_TOKEN: 'not a token' });
+  assert.equal(c.mode, 'stub');
+  assert.equal(c.summary().reason, 'no_token');
+});
+
+// --- config: verified record joins mode live (lane 4515 slice B) ---
+const TOKEN_ENV = { TELEGRAM_BOT_TOKEN: '123456:' + 'A'.repeat(35) };
+const GOOD_RECORD = { ok: true, botId: 123456, username: 'oddxg_bot', verifiedAt: '2026-12-27' };
+test('dated getMe record for this bot reads live and verified', () => {
+  const c = loadConfig(TOKEN_ENV, GOOD_RECORD);
+  assert.equal(c.mode, 'live');
+  assert.deepEqual(c.summary(), {
+    mode: 'live', hasToken: true, verified: true,
+    botUsername: 'oddxg_bot', lastVerifiedAt: '2026-12-27',
+  });
+});
+test('failed readback never reads live', () => {
+  const c = loadConfig(TOKEN_ENV, { ...GOOD_RECORD, ok: false });
+  assert.equal(c.mode, 'configured_not_verified');
+  assert.equal(c.summary().reason, 'verified_record_failed');
+});
+test('record for a different bot never reads live', () => {
+  const c = loadConfig(TOKEN_ENV, { ...GOOD_RECORD, botId: 999999 });
+  assert.equal(c.mode, 'configured_not_verified');
+  assert.equal(c.summary().reason, 'verified_record_bot_mismatch');
+  assert.equal(JSON.stringify(c.summary()).includes('oddxg_bot'), false);
+});
+test('invalid username never reads live', () => {
+  const c = loadConfig(TOKEN_ENV, { ...GOOD_RECORD, username: 'bad name!' });
+  assert.equal(c.mode, 'configured_not_verified');
+  assert.equal(c.summary().reason, 'verified_record_username_invalid');
+});
+test('invalid or future verification date never reads live', () => {
+  assert.equal(loadConfig(TOKEN_ENV, { ...GOOD_RECORD, verifiedAt: 'not-a-date' }).summary().reason,
+    'verified_record_date_invalid');
+  assert.equal(loadConfig(TOKEN_ENV, { ...GOOD_RECORD, verifiedAt: '2999-01-01' }).summary().reason,
+    'verified_record_date_future');
+});
+test('verified record without a token stays stub', () => {
+  const c = loadConfig({}, GOOD_RECORD);
+  assert.equal(c.mode, 'stub');
+  assert.equal(c.summary().verified, false);
 });
 
 // --- billing-before-LLM gate ---
