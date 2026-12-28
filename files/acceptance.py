@@ -92,6 +92,7 @@ import queue
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -925,7 +926,18 @@ def load_recorded_suite_result(path, expected_hash):
 
 def record_suite_result(path, board_hash, status, exit_code, cause=None,
                         ran_line=None, result_line=None):
-    """Atomically record a suite result under its board+code hash."""
+    """Atomically record a suite result under its board+code hash.
+
+    Inputs: target path, board+code hash, status, exit code, and
+    optional cause and suite lines. Outputs: the record dict, also
+    written as indent 2 sorted JSON with a trailing newline.
+    Failure behaviour: the temp is an exclusive mkstemp inode in
+    the target folder, so a planted link at a fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps
+    the old target, and re-raises.
+    """
     rec = {"board_code_hash": board_hash, "status": status,
            "exit_code": exit_code, "cause": cause,
            "ran_line": ran_line, "result_line": result_line,
@@ -933,11 +945,27 @@ def record_suite_result(path, board_hash, status, exit_code, cause=None,
                datetime.timezone.utc).isoformat()}
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f, indent=2, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, path)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".suite-result-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(rec, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return rec
 
 # ---------------------------------------------------------------- steps
