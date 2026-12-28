@@ -29,7 +29,8 @@ import tempfile
 import time
 
 from aimode_acquisition_owner import AcquisitionJob
-from aimode_owner_pipeline import load_job, run_owner_stage, save_job
+from aimode_owner_pipeline import claim_job_file, load_job
+from aimode_owner_pipeline import run_owner_stage, save_job_file
 from aimode_owner_pipeline import tasks_from_tiers
 
 JOB_NAME = "aimode_owner_job.json"
@@ -120,21 +121,40 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
-    ingest runs unpaced; pacing belongs to the shard batches. A
-    live lease held by another agent returns exit code 3 and leaves
-    the saved record byte for byte untouched.
+    ingest runs unpaced; pacing belongs to the shard batches. The
+    claim runs against the saved record under the atomic file
+    lease, never on a copy this process loaded earlier, so two
+    agents cannot both claim and the last save cannot erase the
+    first agent work. A live lease or a held lock returns exit
+    code 3 and leaves the saved record byte for byte untouched.
+    The final save is fenced by the claimed lease epoch.
     """
     if now is None:
         now = time.time()
     if not agent_id:
         raise ValueError("agent_id is required")
     evidence = dict(evidence or {})
-    job, tasks = _job_for(run_dir, board_date, generation_id, pack,
-                          batch_size, lease_seconds)
+    # Read-only validation first: wrong date or a pack task whose
+    # identity changed raises before any claim is written. The
+    # claim itself reloads under the lock, so this copy is never
+    # the one that gets saved.
+    _preview, tasks = _job_for(run_dir, board_date, generation_id,
+                               pack, batch_size, lease_seconds)
     known_queries = {t["query"] for t in tasks}
     refused = sorted(q for q in evidence if q not in known_queries)
     usable = {q: text for q, text in evidence.items()
               if q in known_queries}
+    # Saved verbatim answers stay usable on resume or takeover, so
+    # an answered task is never re-driven back to pending just
+    # because this run brought no new evidence for it.
+    answers_path = os.path.join(run_dir, ANSWERS_NAME)
+    merged_answers = {}
+    if os.path.exists(answers_path):
+        with open(answers_path, encoding="utf-8") as handle:
+            merged_answers = json.load(handle)
+    for query, text in merged_answers.items():
+        if query in known_queries:
+            usable.setdefault(query, text)
 
     def runner(queries):
         return {q: usable[q] for q in queries if q in usable}
@@ -146,6 +166,24 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     # and repeated no-evidence runs can never terminalise a task
     # unavailable or open the gate with zero consumed.
     max_batches = max(1, -(-len(tasks) // batch_size))
+    job_path = os.path.join(run_dir, JOB_NAME)
+    claim = claim_job_file(job_path, pack, board_date, generation_id,
+                           agent_id, now, pace_seconds=0,
+                           batch_size=batch_size,
+                           lease_seconds=lease_seconds)
+    if not claim["claimed"]:
+        job = claim.get("job") or _preview
+        return {"exit_code": 3, "claimed": False,
+                "owner": claim["owner"],
+                "lease_expires_at": claim["lease_expires_at"],
+                "lease_epoch": claim.get("lease_epoch", 0),
+                "resumed": False, "answers": {},
+                "carried_from_generation": job.census()[
+                    "carried_from_generation"],
+                "refused_unknown_queries": refused,
+                "census": job.census(),
+                "gate": job.analysis_gate(now)}
+    job = claim["job"]
     result = run_owner_stage(pack, board_date, generation_id,
                              agent_id, runner, now,
                              pace_seconds=0, batch_size=batch_size,
@@ -162,16 +200,12 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         return {"exit_code": 3, "claimed": False,
                 "owner": result["owner"],
                 "lease_expires_at": result["lease_expires_at"],
+                "lease_epoch": claim["lease_epoch"],
                 "resumed": False, "answers": {},
                 "carried_from_generation": job.census()[
                     "carried_from_generation"],
                 "refused_unknown_queries": refused,
                 "census": result["census"], "gate": result["gate"]}
-    answers_path = os.path.join(run_dir, ANSWERS_NAME)
-    merged_answers = {}
-    if os.path.exists(answers_path):
-        with open(answers_path, encoding="utf-8") as handle:
-            merged_answers = json.load(handle)
     merged_answers.update(result["answers"])
     try:
         # Funnel order: accepted and joined from validator and apply
@@ -187,14 +221,16 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     finally:
         # Answered state and verbatim answers are truth even when a
         # consumed record is refused, so persist before raising.
+        # The fenced save goes first: a stale epoch refuses by name
+        # and neither record is overwritten by the stale copy.
+        save_job_file(job, job_path, claim["lease_epoch"], now=now)
         _write_json_atomic(answers_path, merged_answers)
-        _write_json_atomic(os.path.join(run_dir, JOB_NAME),
-                           save_job(job))
     gate = job.analysis_gate(now)
     return {"exit_code": 0 if gate["state"] == "ready" else 2, "claimed": True,
             "owner": agent_id,
             "lease_expires_at": job.lease_expires_at,
-            "resumed": result["resumed"],
+            "lease_epoch": claim["lease_epoch"],
+            "resumed": claim["resumed"] or result["resumed"],
             "carried_from_generation": job.census()[
                 "carried_from_generation"],
             "answers": result["answers"],
