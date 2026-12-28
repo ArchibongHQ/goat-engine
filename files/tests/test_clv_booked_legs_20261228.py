@@ -242,3 +242,47 @@ class Lane5176FixTest(unittest.TestCase):
         r = recompute_booked_legs([leg(event=7)], [closing(event=7)],
                                   STAMP)
         self.assertEqual(r["dispositions"]["consumed"], 1)
+
+
+class Lane5194FixTest(unittest.TestCase):
+    """Lane 5194 two blockers: split tokens, mark or filler identity."""
+
+    def test_variant_refusal_split_tokens_and_unicode_digit_edges(self):
+        for name in ("booking_o.l.d.json", "booking_o_l_d.json",
+                     "booking_b.a.k.json", "booking_b_a_k.json",
+                     "booking_\u24aa\u24a7\u249f.json",
+                     "booking_old\u0662.json",
+                     "booking_\u0662old.json",
+                     "booking_o.l.d\u0662.json",
+                     "booking_\u0662b.a.k.json"):
+            with self.assertRaises(ValueError, msg=name):
+                recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+        for name in ("booking.json", "golden.json", "holdings.json",
+                     "folder.json", "bakery.json", "scaffold.json"):
+            r = recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+            self.assertEqual(r["dispositions"]["consumed"], 1, name)
+
+    def test_mark_or_filler_identity_never_joins_or_consumes(self):
+        for invisible in ("\u0301", "\ufe0f", "\u034f", "\u3164",
+                          "\uffa0", "\u115f", "\u1160"):
+            r = recompute_booked_legs(
+                [leg(event=invisible, market=invisible,
+                     outcome=invisible)],
+                [closing(event=invisible, market=invisible,
+                         outcome=invisible)],
+                STAMP)
+            self.assertEqual(r["dispositions"]["consumed"], 0,
+                             repr(invisible))
+            self.assertEqual(r["dispositions"]["missing_closing_row"], 1)
+            self.assertEqual(r["coverage"]["denominator"], 1)
+        # A mark beside a base character, blank specifier, honest
+        # identity and integer eventId stay lawful.
+        r = recompute_booked_legs(
+            [leg(event="e\u0301", specifier="\u0301")],
+            [closing(event="e\u0301", specifier="\u0301")], STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+        r = recompute_booked_legs([leg(event=7)], [closing(event=7)],
+                                  STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)

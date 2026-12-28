@@ -33,6 +33,10 @@ DISPOSITIONS = ("consumed", "missing_closing_row", "closing_unusable",
 REFUSED_INPUT_TOKENS = ("old", "bak")
 REFUSED_INPUT_JOINED = ("backup", "repair", "supersed", "copy",
                         "preverifier")
+# Characters that show nothing on their own beside the control,
+# format, separator and mark categories: braille blank and the
+# Hangul filler code points.
+INVISIBLE_CHARS = frozenset("\u2800\u3164\uffa0\u115f\u1160")
 
 MAX_ODDS = 1000000
 MAX_REASON_CHARS = 120
@@ -45,7 +49,8 @@ def _identity_field(value, allow_int=False, allow_blank=False):
 
     Text fields must be plain strings carrying at least one visible
     character, a character whose unicode category is not control,
-    format or separator and not the braille blank, unless blank is
+    format, separator or mark (a mark needs a base character to
+    show) and not a braille blank or Hangul filler, unless blank is
     lawful for the field, so blank or invisible text never invents an
     identity that joins. The event identity may also be a plain
     integer. The type name rides in the key so values that compare
@@ -53,8 +58,8 @@ def _identity_field(value, allow_int=False, allow_blank=False):
     """
     if type(value) is str:
         if not allow_blank and not any(
-                ch != "\u2800"
-                and unicodedata.category(ch)[0] not in "CZ"
+                ch not in INVISIBLE_CHARS
+                and unicodedata.category(ch)[0] not in "CZM"
                 for ch in value):
             return None
         return ("str", value)
@@ -98,13 +103,16 @@ def _check_input_names(names):
     Matching is normalised so separator choice cannot evade it:
     the name is NFKC folded so fullwidth letters read plain, format
     and control characters are removed, the name is split on non
-    alphanumeric separators, tokens old and bak refuse with digit
-    edges stripped so old2, 2old and bak2026 refuse, and the joined
+    alphanumeric separators, any consecutive run of tokens whose
+    joined form equals old or bak once unicode decimal digit edges
+    are stripped refuses, so old2, 2old, bak2026, o.l.d, b_a_k and
+    an Arabic-Indic digit edge refuse, and the joined
     token form refuses backup, repair, the stem supersed so
     supersede, superseded and superseding refuse, copy and
     preverifier however they were separated. Honest names such as
     booking.json, golden.json and bakery.json stay kept, because
-    old and bak only refuse as a token once digit edges are gone.
+    old and bak only refuse as a whole token run once digit edges
+    are gone, never inside a longer honest token.
     """
     if type(names) not in (list, tuple) or any(
             type(name) is not str for name in names):
@@ -125,8 +133,25 @@ def _check_input_names(names):
         if current:
             tokens.append("".join(current))
         joined = "".join(tokens)
-        if any(token.strip("0123456789") in REFUSED_INPUT_TOKENS
-               for token in tokens) \
+        # Token cores with unicode decimal digit edges stripped, so a
+        # split run o, l, d and a digit edged token read the same.
+        # Digit only tokens drop out. A run is at most three cores,
+        # because old and bak are three letters, so the scan stays
+        # linear in the number of tokens.
+        cores = []
+        for token in tokens:
+            start, end = 0, len(token)
+            while start < end and token[start].isdecimal():
+                start += 1
+            while end > start and token[end - 1].isdecimal():
+                end -= 1
+            if end > start:
+                cores.append(token[start:end])
+        split_refused = any(
+            "".join(cores[i:i + span]) in REFUSED_INPUT_TOKENS
+            for i in range(len(cores))
+            for span in (1, 2, 3))
+        if split_refused \
                 or any(marker in joined
                        for marker in REFUSED_INPUT_JOINED):
             raise ValueError("refused_input_variant")
