@@ -23,6 +23,13 @@ BOOKED_DISPOSITIONS = DISPOSITIONS + ("reload_price_missing",)
 MAX_CELLS = 100000
 MAX_DEPTH = 12
 FLOAT_TOLERANCE = 1e-12
+# Recorded rounding decimals beyond this range are not a rounding
+# claim, they are a tolerance widening attempt; see _reconcile.
+MAX_DECIMALS = 12
+# Disagreement paths are printed by callers, so the display form is
+# bounded and control characters never ride into a log line. Cell
+# identity stays exact internally; only the label is bounded.
+MAX_DISPLAY_PATH = 160
 
 
 def _key(row):
@@ -36,11 +43,23 @@ def _check_stamp(stamp):
         raise ValueError("method_stamp_must_have_eight_named_fields")
 
 
-def _odds(value):
+def _finite_float(value):
+    """Finite float for a plain number, else None. A huge integer
+    that cannot convert reads None, never raises: hostile numeric
+    input must disagree or count unusable, not crash the checker
+    into silence (lane 5043)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
-    return value if math.isfinite(value) and value > 1.0 else None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _odds(value):
+    value = _finite_float(value)
+    return value if value is not None and value > 1.0 else None
 
 
 def _join(taken_odds, key, by_key, dispositions, unusable_reasons):
@@ -100,16 +119,28 @@ def _by_key(closing_rows):
 
 
 def _reconcile(result, recorded):
+    # Recorded fields are artefact supplied, so each is validated
+    # before use (lane 5043): decimals must be a plain integer in
+    # a small named range or the tolerance itself is the attack,
+    # counts must be plain integers so True never matches 1, and
+    # the recorded mean must convert to a finite float. Anything
+    # else is a finding, never a match and never a crash.
+    if not isinstance(recorded, dict):
+        recorded = {}
     decimals = recorded.get("decimals", 4)
-    tolerance = 0.5 * (10 ** -decimals)
+    decimals_lawful = (type(decimals) is int
+                       and 0 <= decimals <= MAX_DECIMALS)
+    tolerance = 0.5 * (10 ** -decimals) if decimals_lawful else None
     counts_match = (
-        recorded.get("n_with_closing") == result["coverage"]["consumed"]
+        type(recorded.get("n_with_closing")) is int
+        and recorded.get("n_with_closing") == result["coverage"]["consumed"]
+        and type(recorded.get("denominator")) is int
         and recorded.get("denominator") == result["coverage"]["denominator"])
     mean = result["mean_log"]
-    mean_match = (mean is not None
-                  and isinstance(recorded.get("mean_log"), (int, float))
-                  and not isinstance(recorded.get("mean_log"), bool)
-                  and abs(mean - recorded["mean_log"]) <= tolerance)
+    recorded_mean = _finite_float(recorded.get("mean_log"))
+    mean_match = (mean is not None and tolerance is not None
+                  and recorded_mean is not None
+                  and abs(mean - recorded_mean) <= tolerance)
     return {
         "status": "match" if (counts_match and mean_match) else "finding",
         "recorded": dict(recorded),
@@ -199,12 +230,27 @@ def check_hash_table(expected, contents):
     """Hash gate. expected maps artefact name to sha256 hex of stored
     bytes, contents maps name to those bytes. Any mismatch or missing
     artefact is a stop finding, never repaired by picking another
-    file. Extra contents are named, not read."""
+    file. Extra contents are named, not read. Malformed shapes
+    stop by name too (lane 5043): a non table expected or
+    contents, or contents that are not bytes, never raise and
+    never match."""
+    if not isinstance(expected, dict):
+        return {"status": "stop", "checked": 0, "matched": 0,
+                "mismatched": [], "missing": [], "extra_named": [],
+                "shape": "expected_must_be_a_table"}
+    if not isinstance(contents, dict):
+        return {"status": "stop", "checked": len(expected),
+                "matched": 0, "mismatched": [],
+                "missing": sorted(expected, key=str),
+                "extra_named": [],
+                "shape": "contents_must_be_a_table"}
     mismatched, missing = [], []
-    for name in sorted(expected):
+    for name in sorted(expected, key=str):
         if name not in contents:
             missing.append(name)
-        elif hashlib.sha256(contents[name]).hexdigest() != expected[name]:
+        elif not isinstance(contents[name],
+                            (bytes, bytearray, memoryview)) or \
+                hashlib.sha256(contents[name]).hexdigest() != expected[name]:
             mismatched.append(name)
     return {
         "status": "match" if not mismatched and not missing else "stop",
@@ -212,7 +258,7 @@ def check_hash_table(expected, contents):
         "matched": len(expected) - len(mismatched) - len(missing),
         "mismatched": mismatched,
         "missing": missing,
-        "extra_named": sorted(set(contents) - set(expected)),
+        "extra_named": sorted(set(contents) - set(expected), key=str),
     }
 
 
@@ -245,17 +291,28 @@ def _flatten(table, prefix, cells, depth):
 
 
 def _display_path(path):
-    return ".".join(str(segment[1]) for segment in path)
+    # Display only: control characters become "?" and the label is
+    # bounded, so a recorded key cannot inject log lines or flood
+    # a report (lane 5043). Honest short paths read as before.
+    shown = ".".join(
+        "".join(char if char.isprintable() else "?"
+                for char in str(segment[1]))
+        for segment in path)
+    if len(shown) > MAX_DISPLAY_PATH:
+        shown = shown[:MAX_DISPLAY_PATH - 3] + "..."
+    return shown
 
 
 def _cells_agree(left, right):
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
     if isinstance(left, float) or isinstance(right, float):
-        return (isinstance(left, (int, float))
-                and isinstance(right, (int, float))
-                and math.isfinite(left) and math.isfinite(right)
-                and abs(left - right) <= FLOAT_TOLERANCE)
+        # Bounded conversion (lane 5043): a huge integer beside a
+        # float disagrees, it never raises OverflowError.
+        left_float = _finite_float(left)
+        right_float = _finite_float(right)
+        return (left_float is not None and right_float is not None
+                and abs(left_float - right_float) <= FLOAT_TOLERANCE)
     return type(left) is type(right) and left == right
 
 
