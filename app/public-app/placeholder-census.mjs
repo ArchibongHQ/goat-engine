@@ -12,13 +12,16 @@
 // placeholder mode inside result or detail, or the reverse, so nesting
 // alone cannot hide a site either. A spread scan also sees a same-file
 // base object spread into the return, or joined by Object.assign, so
-// splitting the shape across a variable cannot hide a site either.
+// splitting the shape across a variable cannot hide a site either. A
+// mutation scan also sees fields assigned after the object exists, or
+// a placeholder literal reassigned in before the completing mutation,
+// so building the shape by assignment cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of imported, parameter or
-// call-result values, mutation after definition and reassignment are
-// not seen, and a brace inside a regex literal can confuse block
-// matching in that file. A clean census is not proof no placeholder
-// success exists.
+// call-result values, mutation through an alias, a computed key or a
+// helper call, and deletion of a field are not seen, and a brace
+// inside a regex literal can confuse block matching in that file. A
+// clean census is not proof no placeholder success exists.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
@@ -273,6 +276,106 @@ function countSpreadSites(text) {
   return sites;
 }
 
+// Comments blanked out at the same offsets, so a mutation named in
+// prose never counts and every position still lines up with the
+// original text. Strings stay, because the assigned values live in
+// them.
+function blankComments(text) {
+  const chars = [...text];
+  let mode = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1] ?? '';
+    if (mode === 'line' || mode === 'block') {
+      if (ch !== '\n') chars[i] = ' ';
+      if (mode === 'line' && ch === '\n') mode = null;
+      else if (mode === 'block' && ch === '*' && next === '/') {
+        chars[i + 1] = ' ';
+        mode = null;
+        i += 1;
+      }
+    } else if (mode === "'" || mode === '"' || mode === '`') {
+      if (ch === '\\') i += 1;
+      else if (ch === mode) mode = null;
+      else if (mode !== '`' && ch === '\n') mode = null;
+    } else if (ch === '/' && next === '/') { mode = 'line'; chars[i] = ' '; }
+    else if (ch === '/' && next === '*') { mode = 'block'; chars[i] = ' '; }
+    else if (ch === "'" || ch === '"' || ch === '`') mode = ch;
+  }
+  return chars.join('');
+}
+
+// Outcome fields a mutation can complete, the same fields the block
+// scan reads inside a literal.
+const MUTATION_FIELDS = [
+  'ok', 'queued', 'sent', 'placeholder', 'mode', 'source', 'status',
+  'kind', 'auth', 'provider', 'hostedCheckoutUrl', 'checkoutUrl', 'url',
+];
+
+// Counts placeholder success shapes completed by assigning fields
+// after the object exists. The last literal assigned to a name holds
+// one half, field assignments after it hold the other, and a shape
+// built by mutation alone on a call result counts too. A site only
+// adds here when the mutation completes the shape: the literal alone
+// does not already count under the line, block or spread scans. A
+// field overwritten by mutation drops its literal evidence, so an
+// honest overwrite stays honest. Honest rules carry over from
+// shapeHit and the local mock guard. Mutation through an alias, a
+// computed key or a helper call stays unseen, a named limit above.
+function countMutationSites(text) {
+  const clean = blankComments(text);
+  const blocks = braceBlocks(clean);
+  const definitions = objectDefinitions(clean, blocks);
+  // Last literal assigned to each name, definition or reassignment,
+  // with spread evidence folded in the same way the spread scan does.
+  const literals = new Map();
+  const literalPattern = /(?<![\w$.])(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\{/g;
+  for (const match of clean.matchAll(literalPattern)) {
+    const start = match.index + match[0].length - 1;
+    const block = blocks.find(([cs]) => cs === start);
+    if (!block) continue;
+    const own = ownEvidence(clean, blocks, block[0], block[1]);
+    literals.set(match[1], {
+      at: match.index,
+      evidence: `${own}\n${spreadEvidence(own, definitions)}`,
+    });
+  }
+  const fieldPattern = MUTATION_FIELDS.join('|');
+  const mutationPattern = new RegExp(
+    String.raw`(?<![\w$.])([A-Za-z_$][\w$]*)(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])\s*=(?![=>])\s*([^;\n]+)`,
+    'g',
+  );
+  const mutations = new Map();
+  for (const match of clean.matchAll(mutationPattern)) {
+    const name = match[1];
+    if (!mutations.has(name)) mutations.set(name, []);
+    mutations.get(name).push({
+      at: match.index,
+      field: match[2] ?? match[3],
+      value: match[4].trim(),
+    });
+  }
+  let sites = 0;
+  for (const [name, assigned] of mutations) {
+    const literal = literals.get(name);
+    const after = literal ? assigned.filter((item) => item.at > literal.at) : assigned;
+    if (after.length === 0) continue;
+    if (literal && shapeHit(literal.evidence)) continue;
+    let base = literal ? literal.evidence : '';
+    for (const field of new Set(after.map((item) => item.field))) {
+      base = base.replace(
+        new RegExp(String.raw`\b${field}\s*:\s*(?:'[^']*'|"[^"]*"|[^,}\n]+)`, 'g'),
+        ' ',
+      );
+    }
+    const evidence = `${base}\n${after.map((item) => `${item.field}: ${item.value}`).join('\n')}`;
+    if (!shapeHit(evidence)) continue;
+    if (after.some((item) => guardedLocalMock(clean, item.at, ''))) continue;
+    sites += 1;
+  }
+  return sites;
+}
+
 function walk(dir, root, counts) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -305,6 +408,7 @@ function walk(dir, root, counts) {
       }
       sites += countMultilineSites(text);
       sites += countSpreadSites(text);
+      sites += countMutationSites(text);
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
   }
