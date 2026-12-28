@@ -70,6 +70,10 @@
 // through defineProperty is not seen, a placeholder shape inside
 // an html inline script or a json file is not seen, and a brace
 // inside a regex literal can confuse block matching in that file.
+// A negated void zero outcome, a double negation of an empty
+// object, an outcome written as a Boolean call, a mode written
+// with String.raw, and a tracked field written as a double
+// negation are not read either.
 // Scan cost grows with nesting depth in a generated file, so a
 // deeply nested file can slow the gate even though direct child
 // lookup is indexed. A
