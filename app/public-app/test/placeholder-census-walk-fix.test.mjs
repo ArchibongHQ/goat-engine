@@ -53,11 +53,46 @@ test('an honest file behind an alias directory counts nothing', () => {
   assert.deepEqual(scanPlaceholderSuccess(root), {});
 });
 
-test('a file reached only through an alias directory counts once', () => {
+test('an alias to a test folder counts nothing', () => {
   const root = makeRoot();
   put(root, 'test/send.cjs', SITE);
   symlinkSync(join(root, 'test'), join(root, 'alias'));
-  assert.deepEqual(scanPlaceholderSuccess(root), { 'alias/send.cjs': 1 });
+  assert.deepEqual(scanPlaceholderSuccess(root), {});
+});
+
+test('an alias to node_modules counts nothing', () => {
+  const root = makeRoot();
+  put(root, 'node_modules/pkg/send.cjs', SITE);
+  symlinkSync(join(root, 'node_modules'), join(root, 'vendor'));
+  assert.deepEqual(scanPlaceholderSuccess(root), {});
+});
+
+test('an alias to a nested test folder counts nothing', () => {
+  const root = makeRoot();
+  put(root, 'feature/test/send.cjs', SITE);
+  symlinkSync(join(root, 'feature/test'), join(root, 'feature/alias'));
+  assert.deepEqual(scanPlaceholderSuccess(root), {});
+});
+
+test('an alias file does not rename a text file into production', () => {
+  const root = makeRoot();
+  put(root, 'feature/data.txt', SITE);
+  symlinkSync(join(root, 'feature/data.txt'), join(root, 'feature/send.cjs'));
+  assert.deepEqual(scanPlaceholderSuccess(root), {});
+});
+
+test('an alias file does not rename a test file into production', () => {
+  const root = makeRoot();
+  put(root, 'feature/send.test.cjs', SITE);
+  symlinkSync(join(root, 'feature/send.test.cjs'), join(root, 'feature/send.cjs'));
+  assert.deepEqual(scanPlaceholderSuccess(root), {});
+});
+
+test('an alias named test to a production folder still counts once', () => {
+  const root = makeRoot();
+  put(root, 'feature/send.cjs', SITE);
+  symlinkSync(join(root, 'feature'), join(root, 'test'));
+  assert.deepEqual(scanPlaceholderSuccess(root), { 'feature/send.cjs': 1 });
 });
 
 test('a hard link does not double count', () => {

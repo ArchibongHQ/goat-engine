@@ -1108,7 +1108,24 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
 // folds a hard link. Without that, a loop symlink to the root
 // counts one file until path limits stop it and an alias counts
 // it twice. The caller walks plain entries first, so a file keeps
-// its real name over an alias name.
+// its real name over an alias name. Exclusion is judged on the
+// real path too, never the entry spelling, so an alias to a test
+// folder or to node_modules stays excluded and an alias file
+// cannot rename a text file or a test file into production.
+function realSegments(path, root) {
+  try {
+    const rel = relative(realpathSync(root), realpathSync(path));
+    if (rel === '') return [];
+    if (rel === '..' || rel.startsWith('..' + sep)) return null;
+    return rel.split(sep);
+  } catch { return null; }
+}
+
+function isExcludedDir(segments) {
+  return segments === null
+    || segments.some((part) => part === 'test' || part === 'node_modules');
+}
+
 function collectFiles(dir, root, files, seenDirs, followSymlinks) {
   let realDir;
   try { realDir = realpathSync(dir); } catch { return; }
@@ -1128,12 +1145,14 @@ function collectFiles(dir, root, files, seenDirs, followSymlinks) {
       } catch { entryIsDirectory = false; entryIsFile = false; }
     }
     if (entryIsDirectory) {
-      if (entry.name !== 'node_modules' && entry.name !== 'test'
-        && insideRoot(entryPath, root)) {
+      if (!isExcludedDir(realSegments(entryPath, root))) {
         collectFiles(entryPath, root, files, seenDirs, followSymlinks);
       }
-    } else if (entryIsFile && isProductionFile(entry.name)
-      && insideRoot(entryPath, root)) {
+    } else if (entryIsFile) {
+      const segments = realSegments(entryPath, root);
+      if (segments === null || segments.length === 0
+        || isExcludedDir(segments.slice(0, -1))
+        || !isProductionFile(segments[segments.length - 1])) continue;
       let key;
       try {
         const stat = statSync(entryPath);
