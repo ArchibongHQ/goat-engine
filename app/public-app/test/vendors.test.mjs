@@ -22,7 +22,7 @@ test('configured Resend, Upstash, Paystack call vendor APIs with auth header', a
   const v = createVendorClients({
     env: { RESEND_API_KEY: 're_test', RESEND_FROM: 'GOAT AI <hello@usegoatai.com>', UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok', PAYSTACK_SECRET_KEY: 'sk_test_x' },
     fetchImpl: async (url, opts = {}) => { calls.push({ url, opts });
-      const body = url.includes('/pipeline') ? [{ result: 1 }, { result: 1 }]
+      const body = url.includes('up.example') ? { result: 1 }
         : { id: '1', data: { authorization_url: 'https://pay.example' } };
       return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }; },
   });
@@ -204,14 +204,16 @@ test('Gemini chat default is Helium in code, chat env override still wins', asyn
   assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
 });
 
-// Lane 4473, from lane 4466 slices 1 and 2. The cache pipeline reply
-// is checked whole: a failed expire step must never read as success,
-// because a counter with no expiry limits that key forever. And an
-// unconfigured cache allows traffic only in an explicit local mode
-// named in config, never by absence of config or of a production
-// flag. Injected fakes only, no network, no key.
+// Lane 4543, from lane 4466 gaps 4 and 5. Test-change reason: the
+// lane 4473 pipeline reply tests are rewritten to the atomic script
+// reply shape because the pipeline itself is the defect. A pipeline
+// runs in order but is not a transaction, so increment and expiry
+// could split, and over-limit rollback was a second call a crash
+// could strand. One Lua script per call now checks, increments and
+// expires atomically. Assertions keep their substance: a bad reply
+// fails closed, never allowed. Injected fakes only, no network.
 const cacheEnv = { UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok' };
-const pipelineClient = (replies) => {
+const scriptClient = (replies) => {
   const calls = [];
   let n = 0;
   const v = createVendorClients({
@@ -225,52 +227,44 @@ const pipelineClient = (replies) => {
   return { v, calls };
 };
 
-test('cache expire step error fails closed, never allowed', async () => {
-  const { v } = pipelineClient([[{ result: 1 }, { error: 'ERR expire failed' }]]);
-  const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
-  assert.deepEqual([rl.ok, rl.allowed, rl.remaining], [false, false, 0]);
-  const { v: v2 } = pipelineClient([[{ result: 1 }, { error: 'ERR expire failed' }]]);
-  const q = await v2.cache.chargeQuota({ key: 'quota:u1', amount: 1, limit: 10, windowSec: 60 });
-  assert.deepEqual([q.ok, q.allowed, q.remaining], [false, false, 0]);
-});
-
-test('cache expire result 0 on a fresh counter fails closed', async () => {
-  const { v } = pipelineClient([[{ result: 1 }, { result: 0 }]]);
-  const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
-  assert.deepEqual([rl.ok, rl.allowed], [false, false]);
-  const { v: v2 } = pipelineClient([[{ result: 2 }, { result: 0 }]]);
-  const q = await v2.cache.chargeQuota({ key: 'quota:u1', amount: 2, limit: 10, windowSec: 60 });
-  assert.deepEqual([q.ok, q.allowed], [false, false]);
-});
-
-test('cache short, non-array and malformed pipeline replies fail closed', async () => {
-  for (const body of [[{ result: 1 }], { result: 1 }, [{ result: 1 }, { result: 7 }],
-    [{ error: 'ERR incr failed' }, { result: 1 }], [{ result: 'x' }, { result: 1 }], null]) {
-    const { v } = pipelineClient([body]);
-    const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
-    assert.deepEqual([rl.ok, rl.allowed], [false, false], JSON.stringify(body));
-  }
-});
-
-test('cache existing counter with expire 0 and fresh counter with expire 1 answer from the count', async () => {
-  const { v } = pipelineClient([[{ result: 3 }, { result: 0 }]]);
+test('cache sends one atomic script call, never a pipeline or rollback', async () => {
+  const { v, calls } = scriptClient([{ result: 3 }, { result: [1, 4] }]);
   const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
   assert.deepEqual([rl.ok, rl.allowed, rl.remaining], [true, true, 7]);
-  const { v: v2 } = pipelineClient([[{ result: 1 }, { result: 1 }]]);
-  const q = await v2.cache.chargeQuota({ key: 'quota:u1', amount: 1, limit: 10, windowSec: 60 });
-  assert.deepEqual([q.ok, q.allowed, q.remaining], [true, true, 9]);
+  const q = await v.cache.chargeQuota({ key: 'quota:u1', amount: 2, limit: 10, windowSec: 60 });
+  assert.deepEqual([q.ok, q.allowed, q.remaining], [true, true, 6]);
+  assert.equal(calls.length, 2);
+  for (const c of calls) {
+    assert.doesNotMatch(c.url, /pipeline/);
+    const body = JSON.parse(c.opts.body);
+    assert.equal(body[0], 'EVAL');
+    assert.match(body[1], /EXPIRE/);
+    assert.equal(body[2], '1');
+  }
+  assert.deepEqual(JSON.parse(calls[0].opts.body).slice(3), ['chat:u1', '60']);
+  assert.deepEqual(JSON.parse(calls[1].opts.body).slice(3), ['quota:u1', '2', '10', '60']);
 });
 
-test('cache bad rollback reply on an over-limit charge fails closed', async () => {
-  for (const rollback of [[{ error: 'ERR decrby failed' }], [], [{ result: 99 }]]) {
-    const { v, calls } = pipelineClient([[{ result: 4 }, { result: 0 }], rollback]);
-    const q = await v.cache.chargeQuota({ key: 'quota:u1', amount: 2, limit: 3, windowSec: 60 });
-    assert.deepEqual([q.ok, q.allowed], [false, false], JSON.stringify(rollback));
-    assert.equal(calls.length, 2);
-  }
-  const { v } = pipelineClient([[{ result: 4 }, { result: 0 }], [{ result: 2 }]]);
+test('cache over-limit charge is denied in the same call, nothing charged', async () => {
+  const { v, calls } = scriptClient([{ result: [0, 2] }]);
   const q = await v.cache.chargeQuota({ key: 'quota:u1', amount: 2, limit: 3, windowSec: 60 });
   assert.deepEqual([q.ok, q.allowed, q.remaining], [true, false, 1]);
+  assert.equal(calls.length, 1);
+});
+
+test('cache script error and malformed replies fail closed, never allowed', async () => {
+  for (const body of [{ error: 'ERR script failed' }, { result: 'x' }, { result: 0 },
+    { result: -1 }, { result: 1.5 }, {}, null]) {
+    const { v } = scriptClient([body]);
+    const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
+    assert.deepEqual([rl.ok, rl.allowed, rl.remaining], [false, false, 0], JSON.stringify(body));
+  }
+  for (const body of [{ error: 'ERR script failed' }, { result: [1] }, { result: [2, 4] },
+    { result: [1, 1] }, { result: [0, 99] }, { result: 'x' }, {}, null]) {
+    const { v } = scriptClient([body]);
+    const q = await v.cache.chargeQuota({ key: 'quota:u1', amount: 2, limit: 10, windowSec: 60 });
+    assert.deepEqual([q.ok, q.allowed, q.remaining], [false, false, 0], JSON.stringify(body));
+  }
 });
 
 test('unconfigured cache without an explicit local mode denies, zero network', async () => {

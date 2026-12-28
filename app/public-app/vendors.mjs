@@ -138,34 +138,41 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     ? placeholder('upstash', { allowed: true, remaining })
     : { ok: false, mode: 'vendor-error', vendor: 'cache',
       reason: 'vendor_not_configured', allowed: false, remaining: 0 });
-  // The increment plus expire pipeline reply is checked whole, not
-  // just the count. A failed expire step left a counter with no
-  // expiry, so that key stayed limited forever while the call read
-  // as success. Redis returns exactly 0 or 1 for EXPIRE, and a fresh
-  // counter must show 1, because 0 there means no expiry was set.
-  // An existing counter may show 0, its window already has an
-  // expiry, or 1, this call healed a counter that had none.
-  const cacheCount = (data, amount) => {
-    const bad = () => { throw new Error('upstash_bad_reply'); };
-    if (!Array.isArray(data) || data.length !== 2) bad();
-    const [countEntry, expireEntry] = data;
-    for (const entry of [countEntry, expireEntry])
-      if (!entry || typeof entry !== 'object' || 'error' in entry) bad();
-    const count = countEntry.result;
-    const expire = expireEntry.result;
-    if (!Number.isSafeInteger(count) || count < amount
-      || (expire !== 0 && expire !== 1)
-      || (count === amount && expire !== 1)) bad();
-    return count;
-  };
-  // The over-limit rollback reply is checked too. A rollback that
-  // did not land leaves the user charged for a denied request, so
-  // it must fail closed instead of reading as a clean denial.
-  const cacheRollback = (data, expected) => {
-    if (!Array.isArray(data) || data.length !== 1
-      || !data[0] || typeof data[0] !== 'object' || 'error' in data[0]
-      || data[0].result !== expected)
+  // Lane 4543, from lane 4466 gaps 4 and 5. Increment, limit check
+  // and expiry run as one Lua script, so they land atomically on
+  // the server. The old pipeline ran in order but was not a
+  // transaction: a failed expire left a counter with no expiry, and
+  // over-limit rollback was a second call a crash could strand,
+  // charging the user for a denied request. The script reply is
+  // still checked whole and fails closed on any other shape.
+  const RATE_LIMIT_SCRIPT = "local c = redis.call('INCR', KEYS[1]) "
+    + "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return c";
+  const CHARGE_QUOTA_SCRIPT = "local cur = tonumber(redis.call('GET', KEYS[1]) or '0') "
+    + "if cur + tonumber(ARGV[1]) > tonumber(ARGV[2]) then return {0, cur} end "
+    + "local c = redis.call('INCRBY', KEYS[1], ARGV[1]) "
+    + "if c == tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[3]) end "
+    + "return {1, c}";
+  const cacheScript = async (base, headers, script, key, args) => {
+    const data = await call(base, { headers, timeoutKind: 'cache',
+      body: ['EVAL', script, '1', key, ...args.map(String)] });
+    if (!data || typeof data !== 'object' || 'error' in data || !('result' in data))
       throw new Error('upstash_bad_reply');
+    return data.result;
+  };
+  const cacheRateCount = (result) => {
+    if (!Number.isSafeInteger(result) || result < 1)
+      throw new Error('upstash_bad_reply');
+    return result;
+  };
+  const cacheCharge = (result, amount, limit) => {
+    const bad = () => { throw new Error('upstash_bad_reply'); };
+    if (!Array.isArray(result) || result.length !== 2) bad();
+    const [allowed, count] = result;
+    if ((allowed !== 0 && allowed !== 1)
+      || !Number.isSafeInteger(count) || count < 0 || count > limit
+      || (allowed === 1 && count < amount)
+      || (allowed === 0 && count + amount <= limit)) bad();
+    return { allowed: allowed === 1, count };
   };
   const production = isProductionEnv(env);
   const validation = validateVendorEnv(env);
@@ -333,17 +340,17 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
-          const count = cacheCount(data, 1);
+          const count = cacheRateCount(
+            await cacheScript(base, headers, RATE_LIMIT_SCRIPT, key, [windowSec]));
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
         } catch {
           // A rate limiter that cannot count must not wave traffic through.
           return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
         }
       },
-      // Tier quota charge: one pipeline, over-limit rolls back, a
-      // counter that cannot count denies. A pipeline runs in order
-      // but is not a transaction, so every reply entry is checked.
+      // Tier quota charge: one atomic script checks the limit,
+      // charges and sets expiry together, so an over-limit charge
+      // never increments and no rollback call can be stranded.
       // Same fail-closed rule as rateLimit, for query and
       // conversion quotas.
       async chargeQuota({ key, amount = 1, limit, windowSec = 86400 } = {}) {
@@ -357,15 +364,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache',
-            body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
-          const count = cacheCount(data, amount);
-          if (count > limit) {
-            const rollback = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
-            cacheRollback(rollback, count - amount);
-            return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
-          }
-          return { ok: true, mode: 'vendor', allowed: true, remaining: limit - count };
+          const { allowed, count } = cacheCharge(
+            await cacheScript(base, headers, CHARGE_QUOTA_SCRIPT, key,
+              [amount, limit, windowSec]), amount, limit);
+          return { ok: true, mode: 'vendor', allowed, remaining: limit - count };
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
         }
