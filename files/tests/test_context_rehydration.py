@@ -1192,3 +1192,206 @@ class Lane5362SecurityFixTest(unittest.TestCase):
                                                "beside the slips."}])
         result = check_plan(self.pack, plan, **binding)
         self.assertNotIn("orphan_rule", self.codes(result))
+
+
+class Lane5378Fix2Test(unittest.TestCase):
+    """Lane 5374 security reaffirm on 4ef134c4: hostile integer and
+    check time shapes refuse by name, the unicode fold strips the
+    full default ignorable class and joined token spellings judge
+    as the listed words they spell, and bounded file reads count
+    bytes on a regular file instead of trusting a size check."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_hostile_integer_and_junk_now_refuse_by_name(self):
+        import context_rehydration as module
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        huge = 10 ** 5000
+        self.assertIsNone(pack_sha256({"x": huge}))
+        pack = dict(self.pack)
+        pack["generation_state"] = {"codes": huge}
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        plan = dict(self.plan, basis=huge)
+        result = check_plan(self.pack, plan, **binding)
+        self.assertTrue(
+            self.codes(result) & {"malformed_plan", "summary_basis"})
+        echoed = module._echo(huge)
+        self.assertLess(len(echoed), 200)
+        echoed = module._echo({"owner": huge})
+        self.assertLess(len(echoed), 200)
+        for age in (10 ** 400, -(10 ** 400)):
+            result = check_plan(self.pack, self.plan,
+                                max_age_hours=age, **binding)
+            self.assertIn("malformed_input", self.codes(result))
+        result = check_plan(self.pack, self.plan, now="tomorrow",
+                            **binding)
+        self.assertIn("malformed_input", self.codes(result))
+        ack = make_acknowledgement(self.pack, agent="lane 302")
+        result = verify_acknowledgement(
+            self.pack, ack, now="tomorrow",
+            expected_agent="lane 302", **binding)
+        self.assertIn("malformed_input", self.codes(result))
+        result = check_plan(self.pack, self.plan, max_age_hours=24,
+                            **binding)
+        self.assertNotIn("malformed_input", self.codes(result))
+        self.assertEqual(result["findings"], [])
+
+    def test_default_ignorable_and_split_tokens_refuse(self):
+        for owner in ("unk\u115fnown owner", "t\u2800bd owner",
+                      "unk nown owner", "some body",
+                      "place holder owner", "the te am",
+                      "awaiting assign ment owner",
+                      "va\u3164cant owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Peter Archibong", "catalogue owner",
+                      "team lead", "Xavier owner",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("Ca\u115fp each league at two legs.",
+                     "c\u2800ap each league at two legs.",
+                     "Ca ps each league at two legs.",
+                     "This lim its each league to two legs.",
+                     "It exclu des thin leagues.",
+                     "An up per bound of two legs per league."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Write the census beside the slips.",
+                     "Team lead writes catalogue notes."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+
+    def test_bounded_reads_count_bytes_on_regular_files(self):
+        import context_rehydration as module
+        expect = hashlib.sha256(
+            b'{"categories": 21, "codes": 0}').hexdigest()
+        self.assertEqual(module._sha256_file(self.artefact), expect)
+        real_getsize = os.path.getsize
+        real_bound = module.MAX_INPUT_BYTES
+        try:
+            os.path.getsize = lambda path: 0
+            with self.assertRaises(ValueError) as caught:
+                module._sha256_file(self.artefact, max_bytes=4)
+            self.assertIn("input_bound", str(caught.exception))
+            module.MAX_INPUT_BYTES = 10
+            with self.assertRaises(ValueError) as caught:
+                build_pack(matrix_path=self.matrix_path,
+                           artefact_paths=[])
+            self.assertIn("input_bound", str(caught.exception))
+        finally:
+            os.path.getsize = real_getsize
+            module.MAX_INPUT_BYTES = real_bound
+        with self.assertRaises(ValueError) as caught:
+            module._read_bounded("/dev/zero", 1024)
+        self.assertIn("input_bound", str(caught.exception))
+        fifo = os.path.join(self.tmp.name, "pipe.json")
+        os.mkfifo(fifo)
+        with self.assertRaises(ValueError) as caught:
+            module._read_bounded(fifo, 1024)
+        self.assertIn("input_bound", str(caught.exception))
+
+    def test_cli_json_and_summary_reads_are_counted(self):
+        import context_rehydration as module
+        pack_path = os.path.join(self.tmp.name, "pack.json")
+        with open(pack_path, "w") as fh:
+            json.dump(self.pack, fh)
+        bound = os.path.getsize(pack_path) + 100
+        plan = dict(self.plan, items=[{
+            "kind": "task", "registry_id": "D02",
+            "text": "x" * (bound + 1000)}])
+        plan_path = os.path.join(self.tmp.name, "plan.json")
+        with open(plan_path, "w") as fh:
+            json.dump(plan, fh)
+        summary_path = os.path.join(self.tmp.name, "summary.txt")
+        with open(summary_path, "w") as fh:
+            fh.write("s" * 5000)
+        out_path = os.path.join(self.tmp.name, "out.json")
+        real_getsize = os.path.getsize
+        real_bound = module.MAX_INPUT_BYTES
+        try:
+            os.path.getsize = (
+                lambda path: 0 if path in (plan_path, summary_path)
+                else real_getsize(path))
+            module.MAX_INPUT_BYTES = bound
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["check", "--pack", pack_path,
+                             "--plan", plan_path,
+                             "--expected-pack-sha256",
+                             self.pack["pack_sha256"]])
+            self.assertEqual(code, 2)
+            self.assertIn("bound", out.getvalue())
+            module.MAX_INPUT_BYTES = 2000
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["pack", "--matrix", self.matrix_path,
+                             "--summary-file", summary_path,
+                             "--out", out_path])
+            self.assertEqual(code, 2)
+            self.assertIn("bound", out.getvalue())
+        finally:
+            os.path.getsize = real_getsize
+            module.MAX_INPUT_BYTES = real_bound
+
+    def test_surrogate_and_list_matrix_and_ies_plural_refuse(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        self.assertIsNone(pack_sha256({"x": "bad\ud800text"}))
+        pack = dict(self.pack)
+        pack["generation_state"] = {"note": "bad\ud800text"}
+        result = check_plan(pack, self.plan, **binding)
+        self.assertIn("malformed_pack", self.codes(result))
+        list_matrix = os.path.join(self.tmp.name, "list-matrix.json")
+        with open(list_matrix, "w") as fh:
+            json.dump(MATRIX["rows"], fh)
+        with self.assertRaises(ValueError) as caught:
+            build_pack(matrix_path=list_matrix, artefact_paths=[])
+        self.assertIn("malformed", str(caught.exception))
+        for owner in ("somebodies", "anybodies owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)

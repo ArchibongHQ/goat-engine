@@ -22,9 +22,11 @@ whether a cited row is truly satisfied. That judgement stays with the
 compliance matrix gate and the artefact itself.
 
 Hostile shapes refuse by name, never crash: one bounded plain shape
-guard runs before hashing and scanning, finding messages echo hostile
-text only through one bounded clean echo helper, input sizes and
-counts are capped by name, and a missing or mismatched recorded pack
+guard runs before hashing and scanning, refusing integers beyond the
+named magnitude bound and lone surrogate strings, finding messages
+echo hostile text only through one bounded clean echo helper, input
+sizes and counts are capped by name with file bytes counted while
+reading a regular file, and a missing or mismatched recorded pack
 hash stops the check before any pack named file is hashed.
 """
 import argparse
@@ -33,6 +35,7 @@ import math
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -82,6 +85,11 @@ MAX_ARTEFACTS = 1000
 MAX_STRING = 100000
 MAX_DEPTH = 64
 MAX_NODES = 200000
+# Integer magnitude bound. An integer beyond this refuses by name
+# in the shape guard, before hashing, echoing or float conversion
+# can raise on its digit count. Honest counts, sizes and stamps
+# sit far inside it.
+MAX_INTEGER = 2 ** 63 - 1
 ECHO_CAP = 160
 MESSAGE_CAP = 600
 # Cyrillic and Greek letters that read as Latin letters. Folding
@@ -99,15 +107,37 @@ HOMOGLYPHS = str.maketrans({
 })
 
 
+# The full default ignorable class, by code point range, plus the
+# braille blank. Category alone misses shapes such as Hangul
+# filler and braille blank, which split a listed word while a
+# reader still sees the word whole.
+DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
+def _is_default_ignorable(ch):
+    code = ord(ch)
+    return any(low <= code <= high
+               for low, high in DEFAULT_IGNORABLE_RANGES)
+
+
 def _fold_text(text):
     """Unicode fold for shape scans: fullwidth forms become plain,
-    default ignorable and format characters drop out, combining
-    marks drop out, and homoglyph letters read as Latin. Honest
-    names keep their letters; only the scan copy changes."""
+    the full default ignorable class and format characters drop
+    out, combining marks drop out, and homoglyph letters read as
+    Latin. Honest names keep their letters; only the scan copy
+    changes."""
     folded = unicodedata.normalize("NFKC", str(text))
     folded = "".join(
         ch for ch in folded
-        if unicodedata.category(ch) not in ("Cf", "Mn", "Me"))
+        if unicodedata.category(ch) not in ("Cf", "Mn", "Me")
+        and not _is_default_ignorable(ch))
     return folded.translate(HOMOGLYPHS)
 
 
@@ -117,7 +147,27 @@ def _echo(value, cap=ECHO_CAP):
     surrogate characters and capped in length, so a finding can
     never flood a log or spoof report text. Short honest values
     stay readable and named rows stay named."""
-    text = value if isinstance(value, str) else repr(value)
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, BaseException):
+        # The message names the refusal; cleaning and the cap
+        # below bound it like any other hostile text.
+        try:
+            text = str(value)
+        except Exception:
+            text = "<%s value>" % type(value).__name__
+    elif isinstance(value, bool) or value is None \
+            or isinstance(value, float):
+        text = repr(value)
+    elif isinstance(value, int):
+        # Repr of a huge integer raises on its digit count, inside
+        # the finding path itself. Name the bound instead.
+        text = str(value) if abs(value) <= MAX_INTEGER else \
+            "integer beyond the named magnitude bound"
+    else:
+        # A container repr can be huge or raise on a hostile
+        # member. The finding names the shape, never its contents.
+        text = "<%s value>" % type(value).__name__
     cleaned = "".join(
         ch if unicodedata.category(ch) not in
         ("Cc", "Cf", "Cs", "Zl", "Zp") else " "
@@ -131,7 +181,8 @@ def _echo(value, cap=ECHO_CAP):
 
 def _plain_shape_ok(value, depth=0, budget=None):
     """True only for bounded plain JSON shapes: string keys,
-    finite numbers, capped depth, node count and string length.
+    finite numbers within the named integer magnitude bound,
+    capped depth, node count and string length.
     Circular, set, bytes, generator and mixed key shapes refuse
     here, by name at the caller, instead of raising in hashing
     or scanning."""
@@ -143,14 +194,18 @@ def _plain_shape_ok(value, depth=0, budget=None):
     if value is None or isinstance(value, bool):
         return True
     if isinstance(value, str):
-        return len(value) <= MAX_STRING
+        # A lone surrogate cannot encode as UTF-8, so hashing it
+        # raises instead of refusing by name. Refuse it here.
+        return len(value) <= MAX_STRING and not any(
+            0xD800 <= ord(ch) <= 0xDFFF for ch in value)
     if isinstance(value, int):
-        return True
+        return abs(value) <= MAX_INTEGER
     if isinstance(value, float):
         return math.isfinite(value)
     if isinstance(value, dict):
         return all(
-            isinstance(key, str) and len(key) <= MAX_STRING
+            isinstance(key, str) and _plain_shape_ok(key, depth + 1,
+                                                     budget)
             and _plain_shape_ok(item, depth + 1, budget)
             for key, item in value.items())
     if isinstance(value, (list, tuple)):
@@ -162,7 +217,9 @@ def _plain_shape_ok(value, depth=0, budget=None):
 def _coerce_now(now):
     """A usable aware now. A naive value reads as Nigerian time,
     the zone every pack stamp carries; a non-datetime falls back
-    to the current Nigerian time and _check_pack names it."""
+    to the current Nigerian time here, and the public paths pass
+    the raw value to _check_pack first so it names the junk check
+    time as malformed_input instead of silently accepting it."""
     if not isinstance(now, datetime):
         return datetime.now(LAGOS)
     if now.tzinfo is None:
@@ -176,6 +233,11 @@ def _valid_max_age(value):
     beyond ten years, which would overflow the time arithmetic."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if isinstance(value, int):
+        # Range check before any float conversion: math.isfinite
+        # on a huge integer raises OverflowError instead of
+        # refusing by name.
+        return value if 0 <= value <= 87600 else None
     if not math.isfinite(value) or value < 0 or value > 87600:
         return None
     return value
@@ -185,41 +247,80 @@ def _now_wat():
     return datetime.now(LAGOS).isoformat(timespec="seconds")
 
 
+def _bounded_chunks(path, max_bytes):
+    """Chunks of a regular file, counted against a named byte
+    bound while reading. A size check first and an unbounded read
+    after it is no bound at all: a growing file, a pseudo file
+    reporting size zero, or a named pipe bypasses the check,
+    reads without limit, or blocks. This helper requires a
+    regular file, opens without blocking, reads at most the
+    bound plus one byte, and refuses by bound name past it."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(
+                "input_bound %s is not a regular file, so its "
+                "bytes cannot be counted against the %s byte bound"
+                % (_echo(path), max_bytes))
+        total = 0
+        while True:
+            chunk = os.read(
+                fd, min(65536, max_bytes + 1 - total))
+            if not chunk:
+                return
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    "input_bound %s is over the %s byte bound"
+                    % (_echo(path), max_bytes))
+            yield chunk
+    finally:
+        os.close(fd)
+
+
+def _read_bounded(path, max_bytes):
+    """Whole regular file bytes within a named bound, counted
+    while reading through the one bounded read helper."""
+    return b"".join(_bounded_chunks(path, max_bytes))
+
+
 def _sha256_file(path, max_bytes=MAX_ARTEFACT_BYTES):
-    """Hash a file within a named size bound. An oversize file
-    refuses by bound name instead of turning a check into slow
-    disk work over bytes nobody froze."""
-    size = os.path.getsize(path)
-    if size > max_bytes:
-        raise ValueError(
-            "input_bound %s is %s bytes, over the %s byte bound"
-            % (_echo(path), size, max_bytes))
+    """Hash a file within a named size bound, counting bytes
+    while hashing. An oversize or non-regular file refuses by
+    bound name instead of turning a check into slow disk work
+    over bytes nobody froze."""
     digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            digest.update(chunk)
+    for chunk in _bounded_chunks(path, max_bytes):
+        digest.update(chunk)
     return digest.hexdigest()
 
 
 def _load_rows(path):
     """Rows from a bounded plain JSON file. Oversize, deeply
     nested or non-plain files refuse by bound name."""
-    if os.path.getsize(path) > MAX_INPUT_BYTES:
+    raw = _read_bounded(path, MAX_INPUT_BYTES)
+    try:
+        data = json.loads(raw)
+    except UnicodeDecodeError:
         raise ValueError(
-            "input_bound %s is over the %s byte bound"
-            % (_echo(path), MAX_INPUT_BYTES))
-    with open(path) as fh:
-        try:
-            data = json.load(fh)
-        except RecursionError:
-            raise ValueError(
-                "input_bound %s nests deeper than the %s depth "
-                "bound" % (_echo(path), MAX_DEPTH))
+            "malformed_row %s is not readable UTF-8 JSON"
+            % _echo(path))
+    except RecursionError:
+        raise ValueError(
+            "input_bound %s nests deeper than the %s depth "
+            "bound" % (_echo(path), MAX_DEPTH))
     if not _plain_shape_ok(data):
         raise ValueError(
             "malformed_row %s is not a bounded plain shape"
             % _echo(path))
-    rows = data.get("rows") if isinstance(data, dict) else data
+    if not isinstance(data, dict):
+        # A list shaped matrix or registry file refuses by name
+        # here. Accepting it crashed build_pack on the metadata
+        # read instead of refusing.
+        raise ValueError(
+            "malformed_row %s is not an object with a rows list"
+            % _echo(path))
+    rows = data.get("rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("malformed_row no rows list in %s"
                          % _echo(path))
@@ -324,9 +425,16 @@ def pack_sha256(pack):
     if not isinstance(pack, dict) or not _plain_shape_ok(pack):
         return None
     body = {k: v for k, v in pack.items() if k != "pack_sha256"}
-    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"),
-                           ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    try:
+        canonical = json.dumps(body, sort_keys=True,
+                               separators=(",", ":"),
+                               ensure_ascii=False)
+        return hashlib.sha256(
+            canonical.encode("utf-8")).hexdigest()
+    except (ValueError, UnicodeEncodeError, RecursionError):
+        # Every unserialisable shape returns no hash, and callers
+        # refuse it by name instead of crashing.
+        return None
 
 
 PACK_HASH_SHAPE = re.compile(r"^[0-9a-f]{64}$")
@@ -419,9 +527,11 @@ def _answerable_owner(owner):
     phrases, the team or the owner, name nobody either.
     Placeholder shapes refuse even when a matrix row or a doctored
     pack records them. Unicode folds first, so zero width,
-    fullwidth and homoglyph spellings, dotted or slashed single
-    letters, plural inflections and synonyms such as somebody,
-    anybody and whoever judge as the placeholder they spell.
+    fullwidth, homoglyph and default ignorable spellings, dotted
+    or slashed single letters, split token spellings, plural
+    inflections including somebodies and anybodies, and synonyms
+    such as somebody, anybody and whoever judge as the
+    placeholder they spell.
     Honest shapes keep passing: Peter Archibong, catalogue owner,
     team lead, Xavier owner, pendingford owner, unknownson owner.
     Synonym coverage is a bounded shape limit: this check judges
@@ -437,26 +547,54 @@ def _answerable_owner(owner):
         # as surely as a Latin name; only shape is judged here.
         return any(ch.isalpha() for ch in _fold_text(owner))
     joined = " ".join(tokens)
-    if joined in BARE_ROLE_OWNERS:
+    joined_flat = "".join(tokens)
+    if joined in BARE_ROLE_OWNERS or joined_flat in {
+            role.replace(" ", "") for role in BARE_ROLE_OWNERS}:
         return False
     if LANE_ONLY_OWNER.match(joined):
         return False
     for phrase in PLACEHOLDER_OWNER_PHRASES:
-        if phrase in joined:
+        if phrase in joined or \
+                phrase.replace(" ", "") in joined_flat:
             return False
     for token in tokens:
         base = token.rstrip("0123456789")
         if base and set(base) == {"x"}:
             return False
-        if base in PLACEHOLDER_OWNER_TOKENS:
+        if _is_placeholder_token(base):
             return False
-        if base.endswith("s") and \
-                base[:-1] in PLACEHOLDER_OWNER_TOKENS:
-            return False
-        if base.endswith("es") and \
-                base[:-2] in PLACEHOLDER_OWNER_TOKENS:
-            return False
+    # Split token spellings judge as the listed word they spell:
+    # unk nown, some body and place holder refuse, while honest
+    # pendingford and unknownson keep passing because the joined
+    # shape is no listed word. The joined length cap keeps the
+    # scan linear on hostile token counts.
+    for start in range(len(tokens)):
+        joined_token = ""
+        for token in tokens[start:start + 4]:
+            joined_token += token.rstrip("0123456789")
+            if len(joined_token) > 13:
+                break
+            if _is_placeholder_token(joined_token):
+                return False
     return True
+
+
+def _is_placeholder_token(base):
+    """One token against the placeholder list, plural inflections
+    included: unknowns, placeholders, somebodies and anybodies
+    judge as the placeholder they spell."""
+    if base in PLACEHOLDER_OWNER_TOKENS:
+        return True
+    if base.endswith("ies") and \
+            base[:-3] + "y" in PLACEHOLDER_OWNER_TOKENS:
+        return True
+    if base.endswith("es") and \
+            base[:-2] in PLACEHOLDER_OWNER_TOKENS:
+        return True
+    if base.endswith("s") and \
+            base[:-1] in PLACEHOLDER_OWNER_TOKENS:
+        return True
+    return False
 
 
 def build_pack(matrix_path, artefact_paths=(), heads=None,
@@ -1027,11 +1165,32 @@ def _restriction_hit(text):
     """True when folded item text states a restriction. The
     unicode fold runs first, separators read as spaces, and
     inflections judge as their stem, so capped, limits, excludes,
-    blocks, drops and upper bound refuse untraced, and zero width
-    or fullwidth spellings cannot hide the word."""
+    blocks, drops and upper bound refuse untraced, and zero width,
+    fullwidth, default ignorable or split token spellings cannot
+    hide the word."""
     folded = _fold_text(str(text).lower())
     folded = re.sub(r"[_\-./\\]+", " ", folded)
-    return bool(RESTRICTION_WORDS.search(folded))
+    if RESTRICTION_WORDS.search(folded):
+        return True
+    # Split token spellings judge as the listed word they spell:
+    # ca ps, lim its and up per bound state a restriction with
+    # the separator doing the hiding. Adjacent tokens join under
+    # a length cap, so the scan stays linear on hostile text,
+    # and only a whole joined shape matching a listed word or
+    # phrase refuses, never a substring of an honest word.
+    tokens = _owner_tokens(text)
+    phrases = {"atmost", "nomorethan", "atleast", "upperbound",
+               "lowerbound"}
+    for start in range(len(tokens)):
+        joined_token = ""
+        for token in tokens[start:start + 4]:
+            joined_token += token
+            if len(joined_token) > 24:
+                break
+            if joined_token in phrases or \
+                    RESTRICTION_WORDS.fullmatch(joined_token):
+                return True
+    return False
 
 
 def check_plan(pack, plan, now=None,
@@ -1049,10 +1208,13 @@ def check_plan(pack, plan, now=None,
     territory until that detector is wired; this word scan does
     not claim them.
     """
-    now = _coerce_now(now)
+    # The raw check time goes to _check_pack first, so a junk
+    # shape names malformed_input there instead of silently
+    # becoming the real Nigerian time on this public path.
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
         expected_pack_sha256=expected_pack_sha256)
+    now = _coerce_now(now)
     if not isinstance(pack, dict):
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
@@ -1301,10 +1463,12 @@ def verify_acknowledgement(pack, ack, now=None,
     copied the pack fields, not that it read or understood the rows.
     The drift check on the continuation plan is the real control.
     """
-    now = _coerce_now(now)
+    # Raw check time first, as in check_plan, so junk names
+    # malformed_input instead of silently becoming real time.
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
         expected_pack_sha256=expected_pack_sha256)
+    now = _coerce_now(now)
     if not isinstance(pack, dict):
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
@@ -1468,20 +1632,21 @@ def main(argv=None):
 
 
 def _load_json_bounded(path):
-    """One bounded JSON file read for the command line. Oversize
-    and deeply nested files refuse by bound name at exit 2,
-    never a traceback."""
-    if os.path.getsize(path) > MAX_INPUT_BYTES:
+    """One bounded JSON file read for the command line, counted
+    while reading a regular file. Oversize, non-regular and
+    deeply nested files refuse by bound name at exit 2, never a
+    traceback."""
+    raw = _read_bounded(path, MAX_INPUT_BYTES)
+    try:
+        return json.loads(raw)
+    except UnicodeDecodeError:
         raise ValueError(
-            "input_bound %s is over the %s byte bound"
-            % (_echo(path), MAX_INPUT_BYTES))
-    with open(path) as fh:
-        try:
-            return json.load(fh)
-        except RecursionError:
-            raise ValueError(
-                "input_bound %s nests deeper than the %s depth "
-                "bound" % (_echo(path), MAX_DEPTH))
+            "malformed_input %s is not readable UTF-8 JSON"
+            % _echo(path))
+    except RecursionError:
+        raise ValueError(
+            "input_bound %s nests deeper than the %s depth "
+            "bound" % (_echo(path), MAX_DEPTH))
 
 
 def _run(args):
@@ -1489,12 +1654,8 @@ def _run(args):
         heads = dict(pair.split("=", 1) for pair in args.head)
         summary = ""
         if args.summary_file:
-            if os.path.getsize(args.summary_file) > MAX_INPUT_BYTES:
-                raise ValueError(
-                    "input_bound summary file is over the %s byte "
-                    "bound" % MAX_INPUT_BYTES)
-            with open(args.summary_file) as fh:
-                summary = fh.read()
+            summary = _read_bounded(
+                args.summary_file, MAX_INPUT_BYTES).decode("utf-8")
         pack = build_pack(args.matrix, args.artefact, heads,
                           json.loads(args.generation_json), summary,
                           args.registry,
