@@ -315,3 +315,59 @@ test('quiet held degraded alert does not escalate by sound at night', async () =
   assert.deepEqual(result.held, [held.alert.id]);
   assert.equal(calls.length, 0);
 });
+
+test('throwing Slack tool leaks no error text into result or dead letters', async () => {
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => { throw new Error('SECRETVALUE code ABC123'); } },
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board' });
+  assert.equal(result.delivered, false);
+  assert.deepEqual(result.deadLetterReasons, ['tool_failed']);
+  assert.equal(JSON.stringify(router.state().deadLetters).includes('SECRETVALUE'), false);
+  assert.equal(JSON.stringify(result).includes('ABC123'), false);
+});
+
+test('throwing sound tool leaks no error text into result or dead letters', async () => {
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }),
+      sound: async () => { throw new Error('SECRETVALUE code ABC123'); } },
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'money_or_account', source: 'accounts',
+    section: 'users', soundUsers: [{ id: 'u1', role: 'owner' }] });
+  assert.deepEqual(result.deadLetterReasons, ['tool_failed']);
+  assert.equal(JSON.stringify(router.state().deadLetters).includes('SECRETVALUE'), false);
+});
+
+test('stored unknown severity dead letters by name and valid alert still escalates', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const stored = (id, severity) => ({ id, severity, source: 'x', section: 'users',
+    soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: new Date(at).toISOString() });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored('alert-9', '__proto__'),
+      stored('alert-10', 'board_blocking')] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.deadLettered, ['alert-9']);
+  assert.deepEqual(result.escalated, ['alert-10']);
+  assert.equal(router.state().deadLetters.at(-1).reason, 'invalid_stored_alert');
+  const invalid = router.state().alerts.find((a) => a.id === 'alert-9');
+  assert.equal(invalid.escalations, 0);
+  assert.equal(invalid.ackDeadlineAt, new Date(at - 1000).toISOString());
+});
+
+test('stored non-array soundUsers escalates Slack without crashing', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [{ id: 'alert-9', severity: 'board_blocking',
+      source: 'x', section: 'users', soundUsers: 'u1', acknowledgedAt: null,
+      ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+      at: new Date(at).toISOString() }] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.escalated, ['alert-9']);
+  assert.deepEqual(result.deadLettered, []);
+});

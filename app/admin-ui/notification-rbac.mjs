@@ -149,12 +149,16 @@ export const canonicalSection = (section) => SECTION_ALIASES[section] || section
 export function soundEligibleUsers(section, users = [], now = Date.now()) {
   const canonical = canonicalSection(section);
   if (!canonical || !SECTIONS.includes(canonical)) return [];
+  // Stored state comes back from disk. A non-array user list
+  // reads as no sound users, never a crash after Slack sent.
+  if (!Array.isArray(users)) return [];
   return users.filter((user) => {
     if (!user?.id && !user?.userId) return false;
     if (user.soundEnabled === false) return false;
     if (Array.isArray(user.soundSections) && !user.soundSections
       .map(canonicalSection).includes(canonical)) return false;
-    return checkPermission({ role: user.role, grants: user.grants || [],
+    return checkPermission({ role: user.role,
+      grants: Array.isArray(user.grants) ? user.grants : [],
       section: canonical, action: 'view', now }).ok;
   });
 }
@@ -233,9 +237,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         const receipt = { alertId: alert.id, channel, at: new Date(now()).toISOString(),
           receiptId: result?.receiptId || null, state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
-      } catch (error) {
+      } catch {
+        // Tool error text never rides the result or the dead
+        // letter record. It can carry a secret or a slip code,
+        // so the reason reads shape only, like escalation.
         const dead = { alertId: alert.id, channel, at: alert.at,
-          reason: `tool_failed:${String(error?.message || error).slice(0, 80)}`, payload };
+          reason: 'tool_failed', payload };
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
       }
     }
@@ -265,11 +272,10 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           receipts.push(receipt);
           sent.push({ channel: 'sound', recipient, section: alert.section,
             state: 'delivered', receiptId: receipt.receiptId });
-        } catch (error) {
+        } catch {
           const dead = { alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: alert.at,
-            reason: `tool_failed:${String(error?.message || error).slice(0, 80)}`,
-            payload };
+            reason: 'tool_failed', payload };
           deadLetters.push(dead);
           sent.push({ channel: 'sound', recipient, section: alert.section,
             state: 'dead_letter', reason: dead.reason });
@@ -312,6 +318,18 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const escalated = []; const deadLettered = []; const held = [];
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
+      // A stored row with an unknown severity has no deadline
+      // rule. Dead-letter it by name with no mutation and keep
+      // sweeping, so one corrupt row never blocks the rest.
+      if (!SEVERITIES.includes(alert.severity)) {
+        deadLetters.push({ alertId: alert.id, channel: 'slack',
+          at: new Date(at).toISOString(), reason: 'invalid_stored_alert',
+          payload: lockScreenPayload(alert) });
+        deadLettered.push(alert.id); continue;
+      }
+      if (!Number.isFinite(alert.escalations) || alert.escalations < 0) {
+        alert.escalations = 0;
+      }
       // Quiet hours hold escalation exactly like first delivery for
       // non board blocking severities, sound included.
       if (alert.severity !== 'board_blocking' && inQuietHours(at)) {
