@@ -315,3 +315,94 @@ test('quiet held degraded alert does not escalate by sound at night', async () =
   assert.deepEqual(result.held, [held.alert.id]);
   assert.equal(calls.length, 0);
 });
+
+test('distinct incidents from one source both alert', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const a = await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-1', stateChange: 'opened' });
+  const b = await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-2', stateChange: 'opened' });
+  assert.equal(a.deduplicated, false);
+  assert.equal(b.deduplicated, false);
+  assert.notEqual(a.alert.id, b.alert.id);
+  assert.equal(calls.length, 2);
+});
+
+test('repeat opened event deduplicates with count and last seen rising', async () => {
+  let at = Date.parse('2026-12-21T10:00:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const first = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  at += 60000;
+  const again = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(again.deduplicated, true);
+  assert.equal(again.alert.occurrences, 2);
+  assert.equal(again.alert.lastSeenAt, '2026-12-21T10:01:00.000Z');
+  assert.equal(first.alert.incidentId, 'inc-1');
+  assert.equal(calls.length, 1);
+  const worsened = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'worsened' });
+  assert.equal(worsened.deduplicated, false);
+  assert.equal(calls.length, 2);
+});
+
+test('resolved after delivered opening sends once', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  const resolved = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(resolved.delivered, true);
+  const again = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(again.deduplicated, true);
+  assert.equal(calls.length, 2);
+});
+
+test('resolved with no opening sends nothing and records why', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(result.delivered, false);
+  assert.equal(result.state, 'suppressed_no_opening');
+  assert.equal(calls.length, 0);
+  assert.equal(router.state().suppressedEvents.length, 1);
+  assert.equal(router.state().suppressedEvents[0].reason,
+    'no_delivered_or_dead_lettered_opening');
+  const noIdentity = await router.route({ severity: 'board_blocking',
+    source: 'board', stateChange: 'healed' });
+  assert.equal(noIdentity.state, 'suppressed_no_opening');
+  assert.equal(calls.length, 0);
+});
+
+test('healed after dead lettered opening routes by name', async () => {
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const opened = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(opened.state, 'dead_letter');
+  const healed = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'healed' });
+  assert.equal(healed.state, 'dead_letter');
+  assert.deepEqual(healed.deadLetterReasons, ['channel_not_wired']);
+});
+
+test('invalid incident identity and state change refuse by name', async () => {
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  assert.equal((await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'bad id with spaces', stateChange: 'opened' })).error,
+  'invalid_incident_identity');
+  assert.equal((await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'exploded' })).error,
+  'unknown_state_change');
+});
