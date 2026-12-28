@@ -125,6 +125,25 @@ integer, a hostile digit string, an overflowed result,
 a deep or cyclic row or a hostile identity string
 fails closed at every public presentation entry point
 without raising.
+
+Lane 5868 fresh review and lane 5869 security review
+found wider shapes in the classes lane 5861 opened:
+deep containers raised RecursionError through the
+shared text and repr readings, both bounded walks
+allocated a wide container whole before either node
+cap judged breadth, stamped record keys collided and
+silently lost fields, and printed name, reason and
+problem text passed oversized whole. Lane 5870 closes
+them at the shared roots, the text conversion refusal
+covering recursion, container width judged against
+the remaining node budget before any copy or child
+allocation in both walks, stamped keys unique inside
+the bounds with bounded integer keys preserved, and
+printed name, reason and problem text capped through
+the bounded text guard, so a deep container, a wide
+flood, a colliding stamp key or an oversized printed
+string fails closed at every public presentation
+entry point without raising.
 """
 import copy
 import json
@@ -1215,6 +1234,166 @@ class TestProbeRecursionStampLane5861(unittest.TestCase):
             [{"eventId": "sr:match:1"}], [])
         self.assertTrue(honest["ok"])
         self.assertEqual(honest["unexplained_ids"], [])
+
+
+class TestTextBreadthStampPrintLane5870(unittest.TestCase):
+    def test_deep_container_text_repr_fails_closed(self):
+        # Lane 5868: a container nested about 20,000 deep
+        # raised RecursionError inside str and repr at the
+        # shared text roots every entry point reads through.
+        deep_dict = cur = {}
+        for _ in range(20000):
+            cur["n"] = {}
+            cur = cur["n"]
+        deep_list = cur = []
+        for _ in range(20000):
+            nxt = []
+            cur.append(nxt)
+            cur = nxt
+        for deep in (deep_dict, deep_list):
+            self.assertEqual(
+                board_presentation.clean_dashes(deep), "")
+            self.assertIsInstance(
+                board_presentation.slip_display_name(
+                    name=deep), str)
+            self.assertIsNone(
+                board_presentation.parse_time(deep))
+            self.assertIsInstance(
+                board_presentation.scrub_rationale(deep), str)
+            self.assertIsInstance(board_presentation.card_text(
+                corners_row(market=deep), NOW), str)
+            self.assertIsInstance(board_presentation.card_text(
+                corners_row(outcome=deep), NOW), str)
+            self.assertIsInstance(
+                board_presentation.story_conflict_line(
+                    corners_row(
+                        labels=["story_unaligned"],
+                        selection_rule=deep)), str)
+            json.dumps(board_presentation.board_data(
+                [corners_row()], deep))
+            self.assertIsInstance(
+                board_presentation.ranking_labels(
+                    corners_row(gate_labels=[deep])), list)
+            with self.assertRaises(AssertionError) as caught:
+                board_presentation.assert_board_counts(
+                    {"fixtures": deep}, [])
+            self.assertLess(len(str(caught.exception)), 5000)
+        # Honest readings beside the guard stay exact.
+        self.assertEqual(
+            board_presentation.clean_dashes("a\u2014b"), "a-b")
+        self.assertEqual(
+            board_presentation.slip_display_name(
+                name="Steady 5"), "Steady 5")
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_breadth_budget_judged_before_allocation(self):
+        # Lanes 5868 and 5869: both walks copied a wide
+        # container whole and pushed every child before
+        # the node cap judged any child, so width was
+        # unbounded. A flood now reads as a breach at the
+        # probe and not recorded at the stamp leaf.
+        wide_list = list(range(300000))
+        wide_dict = {str(i): None for i in range(300000)}
+        for wide in (wide_list, wide_dict):
+            row = corners_row(extra=wide)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW))
+            self.assertNotEqual(
+                board_presentation.pick_label(row, NOW),
+                "Slip-eligible")
+            self.assertIsNone(
+                board_presentation._stamp_record(wide))
+            nested = board_presentation._stamp_record(
+                {"wide": wide, "ok": "yes"})
+            self.assertIsNone(nested["wide"])
+            self.assertEqual(nested["ok"], "yes")
+            recon = board_presentation.excluded_reconciliation(
+                [{"eventId": "sr:match:1"}], [],
+                [{"eventId": "sr:match:1", "wide": wide}])
+            json.dumps(recon)
+            self.assertIsNone(recon["excluded"][0]["wide"])
+            record = board_presentation.reconcile_fixture_counts(
+                [{"eventId": "sr:match:1"}], [],
+                [{"eventId": "sr:match:1",
+                  "reason_code": "named", "wide": wide}])
+            json.dumps(record)
+            self.assertIsNone(record["excluded"][0]["wide"])
+        # Honest wide readings inside the budget keep
+        # every field and still ship.
+        honest = board_presentation._stamp_record(
+            {"items": list(range(100)), "ok": "yes"})
+        self.assertEqual(honest["items"], list(range(100)))
+        self.assertEqual(honest["ok"], "yes")
+        row = corners_row(extra=list(range(100)))
+        self.assertTrue(board_presentation.gate_pass(row, NOW))
+
+    def test_stamp_keys_unique_and_preserved(self):
+        # Lanes 5868 and 5869: non-string keys collapsed
+        # to one not_recorded field and long keys differing
+        # past the cap overwrote each other, silently
+        # losing honest fields on an evidence surface.
+        stamp = board_presentation._stamp_record
+        self.assertEqual(
+            stamp({1: "a", 2: "b", 3: "c"}),
+            {1: "a", 2: "b", 3: "c"})
+        self.assertEqual(
+            stamp({1.5: "a", 2.5: "b"}), {1.5: "a", 2.5: "b"})
+        long_keys = stamp({"x" * 600: "a", "x" * 600 + "y": "b"})
+        self.assertEqual(len(long_keys), 2)
+        self.assertEqual(sorted(long_keys.values()), ["a", "b"])
+        self.assertTrue(
+            all(len(key) <= 512 for key in long_keys))
+        mixed = stamp({"": "empty", "not_recorded": "literal",
+                       None: "none", (1, 2): "tuple",
+                       10 ** 10000: "huge",
+                       10 ** 10000 + 1: "huger"})
+        self.assertEqual(len(mixed), 6)
+        self.assertEqual(
+            sorted(mixed.values()),
+            ["empty", "huge", "huger", "literal", "none",
+             "tuple"])
+        json.dumps(mixed)
+        honest = stamp({"eventId": "sr:match:1", "home": "Home",
+                        "nested": {"ok": "yes"}})
+        self.assertEqual(honest["home"], "Home")
+        self.assertEqual(honest["nested"]["ok"], "yes")
+
+    def test_printed_name_reason_problem_text_capped(self):
+        # Lane 5868: printed name, reason and problem
+        # text passed oversized whole because those
+        # callers named no bound on the text guard.
+        oversized = "x" * 200000
+        self.assertLess(len(board_presentation.slip_display_name(
+            name=oversized)), 5000)
+        self.assertLess(len(board_presentation.plain_empty_reason(
+            oversized)), 5000)
+        record = board_presentation.reconcile_fixture_counts(
+            [{"eventId": oversized}, {"eventId": oversized}],
+            [], [])
+        self.assertTrue(record["problems"])
+        self.assertTrue(
+            all(len(p) < 5000 for p in record["problems"]))
+        line = board_presentation.story_conflict_line(
+            corners_row(labels=["story_unaligned"],
+                        selection_rule=oversized))
+        self.assertLess(len(line), 5000)
+        with self.assertRaises(AssertionError) as caught:
+            board_presentation.assert_board_counts(
+                {"fixtures": oversized}, [])
+        self.assertLess(len(str(caught.exception)), 5000)
+        # Honest printed readings beside the caps stay exact.
+        self.assertEqual(
+            board_presentation.slip_display_name(
+                name="Steady 5"), "Steady 5")
+        self.assertEqual(
+            board_presentation.plain_empty_reason(
+                "no qualifying legs"),
+            "No code. No pick passed the checks for this slip.")
+        honest = board_presentation.reconcile_fixture_counts(
+            [{"eventId": "sr:match:1"},
+             {"eventId": "sr:match:1"}], [], [])
+        self.assertIn("sr:match:1", honest["problems"][0])
 
 
 if __name__ == "__main__":

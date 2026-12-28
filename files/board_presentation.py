@@ -20,34 +20,52 @@ from datetime import datetime, timedelta, timezone
 
 
 def _text(value, cap=None):
-    """Safe text reading, lane 5841 and lane 5861: a huge
-    integer, or a container holding one, refuses text
-    conversion past the digit limit, so it reads as no
-    text, never raises. A lone surrogate reads as the
-    replacement character, so printed text stays
-    encodable on the next utf-8 write. Honest values
-    read exactly as str() read them, capped only where
-    the caller names a bound."""
+    """Safe text reading, lane 5841, lane 5861 and lane
+    5870: a huge integer, or a container holding one,
+    refuses text conversion past the digit limit, a
+    container nested deep enough refuses conversion by
+    recursion, and a container wider than the stamp
+    node bound would allocate its whole repr before any
+    cap could judge it, so each reads as no text, never
+    raises. A lone surrogate reads as the replacement
+    character, so printed text stays encodable on the
+    next utf-8 write. Honest values read exactly as
+    str() read them, capped only where the caller names
+    a bound, and the cap slices before encoding so an
+    oversized string is never encoded whole."""
     if value is None:
         return ""
     if isinstance(value, str):
         text = value
+    elif isinstance(value, (dict, list, tuple, set,
+                            frozenset)) and len(value) > 10000:
+        return ""
     else:
         try:
             text = str(value)
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError,
+                RecursionError):
             return ""
-    text = text.encode("utf-8", "replace").decode("utf-8")
-    return text[:cap] if cap is not None else text
+    if cap is not None:
+        text = text[:cap]
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _safe_repr(value):
-    """Problem message reading, lane 5841: a record holding
-    a huge integer refuses repr past the digit limit, so
-    it reads as not recorded, never raises."""
+    """Problem message reading, lane 5841 and lane 5870:
+    a record holding a huge integer refuses repr past
+    the digit limit and a record nested deep enough
+    refuses repr by recursion, so each reads as not
+    recorded, never raises. A container wider than the
+    stamp node bound reads the same way before repr
+    allocates it whole."""
+    if isinstance(value, (dict, list, tuple, set,
+                          frozenset)) and len(value) > 10000:
+        return "not recorded"
     try:
         return _text(repr(value), _STAMP_TEXT_CAP)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError,
+            RecursionError):
         return "not recorded"
 
 
@@ -106,15 +124,23 @@ def _stamp_scalar(value):
 
 
 def _stamp_record(value):
-    """Bounded record stamp, lane 5861: a caller record
-    stamps through one iterative bounded walk, identity
-    and label scalars through _stamp_scalar, honest
-    nested fields preserved inside depth and node
-    bounds, a cycle, deep nesting or a node flood
-    reading as not recorded at that leaf, so a
-    reconciliation surface stays serialisable and never
-    raises on the next json write. A shared reference
-    stamps once through the memo."""
+    """Bounded record stamp, lane 5861 and lane 5870: a
+    caller record stamps through one iterative bounded
+    walk, identity and label scalars through
+    _stamp_scalar, honest nested fields preserved
+    inside depth and node bounds, container width
+    judged against the remaining node budget before
+    any copy or child allocation, a cycle, deep
+    nesting or a width or node flood reading as not
+    recorded at that leaf, so a reconciliation surface
+    stays serialisable and never raises on the next
+    json write. Bounded integer and float keys stamp
+    as recorded, and every stamped key is unique in
+    its json form inside one record: a capped, empty
+    or fallback key that would collide takes a bounded
+    numbered suffix instead of silently overwriting a
+    field. A shared reference stamps once through the
+    memo."""
     holder = {}
     memo = {}
     ancestors = set()
@@ -137,6 +163,14 @@ def _stamp_record(value):
             if id(item) in memo:
                 parent[key] = memo[id(item)]
                 continue
+            # Breadth judged before allocation, lane
+            # 5870: width past the remaining node budget
+            # reads as not recorded at this leaf without
+            # copying the container or pushing a stack
+            # entry per child.
+            if len(item) > 10000 - nodes:
+                parent[key] = None
+                continue
             copied = {} if isinstance(item, dict) else \
                 [None] * len(item)
             memo[id(item)] = copied
@@ -145,11 +179,42 @@ def _stamp_record(value):
             stack.append((True, item, depth, parent, key))
             if isinstance(item, dict):
                 entries = []
+                used_json_keys = set()
                 for item_key, item_value in item.items():
                     stamp_key = _stamp_scalar(item_key)
-                    if not isinstance(stamp_key, str) \
-                            or not stamp_key:
+                    if isinstance(stamp_key, bool):
+                        json_key = "true" if stamp_key \
+                            else "false"
+                    elif isinstance(stamp_key, (int, float)):
+                        json_key = repr(stamp_key)
+                    elif isinstance(stamp_key, str) \
+                            and stamp_key:
+                        json_key = stamp_key
+                    else:
                         stamp_key = "not_recorded"
+                        json_key = stamp_key
+                    if json_key in used_json_keys:
+                        # Unique stamped keys, lane 5870:
+                        # a collision takes a bounded
+                        # numbered suffix, trimming the
+                        # base to the cap, so no field is
+                        # silently overwritten. A numeric
+                        # key colliding with an earlier
+                        # string key stamps under the
+                        # suffixed string form.
+                        base = json_key
+                        suffix = 2
+                        while True:
+                            tail = " #%d" % suffix
+                            candidate = base[
+                                :_STAMP_TEXT_CAP - len(tail)] \
+                                + tail
+                            if candidate not in used_json_keys:
+                                break
+                            suffix += 1
+                        stamp_key = candidate
+                        json_key = candidate
+                    used_json_keys.add(json_key)
                     entries.append((stamp_key, item_value))
                 for stamp_key, item_value in reversed(entries):
                     stack.append((False, item_value, depth + 1,
@@ -242,8 +307,11 @@ def slip_display_name(category=None, name=None):
     """Approved board name for a slip (D1/D4). An old or booked
     name never drops the provisional label, and P4 never prints
     as Top 5. Achieved-count and part suffixes are kept."""
-    cat = _text(category or "").split("_part")[0]
-    text = _text(name or "").strip()
+    # Printed name capped, lane 5870: an oversized
+    # recorded name never prints whole.
+    cat = _text(category or "", _STAMP_TEXT_CAP) \
+        .split("_part")[0]
+    text = _text(name or "", _STAMP_TEXT_CAP).strip()
     part = ""
     if " \u2014 Part " in text:
         text, part = text.split(" \u2014 Part ", 1)
@@ -272,9 +340,11 @@ def slip_label_lines(category=None, name=None, existing=""):
     already printed word for word is not repeated; a stale note
     saying the weights are unapproved never counts as the D1
     explanation."""
-    cat = _text(category or "").split("_part")[0]
+    cat = _text(category or "", _STAMP_TEXT_CAP) \
+        .split("_part")[0]
     lines = []
-    if cat in SLIP_SCORE_NAMES or "slip score" in _text(name or "").lower():
+    if cat in SLIP_SCORE_NAMES or "slip score" in _text(
+            name or "", _STAMP_TEXT_CAP).lower():
         lines.append(SLIP_SCORE_PROVISIONAL_LINE)
     if cat in TRIAL_SLIP_CATEGORIES:
         lines.append(TRIAL_SLIP_LINE)
@@ -327,9 +397,11 @@ def slip_order_key(category=None, name=None, has_code=False, is_empty=False):
     Lottery stays last among booked slips because it is the highest
     risk ticket, not because the builder happened to emit it there.
     """
-    cat = _text(category or "").split("_part")[0]
+    cat = _text(category or "", _STAMP_TEXT_CAP) \
+        .split("_part")[0]
     group = 0 if has_code else (2 if is_empty else 1)
-    return (group, _SLIP_ORDER_INDEX.get(cat, 999), _text(name or "").lower())
+    return (group, _SLIP_ORDER_INDEX.get(cat, 999),
+            _text(name or "", _STAMP_TEXT_CAP).lower())
 
 
 def plain_slip_heading(heading, legs=None, odds=None):
@@ -339,6 +411,10 @@ def plain_slip_heading(heading, legs=None, odds=None):
     fifty odds target was reached. The target stays visible for the
     record, after the plain short label.
     """
+    # Suffix readings judge the recorded heading whole,
+    # lane 5870, and the printed heading caps after, so
+    # a long digit leg count still reads as short while
+    # an oversized heading never prints whole.
     text = clean_dashes(_text(heading or "").strip())
     text = {"xG 10": "Expected Goals 10",
             "Corners 10": "Corners Rush 10",
@@ -362,6 +438,7 @@ def plain_slip_heading(heading, legs=None, odds=None):
         target = re.search(r"\b(?:Long|Bold|Steady)\s+(\d+)\+?\b", text)
         if target and isinstance(odds, (int, float)) and odds < float(target.group(1)) * 0.8:
             short = True
+    text = _text(text, _STAMP_TEXT_CAP)
     if not short:
         return text
     details = []
@@ -380,10 +457,13 @@ def plain_slip_heading(heading, legs=None, odds=None):
 
 def plain_empty_reason(reason, category=None, name=None):
     """Translate builder empty reasons into one plain reader sentence."""
-    text = _text(reason or "").strip()
+    # Printed reason capped, lane 5870: an oversized
+    # recorded reason never prints whole, and the known
+    # phrase readings judge the bounded head.
+    text = _text(reason or "", _STAMP_TEXT_CAP).strip()
     low = text.lower()
-    cat = _text(category or "").lower()
-    label = _text(name or "").lower()
+    cat = _text(category or "", _STAMP_TEXT_CAP).lower()
+    label = _text(name or "", _STAMP_TEXT_CAP).lower()
     if "xg" in low or cat == "xg_10" or label.startswith("xg"):
         count = re.search(r"(\d+\s*/\s*\d+)\s+fixtures with xg", low)
         detail = (": %s fixtures with expected goals values"
@@ -1009,10 +1089,13 @@ _PROBE_MAX_NODES = 100000
 
 def _bounded_probe(row):
     """(probe_copy, hostile, breach) from one iterative
-    bounded walk, lane 5861: numeric fields sanitised on
-    the copy, a huge or non-finite admission number
-    nested included reads hostile, and deep nesting, a
-    cycle or a node flood reads as a bound breach. A
+    bounded walk, lane 5861 and lane 5870: numeric
+    fields sanitised on the copy, a huge or non-finite
+    admission number nested included reads hostile,
+    container width judged against the remaining node
+    budget before any copy or child allocation, and
+    deep nesting, a cycle or a width or node flood
+    reads as a bound breach. A
     shared reference is copied and scanned once through
     the memo, so a graph that doubles at each level
     stays linear. Honest values copy exactly, tuples
@@ -1045,6 +1128,14 @@ def _bounded_probe(row):
             if id(value) in memo:
                 parent[key] = memo[id(value)]
                 continue
+            # Breadth judged before allocation, lane
+            # 5870: width past the remaining node budget
+            # is a bound breach without copying the
+            # container or pushing a stack entry per
+            # child, so a flood cannot allocate whole
+            # before the node cap judges it.
+            if len(value) > _PROBE_MAX_NODES - nodes:
+                return None, hostile, True
             copied = {} if isinstance(value, dict) else \
                 [None] * len(value)
             memo[id(value)] = copied
@@ -1208,12 +1299,17 @@ def watchlist_reason(v, booking_time=None):
         key = _audit_key(state["audit"] or {}) or {}
         detail = ""
         if key.get("odds") is not None:
+            # Printed stale detail capped, lane 5870.
             detail = ("stale: audited %s %s at %s, shipped at "
-                      "%s; " % (_text(key.get("market"))
+                      "%s; " % (_text(key.get("market"),
+                                      _STAMP_TEXT_CAP)
                                 or "an unrecorded market",
-                                _text(key.get("outcome")),
-                                _text(key.get("odds")),
-                                _text(v.get("odds"))))
+                                _text(key.get("outcome"),
+                                      _STAMP_TEXT_CAP),
+                                _text(key.get("odds"),
+                                      _STAMP_TEXT_CAP),
+                                _text(v.get("odds"),
+                                      _STAMP_TEXT_CAP)))
         parts.append("evidence audit is stale, " + detail +
                      "so a fresh audit on the exact final leg "
                      "is required before slip use")
@@ -1555,7 +1651,8 @@ def assert_board_counts(rendered, verdicts):
         if key in actual and value != actual[key]:
             raise AssertionError(
                 "board count mismatch: %s printed %s, parsed %s"
-                % (_text(key), _safe_repr(value),
+                % (_text(key, _STAMP_TEXT_CAP),
+                   _safe_repr(value),
                    _safe_repr(actual[key])))
     return actual
 
@@ -1794,7 +1891,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append("listed fixture with no eventId: %s"
                             % _safe_repr(row))
         elif eid in listed_by_id:
-            problems.append("duplicate listed eventId %s" % _text(eid))
+            problems.append("duplicate listed eventId %s" % _text(eid, _STAMP_TEXT_CAP))
         else:
             listed_by_id[eid] = row if isinstance(row, dict) else {
                 "eventId": eid}
@@ -1804,14 +1901,17 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         if not eid or not _hashable(eid):
             problems.append("reported fixture with no eventId")
         elif eid in reported_ids:
-            problems.append("duplicate reported eventId %s" % _text(eid))
+            problems.append("duplicate reported eventId %s" % _text(eid, _STAMP_TEXT_CAP))
         else:
             reported_ids.append(eid)
     reported_set = set(reported_ids)
     for eid in reported_ids:
         if eid not in listed_by_id:
             problems.append(
-                "reported fixture %s was never listed" % _text(eid))
+                "reported fixture %s was never listed" % _text(eid, _STAMP_TEXT_CAP))
+    # Problem text capped, lane 5870: an oversized
+    # event id, team name or reason never prints whole
+    # in a problem line.
     excluded_records = []
     excluded_ids = []
     for rec in _rows(excluded):
@@ -1822,19 +1922,19 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             continue
         eid = rec["eventId"]
         if eid in excluded_ids:
-            problems.append("duplicate exclusion for %s" % _text(eid))
+            problems.append("duplicate exclusion for %s" % _text(eid, _STAMP_TEXT_CAP))
             continue
         if eid in reported_set:
             problems.append(
-                "fixture %s is both reported and excluded" % _text(eid))
+                "fixture %s is both reported and excluded" % _text(eid, _STAMP_TEXT_CAP))
             continue
         if eid not in listed_by_id:
             problems.append(
-                "excluded fixture %s was never listed" % _text(eid))
+                "excluded fixture %s was never listed" % _text(eid, _STAMP_TEXT_CAP))
             continue
         if not (rec.get("reason_code") or rec.get("reason")):
             problems.append(
-                "excluded fixture %s has no named reason" % _text(eid))
+                "excluded fixture %s has no named reason" % _text(eid, _STAMP_TEXT_CAP))
             continue
         row = listed_by_id[eid]
         if (placeholder_markets_bind(row)
@@ -1843,10 +1943,11 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append(
                 "placeholder fixture %s has %d bindable market(s) "
                 "but was excluded (%s); a real fixture must not "
-                "be dropped" % (_text(eid),
+                "be dropped" % (_text(eid, _STAMP_TEXT_CAP),
                                 bindable_market_count(row),
                                 _text(rec.get("reason_code")
-                                      or rec.get("reason"))))
+                                      or rec.get("reason"),
+                                      _STAMP_TEXT_CAP)))
             continue
         excluded_records.append(rec)
         excluded_ids.append(eid)
@@ -1867,16 +1968,16 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
                 "placeholder fixture %s (%s v %s) has %d bindable "
                 "market(s) but no verdict; a real fixture was "
                 "dropped with no exclusion surface"
-                % (_text(eid), _text(row.get("home")),
-                   _text(row.get("away")),
+                % (_text(eid, _STAMP_TEXT_CAP), _text(row.get("home"), _STAMP_TEXT_CAP),
+                   _text(row.get("away"), _STAMP_TEXT_CAP),
                    bindable_market_count(row)))
             unexplained.append(eid)
         else:
             problems.append(
                 "listed fixture %s (%s v %s) has no verdict and "
                 "no named exclusion reason"
-                % (_text(eid), _text(row.get("home")),
-                   _text(row.get("away"))))
+                % (_text(eid, _STAMP_TEXT_CAP), _text(row.get("home"), _STAMP_TEXT_CAP),
+                   _text(row.get("away"), _STAMP_TEXT_CAP)))
             unexplained.append(eid)
     by_reason = {}
     for rec in excluded_records:
@@ -2221,12 +2322,16 @@ def story_conflict_line(v):
     if "story_unaligned" not in _labels(v) \
             and not v.get("story_unaligned"):
         return ""
+    # Printed conflict text capped, lane 5870.
     rule = _text(v.get("selection_rule")
-                 or v.get("decision_reason")) \
+                 or v.get("decision_reason"),
+                 _STAMP_TEXT_CAP) \
         or "engine ranking chose the printed leg"
-    audit = _text(_audit_label(v)) or "not recorded"
+    audit = _text(_audit_label(v), _STAMP_TEXT_CAP) \
+        or "not recorded"
     verifier = _text(v.get("verifier_label")
-                     or v.get("audit_label")) or "not recorded"
+                     or v.get("audit_label"),
+                     _STAMP_TEXT_CAP) or "not recorded"
     parts = ["Story conflict (story_unaligned): ranking penalty, "
              "cleaner legs rank first. Rule that chose the printed leg: "
              "%s. Evidence audit: %s. Verifier label: %s."
@@ -2238,7 +2343,8 @@ def story_conflict_line(v):
         parts.append("Story pick (passes slip gates): %s %s."
                      % (_market_name(sp.get("market"),
                                              sp.get("specifier")),
-                        _text(sp.get("outcome") or "")))
+                        _text(sp.get("outcome") or "",
+                              _STAMP_TEXT_CAP)))
     return " ".join(parts)
 
 
