@@ -19,6 +19,8 @@ import json
 import os
 import re
 import secrets
+import stat
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 WAT = timezone(timedelta(hours=1))
@@ -103,15 +105,40 @@ def _new_id(run_date, early=False):
 
 
 def _atomic_write_json(path, doc):
+    """Atomic JSON write: readers never see a half written board.
+
+    Inputs: target path and the document dict. Outputs: none; the
+    file holds indent 2, sorted key JSON with a trailing newline,
+    exactly as before. Failure behaviour: the temp is an exclusive
+    mkstemp inode in the target folder, so a planted link at a
+    fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises.
+    """
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
-    tmp = "%s.tmp.%d.%s" % (path, os.getpid(), secrets.token_hex(4))
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".board-generation-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _update_manifest(run_dir, early, mutate):
@@ -911,10 +938,5 @@ def bind_record_to_final_board(run_dir, record_name, early=False):
         return False
     record = docs[record_name]
     record["board_content_fingerprint"] = fingerprint
-    path = os.path.join(run_dir, record_name)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    _atomic_write_json(os.path.join(run_dir, record_name), record)
     return True
