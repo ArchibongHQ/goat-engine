@@ -42,9 +42,10 @@
 // CommonJS either. A plain quoted outcome key is read as that
 // field, a unicode or hex escape spelling a letter is read as
 // that letter, a placeholder value joined from plain string
-// pieces is read joined, and ok or queued written as a negated
-// zero or a double negation counts, so spelling the shape
-// indirectly cannot hide a site either. Only this module own
+// pieces or held in a template expression is read joined,
+// parentheses around an outcome value are stripped, and ok or
+// queued written as a negation of a plain literal counts, so
+// spelling the shape indirectly cannot hide a site either. Only this module own
 // real path is excluded by identity, never a file that merely
 // shares its name, a test-named file, a file under a test
 // folder and a file under node_modules that a production file
@@ -448,11 +449,14 @@ function stringAssignments(clean) {
 // spelling a plain letter, are rewritten as the field they name
 // before every scan runs, so quoting or escaping the key cannot
 // hide a site. The escape decoding also reads a placeholder
-// value spelled with escapes as the word it spells, and plain
-// string pieces joined with a plus are read joined, so splitting
-// the value cannot hide a site either. Only outcome fields are
-// rewritten as keys. A quoted key naming anything else stays
-// exactly as written.
+// value spelled with escapes as the word it spells, plain
+// string pieces joined with a plus or held in a template
+// expression are read joined, parentheses around an outcome
+// value or a joined piece are stripped, and a negation of a
+// plain literal is read as the boolean it evaluates to, so
+// splitting or wrapping the value cannot hide a site either.
+// Only outcome fields are rewritten as keys. A quoted key
+// naming anything else stays exactly as written.
 function normalizeQuotedKeys(clean) {
   const letter = (whole, hex) => {
     const ch = String.fromCodePoint(Number.parseInt(hex, 16));
@@ -462,17 +466,61 @@ function normalizeQuotedKeys(clean) {
     .replace(/\\u\{([0-9a-fA-F]+)\}/g, letter)
     .replace(/\\u([0-9a-fA-F]{4})/g, letter)
     .replace(/\\x([0-9a-fA-F]{2})/g, letter);
-  const joined = /(['"`])((?:(?!\1)[^\\])*)\1\s*\+\s*(['"`])((?:(?!\3)[^\\])*)\3/g;
+  const fields = MUTATION_FIELDS.join('|');
+  // One plain literal: a quoted string with no expression inside, a
+  // boolean, or a plain number. Every rewrite below only fires on
+  // these, so a call, a name or an expression stays as written.
+  const quotedAt = (n) => "(['\"\\x60])((?:(?!\\" + n + "|\\$\\{)[^\\\\])*)\\" + n;
+  const joined = new RegExp(String.raw`${quotedAt(1)}\s*\+\s*${quotedAt(3)}`, 'g');
+  const templatePiece = /`([^`$\\]*)\$\{\s*(['"`])((?:(?!\2|\$\{)[^\\])*)\2\s*\}([^`$\\]*)`/g;
+  const parenPieceLeft = new RegExp(String.raw`\(\s*${quotedAt(1)}\s*\)(\s*\+)`, 'g');
+  const parenPieceRight = new RegExp(String.raw`(\+\s*)\(\s*${quotedAt(2)}\s*\)`, 'g');
+  const fieldParen = new RegExp(
+    String.raw`(\b(?:${fields})\s*(?::|=(?![=>]))\s*)(?:\(\s*)+`
+    + String.raw`(true|false|${quotedAt(3)}|\d+(?:\.\d+)?)(?:\s*\))+(?=\s*[,};\n])`,
+    'g',
+  );
+  // A negation of a plain literal evaluates to a plain boolean:
+  // double negation keeps the truthiness, single negation flips
+  // it. An empty string, false and zero are the falsy literals
+  // here, every other plain literal is truthy.
+  const negation = new RegExp(
+    String.raw`(?<![\w$.'\"\x60])(!!|!)(\s*(?:\(\s*)*)(true|false|${quotedAt(4)}|-?\d+(?:\.\d+)?)(\s*(?:\)\s*)*)(?![\w$.])`,
+    'g',
+  );
   for (let pass = 0; pass < 32; pass += 1) {
     let changed = false;
-    decoded = decoded.replace(joined, (whole, q1, left, q2, right) => {
-      if (left.includes('${') || right.includes('${')) return whole;
-      changed = true;
-      return `${q1}${left}${right}${q1}`;
+    const step = (pattern, build) => {
+      decoded = decoded.replace(pattern, (...args) => {
+        const next = build(...args);
+        if (next !== args[0]) changed = true;
+        return next;
+      });
+    };
+    step(templatePiece, (whole, before, quote, inside, after) => {
+      if (before.includes('${') || after.includes('${')) return whole;
+      return `'${before}${inside}${after}'`;
+    });
+    step(parenPieceLeft, (whole, quote, body, plus) => `${quote}${body}${quote}${plus}`);
+    step(parenPieceRight, (whole, plus, quote, body) => `${plus}${quote}${body}${quote}`);
+    step(joined, (whole, q1, left, q2, right) => `${q1}${left}${right}${q1}`);
+    step(fieldParen, (whole, prefix, value, quote, body) => (
+      `${prefix}${quote ? `${quote}${body}${quote}` : value}`));
+    step(negation, (whole, bangs, openings, value, quote, body, closings) => {
+      const truthy = quote !== undefined ? body.length > 0
+        : value === 'true' ? true
+          : value === 'false' ? false
+            : Number(value) !== 0;
+      // Only the closing parentheses that match an opening one
+      // belong to the operand. Any excess closes an outer group
+      // and stays.
+      const opened = (openings.match(/\(/g) ?? []).length;
+      const closed = (closings.match(/\)/g) ?? []).length;
+      const excess = ')'.repeat(Math.max(0, closed - opened));
+      return String(bangs === '!!' ? truthy : !truthy) + excess;
     });
     if (!changed) break;
   }
-  const fields = MUTATION_FIELDS.join('|');
   const pattern = new RegExp(
     String.raw`(?<=[{,;(\n]\s*)['"](${fields})['"](\s*:)`, 'g');
   return decoded.replace(pattern, '$1$2');
