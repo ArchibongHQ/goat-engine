@@ -635,17 +635,28 @@ export function tombstoneFor(db, kind, value) {
   const hash = identityHash(kind, value);
   return (db.data.identityTombstones || []).find((t) => t.hash === hash) || null;
 }
-export function recordTombstone(db, kind, value, { trialUsed = false, excluded = false } = {}, at) {
+export function recordTombstone(db, kind, value, { trialUsed = false, excluded = false,
+  referralClaimUsed = false, referralRewardedCount = 0,
+  referralRewardedAt = [], foundingSeq = null } = {}, at) {
   if (value === null || value === undefined || String(value) === '') return null;
   db.data.identityTombstones = db.data.identityTombstones || [];
   const hash = identityHash(kind, value);
   let row = db.data.identityTombstones.find((t) => t.hash === hash);
   if (!row) {
-    row = { hash, kind, trialUsed: false, excluded: false, deletedAt: at || null };
+    row = { hash, kind, trialUsed: false, excluded: false,
+      referralClaimUsed: false, referralRewardedCount: 0,
+      referralRewardedAt: [], foundingSeq: null, deletedAt: at || null };
     db.data.identityTombstones.push(row);
   }
   row.trialUsed = row.trialUsed || trialUsed;
   row.excluded = row.excluded || excluded;
+  row.referralClaimUsed = row.referralClaimUsed || referralClaimUsed;
+  row.referralRewardedCount = Math.max(row.referralRewardedCount || 0,
+    referralRewardedCount || 0);
+  row.referralRewardedAt = [...new Set([
+    ...(row.referralRewardedAt || []), ...(referralRewardedAt || []),
+  ])].sort((a, b) => a - b).slice(-3);
+  if (foundingSeq && !row.foundingSeq) row.foundingSeq = foundingSeq;
   if (at) row.deletedAt = at;
   return row;
 }
@@ -702,6 +713,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
         telegramId: null, emailConfirmedAt: null,
         trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
+        referralClaimUsedBeforeDeletion: Boolean(tomb?.referralClaimUsed),
+        referralRewardedBeforeDeletion: tomb?.referralRewardedCount || 0,
+        referralRewardedAtBeforeDeletion: tomb?.referralRewardedAt || [],
+        foundingSeqBeforeDeletion: tomb?.foundingSeq || null,
         legalVersion: legalVersion || null, legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
       db.data.users.push(user);
       db.audit('auth.register', { userId: user.id }, now());
@@ -755,6 +770,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
           createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
           telegramId: null, emailConfirmedAt: null,
           trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
+          referralClaimUsedBeforeDeletion: Boolean(tomb?.referralClaimUsed),
+          referralRewardedBeforeDeletion: tomb?.referralRewardedCount || 0,
+          referralRewardedAtBeforeDeletion: tomb?.referralRewardedAt || [],
+          foundingSeqBeforeDeletion: tomb?.foundingSeq || null,
           legalVersion: legalVersion || null,
           legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
         db.data.users.push(user);
@@ -861,6 +880,34 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
 // placeholder, at deploy it is PAYSTACK_SECRET_KEY / BACHS_WEBHOOK_SECRET.
 export function createLocalPayments({ db, prices, now = () => Date.now(), bachsEnabled = false, webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
   const sign = (rawBody) => createHmac('sha512', webhookSecret).update(rawBody).digest('hex');
+  const entitlementView = (e, extra = {}) => e && ({
+    userId: e.userId, tier: e.tier, reference: e.reference,
+    provider: e.provider, grantedAt: e.grantedAt, expiresAt: e.expiresAt,
+    source: e.source, ...extra,
+  });
+  const reverseCheckout = (checkout, action) => {
+    if (['refunded', 'disputed'].includes(checkout.status)) {
+      return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+        reference: checkout.reference, userId: checkout.userId, action };
+    }
+    if (checkout.status !== 'paid') {
+      return { ok: false, reason: 'checkout_not_paid', entitlementGranted: false,
+        reference: checkout.reference, userId: checkout.userId, action };
+    }
+    checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
+    checkout.reversedAt = now();
+    const entitlement = db.data.entitlements.find((e) => e.userId === checkout.userId
+      && e.reference === checkout.reference);
+    if (entitlement) {
+      entitlement.expiresAt -= checkout.days * 24 * 3600e3;
+      entitlement.revoked = true;
+      entitlement.noGrace = true;
+    }
+    db.audit(action, { userId: checkout.userId, reference: checkout.reference }, now());
+    db.save();
+    return { ok: true, revoked: true, entitlementGranted: false,
+      reference: checkout.reference, userId: checkout.userId, action };
+  };
   return {
     sign,
     startCheckout({ userId, tier, days, provider = 'paystack' } = {}) {
@@ -890,20 +937,28 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     // API (secret never in this process, so HMAC cannot be computed
     // here; provider verify plus amount/currency/reference match is
     // the proof). Entitlement only through this path.
-    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status } = {}) {
+    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status, paidAt } = {}) {
       const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
-      if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
-      if (status !== 'success') return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
       if (amountMinor !== checkout.amountMinor || currency !== checkout.currency) return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      if (['reversed', 'refunded'].includes(status)) return reverseCheckout(checkout, 'payment.refunded');
+      if (status === 'disputed') return reverseCheckout(checkout, 'payment.disputed');
+      if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
+      if (['refunded', 'disputed'].includes(checkout.status)) {
+        return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId,
+          action: checkout.status === 'refunded' ? 'payment.refunded' : 'payment.disputed' };
+      }
+      if (status !== 'success') return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
       const t = now();
       checkout.status = 'paid';
+      checkout.paidAt = Number.isFinite(paidAt) && paidAt <= t + 5 * 60e3 ? paidAt : t;
       const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: 'paystack', grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'paystack_webhook_verified' };
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
       db.save();
-      return { ok: true, entitlementGranted: true, entitlement };
+      return { ok: true, entitlementGranted: true, entitlement: entitlementView(entitlement) };
     },
     handleWebhook(rawBody, signature) {
       if (!webhookSecret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
@@ -914,31 +969,51 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       try { event = JSON.parse(rawBody); } catch { return { ok: false, reason: 'invalid_json', entitlementGranted: false }; }
       if (!event.id) return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
       if (db.data.webhookEvents.includes(event.id)) return { ok: true, deduped: true, entitlementGranted: false };
-      const checkout = db.data.checkouts.find((c) => c.reference === event.reference);
+      const reference = event.reference || event.data?.reference;
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
-      // Paid is terminal. A replay under a fresh event id, or a
-      // late failure event for a paid checkout, grants nothing and
-      // moves nothing: entitlement is granted once per checkout.
+      const type = event.type || event.event;
+      const amountMinor = event.amountMinor ?? event.data?.amount;
+      const currency = event.currency || event.data?.currency || 'NGN';
+      if (amountMinor !== checkout.amountMinor || currency !== checkout.currency) {
+        return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      }
+      if (['refund.processed', 'refund.success'].includes(type)) {
+        db.data.webhookEvents.push(event.id);
+        return reverseCheckout(checkout, 'payment.refunded');
+      }
+      if (type === 'charge.dispute.create') {
+        db.data.webhookEvents.push(event.id);
+        return reverseCheckout(checkout, 'payment.disputed');
+      }
+      // Paid is terminal for success and failure events. A replay
+      // under a fresh event id grants nothing twice. Refund and
+      // dispute events above are the only later events that move a
+      // paid checkout, and they remove the paid slice.
       if (checkout.status === 'paid') {
         db.data.webhookEvents.push(event.id); db.save();
         return { ok: true, deduped: true, entitlementGranted: false };
       }
-      if (event.type !== 'charge.success' || event.status !== 'success') {
+      if (['refunded', 'disputed'].includes(checkout.status)) {
+        db.data.webhookEvents.push(event.id); db.save();
+        return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId,
+          action: checkout.status === 'refunded' ? 'payment.refunded' : 'payment.disputed' };
+      }
+      if (type !== 'charge.success' || (event.status || event.data?.status) !== 'success') {
         db.data.webhookEvents.push(event.id); checkout.status = 'failed'; db.save();
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
-      }
-      if (event.amountMinor !== checkout.amountMinor || (event.currency || 'NGN') !== checkout.currency) {
-        return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
       const t = Number.isFinite(event.occurredAt) ? event.occurredAt : now();
       db.data.webhookEvents.push(event.id);
       checkout.status = 'paid';
+      checkout.paidAt = t;
       const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: checkout.provider, grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'webhook' };
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
       db.save();
-      return { ok: true, entitlementGranted: true, entitlement };
+      return { ok: true, entitlementGranted: true, entitlement: entitlementView(entitlement) };
     },
     // Reference lookup for the webhook fence: does this server know
     // the checkout at all, before any outbound provider verify.
@@ -958,17 +1033,18 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     premiumBenefits: createPremiumBenefits({ db, now }),
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
-      if (!e) return null;
+      if (!e || e.revoked) return null;
       // Frozen means paused: no tier, board or benefit access until
       // the freeze window ends. Expiry already moved by those days.
       if (this.premiumBenefits.isFrozen(userId)) return null;
-      if (now() < e.expiresAt) return e;
+      if (now() < e.expiresAt) return entitlementView(e);
+      if (e.source === 'referral' || e.noGrace) return null;
       // One grace authority: the tier policy. Premium holds 2 days
       // past expiry (website benefits govern); other tiers hold none.
       // Past grace the entitlement is gone and callers downgrade.
       const state = this.premiumBenefits.entitlementState(userId);
       return state.status === 'grace'
-        ? { ...e, grace: true, graceEndsAt: state.graceEndsAt } : null;
+        ? entitlementView(e, { grace: true, graceEndsAt: state.graceEndsAt }) : null;
     },
   };
 }

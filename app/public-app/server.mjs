@@ -291,6 +291,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
     supportWindowHours,
+    // Billing is composed below. These callbacks run only after the
+    // app has finished composing, when a referral reward must extend
+    // the stronger active pass or check paid history across stores.
+    externalEntitlementFor: (userId) => billing.entitlementFor(userId),
+    extendExternalEntitlement: (input) => billing.extendPassDays(input),
+    revokeExternalExtension: (input) => billing.revokeExtension(input),
+    hasExternalPaidPassHistory: (userId) => billing.hasPaidPassHistory(userId),
+    externalPaidPassEvidence: (userId) => billing.paidPassEvidence(userId),
     getBoard: loadCurrentBoard,
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
     // Decision 58: live scores by Gemini grounded search. Null when
@@ -413,6 +421,25 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     } catch {
       return { ok: false, reason: 'premium_entitlement_source_unavailable' };
     }
+  };
+  // Referral reward trigger: a verified paid pass grant settles a
+  // pending claim. Claim alone grants nothing, and a replayed paid
+  // event returns entitlementGranted false, so it cannot grant the
+  // referral days a second time.
+  const withReferralSettlement = (result, source) => {
+    if (result?.ok && result.reference
+      && ['payment.refunded', 'payment.disputed'].includes(result.action)) {
+      const referral = product.revokeReferralForPaidReference(
+        result.reference, result.action || source);
+      return { ...result, referral };
+    }
+    if (!result?.entitlementGranted || !result.entitlement?.userId) return result;
+    const founding = product.assignFoundingForPaidPass(result.entitlement.userId);
+    const referral = product.settleReferralPaidPass(result.entitlement.userId, {
+      reference: result.entitlement.reference || null, source,
+    });
+    return { ...result, founding: founding ? product.foundingFor(result.entitlement.userId) : null,
+      referral };
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
@@ -1092,7 +1119,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/payments/webhook' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
+        if (env.PAYSTACK_HELPER_PATH && ['charge.success', 'refund.processed', 'refund.success', 'charge.dispute.create'].includes(body.event)) {
           const reference = body.data?.reference;
           // Fence before any outbound provider call: a forged call
           // with an invented reference must not spend provider
@@ -1106,10 +1133,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
               entitlementGranted: false });
           }
           const verified = await vendors.payments.paystackVerify(reference);
-          const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+          const r = withReferralSettlement(payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status, paidAt: verified.paidAt }), 'paystack_webhook_verified');
           return json(res, r.ok ? 200 : 422, r);
         }
-        const r = payments.handleWebhook(req.rawBody, req.headers['x-local-signature']);
+        const r = withReferralSettlement(payments.handleWebhook(req.rawBody, req.headers['x-local-signature']), 'webhook');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
@@ -1118,7 +1145,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // is wired. Then entitlement comes from the signed webhook.
         if (deployed || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = payments.simulateProviderSuccess(body.reference);
+        const r = withReferralSettlement(payments.simulateProviderSuccess(body.reference), 'webhook');
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
       }
       if (path === '/api/payments/verify-reference' && req.method === 'POST') {
@@ -1130,7 +1157,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body?.reference) return json(res, 400, { error: 'reference_required' });
         const verified = await vendors.payments.paystackVerify(body.reference);
-        const r = payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+        const r = withReferralSettlement(payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status, paidAt: verified.paidAt }), 'paystack_webhook_verified');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/entitlement') {
@@ -2013,7 +2040,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const signature = (provider === 'bachs' ? req.headers['x-bachs-signature']
           : provider === 'second-ngn' ? req.headers['verif-hash']
             : req.headers['x-paystack-signature']) || '';
-        const r = billing.handleWebhook(req.rawBody, signature, { provider });
+        const r = withReferralSettlement(billing.handleWebhook(req.rawBody, signature, { provider }), 'webhook');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path.startsWith('/api/billing/')) {
@@ -2068,6 +2095,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       flush: flushStorage,
     },
   };
+  const referralTimer = setInterval(() => {
+    try { product.settleAllPendingReferrals(); } catch { /* next read retries */ }
+  }, 15 * 60e3);
+  referralTimer.unref?.();
+  server.on('close', () => clearInterval(referralTimer));
   return server;
 }
 
