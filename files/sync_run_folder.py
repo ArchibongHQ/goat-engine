@@ -34,11 +34,20 @@ missing or drifted run folder copy and writes nothing. Nothing is
 deleted from the run folder:
 a stale extra file there is a separate problem, never fixed by deleting
 run outputs from a sync step.
+
+The manifest is not trusted input. Every name must be a plain
+relative path with no dot or dot-dot component, the resolved
+source must stay inside the source folder, and no destination
+path component may be a symlink. A name that escapes either
+folder by spelling or by symlink refuses by name before any
+write, so a corrupted manifest cannot read or overwrite files
+outside the two folders it was handed.
 """
 import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -56,6 +65,75 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def validate_manifest_names(names):
+    """Refuse any manifest name that is not a plain relative path.
+
+    Raises ValueError naming every bad entry. A lawful name is
+    text like "engine/goat_verifier.py": relative, forward
+    slashes only, no empty, dot, or dot-dot component. Anything
+    else could join outside the folder the caller named, so it
+    never reaches a path join.
+    """
+    bad = []
+    for name in names:
+        if (not isinstance(name, str) or not name
+                or "\x00" in name or "\\" in name
+                or name.startswith("/") or _DRIVE_RE.match(name)
+                or any(part in ("", ".", "..")
+                       for part in name.split("/"))):
+            bad.append(repr(name))
+    if bad:
+        raise ValueError(
+            "manifest lists unsafe name(s), refusing traversal: "
+            + ", ".join(bad))
+    return names
+
+
+def _inside(root, path):
+    return os.path.commonpath([root, path]) == root
+
+
+def path_failures(names, live_dir, run_dir):
+    """Name every entry whose real path escapes its folder.
+
+    Spelling alone cannot stop a symlink, so the source side
+    resolves the full path and requires it inside the resolved
+    source folder. The destination side refuses any existing
+    symlink component, file or parent, because a copy or a
+    check-only hash read through it would touch a file outside
+    the destination folder. Returns failure strings, empty
+    when every name is contained.
+    """
+    failures = []
+    live_root = os.path.realpath(live_dir)
+    run_root = os.path.realpath(run_dir)
+    for name in names:
+        src = os.path.join(live_dir, name)
+        if os.path.lexists(src) and not _inside(
+                live_root, os.path.realpath(src)):
+            failures.append(
+                f"source symlink escapes live dir {live_dir}: {name}")
+        dst = os.path.join(run_dir, name)
+        probe = run_dir
+        linked = False
+        for part in name.split("/")[:-1]:
+            probe = os.path.join(probe, part)
+            if os.path.islink(probe):
+                linked = True
+        if linked or os.path.islink(dst):
+            failures.append(
+                f"destination symlink refuses sync into "
+                f"{run_dir}: {name}")
+        elif not _inside(run_root, os.path.realpath(
+                os.path.dirname(dst) or run_dir)):
+            failures.append(
+                f"destination escapes run folder {run_dir}: {name}")
+    return failures
+
+
 def load_manifest(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -65,7 +143,7 @@ def load_manifest(path):
     if len(names) != len(set(names)):
         dupes = sorted({n for n in names if names.count(n) > 1})
         raise ValueError(f"manifest {path} lists duplicates: {dupes}")
-    return names
+    return validate_manifest_names(names)
 
 
 def sync(live_dir, run_dir, manifest_path, check_only=False,
@@ -86,6 +164,15 @@ def sync(live_dir, run_dir, manifest_path, check_only=False,
             "manifest digest and must never join the manifest "
             "union it would then depend on" % RELEASE_RECORD_NAME)
         names = [n for n in names if n != RELEASE_RECORD_NAME]
+    # Containment before any read or write through a joined
+    # path. The release record extra rides the same guard when
+    # it exists, because it is copied by the same loop.
+    guarded = list(names)
+    if os.path.lexists(os.path.join(live_dir, RELEASE_RECORD_NAME)):
+        guarded.append(RELEASE_RECORD_NAME)
+    escapes = path_failures(guarded, live_dir, run_dir)
+    if escapes:
+        return False, failures + escapes, []
     missing_sources = [n for n in names
                        if not os.path.isfile(os.path.join(live_dir, n))]
     if missing_sources:

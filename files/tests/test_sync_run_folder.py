@@ -124,19 +124,22 @@ class SyncCase(unittest.TestCase):
                             f"manifest lists {name} but it is not in files/")
 
     def _real_live_dir(self, manifest):
-        """Temp live dir holding the real manifest set by symlink.
+        """Temp live dir holding a copy of the real manifest set.
 
         Sync refuses a live dir with no release record, and the
         repo files/ tree carries none, so the real-set tests sync
-        from a temp dir that links every manifest name and adds
-        the lawful release record fixture from setUp.
+        from a temp dir that copies every manifest name and adds
+        the lawful release record fixture from setUp. Copies,
+        not symlinks: lane 4434 refuses a source symlink that
+        resolves outside the live dir, which is exactly the
+        shape a link back into the repo would take.
         """
         live = os.path.join(self.tmp, "real_live")
         os.makedirs(live)
         for name in sync_mod.load_manifest(manifest):
             dst = os.path.join(live, name)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.symlink(os.path.join(FILES, name), dst)
+            shutil.copy2(os.path.join(FILES, name), dst)
         shutil.copyfile(os.path.join(self.live, "release_sha.json"),
                         os.path.join(live, "release_sha.json"))
         return live
@@ -251,6 +254,94 @@ class SyncCase(unittest.TestCase):
             self.assertTrue(
                 os.stat(os.path.join(self.run, name)).st_mode & 0o111,
                 name)
+
+    # Lane 4434, manifest traversal and symlink refusal. The
+    # manifest stops being trusted input: a name that escapes
+    # either folder, by spelling or by symlink, refuses by name
+    # before anything is written through it.
+
+    def test_dotdot_manifest_name_refuses_before_any_write(self):
+        outside = os.path.join(self.tmp, "outside.py")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write("secret = True\n")
+        m = _manifest(self.tmp, ["../outside.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertEqual(copied, [])
+        self.assertTrue(any("../outside.py" in f for f in failures),
+                        failures)
+        self.assertEqual(os.listdir(self.run), [])
+
+    def test_absolute_and_backslash_manifest_names_refuse(self):
+        for bad in ("/etc/passwd", "engine\\goat_verifier.py",
+                    "./a.py", "a//b.py", ""):
+            m = _manifest(self.tmp, [bad])
+            ok, failures, copied = sync_mod.sync(
+                self.live, self.run, m)
+            self.assertFalse(ok, bad)
+            self.assertEqual(copied, [], bad)
+            self.assertTrue(failures, bad)
+        self.assertEqual(os.listdir(self.run), [])
+
+    def test_source_symlink_escaping_live_dir_refuses(self):
+        outside = os.path.join(self.tmp, "outside.py")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write("secret = True\n")
+        os.symlink(outside, os.path.join(self.live, "linked.py"))
+        m = _manifest(self.tmp, ["linked.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("linked.py", copied)
+        self.assertTrue(any("linked.py" in f and "symlink" in f
+                            for f in failures), failures)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.run, "linked.py")))
+
+    def test_destination_parent_symlink_refuses(self):
+        os.makedirs(os.path.join(self.live, "engine"))
+        self.write_live(os.path.join("engine", "mod.py"))
+        escape = os.path.join(self.tmp, "escape")
+        os.makedirs(escape)
+        os.symlink(escape, os.path.join(self.run, "engine"))
+        m = _manifest(self.tmp, ["engine/mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("engine/mod.py", copied)
+        self.assertTrue(any("engine/mod.py" in f and "symlink" in f
+                            for f in failures), failures)
+        self.assertEqual(os.listdir(escape), [])
+
+    def test_destination_file_symlink_refuses(self):
+        self.write_live("mod.py", "new = True\n")
+        victim = os.path.join(self.tmp, "victim.py")
+        with open(victim, "w", encoding="utf-8") as f:
+            f.write("old = True\n")
+        os.symlink(victim, os.path.join(self.run, "mod.py"))
+        m = _manifest(self.tmp, ["mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertFalse(ok)
+        self.assertNotIn("mod.py", copied)
+        with open(victim, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "old = True\n")
+
+    def test_lawful_nested_name_still_syncs(self):
+        os.makedirs(os.path.join(self.live, "engine"))
+        self.write_live(os.path.join("engine", "mod.py"), "x = 2\n")
+        m = _manifest(self.tmp, ["engine/mod.py"])
+        ok, failures, copied = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        self.assertIn("engine/mod.py", copied)
+
+    def test_sync_live_manifest_loader_refuses_dotdot(self):
+        import sync_live_from_repo as live_mod
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "gate_modules_manifest.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"modules": ["../outside.py"],
+                       "import_closure": []}, f)
+        with self.assertRaises(ValueError):
+            live_mod._manifest_names(repo)
 
     def test_duplicate_manifest_names_still_refuse(self):
         self.write_live("a.py")

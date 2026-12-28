@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import sync_run_folder  # noqa: E402
+
 
 def _sha256(path):
     h = hashlib.sha256()
@@ -47,7 +49,10 @@ def _manifest_names(repo_dir):
         raise ValueError("gate_modules_manifest.json lists no modules")
     if len(names) != len(set(names)):
         raise ValueError("gate_modules_manifest.json lists duplicates")
-    return names
+    # Same traversal guard as the run folder sync, shared so
+    # the two loaders can never drift: a dot-dot or absolute
+    # name refuses here, before any path join below.
+    return sync_run_folder.validate_manifest_names(names)
 
 
 def _repo_state_failures(repo_dir, names):
@@ -138,6 +143,13 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
     if missing:
         return False, ["manifest files missing from repo: "
                        + ", ".join(missing)], report
+    # Symlink containment before the drift read and backup
+    # copy below touch a joined path. The run folder sync
+    # repeats the guard, but by then this function would
+    # already have read and backed up through the escape.
+    escapes = sync_run_folder.path_failures(names, repo_dir, live_dir)
+    if escapes:
+        return False, escapes, report
     if check_repo_state:
         failures = _repo_state_failures(repo_dir, names)
         if failures:
@@ -167,7 +179,6 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
         report["backup_dir"] = backup_dir
         report["backed_up"] = drifted
 
-    import sync_run_folder
     # Repo to live: the release record is written into live
     # after this copy, so it cannot be required in repo.
     ok, failures, copied = sync_run_folder.sync(
