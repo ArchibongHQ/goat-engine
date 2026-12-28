@@ -18,6 +18,7 @@ import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProduct } from '../product.mjs';
 import { createLocalDb } from '../local-services.mjs';
 
@@ -192,6 +193,11 @@ test('case 7 two-claimant race after dead lock: sent once',
     const db = createLocalDb({ path, lockWaitMs: 5000 });
     const w = world({ db });
     w.signup();
+    // Single-writer law: release the writer lock before the claim
+    // processes race. One claim is journaled; a second opener
+    // either shows the same 24-hour dashboard code or is refused
+    // at open with local_db_locked. Never two journal rows.
+    db.close();
     // Plant a dead owner lock so both claimants must steal it.
     const dead = spawn(process.execPath, ['-e', '']);
     const deadPid = dead.pid;
@@ -200,18 +206,18 @@ test('case 7 two-claimant race after dead lock: sent once',
       { pid: deadPid, token: 'dead-owner', heartbeatAt: Date.now() }));
     const boardPath = join(dir, 'board.json');
     writeFileSync(boardPath, JSON.stringify(coded(code)));
-    const here = new URL('.', import.meta.url).pathname;
+    const here = fileURLToPath(new URL('.', import.meta.url));
     const childPath = join(dir, 'claim.mjs');
     writeFileSync(childPath, `
 import { readFileSync } from 'node:fs';
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
 const board = JSON.parse(readFileSync(process.env.BOARD, 'utf8'));
-const db = createLocalDb({ path: process.env.DB, lockWaitMs: 5000 });
-const product = createProduct({ db, prices: {},
-  now: () => Date.parse('${DATE}T10:00:00+01:00'),
-  getBoard: () => board });
 try {
+  const db = createLocalDb({ path: process.env.DB, lockWaitMs: 5000 });
+  const product = createProduct({ db, prices: {},
+    now: () => Date.parse('${DATE}T10:00:00+01:00'),
+    getBoard: () => board });
   const r = product.claimFreeTrialCode('u1', board);
   console.log(JSON.stringify({ state: r.state, reason: r.reason,
     slip: Boolean(r.slip) }));
@@ -231,9 +237,14 @@ try {
     for (const child of [one, two]) {
       assert.equal(child.err, null);
       assert.equal(child.stdout.includes(code), false);
+      assert.ok(child.out?.state === 'revealed'
+        || (child.out?.state === 'error'
+          && child.out?.reason === 'local_db_locked'),
+      JSON.stringify(child.out));
     }
     // Both may view the dashboard code inside its 24 hours;
     // the durable proof is exactly one send in the journal.
+    assert.ok([one, two].some((child) => child.out?.state === 'revealed'));
     const saved = JSON.parse(readFileSync(path, 'utf8'));
     assert.equal((saved.freeTrialClaims || []).length, 1);
     assert.equal(JSON.stringify(saved).includes(code), false);
