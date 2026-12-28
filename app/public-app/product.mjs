@@ -1211,7 +1211,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const row = referralRow(userId);
       return { ok: true, code: row.code, link: `/referral?ref=${row.code}`,
         giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cap: REFERRAL_CAP,
-        joined: row.claimedBy.length, daysEarned: row.claimedBy.length * REFERRAL_DAYS,
+        joined: row.claimedBy.length,
+        reversed: (row.reversedBy || []).length,
+        daysEarned: (row.claimedBy.length - (row.reversedBy || []).length) * REFERRAL_DAYS,
         dailyCap: REFERRAL_DAILY_CAP,
         rewardedToday: (row.claimLog || []).filter((c) => now() - c.at < DAY).length,
         claimed: Boolean(row.claimedCode),
@@ -1237,6 +1239,31 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       audit('referral.claimed', { userId, referrerId: owner.userId });
       db.save();
       return { ok: true, giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, friend, referrer };
+    },
+    // Lane 4599 slice D: when the paying friend is refunded or
+    // disputes, the referral days that payment bought come back
+    // from both sides. Expiry moves earlier by exactly the granted
+    // slice, so no pass gains time. claimedBy and the friend
+    // claimedCode stay spent: the cap slot never frees, so a
+    // refund loop cannot farm fresh claims. Idempotent per friend.
+    reverseReferralFor(userId, { reference = null, reason = null } = {}) {
+      const owner = db.data.referrals.find((x) => x.claimedBy.includes(userId));
+      if (!owner) return { ok: false, reason: 'referral_not_found' };
+      owner.reversedBy = owner.reversedBy || [];
+      if (owner.reversedBy.includes(userId)) {
+        return { ok: true, deduped: true, reversedDays: 0, referrerId: owner.userId };
+      }
+      owner.reversedBy.push(userId);
+      for (const id of [userId, owner.userId]) {
+        // Latest expiry carries the granted slice when a paid pass
+        // later extended it. Older rows stay untouched.
+        const live = db.data.entitlements.filter((e) => e.userId === id)
+          .sort((a, b) => b.expiresAt - a.expiresAt)[0];
+        if (live) live.expiresAt -= REFERRAL_DAYS * DAY;
+      }
+      audit('referral.reversed', { userId, referrerId: owner.userId, reference, reason });
+      db.save();
+      return { ok: true, reversedDays: REFERRAL_DAYS, referrerId: owner.userId };
     },
     foundingFor,
     cancelInfo() {

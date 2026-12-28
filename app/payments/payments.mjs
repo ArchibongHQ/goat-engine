@@ -67,6 +67,10 @@ export function createPayments({
   // bounded time; the test seam passes a small value
   store = null, // persistence adapter (store.mjs); null keeps the
                 // original in-memory behaviour exactly
+  onPaymentRevoked = null, // lane 4599 slice D: called once when a
+                // paid checkout is refunded or disputed, so referral
+                // days that payment bought can reverse. Null keeps
+                // every existing caller on exact old behaviour.
 } = {}) {
   let checkouts = new Map();       // reference -> checkout
   let entitlements = new Map();    // userId -> entitlement (one active pass)
@@ -425,6 +429,10 @@ export function createPayments({
   function revokeForReference(reference, action) {
     const checkout = checkouts.get(reference);
     if (!checkout) return { ok: false, reason: 'unknown_reference' };
+    // Only a checkout that actually paid bought referral days. A
+    // pending or failed checkout, and a second refund event after
+    // the first already flipped the status, fire nothing.
+    const wasPaid = checkout.status === 'paid';
     checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
     const t = now();
     let e = entitlements.get(checkout.userId);
@@ -472,8 +480,18 @@ export function createPayments({
       }
       break;
     }
-    audit(checkout.userId, action, { reference, quotaReversed: revoked, clawedBackMs });
-    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed' };
+    let referralReversal = null;
+    if (wasPaid && typeof onPaymentRevoked === 'function') {
+      try {
+        referralReversal = onPaymentRevoked({ userId: checkout.userId, reference, action });
+      } catch {
+        // Named, never silent, and never undoes the revocation
+        // above: the pass stays clawed back either way.
+        referralReversal = { ok: false, reason: 'referral_reversal_failed' };
+      }
+    }
+    audit(checkout.userId, action, { reference, quotaReversed: revoked, clawedBackMs, referralReversal });
+    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed', referralReversal };
   }
 
   const api = {
