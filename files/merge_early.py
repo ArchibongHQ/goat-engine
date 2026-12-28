@@ -38,7 +38,7 @@ Modes:
           ineligible legs with reasons. Re-run validate_board.py on the
           rebuilt board before booking.
 """
-import json, math, os, re, subprocess, sys
+import json, math, os, re, stat, subprocess, sys, tempfile
 from datetime import datetime, timezone
 import board_generation
 
@@ -432,10 +432,40 @@ def load(p):
         return json.load(f)
 
 def atomic_write(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write obj as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and the JSON-serialisable object to store.
+    Outputs: none. Failure behaviour: the temp is an exclusive
+    mkstemp inode in the target folder, so a planted link at the
+    old fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created. Bytes stay json.dumps ensure_ascii False,
+    indent 1, utf-8, no trailing newline, as before.
+    """
+    data = json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8")
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".merge-early-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 # Canonical 17 (5 Dec value fix / goat_merge WHITELIST_FAMILIES, plus
 # clean_sheet, D-27, 10 Dec 2026): asian_totals
