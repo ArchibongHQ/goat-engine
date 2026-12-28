@@ -94,8 +94,10 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
@@ -1211,12 +1213,42 @@ class SharpQuotaTracker:
                 self.state = {"live_samples": {}, "discovery_calls": {}}
 
     def _save(self):
+        """Write the quota state through an exclusive temp inode.
+
+        A fixed temp name could be planted as a hardlink or symlink
+        and written through, so the temp file is created exclusively
+        in the target folder, flushed and fsynced, given the existing
+        file mode with special bits masked (0o644 for a new file or a
+        symlink target), then moved over the target with os.replace.
+        A failure removes only this temp, keeps the old target, and
+        re-raises, as before.
+        """
         if not self.path:
             return
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.state, f)
-        os.replace(tmp, self.path)
+        folder = os.path.dirname(os.path.abspath(self.path))
+        try:
+            mode = stat.S_IMODE(os.lstat(self.path).st_mode) & 0o777
+            if os.path.islink(self.path):
+                mode = 0o644
+        except OSError:
+            mode = 0o644
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(
+                dir=folder, prefix=".quota-state-", suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.state, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, mode)
+            os.replace(tmp, self.path)
+        except BaseException:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            raise
 
     def live_remaining(self, date_iso):
         used = len(self.state.get("live_samples", {}).get(date_iso, []))
