@@ -598,3 +598,73 @@ test('stored suppressed at keeps only a real stored date', () => {
     '2026-12-21T09:00:00.000Z');
   assert.equal(suppressed.find((row) => row.incidentId === 'inc-3').at, null);
 });
+
+test('hostile nested stored fields never crash later paths', async () => {
+  const calls = [];
+  const now = () => Date.parse('2026-12-21T10:00:00Z');
+  const throwingToString = { toString() { throw new Error('boom'); } };
+  const honest = { id: 'alert-9', severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-1', stateChange: 'opened',
+    dedupeKey: 'opening-key', acknowledgedAt: null,
+    createdMs: Date.parse('2026-12-21T09:00:00Z'), occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+    ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now,
+    initialState: {
+      alerts: [{ ...honest, id: 'alert-8', severity: throwingToString },
+        { ...honest, id: 'alert-7',
+          title: { toJSON() { throw new Error('boom'); } } },
+        honest],
+      receipts: [{ alertId: 'alert-9', channel: 'slack', state: 'delivered',
+        note: { toJSON() { throw new Error('boom'); } } }],
+      quietQueue: [{ alertId: 'alert-9', releaseAt: throwingToString },
+        { alertId: 'alert-9', releaseAt: '2026-12-21T09:30:00.000Z' }] } });
+  // Stored state must stay plain data the caller can persist.
+  assert.equal(typeof JSON.stringify(router.state()), 'string');
+  // The corrupt severity row drops, honest rows survive unchanged.
+  assert.deepEqual(router.state().alerts.map((a) => a.id).sort(),
+    ['alert-7', 'alert-9']);
+  assert.equal(router.state().alerts.find((a) => a.id === 'alert-9')
+    .ackDeadlineAt, '2026-12-21T09:15:00.000Z');
+  // A corrupt quiet release time drops its row, the honest row releases.
+  assert.equal(router.state().quietQueue.length, 1);
+  const released = await router.releaseQuietQueue();
+  assert.deepEqual(released.released, ['alert-9']);
+  const escalated = await router.escalateOverdue();
+  assert.equal(escalated.ok, true);
+});
+
+test('frozen handed back rows never crash route acknowledge or escalate', async () => {
+  const calls = [];
+  let at = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const opened = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', incidentId: 'inc-1',
+    stateChange: 'opened' });
+  // Handed back rows are copies: freezing or editing one cannot
+  // freeze or rewrite the stored alert.
+  Object.freeze(opened.alert);
+  Object.freeze(router.state().alerts[0]);
+  try { opened.alert.acknowledgedAt = 'forged'; } catch { /* frozen copy */ }
+  assert.equal(router.state().alerts[0].acknowledgedAt, null);
+  const again = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', existingAlert: opened.alert,
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(again.ok, true);
+  const acked = router.acknowledge(opened.alert.id, 'local-admin');
+  assert.equal(acked.ok, true);
+  Object.freeze(acked.alert);
+  at += 3600000;
+  const escalated = await router.escalateOverdue();
+  assert.equal(escalated.ok, true);
+  // A frozen suppressed copy cannot stop the count rising.
+  const missing = await router.route({ severity: 'board_blocking',
+    source: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
+  Object.freeze(missing.suppressed);
+  Object.freeze(router.state().suppressedEvents[0]);
+  const missingAgain = await router.route({ severity: 'board_blocking',
+    source: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(missingAgain.suppressed.count, 2);
+});
