@@ -72,7 +72,13 @@ field in the before and after artefacts, and refuses forged,
 shadow, expired-ruling and zero-consumed ledgers by name. A ruled
 row is disclosed, never done, and any proof-shaped field it
 carries is verified from disk the same way or listed absent under
-the ruling, so unverified proof never reads present. Paths must
+the ruling, so unverified proof never reads present. Mechanism names
+are canonicalised by stripping surrounding whitespace on every path,
+record and gate alike, so a padded name cannot skip verification.
+Gate values compare by exact type, so boolean true never matches
+integer one on disk, and a reflection string zero is zero. Hostile
+ledger shapes that cannot be stamp hashed refuse by name, and
+failure messages bound and clean every echoed value. Paths must
 stay inside the run folder. Requeries are accepted at the gate
 only from the named census artefact field, never from the count
 alone. The judging date is the Nigerian date taken internally.
@@ -132,6 +138,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -152,11 +159,43 @@ STATUS_WORDS = ("present", "merged", "shadow", "wired",
 PROOF_FIELDS = ("caller_trace", "artefact", "board_reflection",
                 "mutation_control")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
+_ZERO_TEXT = re.compile(r"^[+-]?0+(\.0+)?([eE][+-]?\d+)?$")
+_MESSAGE_LIMIT = 600
+_MECHANISM_LIMIT = 120
+
+
+def _clean_echo(text, limit):
+    """Bounded clean text for a failure record.
+
+    Echoed ledger values ride inside failure messages, so control,
+    format, separator and surrogate characters read as a space and
+    anything past the named limit reads as a shape only marker.
+    Short honest values stay readable.
+    """
+    cleaned = "".join(
+        " " if unicodedata.category(char) in ("Cc", "Cf", "Cs",
+                                              "Zl", "Zp")
+        else char for char in str(text))
+    if len(cleaned) > limit:
+        return cleaned[:limit] + " [truncated]"
+    return cleaned
 
 
 def _fail(failures, mechanism_id, code, message):
-    failures.append({"mechanism_id": mechanism_id, "code": code,
-                     "message": message})
+    failures.append({
+        "mechanism_id": _clean_echo(mechanism_id, _MECHANISM_LIMIT),
+        "code": code,
+        "message": _clean_echo(message, _MESSAGE_LIMIT)})
+
+
+def _mechanism_id(row):
+    """The one canonical mechanism name, record and gate alike."""
+    return str(row.get("mechanism_id") or "").strip()
+
+
+def _exact_equal(left, right):
+    """Exact type equality. JSON true and one are different values."""
+    return type(left) is type(right) and left == right
 
 
 def _record(value):
@@ -190,7 +229,12 @@ def _is_scalar(value):
 
 
 def _is_reflection_value(value):
-    return _is_scalar(value) and value not in (0, False)
+    if not _is_scalar(value) or value in (0, False):
+        return False
+    # A string zero is the zero this check exists to refuse, in
+    # plain, decimal and exponent spellings alike.
+    return not (isinstance(value, str)
+                and _ZERO_TEXT.match(value.strip()))
 
 
 def _today_lagos():
@@ -198,12 +242,21 @@ def _today_lagos():
 
 
 def _stamp_hash(ledger):
-    body = copy.deepcopy(ledger)
-    stamp = body.get("producer_stamp")
-    if isinstance(stamp, dict):
-        stamp.pop("stamp_sha256", None)
-    raw = json.dumps(body, sort_keys=True,
-                     separators=(",", ":")).encode("utf-8")
+    """Stamp hash, or None when the ledger cannot be hashed.
+
+    A set, bytes, circular or deeply nested ledger value is a
+    hostile shape the checker refuses by name, never a crash in
+    stamp hashing on the direct record API.
+    """
+    try:
+        body = copy.deepcopy(ledger)
+        stamp = body.get("producer_stamp")
+        if isinstance(stamp, dict):
+            stamp.pop("stamp_sha256", None)
+        raw = json.dumps(body, sort_keys=True,
+                         separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        return None
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -214,7 +267,10 @@ def stamp_ledger(ledger, producer, generated_from):
     The stamp hash covers the whole ledger, so any later edit to a
     row, count or binding refuses at check time.
     """
-    stamped = copy.deepcopy(ledger)
+    try:
+        stamped = copy.deepcopy(ledger)
+    except RecursionError:
+        stamped = dict(ledger)
     stamped["producer_stamp"] = {
         "producer": producer,
         "generated_from": generated_from,
@@ -582,7 +638,7 @@ def _check_proof_fields(row, mechanism_id, failures):
 
 
 def _check_row(row, ledger, today, failures):
-    mechanism_id = str(row.get("mechanism_id") or "").strip()
+    mechanism_id = _mechanism_id(row)
     if not mechanism_id:
         _fail(failures, "", "mechanism_id_missing",
               "A ledger row has no mechanism name.")
@@ -717,7 +773,7 @@ def check_consumption_ledger(ledger, expected_generation_id=None,
             _fail(failures, "", "row_invalid",
                   "A ledger row is not a record.")
             continue
-        mechanism_id = str(row.get("mechanism_id") or "").strip()
+        mechanism_id = _mechanism_id(row)
         if mechanism_id and mechanism_id in seen:
             _fail(failures, mechanism_id, "mechanism_duplicated",
                   "The mechanism appears twice in one ledger.")
@@ -814,7 +870,7 @@ def _verify_gate_json_value(run_dir, relative, claimed_hash, field,
         document = _MISSING
     actual = _extract_field(document, field) \
         if document is not _MISSING else _MISSING
-    if actual is _MISSING or actual != claimed_value:
+    if actual is _MISSING or not _exact_equal(actual, claimed_value):
         _fail(failures, mechanism_id, mismatch_code,
               "The %s field %s in %s reads %r on disk and the "
               "ledger claims %r. The gate extracts the value "
@@ -1059,13 +1115,14 @@ def _verify_mutation_evidence(run_dir, row, mechanism_id, failures,
             document = _json_document(raw)
             actual = _extract_field(document, control.get("target")) \
                 if document is not _MISSING else _MISSING
-            if actual is _MISSING or actual != value:
+            if actual is _MISSING or not _exact_equal(actual, value):
                 reasons.append(
                     "its %s %r does not equal the target field "
                     "in the %s artefact" % (value_field, value,
                                             artefact_field))
     if "before_value" in replay and "after_value" in replay \
-            and replay["before_value"] == replay["after_value"]:
+            and _exact_equal(replay["before_value"],
+                             replay["after_value"]):
         reasons.append("before and after values are identical, "
                        "so removing the value moved nothing")
     if reasons:
@@ -1265,7 +1322,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
                     "", failures, verified, "producer source")
 
     rows = ledger.get("rows")
-    ledger_ids = {str(row.get("mechanism_id") or "")
+    ledger_ids = {_mechanism_id(row)
                   for row in rows if isinstance(row, dict)} \
         if isinstance(rows, list) else set()
     _validate_extra_identity_entries(
@@ -1273,7 +1330,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
-        mechanism_id = str(row.get("mechanism_id") or "")
+        mechanism_id = _mechanism_id(row)
         counts = _record(row.get("counts"))
         source = row.get("requeries_source")
         if isinstance(source, dict) and source.get("path"):
