@@ -43,6 +43,8 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
       items: (view.slips || []).map((x) => ({
         category: x.category, name: x.name, code: x.code || null,
         bookmaker: x.bookmaker || null, loadUrl: x.loadUrl || null,
+        linkStatus: ['canonical', 'rebuilt_mismatch', 'no_code', 'code_refused']
+          .includes(x.linkStatus) ? x.linkStatus : (x.code ? 'canonical' : 'no_code'),
         legs: x.legs || 0, combinedOdds: x.combinedOdds ?? null,
         status: x.status, copyText: x.code || null,
       })),
