@@ -83,7 +83,7 @@ Outputs: enrichment_v2.json, coverage_v2.json, enrichment_summary.json,
 raw/sportlist_20261202.json
 Run: python3 enrich_v2.py
 """
-import json, os, re, time, unicodedata, threading
+import json, os, re, stat, tempfile, time, unicodedata, threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
@@ -435,10 +435,42 @@ def load_raw_json(path):
         return None
 
 def atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write data as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and JSON serialisable data. Outputs: none.
+    Failure behaviour: data is serialised first, so unserialisable
+    data raises before the target folder is touched. The temp is an
+    exclusive mkstemp inode in the target folder, so a planted link
+    at the old fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created, so a missing target folder raises as the old
+    fixed name open did. Bytes are json.dump with ensure_ascii
+    False and indent 1, exactly as before.
+    """
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".enrich-v2-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 def norm(name):
     if not name:
