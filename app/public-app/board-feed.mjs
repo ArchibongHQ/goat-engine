@@ -50,6 +50,40 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
 
+// Lane 4672 slice D: SportyBet Nigeria slip links beside the code.
+// Same code shape and canonical load URL as files/booking_links.py.
+// A recorded link is rendered only when it is exactly the canonical
+// link for the validated code; anything else, forged, off domain,
+// javascript, extra query or a different code, is rebuilt locally and
+// the mismatch named. A code that fails the shape check is refused
+// with no code and no link. Rows with no code carry no link.
+export const SPORTYBET_BOOKMAKER = 'SportyBet';
+const SHARE_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
+const canonicalShareUrl = (code) =>
+  `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(code)}`;
+
+export function validatedSportybetLink(code, recorded = null) {
+  if (code === null || code === undefined || code === '') {
+    return { code: null, loadUrl: null, linkStatus: 'no_code' };
+  }
+  if (typeof code !== 'string' || !SHARE_CODE_RE.test(code)) {
+    return { code: null, loadUrl: null, linkStatus: 'code_refused' };
+  }
+  const canonical = canonicalShareUrl(code);
+  if (typeof recorded === 'string' && recorded) {
+    return {
+      code,
+      loadUrl: canonical,
+      linkStatus: recorded === canonical ? 'canonical' : 'rebuilt_mismatch',
+    };
+  }
+  return { code, loadUrl: canonical, linkStatus: 'canonical' };
+}
+
+export function sportybetLoadUrl(code, recorded = null) {
+  return validatedSportybetLink(code, recorded).loadUrl;
+}
+
 // Promise 4: pick explanation from bundle fields only. Probability is the
 // bundle confidence, value is the bundle lower-bound EV, story is the
 // bundle rationale. Absent fields stay null and are named, never filled.
@@ -238,19 +272,27 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // Category id first, display name shown, old name-only input as fallback.
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
-    const code = slip.code || codeById.get(category) || null;
+    const rawCode = slip.code || codeById.get(category) || null;
+    const recorded = slip.loadUrl ?? slip.load_url
+      ?? codes.loadUrls?.[category] ?? codes.load_urls?.[category] ?? null;
+    const link = validatedSportybetLink(rawCode, recorded);
+    const code = link.code;
+    const refused = Boolean(rawCode) && !code;
     return {
       category,
       name: clean(slip.display_name || slip.name || approvedName),
       code,
-      bookmaker: code ? 'SportyBet' : null,
-      loadUrl: code ? `https://www.sportybet.com/ng/?shareCode=${code}` : null,
+      bookmaker: code ? SPORTYBET_BOOKMAKER : null,
+      loadUrl: link.loadUrl,
+      linkStatus: link.linkStatus,
       status: code ? 'booked' : 'empty',
       legs: code ? (typeof slip.legs === 'number' ? slip.legs
         : (Array.isArray(slip.legs) ? slip.legs.length : 0)) : 0,
       combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
       shortfall: code ? clean(slip.shortfall || null)
-        : 'empty: below floor or no clean legs, never padded',
+        : refused
+          ? 'empty: booking code failed the SportyBet shape check, no code and no link rendered'
+          : 'empty: below floor or no clean legs, never padded',
       lottery: category === 'lottery_ticket',
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
@@ -434,11 +476,14 @@ function dailyReport(board, tier, slips, freeTrialSlip = null) {
     // names only, with no code, legs or odds to leak.
     categories: preview
       ? [{ category: 'three_odds', name: '3 odds', code: freeTrialSlip?.code || null,
+          loadUrl: freeTrialSlip?.loadUrl || null,
           legs: freeTrialSlip?.legs || 0, combinedOdds: freeTrialSlip?.combinedOdds ?? null,
           status: freeTrialSlip?.code ? 'booked' : 'empty', locked: !freeTrialSlip?.code },
-        ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))]
+        ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
+          loadUrl: null, locked: true }))]
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
-          .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
+          .map((x) => ({ category: x.category, name: x.name, code: x.code,
+            loadUrl: x.code ? x.loadUrl ?? null : null, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
       ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
