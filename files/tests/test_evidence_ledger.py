@@ -208,6 +208,45 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.assertIn("PROD-001:expiry_before_proof_time",
                       validate_row(row, now="2026-12-26 21:00 WAT"))
 
+    def test_percentage_out_of_bounds_refused(self):
+        for percentage in (float("inf"), float("-inf"), float("nan"),
+                           100.1, 101, -0.1, -1):
+            row = make_row()
+            row.update(percentage=percentage, numerator=9, denominator=10)
+            self.assertIn("PROD-001:percentage_out_of_bounds",
+                          validate_row(row), percentage)
+
+    def test_percentage_not_a_number_refused(self):
+        for percentage in (True, False, "90", None, [90]):
+            row = make_row()
+            row.update(percentage=percentage, numerator=9, denominator=10)
+            self.assertIn("PROD-001:percentage_not_number",
+                          validate_row(row), percentage)
+
+    def test_percentage_boundary_values_pass(self):
+        for percentage, numerator in ((0, 0), (100, 10), (90, 9),
+                                      (90.0, 9)):
+            row = make_row()
+            row.update(percentage=percentage, numerator=numerator,
+                       denominator=10)
+            self.assertEqual(validate_row(row), [], percentage)
+
+    def test_infinite_counts_refused(self):
+        for numerator, denominator in ((float("inf"), 10),
+                                       (9, float("inf")),
+                                       (float("nan"), 10)):
+            row = make_row()
+            row.update(percentage=90, numerator=numerator,
+                       denominator=denominator)
+            self.assertIn("PROD-001:percentage_count_not_number",
+                          validate_row(row), (numerator, denominator))
+
+    def test_numerator_above_denominator_refused(self):
+        row = make_row()
+        row.update(percentage=100, numerator=11, denominator=10)
+        self.assertIn("PROD-001:percentage_numerator_above_denominator",
+                      validate_row(row))
+
     def test_unparsed_reference_time_fails_closed(self):
         row = make_row(verdict="closed")
         self.assertIn("PROD-001:reference_time_unparsed",

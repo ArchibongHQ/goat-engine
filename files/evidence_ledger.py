@@ -10,6 +10,7 @@ an empty list means the ledger shape is valid, never that a finding
 is proven. Failure behaviour is refusal by name, never a silent pass.
 """
 
+import math
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -134,9 +135,13 @@ def _expiry_deadline(parsed):
 
 
 def _count(value):
-    """Return True when value is a non-negative, non-boolean number."""
+    """Return True when value is a finite, non-negative, non-boolean number.
+
+    Infinity and not-a-number are refused because a count of evidence
+    items is always a finite whole share of a finite whole.
+    """
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and value == value and value >= 0)
+            and math.isfinite(value) and value >= 0)
 
 
 def validate_row(row, frozen_generation=None, now=None):
@@ -174,14 +179,29 @@ def validate_row(row, frozen_generation=None, now=None):
             and _norm_name(row.get("producer")) == _norm_name(row.get("evaluator")):
         refusals.append(f"{identity}:producer_equals_evaluator")
     if "percentage" in row:
+        percentage = row.get("percentage")
         numerator = row.get("numerator")
         denominator = row.get("denominator")
+        # A percentage is a share of a whole, so it must be a finite
+        # number from 0 to 100 inclusive. Infinity, not-a-number,
+        # boolean, and text forms are refused by name, never coerced.
+        if not _count(percentage):
+            if isinstance(percentage, (int, float)) \
+                    and not isinstance(percentage, bool):
+                refusals.append(f"{identity}:percentage_out_of_bounds")
+            else:
+                refusals.append(f"{identity}:percentage_not_number")
+        elif percentage > 100:
+            refusals.append(f"{identity}:percentage_out_of_bounds")
         if _blank(numerator) or _blank(denominator):
             refusals.append(f"{identity}:percentage_without_counts")
         elif not _count(numerator) or not _count(denominator):
             refusals.append(f"{identity}:percentage_count_not_number")
         elif denominator <= 0:
             refusals.append(f"{identity}:percentage_denominator_not_positive")
+        elif numerator > denominator:
+            refusals.append(
+                f"{identity}:percentage_numerator_above_denominator")
     if frozen_generation and row.get("generation_identity") != frozen_generation:
         refusals.append(f"{identity}:generation_mismatch")
     if verdict == "closed" and kind in NON_CLOSING_KINDS:
