@@ -7,10 +7,13 @@
 // until the frozen list shrinks in the same change. The list only
 // shrinks. A line scan sees one-line shapes. A block scan also sees an
 // object split across lines, where ok true and the placeholder mode sit
-// apart, so formatting alone cannot hide a site. Named limits remain:
-// prose-only placeholder wording in a note field, success and
-// placeholder split across nested objects, and shapes built by spreading
-// or variables are not seen, and a brace inside a regex literal can
+// apart, so formatting alone cannot hide a site. A nested scan also
+// sees the split across an envelope object, ok true outside with the
+// placeholder mode inside result or detail, or the reverse, so nesting
+// alone cannot hide a site either. Named limits remain: prose-only
+// placeholder wording in a note field, splits under non-envelope keys,
+// and shapes built by spreading or variables are not seen, and a brace
+// inside a regex literal can
 // confuse block matching in that file. A clean census is not proof no placeholder
 // success exists.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -86,28 +89,53 @@ function braceBlocks(text) {
   return blocks;
 }
 
-// Counts multiline placeholder success blocks in one file. Only
-// innermost blocks count, so an outer success object holding a nested
-// placeholder record is not a site, while a nested placeholder success
-// object counts once. Single-line blocks are left to the line scan, so
-// no site counts twice. Field order inside the block does not matter.
+// Envelope keys carry the outcome of the call itself, so success and
+// placeholder evidence split between a parent object and a direct
+// envelope child still describe one placeholder success. A nested
+// record under any other key is data the call returned, and stays
+// honest beside an outer ok true.
+const ENVELOPE_KEY = /\b(?:result|detail|details|data|meta|outcome|response|payload)\s*:\s*$/;
+
+// Counts multiline placeholder success blocks in one file. Innermost
+// blocks count on their own fields. A parent block counts on its own
+// fields plus its direct envelope children, so a shape split across
+// the envelope counts once, and a parent holding the whole shape
+// beside a nested object counts too. A counted block suppresses its
+// ancestors, so no site counts twice. Single-line blocks are left to
+// the line scan. Field order inside a block does not matter.
 function countMultilineSites(text) {
-  const blocks = braceBlocks(text);
+  const blocks = braceBlocks(text)
+    .sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]));
+  const counted = [];
   let sites = 0;
   for (const [start, end] of blocks) {
-    const inner = !blocks.some(([otherStart, otherEnd]) => otherStart > start && otherEnd < end);
-    if (!inner) continue;
     const block = text.slice(start, end + 1);
     if (!block.includes('\n')) continue;
-    const queued = BLOCK_QUEUED.test(block);
-    const placeholder = BLOCK_PLACEHOLDER.test(block);
-    const hit = (BLOCK_OK.test(block) && (placeholder || BLOCK_MOCK.test(block)))
+    if (counted.some(([cs, ce]) => cs > start && ce < end)) continue;
+    const children = blocks.filter(([cs, ce]) => cs > start && ce < end
+      && !blocks.some(([os, oe]) => os > start && oe < end && os < cs && ce < oe));
+    // Own fields are the block with every direct child blanked out, so
+    // evidence inside a nested record never leaks into the parent.
+    let own = '';
+    let cursor = start;
+    for (const [cs, ce] of children.sort((a, b) => a[0] - b[0])) {
+      own += text.slice(cursor, cs);
+      // Fold an envelope child body into the parent evidence, drop a
+      // non-envelope child body so nested records stay honest data.
+      const key = own.match(ENVELOPE_KEY);
+      own += key ? `\n${text.slice(cs, ce + 1)}\n` : ' ';
+      cursor = ce + 1;
+    }
+    own += text.slice(cursor, end + 1);
+    const queued = BLOCK_QUEUED.test(own);
+    const placeholder = BLOCK_PLACEHOLDER.test(own);
+    const hit = (BLOCK_OK.test(own) && (placeholder || BLOCK_MOCK.test(own)))
       || (queued && placeholder)
-      || (BLOCK_SUCCESS.test(block) && BLOCK_MOCK.test(block));
+      || (BLOCK_SUCCESS.test(own) && BLOCK_MOCK.test(own));
     if (!hit) continue;
     // Queued true counts even with sent false, because queued still
     // reads as accepted. Any other sent false shape is honest.
-    if (!queued && BLOCK_SENT_FALSE.test(block)) continue;
+    if (!queued && BLOCK_SENT_FALSE.test(own)) continue;
     // A mock success guarded by the explicit local mock opt-in is a
     // configured local mode, not a placeholder. The guard usually sits
     // in the statement just before the object, so read a short window
@@ -115,6 +143,7 @@ function countMultilineSites(text) {
     const before = text.slice(Math.max(0, start - 80), start);
     const guardWindow = before.slice(before.lastIndexOf(';') + 1);
     if (/\blocalMock\(\)/.test(guardWindow) || /\blocalMock\(\)/.test(block)) continue;
+    counted.push([start, end]);
     sites += 1;
   }
   return sites;
