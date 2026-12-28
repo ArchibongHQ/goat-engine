@@ -205,12 +205,34 @@ function resolve51(entry) {
 // it: a bare code, a separator or single letter form, a code
 // inside a longer name, a share link, or a script shaped name
 // all refuse, so code stripped holds for the name fields too.
-// Honest names carry short numbers only, Top 20, xG 10, and
-// contract names resolve before this guard is reached.
+// A strict six code is six uppercase letters or digits: one
+// token of exactly six, a whole value whose letters and digits
+// joined are exactly six, and a split run of short uppercase
+// pieces joining to exactly six anywhere in the value all
+// refuse, ABCDEF, Code ABCDEF here, AB CD EF, A1 B2 C3.
+// Honest names carry short numbers only, Top 20 Fans, xG 10,
+// Mystery, and contract names resolve before this guard is
+// reached, so a contract name is never refused by it.
 function codeShaped(v) {
   if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
   if (/=/.test(v)) return true;
   const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  // Strict six run scan: consecutive uppercase or digit tokens
+  // whose joined length is exactly six refuse. One token, the
+  // whole joined value, and a split run inside a longer value
+  // are the same shape at this root. A mixed case token breaks
+  // the run, so honest names stay named.
+  let run = [];
+  for (const t of tokens) {
+    if (!/^[A-Z0-9]+$/.test(t)) { run = []; continue; }
+    run.push(t.length);
+    let joined = 0;
+    for (let i = run.length - 1; i >= 0; i -= 1) {
+      joined += run[i];
+      if (joined === 6) return true;
+      if (joined > 6) break;
+    }
+  }
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     const letters = (t.match(/[A-Za-z]/g) ?? []).length;

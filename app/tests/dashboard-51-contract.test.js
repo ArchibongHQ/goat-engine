@@ -255,3 +255,41 @@ test('short code shaped tokens in kept fields are not echoed', () => {
     assert.ok(rows.every((r) => r.code === null), value);
   }
 });
+
+// Lane 5901: lane 5897 security reaffirm blocker. A strict six
+// code of uppercase letters only, or split into short uppercase
+// pieces, echoed through kept category and name fields.
+test('strict six uppercase and split codes in kept fields are not echoed', () => {
+  const bad = ['ABCDEF', 'Code ABCDEF here', 'AB CD EF',
+    'A B C 1 2 3', 'A1 B2 C3', 'A-B-C-1-2-3',
+    'Code AB CD EF here', 'AB-CD-EF slip'];
+  for (const value of bad) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: value, code: 'LEAK3' }]);
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes(value), value);
+    assert.ok(!text.includes('ABCDEF'), value);
+    assert.ok(rows.every((r) => r.code === null), value);
+  }
+});
+
+test('honest names beside strict six shapes still named, contract resolves first', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'mystery', name: 'Mystery' },
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'goat_fans', name: 'GOAT Fans' },
+    { category: 'ai_mode_fans', name: 'AI Mode Fans' },
+    { category: 'double_pick', name: 'Double Pick' },
+    { category: 'TOP39', name: 'Top best 40 (price only)' },
+    { category: 'x_row', name: 'Oracle and GOAT Best 40' },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.category, r.name]), [
+    ['mystery', 'Mystery'],
+    ['top_20_fans', 'Top 20 Fans'],
+    ['goat_fans', 'GOAT Fans'],
+    ['ai_mode_fans', 'AI Mode Fans'],
+    ['steady_2', 'Double Pick'],
+    ['TOP39_PRICE_ONLY', 'Top best 40 (price only)'],
+    ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
+  ]);
+});
