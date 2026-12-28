@@ -108,16 +108,23 @@ function safeItems(arr) {
 // sanitised. Control characters become spaces; format, bidi, zero
 // width, private use, unassigned and default ignorable characters
 // are removed; URL shapes are removed whatever the host shape: a
-// scheme, protocol-relative or www prefix removes the whole
-// non-space token, and user at host, bare host with an alphabetic
-// final label, bare IPv4 and bracketed IPv6 hosts remove too,
-// so a short hostile extra leg cannot plant a tappable link or a
+// scheme followed by a slash or backslash run, a web scheme
+// (http, https, ws, wss) after its colon, a protocol-relative or
+// www prefix removes the whole non-space token, and user at a
+// single label, dotted, IPv4 or bracketed host, bare host with
+// an alphabetic final label, bare IPv4 including shorthand and
+// one character final label hosts with a suffix, and bracketed
+// IPv6 hosts with an optional zone identifier remove too, so a
+// short hostile extra leg cannot plant a tappable link or a
 // direction override beside the withheld result. Honest dotted
-// text such as St. Johnstone and Over 1.5 stays unchanged.
+// text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3
+// and Over 1.5 stays unchanged, as do the type:3;param:0
+// specifier and a 15:00 clock time. Unknown scheme tokens
+// without a slash, such as sms:, stay by name.
 // Identity comparison already ran on the full values; this only
 // shapes what is handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u3002\uff0e\uff61]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.)[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}(?:[:/?#][^\s]*)?|\[[0-9a-f:]+\](?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|\/\/|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}[:/?#][^\s]*|(?:[^\s@]+@)?[a-z0-9-]+\.[a-z][:/?#][^\s]*|[^\s@]+@[a-z0-9-]+(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\[[0-9a-f:]+(?:%(?:25)?[a-z0-9._~-]*)?\](?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.replace(/[\u0000-\u001f\u007f]/g, ' ')
