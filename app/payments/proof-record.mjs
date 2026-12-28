@@ -57,6 +57,15 @@
 // name cannot ride in, and the input is snapshotted once at
 // entry so a getter cannot change its answer between the scan
 // and the clone.
+//
+// Lane 4715, from the lane 4711 round 5 review: kept dates pass
+// only in strict ISO shape, so date text carrying a personal
+// name refuses instead of riding in verbatim. Unknown and
+// forbidden field errors name no supplied key. A throwing
+// getter or revoked proxy refuses by name, never throws. A
+// shared reference off the current path snapshots normally;
+// only a true cycle refuses. A dispute resolve webhook beside
+// charge success reads not proven.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -132,17 +141,37 @@ const isReference = (v) => isText(v) && /\d/.test(v)
   && /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/.test(v);
 // The builder reads no clock by design, so future dates are caught
 // by a deterministic sanity bound instead of a now comparison.
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 const isDateText = (v) => {
   if (!isText(v)) return false;
+  const parts = ISO_DATE.exec(v);
+  if (!parts) return false;
+  const [, , month, day, hour, minute, second] = parts;
+  if (+month < 1 || +month > 12 || +day < 1 || +day > 31
+    || (hour !== undefined && +hour > 23)
+    || (minute !== undefined && +minute > 59)
+    || (second !== undefined && +second > 59)) return false;
   const parsed = Date.parse(v);
   if (Number.isNaN(parsed)) return false;
   const year = new Date(parsed).getUTCFullYear();
   return year >= 2020 && year <= 2100;
 };
-// A field name is safe to print in an error only when it is short
-// and carries no secret shape itself; anything else redacts.
-const safeName = (key) => (key.length <= 40
-  && !SECRET_SHAPES.some((shape) => shape.test(key)) ? key : 'redacted');
+// Error paths name known fields only, so a supplied key is never
+// printed back in an error.
+const KNOWN_KEYS = new Set([
+  ...TOP_FIELDS,
+  ...Object.values(NESTED_FIELDS).flatMap((fields) => [...fields]),
+]);
+// A supplied key is printed in an error only when it is a known
+// field or a named forbidden or generic word here, so a key named
+// after a person is never echoed back.
+const ECHO_KEYS = new Set([
+  ...KNOWN_KEYS, 'note', 'secretKey', 'webhookSignature', 'cardNumber',
+  'authorizationCode', 'customerEmail', 'bankAccountNumber',
+  'sessionToken', 'secret', 'signature', 'card', 'email', 'token',
+  'password', 'customer', 'address', 'phone', 'authCode',
+]);
+const echoKey = (key) => (ECHO_KEYS.has(key) ? key : 'unknown');
 
 // Walk every key and string in the input once. Forbidden names and
 // secret shaped values collect named errors; values never echo, and
@@ -168,18 +197,23 @@ function scan(value, path, errors, seen = new WeakSet(), depth = 0) {
     }
     seen.add(value);
   }
+  // Error paths name known fields only, so a supplied key named
+  // after a person is never printed back in an error.
+  const segment = echoKey;
   if (Array.isArray(value)) {
     value.forEach((item, index) => scan(item, `${path}[${index}]`, errors, seen, depth + 1));
+    seen.delete(value);
     return;
   }
   if (isObject(value)) {
     for (const [key, child] of Object.entries(value)) {
       const flat = key.toLowerCase().replace(/[^a-z]/g, '');
       if (FORBIDDEN_NAME.test(flat)) {
-        errors.push(`forbidden_field_refused:${safeName(key)}`);
+        errors.push(`forbidden_field_refused:${echoKey(key)}`);
       }
-      scan(child, path ? `${path}.${safeName(key)}` : safeName(key), errors, seen, depth + 1);
+      scan(child, path ? `${path}.${segment(key)}` : segment(key), errors, seen, depth + 1);
     }
+    seen.delete(value);
   }
 }
 
@@ -192,7 +226,7 @@ function checkNested(value, field, errors) {
     for (const key of Object.keys(item)) {
       if (!allowed.has(key)) {
         const where = Array.isArray(value) ? `${field}[${index}]` : field;
-        errors.push(`unknown_field_refused:${where}.${safeName(key)}`);
+        errors.push(`unknown_field_refused:${where}.${echoKey(key)}`);
       }
     }
   });
@@ -201,6 +235,16 @@ function checkNested(value, field, errors) {
 // Build one proof record, or refuse with named errors. Optional legs
 // may be absent, and absence reads in the verdict, never as a pass.
 export function buildPaystackProofRecord(rawInput) {
+  // Hostile direct input (throwing getter, revoked proxy) refuses
+  // by name; the builder never throws into the caller.
+  try {
+    return buildRecord(rawInput);
+  } catch {
+    return { ok: false, errors: ['input_unreadable_refused'] };
+  }
+}
+
+function buildRecord(rawInput) {
   const errors = [];
   if (!isObject(rawInput)) return { ok: false, errors: ['record_not_an_object'] };
   // Snapshot once at entry: scan, checks, verdict and clone all
@@ -220,15 +264,19 @@ export function buildPaystackProofRecord(rawInput) {
         return null;
       }
       seen.add(value);
-      if (Array.isArray(value)) {
-        return value.map((item, index) => snapshot(
+      // Seen tracks the current path only: a shared reference off
+      // the path snapshots again, a true cycle still refuses.
+      const segment = echoKey;
+      const out = Array.isArray(value)
+        ? value.map((item, index) => snapshot(
           item, `${path}[${index}]`, seen, depth + 1,
-        ));
-      }
-      return Object.fromEntries(Object.entries(value).map(([key, child]) => [
-        key,
-        snapshot(child, path ? `${path}.${safeName(key)}` : safeName(key), seen, depth + 1),
-      ]));
+        ))
+        : Object.fromEntries(Object.entries(value).map(([key, child]) => [
+          key,
+          snapshot(child, path ? `${path}.${segment(key)}` : segment(key), seen, depth + 1),
+        ]));
+      seen.delete(value);
+      return out;
     }
     return value;
   };
@@ -236,10 +284,7 @@ export function buildPaystackProofRecord(rawInput) {
   if (!isObject(input)) return { ok: false, errors: ['record_not_an_object'] };
   scan(input, '', errors);
   for (const key of Object.keys(input)) {
-    if (!TOP_FIELDS.has(key)
-      && !errors.some((e) => e.endsWith(`:${safeName(key)}`))) {
-      errors.push(`unknown_field_refused:${safeName(key)}`);
-    }
+    if (!TOP_FIELDS.has(key)) errors.push(`unknown_field_refused:${echoKey(key)}`);
   }
   for (const field of Object.keys(NESTED_FIELDS)) {
     if (input[field] !== undefined) checkNested(input[field], field, errors);
@@ -356,7 +401,8 @@ export function buildPaystackProofRecord(rawInput) {
     // may carry the grant.
     const contradicting = new Set([
       'charge.failed', 'refund.processed', 'refund.success',
-      'charge.dispute.create', 'charge.dispute.remind', 'transfer.failed',
+      'charge.dispute.create', 'charge.dispute.remind',
+      'charge.dispute.resolve', 'transfer.failed',
     ]);
     if (input.webhookEvents.some((event) => contradicting.has(event.type)
       || (event.type !== 'charge.success' && event.grantCount > 0))) {
