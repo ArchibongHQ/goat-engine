@@ -15,7 +15,7 @@ const hostile = (arr, trap) => new Proxy(arr, {
 test('boardFromCodes proxy slips and selections fail closed', () => {
   const out = boardFromCodes(
     { date: '2026-12-28', codes: {},
-      slips: hostile([{ category: 'steady_5', code: 'STEADY5' }], Symbol.iterator) },
+      slips: hostile([{ category: 'steady_5', code: 'STDY05' }], Symbol.iterator) },
     { selections: hostile([{ fixtureId: 'ev1', pick: 'Over' }], 'slice') });
   assert.equal(out.categories.length, 13);
   assert.equal(out.selections.length, 1);
@@ -23,19 +23,19 @@ test('boardFromCodes proxy slips and selections fail closed', () => {
 
 test('dashboard51Surface proxy categories fail closed', () => {
   const rows = dashboard51Surface({
-    categories: hostile([{ category: 'steady_5', code: 'STEADY5' }], Symbol.iterator),
+    categories: hostile([{ category: 'steady_5', code: 'STDY05' }], Symbol.iterator),
     slips: hostile([], 'map'),
     unknownRows: hostile([{ category: 'x' }], Symbol.iterator) });
   assert.equal(rows.length, 51);
   const steady = rows.find((r) => r.category === 'steady_5');
-  assert.equal(steady.code, 'STEADY5');
-  assert.match(steady.loadUrl, /shareCode=STEADY5/);
+  assert.equal(steady.code, 'STDY05');
+  assert.match(steady.loadUrl, /shareCode=STDY05/);
 });
 
 test('published boardForTier proxy arrays fail closed', () => {
   const view = boardForTier({
     status: 'published', date: '2026-12-28',
-    slips: hostile([{ category: 'steady_5', code: 'STEADY5' }], 'map'),
+    slips: hostile([{ category: 'steady_5', code: 'STDY05' }], 'map'),
     fixtures: hostile([{ eventId: 'ev1', home: 'A', away: 'B',
       labels: hostile(['form'], 'slice'),
       explanation: { missing: hostile(['xg'], 'slice') } }], 'slice'),

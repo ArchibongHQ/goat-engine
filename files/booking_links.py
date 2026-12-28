@@ -17,7 +17,15 @@ import re
 from urllib.parse import parse_qs, quote, urlparse
 
 BOOKMAKER = "SportyBet"
-_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
+# One strict SportyBet grammar, shared with the dashboard
+# CODE_SHAPE so report and dashboard never disagree. Census
+# of 352 real codes (lane 4920): every one is exactly six
+# uppercase alphanumeric, 72 all letter, none lowercase,
+# hyphen or underscore. Anything else is not a SportyBet
+# code and fails closed by shape. Grammar never proves a
+# code was booked: a six letter word passes the fence, and
+# journal, reload identity and the link click prove the slip.
+_CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
 
 
 def canonical_market_name(market, specifier="", home="", away=""):
@@ -117,12 +125,12 @@ def _code_shape(code):
         return "non-string", "non-string " + kind
     if not code:
         return "empty", "empty"
-    if len(code) < 4:
-        length = "1 to 3"
-    elif len(code) <= 32:
-        length = "4 to 32"
+    if len(code) < 6:
+        length = "under 6"
+    elif len(code) == 6:
+        length = "6"
     else:
-        length = "over 32"
+        length = "over 6"
     if code != code.strip():
         pattern = "whitespace-padded"
     elif any(ch.isspace() for ch in code):
@@ -131,19 +139,20 @@ def _code_shape(code):
         pattern = "contains slash"
     elif "?" in code or "#" in code:
         pattern = "contains query or fragment"
-    elif not re.fullmatch(r"[A-Za-z0-9_-]+", code):
-        pattern = "illegal characters"
+    elif not re.fullmatch(r"[A-Z0-9]+", code):
+        pattern = "not six uppercase alphanumeric characters"
     else:
-        pattern = "token characters, length out of range"
+        pattern = "uppercase alphanumeric, length out of range"
     return length, pattern
 
 
 def validate_share_code(code):
     """One share code from a server response or a stored file.
 
-    Known codes are short alphanumeric tokens. Anything with a
-    slash, whitespace, query or path shape is not a code and
-    must never be stored, reloaded or delivered. The refusal
+    Known codes are exactly six uppercase alphanumeric
+    characters. Anything else, including slash, whitespace,
+    query or path shape, lowercase, hyphen or underscore, is
+    not a code and must never be stored, reloaded or delivered. The refusal
     names the shape only, never the rejected value."""
     if not isinstance(code, str) or not _CODE_RE.match(code):
         length, pattern = _code_shape(code)

@@ -9,7 +9,7 @@ import { boardForTier } from '../public-app/board-feed.mjs';
 test('obfuscated scheme label never echoes', () => {
   const out = sanitizeBoardPayload({ date: '2026-12-28',
     codeLabel: 'java script:alert',
-    categories: [{ category: 'steady_5', code: 'STEADY5',
+    categories: [{ category: 'steady_5', code: 'STDY05',
       label: 'java script:alert', shortfall: 'java script:alert' }] });
   assert.equal(JSON.stringify(out).includes('java script:'), false);
 });
@@ -19,7 +19,7 @@ test('scheme identity fields never echo', () => {
     selections: [{ fixtureId: 'javascript:alert', pick: 'Over 2.5' }],
     categories: [],
     codes: { date: '2026-12-28', codes: {}, slips: [
-      { category: 'steady_5', code: 'STEADY5',
+      { category: 'steady_5', code: 'STDY05',
         legs: [{ eventId: 'javascript:alert', market: 'Goals' }] }] } });
   assert.equal(JSON.stringify(out).includes('javascript:'), false);
   const feed = boardForTier({ date: '2026-12-28', categories: [],

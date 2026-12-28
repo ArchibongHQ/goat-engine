@@ -193,8 +193,8 @@ class ShareCodeValidationTest(unittest.TestCase):
             ("padded", " PADDED1 ", "whitespace-padded"),
             ("slash", "AB/CD12", "slash"),
             ("query", "ABC123?x=1", "query"),
-            ("short", "AB", "1 to 3"),
-            ("long", "A" * 40, "over 32"),
+            ("short", "AB", "under 6"),
+            ("long", "A" * 40, "over 6"),
             ("number", 123456, "non-string"),
             ("null", None, "non-string"),
         )
