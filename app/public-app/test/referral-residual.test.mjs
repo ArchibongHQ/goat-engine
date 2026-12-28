@@ -801,7 +801,10 @@ test('third review regressions: email hash, dead letter, lock shapes', async () 
 
   const foreignPath = join(dir, 'foreign-lock.json');
   writeFileSync(foreignPath, '{}');
-  writeFileSync(`${foreignPath}.lock`, JSON.stringify({ pid: process.pid,
+  // Test-change-reason: writer and claim locks are separate after
+  // the landed B8 lock contract. A writer lock owned by a foreign
+  // token must refuse a second writer at the .writer.lock path.
+  writeFileSync(`${foreignPath}.writer.lock`, JSON.stringify({ pid: process.pid,
     hostname: hostname(), token: 'foreign-token',
     createdAt: new Date().toISOString() }));
   assert.throws(() => createLocalDb({ path: foreignPath }),
