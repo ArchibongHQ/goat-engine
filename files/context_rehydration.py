@@ -482,14 +482,17 @@ def _plain_path(value):
     crashes the bounded read unnamed; a lone surrogate path does
     the same. A NUL or control character path crashes the bounded
     read with a bare embedded null byte message, so it refuses
-    here too. Paths refuse by name at the caller instead."""
+    here too. The full control class refuses, C0, DEL and C1
+    alike: a C1 shape such as U+0085 in a recorded path is the
+    same hostile shape as a C0 one. Paths refuse by name at the
+    caller instead."""
     if isinstance(value, os.PathLike):
         try:
             value = os.fspath(value)
         except Exception:
             return None
     if isinstance(value, str) and value and _plain_shape_ok(value) \
-            and not any(ord(ch) < 32 or ord(ch) == 127
+            and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159
                         for ch in value):
         return value
     return None
@@ -558,28 +561,50 @@ def _letter_tokens(tokens):
     return [token for token in letter_tokens if token]
 
 
-_DIGIT_LOOKALIKES = {"0": "o", "1": "l", "3": "e", "4": "a",
-                     "5": "s", "7": "t"}
+_DIGIT_LOOKALIKES = {"0": "o", "3": "e", "4": "a", "5": "s",
+                     "7": "t", "8": "b"}
+
+
+def _lookalike_stream(tokens, one_reading):
+    """One lookalike stream: each digit token expands digit by
+    digit as the letters the digits spell, with the digit 1 read
+    as one_reading, so b10ck spells block, fl00r spells floor
+    and t8d spells tbd. A digit with no letter reading drops
+    out of the expansion. An expansion longer than the joining
+    cap can join to no listed word, so it drops out whole
+    instead of stretching the scan, exactly as digit filler
+    drops on the dropped stream."""
+    stream = []
+    for token in tokens:
+        if token.isdigit():
+            if len(token) > 24:
+                continue
+            expanded = "".join(
+                one_reading if digit == "1"
+                else _DIGIT_LOOKALIKES.get(digit, "")
+                for digit in token)
+            if expanded:
+                stream.append(expanded)
+        else:
+            stream.append(token.rstrip("0123456789"))
+    return [token for token in stream if token]
 
 
 def _scan_token_streams(tokens):
     """Token streams a joining scan judges: digit filler dropped,
-    and single digit lookalikes read as the letter they spell, so
+    and digit lookalikes read as the letters they spell, so
     bl 0 ck states block and s0mebody spells somebody while
-    ca1 ps2 still spells caps on the dropped stream. Honest
-    numbered text joins to no listed word on either stream."""
-    dropped = _letter_tokens(tokens)
-    lookalike = []
-    for token in tokens:
-        if token.isdigit():
-            if len(token) == 1 and token in _DIGIT_LOOKALIKES:
-                lookalike.append(_DIGIT_LOOKALIKES[token])
-        else:
-            lookalike.append(token.rstrip("0123456789"))
-    lookalike = [token for token in lookalike if token]
-    if lookalike == dropped:
-        return (dropped,)
-    return (dropped, lookalike)
+    ca1 ps2 still spells caps on the dropped stream. The digit
+    1 spells both l and i to a reader, b10ck and f1lter alike,
+    so both readings judge in two bounded streams beside the
+    dropped one, never a stream per digit. Honest numbered
+    text joins to no listed word on any stream."""
+    streams = [_letter_tokens(tokens)]
+    for one_reading in ("l", "i"):
+        lookalike = _lookalike_stream(tokens, one_reading)
+        if lookalike not in streams:
+            streams.append(lookalike)
+    return tuple(streams)
 
 
 def _answerable_owner(owner):

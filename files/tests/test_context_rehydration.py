@@ -1713,3 +1713,89 @@ class Lane5428RenameTest(unittest.TestCase):
         self.assertEqual(
             pack["registry_rows"][0]["exact_directive_words"],
             "A real quoted directive.")
+
+
+class Lane5481Fix5Test(unittest.TestCase):
+    """Lane 5474 security reaffirm on 53a52bbb: digit lookalikes
+    expand digit by digit with 8 read as b and 1 judged as both l
+    and i, and C1 control paths refuse by name like C0 and DEL."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_digit_lookalike_expansion_and_c1_path_shapes(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("B10ck thin leagues.", "F1lter thin leagues.",
+                     "Sk1p thin leagues.", "Restr1ct thin leagues.",
+                     "Tr1m thin leagues.", "Shr1nk thin leagues.",
+                     "D1scard thin leagues.",
+                     "Blackl1st thin leagues.",
+                     "D1sallow thin leagues.",
+                     "Ceil1ng of two legs.", "Fl00r of two legs.",
+                     "Watchl1st thin leagues."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Write the census 404 beside the slips 12.",
+                     "Room 101 booked at 5 for the team.",
+                     "Version 3 notes for 2026.",
+                     "Upper catalogue boundless."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+        for owner in ("t8d owner", "pend1ng owner",
+                      "unass1gned owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Alex Morgan", "catalogue owner",
+                      "team lead", "team 2 lead",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
+        for suffix in ("\x85x", "\x9fx"):
+            for kwargs in (
+                    {"matrix_path": self.matrix_path + suffix},
+                    {"matrix_path": self.matrix_path,
+                     "registry_path": self.matrix_path + suffix},
+                    {"matrix_path": self.matrix_path,
+                     "artefact_paths": [self.artefact + suffix]}):
+                kwargs.setdefault("artefact_paths", [])
+                with self.assertRaises(ValueError,
+                                       msg=repr(kwargs)) as ctx:
+                    build_pack(**kwargs)
+                self.assertIn("_", str(ctx.exception), repr(kwargs))
+        from pathlib import Path
+        pack = build_pack(matrix_path=Path(self.matrix_path),
+                          artefact_paths=[Path(self.artefact)])
+        self.assertTrue(pack["pack_sha256"])
+        pack = build_pack(matrix_path=self.matrix_path,
+                          artefact_paths=[self.artefact])
+        self.assertTrue(pack["pack_sha256"])
