@@ -439,3 +439,76 @@ def save_job_file(job, path, expected_epoch):
         return expected_epoch
     finally:
         os.unlink(lock_path)
+
+
+def run_owner_stage_file(path, pack, board_date, generation_id,
+                         agent_id, runner, now, pace_seconds=60,
+                         batch_size=6, lease_seconds=300,
+                         max_batches=None):
+    """File-backed owner stage: atomic claim, drive, fenced save.
+
+    This is the caller lane 4610 fencing was built for. The claim
+    runs against the saved record under the exclusive lock, so a
+    second agent against a live lease, or any agent while the lock
+    is held, is refused by name and drives no shard. A granted
+    claim drives the existing in-memory loop on the claimed job
+    and persists through the fenced save under the claimed epoch,
+    so a takeover during the drive refuses this save by name
+    instead of overwriting the replacement owner. Answers pass
+    through verbatim and answered never counts as consumed.
+    """
+    claim = claim_job_file(path, pack, board_date, generation_id,
+                           agent_id, now, pace_seconds=pace_seconds,
+                           batch_size=batch_size,
+                           lease_seconds=lease_seconds)
+    if not claim["claimed"]:
+        job = claim.get("job")
+        if job is None:
+            record = _read_record(path)
+            job = load_job(record) if record else None
+        return {"claimed": False, "saved": False,
+                "reason": claim.get("reason"),
+                "owner": claim.get("owner"),
+                "lease_expires_at": claim.get("lease_expires_at"),
+                "lease_epoch": claim.get("lease_epoch", 0),
+                "resumed": False, "answers": {}, "job": job,
+                "census": job.census() if job else None,
+                "gate": job.analysis_gate(now) if job else {
+                    "state": "wait", "pending_task_ids": [],
+                    "owner": claim.get("owner"),
+                    "lease_expires_at": claim.get("lease_expires_at")}}
+    job = claim["job"]
+    result = run_owner_stage(pack, board_date, generation_id,
+                             agent_id, runner, now,
+                             pace_seconds=pace_seconds,
+                             batch_size=batch_size,
+                             lease_seconds=lease_seconds,
+                             max_batches=max_batches, job=job)
+    save_job_file(job, path, claim["lease_epoch"])
+    result["resumed"] = claim["resumed"]
+    result["lease_epoch"] = claim["lease_epoch"]
+    result["saved"] = True
+    return result
+
+
+def mark_consumed_file(path, agent_id, task_ids, now, expected_epoch):
+    """Record consumption on the saved job, fenced by lease epoch.
+
+    The caller records consumed only after the validator and apply
+    path joins an answer, and only the live lease holder may do
+    it. The save runs under the epoch the caller claimed with, so
+    a stale owner copy after a takeover is refused by name and
+    the disk record stays untouched. Returns the analysis gate.
+    """
+    record = _read_record(path)
+    if record is None:
+        raise ValueError("no saved owner job at %r" % (path,))
+    if record.get("lease_epoch", 0) != expected_epoch:
+        raise ValueError(
+            "stale lease epoch %r, disk holds %r: a replacement "
+            "owner holds the job"
+            % (expected_epoch, record.get("lease_epoch", 0)))
+    job = load_job(record)
+    gate = mark_consumed(job, agent_id, task_ids, now)
+    save_job_file(job, path, expected_epoch)
+    return gate
