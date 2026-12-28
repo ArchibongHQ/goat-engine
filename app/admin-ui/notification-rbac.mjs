@@ -135,11 +135,69 @@ export const ALERT_TITLES = Object.freeze({
   cosmetic: 'Cosmetic alert',
 });
 export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
+// Word label beside colour for every severity, so a card never
+// depends on colour alone. Unknown severities keep the neutral word.
+export const SEVERITY_WORDS = Object.freeze({
+  board_blocking: 'Board blocking',
+  money_or_account: 'Money or account',
+  data_corrupting: 'Data corrupting',
+  degraded_quality: 'Degraded quality',
+  cosmetic: 'Cosmetic',
+});
+export const severityWord = (severity) => SEVERITY_WORDS[severity] || 'Operations';
 const safeSource = (source) => {
   const value = String(source || 'operations').trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return value || 'operations';
 };
+// Stage is the pipeline stage named by the detector, bounded to a
+// plain token. Null when the caller gave none, never caller prose.
+const safeStage = (stage) => {
+  if (stage === null || stage === undefined) return null;
+  const value = String(stage).trim().toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return value || null;
+};
+// Nigerian time stamp for the payload. WAT is UTC plus one with no
+// daylight shift, written with its explicit offset. Null if the alert
+// time cannot be read, never a fabricated clock reading.
+function watStamp(at) {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + 3600000).toISOString().replace(/\.\d{3}Z$/, '+01:00');
+}
+const SECRET_SHAPED_KEY = /secret|token|password|passwd|credential|webhook|api[-_]?key/i;
+// Payload an operator can act on from the card alone (lane 4546
+// slice 3). Slack gets section, stage, state change, severity word
+// label, Nigerian time, occurrence count and a sign-in deep link
+// path with no query string. Built from a whitelist of server known
+// alert fields, so caller title, detail, identity, slip code, pick
+// and secret shaped keys can never ride along. The final strip runs
+// on the built object as a second fence, not as the only fence.
+export function slackPayload(alert) {
+  const payload = {
+    severity: alert.severity,
+    severityLabel: severityWord(alert.severity),
+    title: fixedAlertTitle(alert.severity),
+    summary: 'Open the operations console for detail.',
+    alertId: alert.id || null,
+    at: alert.at || null,
+    atWat: watStamp(alert.at),
+    section: alert.section ? canonicalSection(alert.section) : null,
+    stage: safeStage(alert.stage),
+    stateChange: alert.stateChange || null,
+    occurrences: Number.isFinite(alert.occurrences) ? alert.occurrences : 1,
+    deepLink: alert.id
+      ? `/#notifications/${encodeURIComponent(String(alert.id).slice(0, 64))}`
+      : '/#notifications',
+  };
+  for (const key of Object.keys(payload)) {
+    if (FORBIDDEN_PAYLOAD_KEYS.includes(key) || SECRET_SHAPED_KEY.test(key)) {
+      delete payload[key];
+    }
+  }
+  return payload;
+}
 function quietReleaseAt(at) {
   // Next 06:00 West Africa Time. WAT is UTC plus one, no daylight shift.
   const wat = new Date(at + 3600000);
@@ -188,7 +246,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const suppressedEvents = [...(initialState?.suppressedEvents || [])];
   let seq = [...alerts.keys()].reduce((max, id) =>
     Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
-  async function route({ severity, source, section = null,
+  async function route({ severity, source, section = null, stage = null,
     soundUsers = [], force = false, existingAlert = null,
     incidentId = null, stateChange = 'opened' }) {
     const title = fixedAlertTitle(severity);
@@ -241,7 +299,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const alert = { id: `alert-${seq}`, severity, source,
       title, detail: null,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
-      occurrences: 1, section: canonical || null,
+      occurrences: 1, section: canonical || null, stage: safeStage(stage),
       incidentId, stateChange,
       firstSeenAt: new Date(at).toISOString(),
       lastSeenAt: new Date(at).toISOString(),
@@ -267,7 +325,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const sent = [];
     for (const channel of channels) {
       const entry = registry[channel];
-      const payload = lockScreenPayload(alert);
+      const payload = slackPayload(alert);
       if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
         const dead = { alertId: alert.id, channel, at: alert.at,
           reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
@@ -375,18 +433,18 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           deadLetters.push({ alertId: alert.id, channel,
             at: new Date(at).toISOString(), escalation: alert.escalations,
             reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
-            payload: lockScreenPayload(alert) }); dead = true; continue;
+            payload: slackPayload(alert) }); dead = true; continue;
         }
         try {
           const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
-            credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
+            credentialRef: entry.credentialRef, payload: slackPayload(alert),
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
             receiptId: result?.receiptId || null, state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId: alert.id, channel,
           at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
-          payload: lockScreenPayload(alert) }); dead = true; }
+          payload: slackPayload(alert) }); dead = true; }
       }
       for (const user of soundEligibleUsers(alert.section,
         alert.soundUsers || [], at)) {
