@@ -3011,6 +3011,39 @@ def _report51_bounded_text(value, fallback="", limit=160):
     return text[:limit] if text else fallback
 
 
+def _report51_bounded_chance(value):
+    """A Best 40 origin chance or gap as a bounded number.
+
+    Chances and the agreement gap are probabilities, so only a
+    finite number from 0 to 1 counts. A recorded string, a bool,
+    NaN, an infinity or an out of range number is not a chance
+    and returns None, so it can never print as one.
+    """
+    if type(value) not in (int, float):
+        return None
+    number = _finite_number(value)
+    if number is None or not 0 <= number <= 1:
+        return None
+    return number
+
+
+def _report51_chance_text(value):
+    """Printed form of a bounded chance, blank when not bounded.
+
+    At least two decimal places print, so 0.81 stays 0.81, and
+    up to four print, so a small gap is not rounded to zero.
+    """
+    number = _report51_bounded_chance(value)
+    if number is None:
+        return ""
+    text = f"{number:.4f}".rstrip("0")
+    if text.endswith("."):
+        text += "00"
+    elif len(text.rsplit(".", 1)[1]) == 1:
+        text += "0"
+    return text
+
+
 def _report51_resolve_category(category, name=""):
     """The contract row a recorded category and name prove.
 
@@ -3098,10 +3131,16 @@ def _report51_safe_row(row, contract_row=None):
                 safe_leg[field] = value
             elif type(value) is int and abs(value) <= 10 ** 18:
                 safe_leg[field] = value
-        for field in ("odds", "probability", "confidence",
-                      "goat_probability", "oracle_probability",
-                      "agreement_gap"):
+        for field in ("odds", "probability", "confidence"):
             number = _finite_number(leg.get(field))
+            if number is not None:
+                safe_leg[field] = number
+        # Best 40 origin chances and gap ride only as bounded
+        # numbers from 0 to 1, so the agreement card can print
+        # both chances and the gap without echoing recorded text.
+        for field in ("goat_probability", "oracle_probability",
+                      "agreement_gap"):
+            number = _report51_bounded_chance(leg.get(field))
             if number is not None:
                 safe_leg[field] = number
         origin = leg.get("engine_origin")
@@ -3913,15 +3952,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
                         suffix += (
                             " GOAT chance %s, Oracle chance %s, "
                             "gap %s, stamped %s." % (
-                                _report51_bounded_text(
-                                    leg.get("goat_probability"),
-                                    "", 40),
-                                _report51_bounded_text(
-                                    leg.get("oracle_probability"),
-                                    "", 40),
-                                _report51_bounded_text(
-                                    leg.get("agreement_gap"),
-                                    "", 40),
+                                _report51_chance_text(
+                                    leg.get("goat_probability")),
+                                _report51_chance_text(
+                                    leg.get("oracle_probability")),
+                                _report51_chance_text(
+                                    leg.get("agreement_gap")),
                                 "yes" if leg.get(
                                     "agreement_stamped") else "no"))
                 items += f"<li>{esc(summary + suffix)}</li>"
