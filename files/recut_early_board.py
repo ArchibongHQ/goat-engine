@@ -13,13 +13,17 @@ off), so:
   - combined_odds is recomputed as the product of the 23 live legs.
 The staged originals are preserved as early_verdicts.staged.json and
 early_slips.staged.json (never overwritten on a re-run). The re-cut record
-goes to early_board_recut.json. Writes are atomic (tmp + os.replace).
+goes to early_board_recut.json. Writes are atomic through an exclusive temp
+inode in the run folder, moved onto the target with os.replace, so a
+name planted at the old fixed temp path is never written through.
 Run: python3 recut_early_board.py   (cwd: the 6 Dec run folder)
 """
 import json
 import math
 import os
 import shutil
+import stat
+import tempfile
 from datetime import datetime, timezone
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
@@ -36,12 +40,36 @@ def load(p):
 
 
 def atomic_write(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    """Write obj as JSON to path atomically through an exclusive inode.
+
+    Inputs: target path and JSON-serialisable object. Output: none.
+    Failure: any write or replace error propagates, the old target is
+    kept, and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".recut-early-board-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def main():
