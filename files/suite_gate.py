@@ -85,7 +85,6 @@ class SuiteRecordRefused(ValueError):
     """
 
 
-
 def _write_record_exclusive(path, rec):
     """Write the suite record through an exclusive temp plus replace.
 
@@ -119,6 +118,7 @@ def _write_record_exclusive(path, rec):
         except OSError:
             pass
         raise
+
 
 _HASH_CACHE = {}
 
