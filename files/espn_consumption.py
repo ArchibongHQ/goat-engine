@@ -18,8 +18,11 @@ to the event row, and a bounded structured value type strictly
 equal to the event block value for the same eventId. Identity is
 normalised before dedupe and in one index built once over the
 whole verdicts mapping and once over the whole ablation mapping,
-with no key cap, so a correct record is never hidden beyond a
-scan bound. Every record under a duplicate normalised key is
+inside a named key budget, so a correct record inside the budget
+is never hidden beyond a scan bound and a mapping past the budget
+refuses by name instead of doing unbounded work. The index is
+built only when a fixture reaches the join, never when there is
+nothing to join. Every record under a duplicate normalised key is
 considered and the record whose inside identity matches wins
 over a wrong identity or null record. Truthy simulated shapes
 refuse and claim their identity so no second row with that
@@ -37,11 +40,22 @@ when a same fixture ablation verdict in accepted pick shape differs
 from the real verdict in market, outcome, or probability. No
 ablation means affected zero, named, never asserted. Simulated
 fixtures, missing identities, and duplicate event rows are refused
-and never counted twice. Hostile shapes fail closed, never crash.
-No fixture is added. No network, no credential, no booking.
+and never counted twice. Simulated refusal mirrors the restored
+families rule: the srl token or the word simulated in league,
+tournament_name, category_name, or event_source text, beside the
+home, away, and competition text and the flag shapes, with zero
+width and format characters stripped before matching. Only exact
+plain types count anywhere, so a hostile subclass shape fails
+closed by name and never raises. Work is bounded by named
+budgets for fixtures, mapping keys, record fields, and
+canonical value nodes, and past a budget the census refuses by name instead of running
+unbounded. No fixture is added. No network, no credential, no
+booking.
 """
 
 import math
+import re
+import unicodedata
 from datetime import datetime
 
 FAMILY = "espn_fixture_discovery"
@@ -59,27 +73,46 @@ REASON_MALFORMED_EVENT = "event row malformed"
 REASON_EVENTS_CONTAINER = "events container malformed"
 REASON_VERDICTS_CONTAINER = "verdicts container malformed"
 REASON_ABLATION_CONTAINER = "ablation container malformed"
+REASON_EVENTS_BUDGET = "events container exceeds fixture budget"
+REASON_VERDICTS_KEY_BUDGET = "verdicts container exceeds key budget"
+REASON_ABLATION_KEY_BUDGET = "ablation container exceeds key budget"
+
+# Named work budgets. A board carries tens of fixtures and one
+# verdict per fixture, so these bounds sit far above honest use
+# and only refuse shapes that would do unbounded work.
+MAX_EVENTS = 10000
+MAX_INDEX_KEYS = 50000
+MAX_VALUE_NODES = 4096
+MAX_RECORD_FIELDS = 1024
 
 _CLOSED_ABSENT_REASONS = frozenset({REASON_NO_RECORD, REASON_NULL_VALUE})
 
 
 def _safe_get(mapping, key):
-    """Mapping read that fails closed on a hostile mapping."""
-    try:
-        return mapping.get(key)
-    except Exception:
+    """Mapping read that fails closed on a hostile mapping.
+
+    Only an exact plain dict reads, and keys match by exact plain
+    text, so a hostile subclass mapping or a hostile stored key
+    hash or equality never runs. A record past the named field
+    budget reads as no field, so lookup work stays bounded.
+    """
+    if type(mapping) is not dict or len(mapping) > MAX_RECORD_FIELDS:
         return None
+    for stored_key, value in mapping.items():
+        if type(stored_key) is str and stored_key == key:
+            return value
+    return None
 
 
 def _normalised_id(value):
     """Return the stripped event identity, or None when malformed."""
-    if not isinstance(value, str):
+    if type(value) is not str or len(value) > 4096:
         return None
     text = value.strip()
     return text if text and len(text) <= 256 else None
 
 
-def _canonical_value(value, depth=0):
+def _canonical_value(value, depth=0, budget=None):
     """Return a type strict canonical form, or None when refused.
 
     Only bounded structured shapes count, so hostile equality never
@@ -87,39 +120,45 @@ def _canonical_value(value, depth=0):
     refuse instead of crashing or dressing as present. A top level
     empty string, a null, and an empty list, tuple, or dict read
     absent. Nested empty text and nested empty containers are
-    data, and zero and false are real values.
+    data, and zero and false are real values. Only exact plain
+    types count, so a hostile subclass never runs its methods,
+    comparisons, or magnitude reads. A shared node budget bounds
+    the whole traversal, so a shared reference value that expands
+    without limit refuses instead of running unbounded.
     """
-    if value is None or depth > 8:
+    if budget is None:
+        budget = [MAX_VALUE_NODES]
+    budget[0] -= 1
+    if budget[0] < 0 or value is None or depth > 8:
         return None
-    if isinstance(value, bool):
+    if type(value) is bool:
         return ("bool", value)
-    if isinstance(value, int):
+    if type(value) is int:
         return ("int", value) if abs(value) < 10 ** 18 else None
-    if isinstance(value, float):
+    if type(value) is float:
         return ("float", value) if math.isfinite(value) else None
-    if isinstance(value, str):
+    if type(value) is str:
         if len(value) > 4096 or (depth == 0 and not value.strip()):
             return None
         return ("str", value)
-    if isinstance(value, (list, tuple)):
+    if type(value) in (list, tuple):
         if len(value) > 256 or (depth == 0 and not value):
             return None
         items = []
         for item in value:
-            canon = _canonical_value(item, depth + 1)
+            canon = _canonical_value(item, depth + 1, budget)
             if canon is None and item is not None:
                 return None
             items.append(canon)
         return ("seq", tuple(items))
-    if isinstance(value, dict):
+    if type(value) is dict:
         if len(value) > 256 or (depth == 0 and not value):
             return None
         items = []
-        for key in value:
-            if not isinstance(key, str) or len(key) > 256:
+        for key, item in value.items():
+            if type(key) is not str or len(key) > 256:
                 return None
-            item = _safe_get(value, key)
-            canon = _canonical_value(item, depth + 1)
+            canon = _canonical_value(item, depth + 1, budget)
             if canon is None and item is not None:
                 return None
             items.append((key, canon))
@@ -132,23 +171,42 @@ def _is_simulated(event):
 
     Any flag shape outside the explicit false shapes refuses, so
     1, yes, and text 1 count beside boolean true and text true.
-    The team and league text counts beside the flag.
+    Only exact plain flag types can read false, so a hostile
+    subclass flag refuses instead of running its methods. The
+    text check mirrors the restored families rule: the srl token
+    or the word simulated in league, tournament_name,
+    category_name, or event_source text refuses, beside the home,
+    away, and competition text. Zero width and format characters
+    are stripped and accents folded before matching, so a hidden
+    character inside the word never slips past. Overlong text
+    refuses, because honest fixture names are short and scanning
+    unbounded text is unbounded work.
     """
     for key in ("simulated", "is_simulated", "isSimulated"):
         flag = _safe_get(event, key)
         if flag is None or flag is False:
             continue
-        if isinstance(flag, (int, float)) \
-                and not isinstance(flag, bool) and flag == 0:
+        if type(flag) in (int, float) and flag == 0:
             continue
-        if isinstance(flag, str) and flag.strip().lower() in \
-                ("", "false", "0", "no"):
+        if type(flag) is str and len(flag) <= 64 \
+                and flag.strip().lower() in ("", "false", "0", "no"):
             continue
         return True
-    text = " ".join(value for key in
-                    ("home", "away", "league", "competition")
-                    if isinstance((value := _safe_get(event, key)), str))
-    return "simulated" in text.lower()
+    parts = []
+    for key in ("home", "away", "league", "competition",
+                "tournament_name", "category_name", "event_source"):
+        value = _safe_get(event, key)
+        if value is None:
+            continue
+        if type(value) is not str or len(value) > 4096:
+            return True
+        parts.append(value)
+    text = unicodedata.normalize("NFKD", " ".join(parts))
+    text = "".join(char for char in text
+                   if unicodedata.category(char) != "Cf"
+                   and not unicodedata.combining(char)).lower()
+    return "simulated" in text \
+        or "srl" in re.findall(r"[a-z0-9]+", text)
 
 
 def _espn_row(container):
@@ -158,13 +216,13 @@ def _espn_row(container):
     under restored_endpoint_context keyed by family name. Anything
     that is not a mapping reads as no row, never as a crash.
     """
-    if not isinstance(container, dict):
+    if type(container) is not dict:
         return None
     block = _safe_get(container, "restored_endpoint_context")
-    if not isinstance(block, dict):
+    if type(block) is not dict:
         return None
     row = _safe_get(block, FAMILY)
-    return row if isinstance(row, dict) else None
+    return row if type(row) is dict else None
 
 
 def _row_is_present(row):
@@ -173,7 +231,9 @@ def _row_is_present(row):
     A present block with a null, empty, or unbounded value counts
     absent, per the lane 4368 failing-first list.
     """
-    return bool(row) and _safe_get(row, "status") == "present" \
+    status = _safe_get(row, "status")
+    return type(row) is dict and type(status) is str \
+        and status == "present" \
         and _canonical_value(_safe_get(row, "value")) is not None
 
 
@@ -186,12 +246,12 @@ def _provenance(row):
     provenanced.
     """
     source = _safe_get(row, "source")
-    if not isinstance(source, str) or not source.strip() \
-            or len(source) > 256:
+    if type(source) is not str or len(source) > 256 \
+            or not source.strip():
         return None
     retrieved = _safe_get(row, "retrieved_at")
-    if not isinstance(retrieved, str) or not retrieved.strip() \
-            or len(retrieved) > 64:
+    if type(retrieved) is not str or len(retrieved) > 64 \
+            or not retrieved.strip():
         return None
     text = retrieved.strip()
     if ("T" not in text and " " not in text) or ":" not in text:
@@ -231,17 +291,18 @@ def _pick_identity(verdict):
     probability a real number from 0 to 1. Anything else is
     malformed and can never prove affected.
     """
-    if not isinstance(verdict, dict):
+    if type(verdict) is not dict:
         return None
     market = _safe_get(verdict, "market")
     outcome = _safe_get(verdict, "outcome")
     probability = _safe_get(verdict, "probability")
-    if not isinstance(market, str) or not market.strip():
+    if type(market) is not str or len(market) > 256 \
+            or not market.strip():
         return None
-    if not isinstance(outcome, str) or not outcome.strip():
+    if type(outcome) is not str or len(outcome) > 256 \
+            or not outcome.strip():
         return None
-    if isinstance(probability, bool) \
-            or not isinstance(probability, (int, float)) \
+    if type(probability) not in (int, float) \
             or not math.isfinite(probability) \
             or not 0 <= probability <= 1:
         return None
@@ -249,8 +310,8 @@ def _pick_identity(verdict):
 
 
 def _mapping_or_empty(value):
-    """Return value when it is a mapping, else an empty mapping."""
-    return value if isinstance(value, dict) else {}
+    """Return value when it is a plain mapping, else empty."""
+    return value if type(value) is dict else {}
 
 
 def _normalised_index(mapping):
@@ -267,16 +328,13 @@ def _normalised_index(mapping):
     """
     index = {}
     ranks = {}
-    try:
-        keys = list(mapping)
-    except Exception:
+    if type(mapping) is not dict:
         return {}
-    for key in keys:
+    for key, record in mapping.items():
         event_id = _normalised_id(key)
         if event_id is None:
             continue
-        record = _safe_get(mapping, key)
-        if isinstance(record, dict) and _normalised_id(
+        if type(record) is dict and _normalised_id(
                 _safe_get(record, "eventId")) == event_id:
             rank = 2
         elif record is not None:
@@ -300,16 +358,24 @@ def census_espn(events, verdicts_by_event_id=None,
     fixture twice, and never claims affected without a same fixture
     ablation difference in accepted shape.
     """
+    verdicts_over_budget = type(verdicts_by_event_id) is dict \
+        and len(verdicts_by_event_id) > MAX_INDEX_KEYS
+    ablation_over_budget = type(ablation_by_event_id) is dict \
+        and len(ablation_by_event_id) > MAX_INDEX_KEYS
     verdicts_refused = verdicts_by_event_id is not None \
-        and not isinstance(verdicts_by_event_id, dict)
+        and (type(verdicts_by_event_id) is not dict
+             or verdicts_over_budget)
     ablation_refused = ablation_by_event_id is not None \
-        and not isinstance(ablation_by_event_id, dict)
-    verdicts_index = _normalised_index(
-        _mapping_or_empty(verdicts_by_event_id))
-    ablation_index = _normalised_index(
-        _mapping_or_empty(ablation_by_event_id))
-    container_refused = not isinstance(events, (list, tuple))
-    if container_refused:
+        and (type(ablation_by_event_id) is not dict
+             or ablation_over_budget)
+    # Indexes build lazily on first join, so a census with nothing
+    # to join never pays whole mapping work.
+    verdicts_index = None
+    ablation_index = None
+    container_refused = type(events) not in (list, tuple)
+    events_over_budget = not container_refused \
+        and len(events) > MAX_EVENTS
+    if container_refused or events_over_budget:
         events = []
     counts = {"arrived": 0, "present": 0, "joined": 0,
               "consumed": 0, "affected": 0}
@@ -323,20 +389,26 @@ def census_espn(events, verdicts_by_event_id=None,
 
     if container_refused:
         note(REASON_EVENTS_CONTAINER)
-    if verdicts_refused:
+    if events_over_budget:
+        note(REASON_EVENTS_BUDGET)
+    if verdicts_over_budget:
+        note(REASON_VERDICTS_KEY_BUDGET)
+    elif verdicts_refused:
         note(REASON_VERDICTS_CONTAINER)
-    if ablation_refused:
+    if ablation_over_budget:
+        note(REASON_ABLATION_KEY_BUDGET)
+    elif ablation_refused:
         note(REASON_ABLATION_CONTAINER)
 
     simulated_ids = set()
     for event in events:
-        if isinstance(event, dict) and _is_simulated(event):
+        if type(event) is dict and _is_simulated(event):
             sim_id = _normalised_id(_safe_get(event, "eventId"))
             if sim_id is not None:
                 simulated_ids.add(sim_id)
 
     for event in events:
-        if not isinstance(event, dict):
+        if type(event) is not dict:
             note(REASON_MALFORMED_EVENT)
             continue
         raw_event_id = _safe_get(event, "eventId")
@@ -356,9 +428,11 @@ def census_espn(events, verdicts_by_event_id=None,
         seen_event_ids.add(event_id)
         eligible += 1
         row = _espn_row(event)
-        if row is None or _safe_get(row, "status") != "present":
+        status = _safe_get(row, "status")
+        if row is None or type(status) is not str \
+                or status != "present":
             reason = _safe_get(row, "reason") if row else None
-            if not isinstance(reason, str) \
+            if type(reason) is not str or len(reason) > 128 \
                     or reason not in _CLOSED_ABSENT_REASONS:
                 reason = REASON_NO_RECORD
             note(reason)
@@ -368,12 +442,16 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_NULL_VALUE)
             continue
         counts["present"] += 1
+        if verdicts_index is None:
+            verdicts_index = {} if verdicts_refused else \
+                _normalised_index(
+                    _mapping_or_empty(verdicts_by_event_id))
         verdict = verdicts_index.get(event_id)
         if verdict is None:
             if not verdicts_refused:
                 note(REASON_PRINT_ONLY)
             continue
-        if not isinstance(verdict, dict) \
+        if type(verdict) is not dict \
                 or _normalised_id(_safe_get(verdict, "eventId")) \
                 != event_id:
             note(REASON_WRONG_JOIN)
@@ -383,6 +461,10 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_PRINT_ONLY)
             continue
         counts["consumed"] += 1
+        if ablation_index is None:
+            ablation_index = {} if ablation_refused else \
+                _normalised_index(
+                    _mapping_or_empty(ablation_by_event_id))
         ablation = ablation_index.get(event_id)
         if ablation is None:
             if not ablation_refused:
@@ -390,7 +472,7 @@ def census_espn(events, verdicts_by_event_id=None,
             continue
         ablation_pick = _pick_identity(ablation)
         verdict_pick = _pick_identity(verdict)
-        if not isinstance(ablation, dict) \
+        if type(ablation) is not dict \
                 or _normalised_id(_safe_get(ablation, "eventId")) \
                 != event_id \
                 or ablation_pick is None or verdict_pick is None:

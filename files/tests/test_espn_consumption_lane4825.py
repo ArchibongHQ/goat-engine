@@ -423,5 +423,174 @@ class TestEspnConsumptionFix4Lane4889(unittest.TestCase):
                          result["reasons"])
 
 
+class TestEspnConsumptionSecurityFixLane4908(unittest.TestCase):
+    """Lane 4902 blockers, each failing first on lane 4889."""
+
+    def test_hostile_subclasses_fail_closed_never_raise(self):
+        class EvilStr(str):
+            def strip(self, *args):
+                raise RuntimeError("strip boom")
+
+        class EvilHashStr(str):
+            def __hash__(self):
+                raise RuntimeError("hash boom")
+
+            def __eq__(self, other):
+                raise RuntimeError("eq boom")
+
+        class EvilDict(dict):
+            def __bool__(self):
+                raise RuntimeError("bool boom")
+
+        class EvilList(list):
+            def __iter__(self):
+                raise RuntimeError("iter boom")
+
+        class EvilFloat(float):
+            def __le__(self, other):
+                raise RuntimeError("le boom")
+
+            def __ge__(self, other):
+                raise RuntimeError("ge boom")
+
+        class EvilInt(int):
+            def __abs__(self):
+                raise RuntimeError("abs boom")
+
+        cases = []
+        cases.append(([event(eventId=EvilStr(EVENT_ID))],
+                      {EVENT_ID: verdict()}, None))
+        cases.append(([event()], {EvilStr(EVENT_ID): verdict()},
+                      None))
+        evil_row = event(restored_endpoint_context={
+            census.FAMILY: EvilDict(espn_row())})
+        cases.append(([evil_row], {EVENT_ID: verdict()}, None))
+        cases.append((EvilList([event()]),
+                      {EVENT_ID: verdict()}, None))
+        cases.append(([event()], EvilDict({EVENT_ID: verdict()}),
+                      None))
+        evil_source = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(source=EvilStr("espn"))})
+        cases.append(([event()], {EVENT_ID: evil_source}, None))
+        evil_status = event(restored_endpoint_context={
+            census.FAMILY: espn_row(status=EvilHashStr("present"))})
+        cases.append(([evil_status], {EVENT_ID: verdict()}, None))
+        evil_value = event(restored_endpoint_context={
+            census.FAMILY: espn_row(value=EvilInt(3))})
+        plain_value = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(value=3)})
+        cases.append(([evil_value], {EVENT_ID: plain_value}, None))
+        cases.append(([event()], {EVENT_ID: verdict()},
+                      {EVENT_ID: verdict(
+                          market=EvilStr("Under 1.5"),
+                          probability=0.6)}))
+        cases.append(([event()], {EVENT_ID: verdict()},
+                      {EVENT_ID: verdict(
+                          probability=EvilFloat(0.6))}))
+        evil_reason = event(restored_endpoint_context={
+            census.FAMILY: {"status": "missing", "value": None,
+                            "reason": EvilHashStr("value null")}})
+        cases.append(([evil_reason], {}, None))
+        for index, (events, verdicts, ablation) in \
+                enumerate(cases):
+            result = census.census_espn(events, verdicts, ablation)
+            # Hostile ablation shapes still leave the real verdict
+            # consumed, they only fail to prove affected.
+            expected = 1 if index in (8, 9) else 0
+            self.assertEqual(
+                result["counts"]["consumed"], expected, index)
+            self.assertEqual(result["counts"]["affected"], 0, index)
+        result = census.census_espn(
+            [event(simulated=EvilStr("false"))],
+            {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["refused_simulated"], 1)
+        result = census.census_espn(
+            [event(league=EvilStr("Simulated League"))],
+            {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["refused_simulated"], 1)
+        self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_simulated_fields_and_srl_token_refused(self):
+        for kw in ({"league": "SRL"},
+                   {"league": "Foo SRL League"},
+                   {"tournament_name": "Simulated Cup"},
+                   {"category_name": "simulated"},
+                   {"event_source": "Simulated feed"},
+                   {"league": "simu\u200blated"},
+                   {"league": "s\u200brl league"}):
+            result = census.census_espn(
+                [event(**kw)], {EVENT_ID: verdict()})
+            self.assertEqual(result["eligible"], 0, kw)
+            self.assertEqual(result["refused_simulated"], 1, kw)
+            self.assertEqual(result["counts"]["consumed"], 0, kw)
+        result = census.census_espn(
+            [event(league="Srlington League",
+                   tournament_name="Real Cup",
+                   category_name="Senior",
+                   event_source="espn")],
+            {EVENT_ID: verdict()})
+        self.assertEqual(result["counts"]["consumed"], 1)
+
+    def test_work_budgets_refuse_by_name(self):
+        big = {"sr:match:%08d" % i: None for i in range(60000)}
+        result = census.census_espn([], big)
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(
+            result["reasons"][
+                census.REASON_VERDICTS_KEY_BUDGET], 1)
+        result = census.census_espn([event()], big)
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][
+                census.REASON_VERDICTS_KEY_BUDGET], 1)
+        self.assertNotIn(census.REASON_PRINT_ONLY,
+                         result["reasons"])
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()}, big)
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(result["counts"]["affected"], 0)
+        self.assertEqual(
+            result["reasons"][
+                census.REASON_ABLATION_KEY_BUDGET], 1)
+        within = {"sr:match:%08d" % i: None
+                  for i in range(20000)}
+        result = census.census_espn([], within)
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["reasons"], {})
+        huge_record = event()
+        for i in range(2000):
+            huge_record["junk%d" % i] = i
+        result = census.census_espn(
+            [huge_record], {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_NO_IDENTITY], 1)
+
+    def test_shared_reference_value_node_budget(self):
+        shared = [1]
+        for _ in range(6):
+            shared = [shared] * 8
+        ev = event(restored_endpoint_context={
+            census.FAMILY: espn_row(value=shared)})
+        vd = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(value=shared)})
+        result = census.census_espn([ev], {EVENT_ID: vd})
+        self.assertEqual(result["counts"]["present"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_NULL_VALUE], 1)
+        honest = {"a": [1, 2, {"b": "x"}]}
+        ev = event(restored_endpoint_context={
+            census.FAMILY: espn_row(value=honest)})
+        vd = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(value=honest)})
+        result = census.census_espn([ev], {EVENT_ID: vd})
+        self.assertEqual(result["counts"]["consumed"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
