@@ -72,7 +72,6 @@ FROZEN_COUNTS = {
     "learning.py": 1,
     "merge_early.py": 1,
     "merge_early_pass.py": 1,
-    "morning_scoring.py": 2,
     "news_ablation.py": 1,
     "oracle_fetch_results.py": 1,
     "oracle_learning.py": 1,

@@ -60,6 +60,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -163,19 +164,50 @@ def load_json(path):
         return json.load(f)
 
 
+def _write_exclusive(path, writer):
+    """Write to path through an exclusive temp inode plus os.replace.
+
+    Inputs: target path and a writer callable taking the open text
+    file. Outputs: none, the target holds exactly what writer wrote.
+    Failure behaviour: a planted hardlink or symlink at the old fixed
+    temp name or at the target is never written through, the old
+    target survives any failure, the temp this run created is
+    removed, and the error re-raises. Existing regular target
+    permission bits are kept, a new file gets 0o644.
+    """
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+        regular = (st.st_mode & 0o170000) == 0o100000
+        mode = st.st_mode & 0o777 if regular else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".morning-scoring-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            writer(f)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    """Write obj as JSON to path, indent 1, one trailing newline."""
+    def writer(f):
         json.dump(obj, f, indent=1, ensure_ascii=False)
         f.write("\n")
-    os.replace(tmp, path)
+    _write_exclusive(path, writer)
 
 
 def atomic_write_text(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    """Write text to path exactly as given."""
+    _write_exclusive(path, lambda f: f.write(text))
 
 
 def run_cmd(argv, cwd, timeout, label):
