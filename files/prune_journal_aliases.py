@@ -29,14 +29,19 @@ Usage:
 Exit 0: pruned (or nothing to prune). Exit 2: refused (ambiguous
 group, unreadable config/journal, backup mismatch). Prints
 before/after counts and every removed key. Never re-books anything
-and never touches the booking file or codes.json.
+and never touches the booking file or codes.json. The pruned
+journal is written through an exclusive temp inode in the journal
+folder and moved onto its target with os.replace, so a name planted
+at the old fixed temp path is never written through.
 """
 import argparse
 import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
@@ -212,10 +217,30 @@ def main(argv=None):
     pruned = dict(journal)
     pruned["slips"] = {k: v for k, v in journal["slips"].items()
                        if k not in set(to_remove)}
-    tmp = args.journal + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(pruned, f, indent=2)
-    os.replace(tmp, args.journal)
+    folder = os.path.dirname(os.path.abspath(args.journal))
+    try:
+        mode = stat.S_IMODE(os.lstat(args.journal).st_mode) & 0o777
+        if os.path.islink(args.journal):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".prune-journal-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(pruned, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, args.journal)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     print(f"pruned: {before} -> {len(pruned['slips'])} entries "
           f"(removed {len(to_remove)} stale aliases)")
     return 0
