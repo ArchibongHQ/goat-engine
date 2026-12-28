@@ -5,9 +5,14 @@
 // one vendor at a time. This census freezes every current site by file
 // and count, fails on a new site by name, and fails on a removed site
 // until the frozen list shrinks in the same change. The list only
-// shrinks. A line census cannot see an object split across lines where
-// ok true and the placeholder mode sit apart. That limit is named here
-// so nobody reads a clean census as proof no placeholder success exists.
+// shrinks. A line scan sees one-line shapes. A block scan also sees an
+// object split across lines, where ok true and the placeholder mode sit
+// apart, so formatting alone cannot hide a site. Named limits remain:
+// prose-only placeholder wording in a note field, success and
+// placeholder split across nested objects, and shapes built by spreading
+// or variables are not seen, and a brace inside a regex literal can
+// confuse block matching in that file. A clean census is not proof no placeholder
+// success exists.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
@@ -33,10 +38,86 @@ const SITE_PATTERNS = [
   /\bqueued\s*:\s*true\b.*placeholder/i,
 ];
 
+// Placeholder evidence inside a multiline block must be a field shape,
+// not a word in a sentence. A note saying real records sit beside local
+// placeholder items is prose about honest data, not a placeholder mode.
+const BLOCK_PLACEHOLDER = new RegExp([
+  String.raw`\b(?:mode|source|status|kind|auth|provider)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
+  String.raw`\b(?:hostedCheckoutUrl|checkoutUrl|url)\s*:\s*['"][^'"]*placeholder[^'"]*['"]`,
+  String.raw`\bplaceholder\s*:\s*true\b`,
+].join('|'), 'i');
+const BLOCK_OK = /\bok\s*:\s*true\b/;
+const BLOCK_QUEUED = /\bqueued\s*:\s*true\b/;
+const BLOCK_MOCK = /\bmode\s*:\s*['"]mock['"]/;
+const BLOCK_SUCCESS = /\bstatus\s*:\s*['"]success['"]/;
+const BLOCK_SENT_FALSE = /\bsent\s*:\s*false\b/;
+
 function isProductionFile(name) {
   return /\.(?:mjs|js)$/.test(name)
     && !name.includes('.test.')
     && name !== 'placeholder-census.mjs';
+}
+
+// Returns every brace block in text as start and end offsets. Braces
+// inside strings and comments do not open or close a block, so prose
+// naming a brace cannot split an object. Template literals are read as
+// one string, so a brace inside a template expression is not counted.
+function braceBlocks(text) {
+  const blocks = [];
+  const stack = [];
+  let mode = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1] ?? '';
+    if (mode === 'line') {
+      if (ch === '\n') mode = null;
+    } else if (mode === 'block') {
+      if (ch === '*' && next === '/') { mode = null; i += 1; }
+    } else if (mode === "'" || mode === '"' || mode === '`') {
+      if (ch === '\\') i += 1;
+      else if (ch === mode) mode = null;
+      else if (mode !== '`' && ch === '\n') mode = null;
+    } else if (ch === '/' && next === '/') { mode = 'line'; i += 1; }
+    else if (ch === '/' && next === '*') { mode = 'block'; i += 1; }
+    else if (ch === "'" || ch === '"' || ch === '`') mode = ch;
+    else if (ch === '{') stack.push(i);
+    else if (ch === '}' && stack.length > 0) blocks.push([stack.pop(), i]);
+  }
+  return blocks;
+}
+
+// Counts multiline placeholder success blocks in one file. Only
+// innermost blocks count, so an outer success object holding a nested
+// placeholder record is not a site, while a nested placeholder success
+// object counts once. Single-line blocks are left to the line scan, so
+// no site counts twice. Field order inside the block does not matter.
+function countMultilineSites(text) {
+  const blocks = braceBlocks(text);
+  let sites = 0;
+  for (const [start, end] of blocks) {
+    const inner = !blocks.some(([otherStart, otherEnd]) => otherStart > start && otherEnd < end);
+    if (!inner) continue;
+    const block = text.slice(start, end + 1);
+    if (!block.includes('\n')) continue;
+    const queued = BLOCK_QUEUED.test(block);
+    const placeholder = BLOCK_PLACEHOLDER.test(block);
+    const hit = (BLOCK_OK.test(block) && (placeholder || BLOCK_MOCK.test(block)))
+      || (queued && placeholder)
+      || (BLOCK_SUCCESS.test(block) && BLOCK_MOCK.test(block));
+    if (!hit) continue;
+    // Queued true counts even with sent false, because queued still
+    // reads as accepted. Any other sent false shape is honest.
+    if (!queued && BLOCK_SENT_FALSE.test(block)) continue;
+    // A mock success guarded by the explicit local mock opt-in is a
+    // configured local mode, not a placeholder. The guard usually sits
+    // in the statement just before the object, so read a short window
+    // before the block as well as the block itself.
+    const before = text.slice(Math.max(0, start - 80), start);
+    const guardWindow = before.slice(before.lastIndexOf(';') + 1);
+    if (/\blocalMock\(\)/.test(guardWindow) || /\blocalMock\(\)/.test(block)) continue;
+    sites += 1;
+  }
+  return sites;
 }
 
 function walk(dir, root, counts) {
@@ -51,8 +132,9 @@ function walk(dir, root, counts) {
       const text = readFileSync(path, 'utf8');
       // Placeholder calls count only while the file defines the
       // helper returning ok true. Once the helper returns ok false
-      // with a named reason, its call sites are honest shapes.
-      const helperSuccess = /\bplaceholder\s*=.*\bok\s*:\s*true\b/.test(text);
+      // with a named reason, its call sites are honest shapes. The
+      // helper definition may itself be split across lines.
+      const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*true\b/.test(text);
       for (const line of text.split('\n')) {
         // Full-line comments name the shape, they do not return it.
         if (line.trimStart().startsWith('//')) continue;
@@ -68,6 +150,7 @@ function walk(dir, root, counts) {
         const guardedMock = /\blocalMock\(\)/.test(line);
         if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
       }
+      sites += countMultilineSites(text);
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
   }
