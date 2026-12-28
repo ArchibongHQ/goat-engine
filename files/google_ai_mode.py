@@ -7672,7 +7672,11 @@ def run_backfill_stage(events, date: str, run_dir,
                        deadline_epoch=None,
                        workers=None, now=None,
                        evidence_dir=None,
-                       process_launcher=None) -> dict:
+                       process_launcher=None,
+                       owner_runner=None, owner_agent=None, owner_now=None,
+                       owner_generation=None, owner_batch_size=6,
+                       owner_pace_seconds=60, owner_lease_seconds=300,
+                       owner_max_batches=None) -> dict:
     """Acquisition and enrichment backfill stage before analysis.
 
     Order is shared referee and injuries, missing or thin stats,
@@ -7708,18 +7712,75 @@ def run_backfill_stage(events, date: str, run_dir,
         events, date, now=now,
         explicit_deadline_epoch=deadline_epoch)
     cloud_answers = {}
+    owner_answers = {}
     cloud_queue = {"queried": 0, "answered": 0, "blocked_routes": []}
     entries = []
-    if cloud_ask is not None or live:
+    pack = None
+    owner_state = None
+    owner_clock = None
+    if cloud_ask is not None or live or owner_runner is not None \
+            or owner_agent is not None:
         pack = build_cloud_query_pack(
             events, date, run_dir, structured_xg=structured_xg, now=now)
         entries = [entry for tier in pack["tiers"]
                    for entry in tier["entries"]]
+    if owner_runner is not None or owner_agent is not None:
+        # Lane 4610: the acquisition owner drives the cloud seam that
+        # previously waited for someone to hand in answers by hand.
+        import aimode_owner_stage as _owner
+        owner_clock = _clock_for(
+            owner_now if owner_now is not None else now)
+        generation = owner_generation or date
+        if owner_runner is not None:
+            if not owner_agent:
+                raise _owner.OwnerError("agent_identity_required")
+            owner_state = _owner.run_owner(
+                run_dir, date, generation, pack, owner_agent,
+                owner_runner, owner_clock, batch_size=owner_batch_size,
+                pace_seconds=owner_pace_seconds,
+                lease_seconds=owner_lease_seconds,
+                max_batches=owner_max_batches)
+            owner_answers = owner_state["answers"]
+            if owner_answers:
+                if cloud_ask is None:
+                    cloud_ask = cloud_raw_text_ask(owner_answers)
+                cloud_answers = dict(cloud_answers or {})
+                for query, text in owner_answers.items():
+                    cloud_answers.setdefault(query, text)
+        else:
+            # No runner this pass: report the saved job's gate so a
+            # waiting analysis names the pending tasks and owner.
+            owner_path = _owner.default_job_path(run_dir, date)
+            if os.path.exists(owner_path):
+                with open(owner_path, encoding="utf-8") as _fh:
+                    _job = _owner.AcquisitionOwnerJob.from_dict(
+                        json.load(_fh))
+            else:
+                # No owner has run yet: save the pending daily job so
+                # the gate names every pending task instead of letting
+                # analysis pass over an unacquired board.
+                _job = _owner.AcquisitionOwnerJob(
+                    date, generation, _owner.tasks_from_pack(pack),
+                    batch_size=owner_batch_size,
+                    pace_seconds=owner_pace_seconds,
+                    lease_seconds=owner_lease_seconds)
+                _owner.write_job_atomic(owner_path, _job.to_dict())
+            owner_state = {
+                "claimed": False, "owner": _job.owner,
+                "lease_expires_at": _job.lease_expires_at,
+                "resumed": False, "batches": 0, "queries_asked": 0,
+                "job_path": owner_path, "refused_unknown_queries": [],
+                "job": _job, "census": _job.census(),
+                "gate": _job.analysis_gate(owner_clock())}
     if cloud_ask is not None:
         cloud_queue = run_query_queue(
             entries, [("cloud", cloud_ask)], workers=workers,
             now=now)
         cloud_answers = cloud_queue["answers"]
+        if owner_answers:
+            cloud_answers = dict(cloud_answers or {})
+            for query, text in owner_answers.items():
+                cloud_answers.setdefault(query, text)
 
     live_answers = {}
     live_queue = {"status": "not_live", "answers": {},
@@ -7795,6 +7856,17 @@ def run_backfill_stage(events, date: str, run_dir,
         deadline_epoch=deadline, now=now)
     applied = apply_backfill_to_events(
         events, date, run_dir, structured_xg=structured_xg)
+    if owner_state is not None and owner_state.get("claimed"):
+        # Answered is never consumed on trust: only the real apply
+        # trace on each fixture advances an owner task to consumed.
+        import aimode_owner_stage as _owner
+        _job = owner_state["job"]
+        owner_state["reconcile"] = _job.reconcile_traces(
+            owner_agent, applied["events"], owner_clock())
+        _job.heartbeat(owner_agent, owner_clock())
+        _owner.write_job_atomic(owner_state["job_path"], _job.to_dict())
+        owner_state["census"] = _job.census()
+        owner_state["gate"] = _job.analysis_gate(owner_clock())
     consumption_records = stamp_consumption_records(
         list(evidence.get("records") or [])
         + collector_consumption_records(
@@ -7921,6 +7993,21 @@ def run_backfill_stage(events, date: str, run_dir,
                                                for g in _gaps})},
                "joined": joined_counts,
                "consumed": consumed_counts, "census": census}
+    if owner_state is not None:
+        summary["acquisition_owner"] = {
+            "claimed": owner_state.get("claimed"),
+            "owner": owner_state.get("owner"),
+            "lease_expires_at": owner_state.get("lease_expires_at"),
+            "resumed": owner_state.get("resumed"),
+            "batches": owner_state.get("batches"),
+            "queries_asked": owner_state.get("queries_asked"),
+            "refused_unknown_queries": owner_state.get(
+                "refused_unknown_queries", []),
+            "job_path": owner_state.get("job_path"),
+            "reconcile": owner_state.get("reconcile"),
+            "census": owner_state.get("census"),
+            "gate": owner_state.get("gate"),
+        }
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),
         summary)
