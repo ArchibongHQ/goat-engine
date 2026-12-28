@@ -51,9 +51,11 @@ rewrites events.json and writes inventory_coverage.json.
 """
 import json
 import os
+import stat
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -353,6 +355,40 @@ def coverage_report(events):
     }
 
 
+def _write_events_atomic(path, data):
+    """Write events bytes to path through an exclusive temp inode.
+
+    Inputs: target path and the exact bytes to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".inventory-widening-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     dry = "--dry-run" in argv
@@ -381,10 +417,9 @@ def main(argv=None):
                   f"detail={c['detail_markets']} listing={c['listing_markets']}")
         return 0
     report = widen_events(events)
-    tmp = os.path.join(run_dir, "events.json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(events, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, os.path.join(run_dir, "events.json"))
+    data = json.dumps(events, ensure_ascii=False,
+                      indent=1).encode("utf-8")
+    _write_events_atomic(os.path.join(run_dir, "events.json"), data)
     after = coverage_report(events)
     out = {"before": {k: v for k, v in before.items() if k != "rows"},
            "widening": report,
