@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { discoverDatedRuns } from './run-date.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { boundTimestamp } from '../board-product/src/index.js';
 
 const MAX_RUNS = 14;
 
@@ -86,8 +87,10 @@ function summariseRun(root, runId, date) {
     fixAgentStatus: Array.isArray(withheld.fix_attempts) && withheld.fix_attempts.length
       ? `${withheld.fix_attempts.length} fix attempt${withheld.fix_attempts.length === 1 ? '' : 's'} recorded`
       : 'No fix attempt recorded',
-    recordedAt: cleanText(withheld.timestamp_utc, 64),
-    fixedAt: cleanText(withheld.fixed_at_utc, 64),
+    // Lane 4946: incident times are timestamps, never free text,
+    // so they share the one boundTimestamp helper with the feed.
+    recordedAt: boundTimestamp(withheld.timestamp_utc),
+    fixedAt: boundTimestamp(withheld.fixed_at_utc),
     source: 'local daily run record',
   } : null;
   return {
@@ -100,7 +103,11 @@ function summariseRun(root, runId, date) {
       selections: verdicts.length ? selections : null,
       noBets: verdicts.length ? verdicts.length - selections : null,
       bookedSlips: codes ? bookedSlips : null,
-      generatedAt: cleanText(codes?.generated_at_utc || verdictsDocument?.generated_at_utc, 64),
+      // Lane 4946: generated time shares boundTimestamp, codes
+      // first then verdicts, so an invalid codes time falls back
+      // to a lawful verdicts time and never serves raw.
+      generatedAt: boundTimestamp(codes?.generated_at_utc)
+        || boundTimestamp(verdictsDocument?.generated_at_utc),
       checklist: checklist ? {
         pass: countValue(summary.PASS),
         fail: countValue(summary.FAIL),
