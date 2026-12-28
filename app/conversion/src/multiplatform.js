@@ -107,15 +107,17 @@ function safeItems(arr) {
 // Check legs are echoed to callers, so each field is bounded and
 // sanitised. Control characters become spaces; format, bidi, zero
 // width, private use, unassigned and default ignorable characters
-// are removed; URL shapes (scheme, www, protocol-relative, user at
-// host and bare host with an alphabetic final label) are removed,
+// are removed; URL shapes are removed whatever the host shape: a
+// scheme, protocol-relative or www prefix removes the whole
+// non-space token, and user at host, bare host with an alphabetic
+// final label, bare IPv4 and bracketed IPv6 hosts remove too,
 // so a short hostile extra leg cannot plant a tappable link or a
 // direction override beside the withheld result. Honest dotted
 // text such as St. Johnstone and Over 1.5 stays unchanged.
 // Identity comparison already ran on the full values; this only
 // shapes what is handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u3002\uff0e\uff61]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|\/\/|[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.)[^\s]*|(?:[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}(?:[:/?#][^\s]*)?|\[[0-9a-f:]+\](?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.replace(/[\u0000-\u001f\u007f]/g, ' ')

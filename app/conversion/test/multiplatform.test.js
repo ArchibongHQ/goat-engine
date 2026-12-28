@@ -453,3 +453,58 @@ test('check echo volume is capped by count, counts still exact', async () => {
   assert.equal(r.check.extraCount, 5000);
   assert.ok(JSON.stringify(r).length < 5000, JSON.stringify(r).length);
 });
+
+test('check leg echo strips single label and IP host URL shapes, honest text unchanged', async () => {
+  const hostiles = [
+    'https://localhost/evil',
+    'https://evil/steal',
+    'market://details?id=evil',
+    'http://127.0.0.1/evil',
+    'http://[::1]/evil',
+    '//127.0.0.1/evil',
+    'www.127.0.0.1',
+    '127.0.0.1/evil',
+    '8.8.8.8',
+    '[::1]/evil',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('localhost'), text);
+    assert.ok(!text.includes('127.0.0.1'), text);
+    assert.ok(!text.includes('8.8.8.8'), text);
+    assert.ok(!text.includes('::1'), text);
+    assert.ok(!text.includes('market:'), text);
+    assert.ok(!text.includes('www.'), text);
+  }
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'St. Johnstone', Opp2: 'U.S. Soccer', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - U.S. Soccer');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+  assert.equal(r.check.extra[0].specifier, 'type:3;param:0');
+  const timed = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'Kickoff 15:00', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const rt = await createOnexbetAdapter({ brand: 'Helabet', transport: timed, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(rt.check.extra[0].fixtureId, 'Kickoff 15:00 - Chelsea');
+});
