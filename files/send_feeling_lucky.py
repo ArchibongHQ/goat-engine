@@ -33,6 +33,8 @@ Lucky code is never read or printed.
 import argparse
 import json
 import os
+import stat
+import tempfile
 from datetime import datetime, timezone
 import sys
 
@@ -135,6 +137,42 @@ def build_message(slip, code_rec, revised=False):
         "\n".join(lines), "whatsapp", exact_values=exact)
 
 
+def _atomic_write_text(path, text):
+    """Atomically write text to path as utf-8.
+
+    The write goes through an exclusive temp inode in the target
+    folder, moved onto the target with os.replace, so a name planted
+    at the old fixed temp path is never written through. Inputs: the
+    target path and the exact text to write. Output: none.
+    Failure: any write or replace error propagates, the old target
+    is kept, and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".feeling-lucky-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
@@ -163,10 +201,7 @@ def main():
                         revised=resolve_revised(slip, args.revised))
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "feeling_lucky_message.txt")
-    tmp = out_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(msg + "\n")
-    os.replace(tmp, out_path)
+    _atomic_write_text(out_path, msg + "\n")
     print(msg)
     print(f"\nwrote {out_path} ({len(msg)} chars)")
     return 0
