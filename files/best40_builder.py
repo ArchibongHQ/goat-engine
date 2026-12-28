@@ -51,7 +51,21 @@ travels only as a plain boolean and chosen_engine only as
 exact goat or oracle text, cleaned in leg cleaning like
 the other known fields, so an unclean value drops at the
 shared root instead of echoing into Oracle, agreement or
-Arbiter legs.
+Arbiter legs. Output allowlist, lane 4913, Option A from
+lanes 4906 and 4910: leg cleaning rebuilds each leg field
+by field from the exact allowlist a named consumer reads,
+so no unnamed field travels and cleaning known fields one
+by one is no longer the closure proof. A present
+market_id travels only as bounded text or None, and any
+other shape excludes the leg counted identity_fault,
+because booking identity that cannot bind exactly fails
+closed. Honest shape change: a direct supplied integer or
+oversized market_id excludes the leg, and Arbiter row
+legs lose core final fields such as claimed_probability,
+slip_score and tags. Core slips, finals, verdicts and the
+persisted engine leg record keep every field. Only Best
+40 builder output legs change, and scoring reads claimed
+probability from the board record final, never a slip leg.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -69,7 +83,6 @@ in the census, never dressed as another engine and never
 invented. Oracle No bet contributes no Oracle leg and no
 agreement leg.
 """
-import copy
 import math
 
 CAP = 40
@@ -334,80 +347,102 @@ def _clean_leg(leg, engine, census):
     if _fault_named(leg.get("booking_identity_fault")):
         census["identity_fault"] += 1
         return None
+    # Market identity binds exactly or not at all, lane
+    # 4913. A present market_id travels only as bounded
+    # non blank text, or None where the producer recorded
+    # none. An integer, oversized, blank or hostile shape
+    # excludes the leg counted identity_fault, because the
+    # generic leg builder would otherwise stringify it
+    # into a booking identity no source stated.
+    if "market_id" in leg:
+        market_id = leg["market_id"]
+        if market_id is not None and (
+                type(market_id) is not str
+                or not market_id.strip()
+                or len(market_id) > MAX_IDENTITY_TEXT):
+            census["identity_fault"] += 1
+            return None
     odds, p = _num(leg.get("odds")), _num(leg.get("probability"))
     if odds is None or odds <= 1.0 or p is None \
             or not 0.0 < p < 1.0:
         census["malformed"] += 1
         return None
-    try:
-        out = copy.deepcopy(leg)
-    except Exception:
-        # A hostile or deeply nested extra field must not
-        # raise out of the builder. A shallow copy keeps the
-        # cleaned top level fields exact.
-        out = dict(leg)
-    out["event_id"] = event_key
-    out["specifier"] = leg.get("specifier") or ""
-    out["odds"], out["probability"] = odds, p
-    out["engine"] = engine
+    # Output allowlist, lane 4913 Option A. The leg is
+    # rebuilt field by field from the exact list lanes
+    # 4906 and 4910 proved against real consumers. Nothing
+    # unnamed travels, so a huge, hostile or markup extra
+    # field cannot echo into a category row, and the
+    # rankable and chosen_engine cleaning lane 4894 added
+    # in place is subsumed here, never cleaned twice.
+    # booking_identity_fault and unrankable_reason drop:
+    # a named fault already excluded the leg above, and
+    # census unrankable_reasons is the named surface.
+    out = {"engine": engine, "event_id": event_key,
+           "market": market, "specifier": specifier or "",
+           "outcome": outcome, "odds": odds, "probability": p}
+    if "market_id" in leg:
+        out["market_id"] = leg["market_id"]
     # Known numeric fields travel only as finite numbers. A
     # huge integer edge or rank value is dropped here, never
     # echoed into an output leg where serialising it raises,
     # and the rank gate still names a dropped rank field.
-    for name in ("edge", "story_strength", "p_stats", "delta_p"):
-        if name in out:
-            number = _num(out[name])
-            if number is None:
-                del out[name]
-            else:
+    # lower_bound_ev stays finite or dropped, because the
+    # clean floor stamp in arbiter_slips reads it and
+    # dropping an honest value would stamp the leg below
+    # floor.
+    numeric = ("edge",) + (
+        ("story_strength", "p_stats", "delta_p")
+        if engine == "oracle" else
+        ("lower_bound_ev",) if engine == "arbiter" else ())
+    for name in numeric:
+        if name in leg:
+            number = _num(leg[name])
+            if number is not None:
                 out[name] = number
-    # Known fields travel only in their clean shape, lane
-    # 4876. Rank gating alone left a huge integer or
-    # infinity data tier, a long story family and a huge,
-    # hostile or long kickoff echoing into agreement,
-    # Arbiter and GOAT legs, where serialising raised or
-    # carried unbounded text. An unclean value drops here
-    # at the shared root and the rank gate still names a
-    # dropped rank field, so nothing is repaired by
-    # guessing and no category invents the field back.
-    if "data_tier" in out:
-        tier = out["data_tier"]
-        clean_tier = (
-            (type(tier) is int
-             and 0 <= tier < 10 ** MAX_IDENTITY_TEXT)
-            or (type(tier) is float and math.isfinite(tier)
-                and tier.is_integer()
-                and 0 <= tier < 10 ** MAX_IDENTITY_TEXT))
-        if not clean_tier:
-            del out["data_tier"]
-    if "story_family" in out:
-        family = out["story_family"]
-        if type(family) is not str or not family.strip() \
-                or len(family) > MAX_IDENTITY_TEXT:
-            del out["story_family"]
-    if "kickoff" in out:
-        kickoff = out["kickoff"]
-        if type(kickoff) is not str or not kickoff \
-                or len(kickoff) > 64:
-            del out["kickoff"]
-    # Security fix 5, lane 4894: rankable and chosen_engine
-    # are known fields too. The rank gate reads rankable and
-    # Arbiter census reads chosen_engine, but neither was
-    # cleaned, so a huge integer, hostile, long or infinity
-    # value echoed into Oracle, agreement and Arbiter legs
-    # where serialising raised. Only a plain boolean
-    # rankable travels, so the gate still names rankable_flag
-    # for plain false and an unclean value never dresses a
-    # leg as rankable or unrankable. Only exact goat or
-    # oracle chosen_engine text travels, so census split and
-    # the leg agree and nothing else echoes.
-    if "rankable" in out and type(out["rankable"]) is not bool:
-        del out["rankable"]
-    if "chosen_engine" in out:
-        chosen = out["chosen_engine"]
-        if type(chosen) is not str \
-                or chosen not in ("goat", "oracle"):
-            del out["chosen_engine"]
+    # Data tier, story family and kickoff travel only in
+    # their clean shape, lane 4876. An unclean value drops
+    # here at the shared root and the rank gate still names
+    # a dropped rank field, so nothing is repaired by
+    # guessing and no category invents the field back. A
+    # text data tier on an Arbiter final drops with the
+    # other core final fields.
+    if engine == "oracle" and "data_tier" in leg:
+        tier = leg["data_tier"]
+        if (type(tier) is int
+                and 0 <= tier < 10 ** MAX_IDENTITY_TEXT) \
+                or (type(tier) is float
+                    and math.isfinite(tier)
+                    and tier.is_integer()
+                    and 0 <= tier < 10 ** MAX_IDENTITY_TEXT):
+            out["data_tier"] = tier
+    if engine == "oracle" and "story_family" in leg:
+        family = leg["story_family"]
+        if type(family) is str and family.strip() \
+                and len(family) <= MAX_IDENTITY_TEXT:
+            out["story_family"] = family
+    if "kickoff" in leg:
+        kickoff = leg["kickoff"]
+        if type(kickoff) is str and kickoff \
+                and len(kickoff) <= 64:
+            out["kickoff"] = kickoff
+    # Rankable travels only as a plain boolean and
+    # chosen_engine only as exact goat or oracle text, lane
+    # 4894, so the rank gate still names rankable_flag for
+    # plain false and census split and the leg agree.
+    if engine == "oracle" and "rankable" in leg \
+            and type(leg["rankable"]) is bool:
+        out["rankable"] = leg["rankable"]
+    if engine == "arbiter" and "chosen_engine" in leg:
+        chosen = leg["chosen_engine"]
+        if type(chosen) is str and chosen in ("goat", "oracle"):
+            out["chosen_engine"] = chosen
+    # Signed final provenance travels on Arbiter legs only,
+    # exact text, so no engine leg can dress itself as a
+    # signed final on the row.
+    if engine == "arbiter" \
+            and type(leg.get("source")) is str \
+            and leg["source"] == "arbiter_final":
+        out["source"] = "arbiter_final"
     return out
 
 
