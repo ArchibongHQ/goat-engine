@@ -203,3 +203,18 @@ test('Gemini chat default is Helium in code, chat env override still wins', asyn
   });
   assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
 });
+
+test('unconfigured email never reads as queued or sent', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
+  const r = await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' });
+  assert.equal(r.ok, false);
+  assert.equal(r.mode, 'local-placeholder');
+  assert.equal(r.queued, false);
+  assert.equal(r.reason, 'vendor_not_configured');
+  assert.equal(calls.length, 0);
+  assert.equal(v.outbox.emails.length, 1);
+  const receipt = await v.email.sendReceipt({ to: 'a@b.ng', receipt: { ok: true, number: 'R1', label: 'Pass', netMinor: 100, vatRatePercent: 7.5, vatMinor: 8, grossMinor: 108 } });
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.queued, false);
+});

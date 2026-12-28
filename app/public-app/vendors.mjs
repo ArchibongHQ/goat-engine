@@ -253,7 +253,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('email', { queued: false }); if (gated) return gated;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
           return invalid('email', { queued: false });
-        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
+        // Unconfigured email is recorded locally only. It must never
+        // read as queued or sent, so ok and queued both stay false.
+        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text });
+          return { ok: false, mode: 'local-placeholder', kind: 'resend', queued: false, reason: 'vendor_not_configured' }; }
         if (!from || /example\.invalid/i.test(from))
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {
