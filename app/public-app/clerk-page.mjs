@@ -31,9 +31,34 @@ function frontendApiFrom(pk) {
   } catch { return null; }
 }
 
+// Authorized parties are exact origins, because the session verifier
+// compares the token party claim against each listed value exactly.
+// A wildcard, path, credential, query, fragment, trailing slash or
+// public http origin can never match a real party claim, so counting
+// it as configured would offer sign-in that the exchange refuses.
+// Http stays lawful for local development origins only. Values never
+// leave this module; only the count and a malformed flag are reported.
+function authorizedPartiesFrom(env) {
+  const raw = String(env.CLERK_AUTHORIZED_PARTIES || '').trim();
+  if (!raw) return { count: 0, malformed: false };
+  const entries = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const origins = new Set();
+  for (const entry of entries) {
+    let url;
+    try { url = new URL(entry); } catch { return { count: 0, malformed: true }; }
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:'))
+      || url.username || url.password || url.pathname !== '/'
+      || url.search || url.hash || entry.endsWith('/')
+      || entry !== url.origin) return { count: 0, malformed: true };
+    origins.add(url.origin);
+  }
+  return { count: origins.size, malformed: origins.size === 0 };
+}
+
 // One readiness definition, names and booleans only. pageConfigured
 // is the page rule: publishable key well formed and authorized
-// parties named. vendorConfigured is the vendor rule: all three
+// parties named as exact origins. vendorConfigured is the vendor rule: all three
 // vendor slots present. configured needs both, so a page that can
 // sign in while the vendor side is half wired reads not ready
 // overall, with the missing names saying exactly why.
@@ -43,8 +68,9 @@ export function clerkReadiness(env = {}) {
   const missingPage = [];
   if (!pk) missingPage.push('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY');
   else if (!frontendApi) missingPage.push('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY (malformed)');
-  if (!String(env.CLERK_AUTHORIZED_PARTIES || '').trim())
-    missingPage.push('CLERK_AUTHORIZED_PARTIES');
+  const parties = authorizedPartiesFrom(env);
+  if (parties.malformed) missingPage.push('CLERK_AUTHORIZED_PARTIES (malformed)');
+  else if (parties.count === 0) missingPage.push('CLERK_AUTHORIZED_PARTIES');
   const missingVendor = CLERK_VENDOR_SLOTS.filter((name) => !env[name]);
   const pageConfigured = missingPage.length === 0;
   const vendorConfigured = missingVendor.length === 0;
@@ -57,6 +83,7 @@ export function clerkReadiness(env = {}) {
     missingPage,
     missingVendor,
     missing,
+    authorizedPartiesCount: parties.count,
     frontendApi: pageConfigured ? frontendApi : null,
   };
 }

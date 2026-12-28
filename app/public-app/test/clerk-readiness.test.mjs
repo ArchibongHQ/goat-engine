@@ -75,3 +75,26 @@ test('readiness summary on page config carries names and booleans only', () => {
     vendorConfigured: false, missing: ['CLERK_SECRET_KEY', 'CLERK_WEBHOOK_SECRET'] });
   assert.ok(!JSON.stringify(body.readiness).includes(PK));
 });
+
+test('authorized parties: exact origins count once, values never returned', () => {
+  const env = { ...pageEnv,
+    CLERK_AUTHORIZED_PARTIES: 'https://example.com, https://example.com, http://127.0.0.1:8788' };
+  const r = clerkReadiness(env);
+  assert.equal(r.pageConfigured, true);
+  assert.equal(r.authorizedPartiesCount, 2);
+  assert.ok(!JSON.stringify(r).includes('example.com'));
+});
+
+test('authorized parties: wildcard and near-miss origins refuse by name', () => {
+  for (const value of ['*', 'https://*.example.com', 'https://example.com/',
+    'https://example.com/callback', 'https://user:pass@example.com',
+    'http://example.com', 'https://example.com?x=1', 'example.com']) {
+    const env = { ...pageEnv, CLERK_AUTHORIZED_PARTIES: value };
+    const r = clerkReadiness(env);
+    assert.equal(r.pageConfigured, false, value);
+    assert.deepEqual(r.missingPage, ['CLERK_AUTHORIZED_PARTIES (malformed)'], value);
+    assert.equal(r.authorizedPartiesCount, 0, value);
+    assert.equal(clerkPageConfig(env).publishableKey, null, value);
+    assert.ok(!JSON.stringify(r).includes(value), value);
+  }
+});
