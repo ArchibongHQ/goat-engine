@@ -19,7 +19,7 @@ a provenance sidecar naming pack, evidence, apply and consumed
 file digests and known, answered, accepted, joined, consumed and
 pending task counts. A task is
 consumed only when an apply record matches its event, field and
-side with accepted, joined and consumed all truthy and its exact
+side with accepted, joined and consumed all exact 1 and its exact
 query holds a verbatim answer in evidence. Consumed without
 evidence, a consumed record matching no pack task, an ambiguous
 match, a stage value that is not exact 0 or 1, a funnel that
