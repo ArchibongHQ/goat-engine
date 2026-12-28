@@ -174,7 +174,20 @@ function safeItems(arr) {
 // a digit, underscore or hyphen suffix start included, so a
 // suffix-required host cannot hide its suffix behind
 // whitespace or control codes or a separator run before
-// them. A bare single label with only trailing dots and no
+// them. The format class is read before the percent
+// folds, so an invisible format character between the
+// host or its separator run and the encoded code, or
+// inside the encoded code itself, reads the same way.
+// A digit led segment after a separator run before the
+// encoded code folds with the code on suffix-required,
+// credential, single integer, numeric final and hex
+// hosts, because honest odds text carries plain
+// separators and never a percent encoded space. A
+// credential single label host with trailing dots and a
+// separator run starting with a label character such as
+// apostrophe, plus, tilde, percent, hyphen or underscore
+// strips whole, plain slash form included, without
+// backtracking into the label. A bare single label with only trailing dots and no
 // credential or final label stays by name as a stated
 // limit, because plain single label text with trailing dots
 // is honest abbreviation text and the plain form is not
@@ -208,7 +221,7 @@ function safeItems(arr) {
 // already ran on the full values; this only shapes what is
 // handed back.
 const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\ufe00-\ufe0f\uffa0\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\uff0e]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+(?:@+[^\s@]+)*@+)?\[(?:[0-9a-f\p{Nd}]*:[^\s\]]*|[0-9a-f\p{Nd}]+(?:\.[0-9a-f\p{Nd}]+)*|v[0-9a-f\p{Nd}]+\.[a-z0-9._~-]+)\]\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){3}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){1,2}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])(?:0x[0-9a-f\p{Nd}]+(?:\.(?:0x[0-9a-f\p{Nd}]+|\p{Nd}+)){0,3}|\p{Nd}{6,})\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|[^\s@]+(?:@+[^\s@]+)*@+[\p{L}\p{M}\p{Nd}'+\-_~%]+(?!\.+[\p{L}\p{M}\p{Nd}'+\-_~%])\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+(?=[\p{L}\p{M}\p{Nd}_-]*[\p{L}\p{M}])[\p{L}\p{M}\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{Nd}_-]{2,}\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+(?:@+[^\s@]+)*@+)?\[(?:[0-9a-f\p{Nd}]*:[^\s\]]*|[0-9a-f\p{Nd}]+(?:\.[0-9a-f\p{Nd}]+)*|v[0-9a-f\p{Nd}]+\.[a-z0-9._~-]+)\]\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){3}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])\p{Nd}+(?:\.\p{Nd}+){1,2}\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?<![\p{L}\p{M}\p{Nd}_])(?:0x[0-9a-f\p{Nd}]+(?:\.(?:0x[0-9a-f\p{Nd}]+|\p{Nd}+)){0,3}|\p{Nd}{6,})\.*(?:[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|[^\s@]+(?:@+[^\s@]+)*@+[\p{L}\p{M}\p{Nd}'+\-_~%]+(?!\.+[\p{L}\p{M}\p{Nd}])\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+(?=[\p{L}\p{M}\p{Nd}_-]*[\p{L}\p{M}])[\p{L}\p{M}\p{Nd}_-]{2,}\.*(?:[\p{P}\p{S}][^\s]*)?|(?:[^\s@]+(?:@+[^\s@]+)*@+)?(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{Nd}_-]{2,}\.*(?:(?!\.)[\p{P}\p{S}][\p{L}][^\s]*|[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8\u29f9\u29fa\u29fb][^\s]*)|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
     ? v.slice(0, MAX_ECHO_INPUT)
@@ -216,10 +229,12 @@ function echoLeg(leg) {
       .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .normalize('NFKC')
+      .replace(ECHO_FORMAT_RE, '')
       .replace(/%(?:25)*([0-9a-f]{2})/gi, (m, code) => {
         const ch = String.fromCharCode(parseInt(code, 16));
         return /[0-9a-z!"#$&'()*+,.\/:;<=>?@\[\\\]^_`{|}~-]/i.test(ch) ? ch : m;
       })
+      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]+)[_-]*\p{Nd}[\p{L}\p{M}\p{Nd}_-]*%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
       .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]*)%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')

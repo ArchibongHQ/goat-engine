@@ -1245,3 +1245,70 @@ test('check leg echo strips encoded whitespace fold host tail separator run and 
   assert.equal(r2.check.extra[0].fixtureId, 'Version 1.2.3 - J.R.R. Tolkien');
   assert.equal(r2.check.extra[0].market, 'Over 1.5');
 });
+
+test('check leg echo strips credential separator format and digit segment encoded forms, honest unchanged', async () => {
+  const hostiles = [
+    // Credential single label trailing dot, separator run starting with a label character, plain and encoded.
+    "user@evil.'%20evil", 'user@evil.+%20evil', 'user@evil.~%20evil',
+    'user@evil.%%20evil', 'user@evil.-%20evil', 'user@evil._%20evil',
+    "user@evil.'/evil", 'user@evil.+/evil', 'user@evil.~/evil',
+    'user@evil.-/evil', 'user@evil._/evil', 'user@evil.%/evil',
+    "user:secret@evil.'%20evil", "user@evil..'%20evil",
+    // Invisible format character before or inside the encoded code, per host class.
+    'evil.a\u200b%20evil', 'evil.a\u200c%20evil', 'evil.a\u200d%20evil',
+    'evil.a\u00ad%20evil', 'evil.a\u2060%20evil', 'evil.a\ufeff%20evil',
+    'evil.a\ue000%20evil', 'evil.a\u{e0041}%20evil',
+    'evil.a!\u200b%20evil', 'evil.a\u200b!%20evil',
+    'user:secret@evil.a\u200b%20evil', 'user:secret@evil.a\u200b%20',
+    'user@evil\u200b.%20evil', 'user@evil.\u200b%20evil',
+    'evil.a%2\u200b0evil', 'evil.a%\u200b20evil',
+    '123456\u200b%20evil', '0x7f000001\u200b%20evil',
+    'evil.123\u200b%20evil', '[fe80::1]\u200b%20evil',
+    // Separator run digit led segment before the encoded code, per host class.
+    'evil.a!1%20evil', 'evil.a+1%20evil', 'evil.a!123%20evil',
+    'evil.a%21%31%20evil', 'evil.a!_1%20evil', 'evil.a!-1%20evil',
+    'evil.a!1a%20evil', 'user@evil.a!1%20evil',
+    '123456!1%20evil', 'evil.123!1%20evil', '0x7f000001!1%20evil',
+    'evil.a!1%20', 'evil.a!1%20 steal', 'user@evil!1%20evil',
+    "user@evil.'1%20evil", 'evil.a!1\u200b%20evil',
+  ];
+  for (const ch of "' +~%_-") {
+    if (ch !== ' ') hostiles.push(`user@evil.${ch}%20evil`);
+  }
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('secret'), text);
+    assert.ok(!text.includes('user'), text);
+    assert.ok(!text.includes('fe80'), text);
+    assert.ok(!text.includes('123456'), text);
+    assert.ok(!text.includes('0x7f'), text);
+    assert.ok(!text.includes('%'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: '50% off [W2]', Opp2: 'St. John\u200b%20Smith', MarketName: 'Win 100%', Type: 3, Param: 0 },
+      { Opp1: 'Version 1.2.3', Opp2: 'J.R.R. Tolkien', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+      { Opp1: 'Home +1.5', Opp2: '1.5+2.5', MarketName: 'St.%20Johnstone', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, '50% off [W2] - St. John%20Smith');
+  assert.equal(r.check.extra[0].market, 'Win 100%');
+  assert.equal(r.check.extra[1].fixtureId, 'Version 1.2.3 - J.R.R. Tolkien');
+  assert.equal(r.check.extra[1].market, 'Over 1.5');
+  assert.equal(r.check.extra[2].fixtureId, 'Home +1.5 - 1.5+2.5');
+  assert.equal(r.check.extra[2].market, 'St.%20Johnstone');
+});
