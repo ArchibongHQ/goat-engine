@@ -68,13 +68,46 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import booking_links
 import reader_wording
+
+
+def _atomic_write_text(path, text):
+    """Write text to path through an exclusive temp inode plus replace.
+
+    Why: a fixed temp name such as path + ".tmp" can be planted as a
+    hardlink or symlink, and opening it for writing truncates the
+    outside file it points at. mkstemp creates a fresh inode nobody
+    else can pre-plant, and os.replace swaps it over the target name
+    itself, so a planted link at either name is never written through.
+    Existing target permission bits are preserved; a new file gets
+    0o644. On failure the temp is unlinked and the error re-raised.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=folder, prefix=".wa-jobs.",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _clean_channel(text, surface="whatsapp", exact_values=()):
@@ -337,10 +370,7 @@ def write_job(crons_dir, job_id, at, title, body, force):
             f"job file already exists (refusing to clobber; pass --force "
             f"only if it never fired): {path}")
     os.makedirs(crons_dir, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(render_job(job_id, title, at, body))
-    os.replace(tmp, path)
+    _atomic_write_text(path, render_job(job_id, title, at, body))
     # Dedupe (19 Dec 2026): one definition per job id. A re-created
     # job at a later time supersedes the earlier file; leaving both
     # made stale earlier-time definitions look registerable again.
@@ -687,10 +717,7 @@ def build_feeling_lucky_payload(run_dir, date_str, revised=False):
         if recorded.endswith("\n"):
             cleaned += "\n"
         if cleaned != recorded:
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(cleaned)
-            os.replace(tmp, path)
+            _atomic_write_text(path, cleaned)
     ledger = ledger_fields(
         date_str, feeling_lucky_job_id(date_str, revised),
         "feeling_lucky", path)
@@ -861,10 +888,7 @@ def write_main_chat_package(run_dir, date_str, corrected,
         exact_values=_known_codes(run_dir)
         + revised_old_codes)
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    _atomic_write_text(path, text)
     return path
 
 
@@ -890,10 +914,7 @@ def write_job_specs(run_dir, date_str, jobs):
                    "never fire.",
            "jobs": jobs}
     path = os.path.join(run_dir, "whatsapp_job_specs.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1)
-    os.replace(tmp, path)
+    _atomic_write_text(path, json.dumps(doc, indent=1))
     return path
 
 
