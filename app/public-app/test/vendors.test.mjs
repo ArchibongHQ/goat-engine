@@ -203,3 +203,72 @@ test('Gemini chat default is Helium in code, chat env override still wins', asyn
   });
   assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
 });
+
+// Lane 4476, from lane 4472 slices 1 and 2: the Umami hostname is
+// required configuration with no stale placeholder fallback, and
+// tracked true is never returned by absence of configuration.
+const umamiEnv = { UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site-1' };
+
+test('Umami configured without hostname refuses by name, zero network', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: { ...umamiEnv }, fetchImpl: mockFetch(calls) });
+  const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.tracked, false);
+  assert.equal(r.reason, 'umami_hostname_not_configured');
+  assert.equal(calls.length, 0);
+});
+
+test('Umami configured with malformed hostname refuses by name, zero network', async () => {
+  for (const bad of ['not a host', '-bad.example', 'bad..example', 'example', 'https://example.com']) {
+    const calls = [];
+    const v = createVendorClients({ env: { ...umamiEnv, UMAMI_HOSTNAME: bad }, fetchImpl: mockFetch(calls) });
+    const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.tracked, false, bad);
+    assert.equal(r.reason, 'umami_hostname_not_configured', bad);
+    assert.equal(calls.length, 0, bad);
+  }
+});
+
+test('Umami configured with valid hostname sends that exact hostname', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: { ...umamiEnv, UMAMI_HOSTNAME: 'oddxg.example' }, fetchImpl: mockFetch(calls) });
+  const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.tracked, true);
+  assert.equal(calls.length, 1);
+  assert.equal(JSON.parse(calls[0].opts.body).payload.hostname, 'oddxg.example');
+});
+
+test('Umami unconfigured without explicit local mode never reports tracked', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
+  const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.tracked, false);
+  assert.equal(r.reason, 'vendor_not_configured');
+  assert.equal(v.outbox.events.length, 0);
+  assert.equal(calls.length, 0);
+});
+
+test('Umami unconfigured in explicit local mode records a labelled local event', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: { GOAT_ENV: 'local' }, fetchImpl: mockFetch(calls) });
+  const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.mode, 'local-placeholder');
+  assert.equal(r.tracked, true);
+  assert.equal(v.outbox.events.length, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('Umami explicit local mode beside production still refuses', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: { GOAT_ENV: 'local', NODE_ENV: 'production' }, fetchImpl: mockFetch(calls) });
+  const r = await v.analytics.track({ name: 'goat_test_event', consent: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.tracked, false);
+  assert.equal(v.outbox.events.length, 0);
+  assert.equal(calls.length, 0);
+});

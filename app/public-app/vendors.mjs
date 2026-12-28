@@ -442,16 +442,35 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           .filter(([k, v]) => !/(pass|secret|token|key|auth|cookie|card|cvv|email|phone|name|address)/i.test(k)
             && ['string', 'number', 'boolean'].includes(typeof v))
           .map(([k, v]) => [k, typeof v === 'string' ? stripPersonalData(v) : v]));
-        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data: cleanData }); return placeholder('umami', { tracked: true }); }
+        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) {
+          // Tracked true is a claim that counting happened. By
+          // absence of configuration nothing counted, so the only
+          // unconfigured success is an explicit local mode named
+          // in config, GOAT_ENV or NODE_ENV set to local, and
+          // production always wins over that label. Anything else
+          // refuses by name and records nothing, so a deployed
+          // environment missing its production flag can never
+          // report analytics working while counting nothing.
+          const explicitLocal = !production
+            && (env.GOAT_ENV === 'local' || env.NODE_ENV === 'local');
+          if (!explicitLocal)
+            return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'vendor_not_configured', tracked: false };
+          outbox.events.push({ name, data: cleanData });
+          return placeholder('umami', { tracked: true });
+        }
         // Umami Cloud server events post to the gateway host with
         // hostname, url and a proper browser User-Agent. Without
         // them the event can be bot filtered, still return HTTP
         // 200, and never register. A beep boop reply is that
         // filter answering, so it counts as not tracked, never
         // as success. Hostname must match the domain registered
-        // for the website; UMAMI_HOSTNAME overrides the default.
-        const hostname = /^[A-Za-z0-9.-]+$/.test(env.UMAMI_HOSTNAME || '')
-          ? env.UMAMI_HOSTNAME : 'usedefter.app';
+        // for the website, so UMAMI_HOSTNAME is required config
+        // with no default: a stale placeholder hostname would
+        // misfile or filter every event after a domain move.
+        // Missing or malformed refuses by name, zero network.
+        const hostname = env.UMAMI_HOSTNAME || '';
+        if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(hostname))
+          return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'umami_hostname_not_configured', tracked: false };
         const path = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')
           ? url.slice(0, 512) : '/';
         try {
