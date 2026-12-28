@@ -190,6 +190,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  // Account email welcome sender, lane 4600: one sender for both
+  // account creation paths. Deployed sign-up is Clerk first sign-in
+  // provisioning, not the local register route deployed mode
+  // refuses, so welcome must fire there or a new subscriber never
+  // gets it. Sends the registry welcome template only on a real
+  // account creation, stable retry key from the account id per lane
+  // 4533, so a retry never sends a second copy. A phone or username
+  // account with no email sends nothing. The send result is never
+  // read as receipt, and a failure never blocks sign-in or
+  // registration.
+  const sendWelcomeEmail = async (user) => {
+    if (!user?.id || !user.email) return;
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('welcome'), idempotencyKey: `welcome:${user.id}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'welcome-email' }); }
+  };
   // Account email trial sender, lane 4557: one sender for both trial
   // start routes. Sends the registry trial_started template only on
   // a real start, stable retry key from account id plus the Lagos
@@ -730,14 +745,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['email', 'password', 'ageDeclared18', 'legalVersion']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.register(body);
-        if (r.ok) {
-          // Account email wiring, lane 4542: registry welcome template,
-          // stable retry key from the account id per lane 4533, so a
-          // retry never sends a second copy. The send result is never
-          // read as receipt, and a failure never blocks registration.
-          try { await vendors.email.send({ to: r.user.email, ...renderTemplate('welcome'), idempotencyKey: `welcome:${r.user.id}` }); }
-          catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); }
-        }
+        if (r.ok) await sendWelcomeEmail(r.user);
         return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
@@ -769,6 +777,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
         const r = auth.provisionClerk(verified.principal, body);
         if (!r.ok) return json(res, 422, r);
+        // Welcome mail once, on first provisioning only. A returning
+        // user gets nothing, and the stable account id retry key
+        // means a replayed first sign-in never sends a second copy.
+        if (r.provisioned) await sendWelcomeEmail(r.user);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
         // A deleted identity that rejoins starts no second trial.

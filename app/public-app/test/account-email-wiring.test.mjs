@@ -16,9 +16,9 @@ test('registry names the welcome caller event and retry basis', () => {
   assert.equal(info.carriesCode, false);
 });
 
-test('register route wires the welcome template with account id key', () => {
-  assert.match(server, /renderTemplate\('welcome'\)/);
-  assert.match(server, /idempotencyKey: `welcome:\$\{r\.user\.id\}`/);
+test('one sender wires the welcome template with account id key', () => {
+  assert.equal(server.match(/renderTemplate\('welcome'\)/g).length, 1);
+  assert.match(server, /idempotencyKey: `welcome:\$\{user\.id\}`/);
   assert.match(server, /from '\.\.\/email\/src\/email\.js'/);
 });
 
@@ -30,10 +30,13 @@ test('hardcoded old welcome copy is gone, no code in rendered mail', () => {
 });
 
 test('send failure never blocks registration, result not read as receipt', () => {
+  const sender = server.slice(server.indexOf('sendWelcomeEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'welcome-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
   const route = server.slice(server.indexOf("'/api/auth/register'"));
   const send = route.slice(0, route.indexOf("'/api/auth/login'"));
-  assert.match(send, /catch \(e\) \{ await vendors\.errors\.capture/);
-  assert(!/queued|delivered/.test(send));
+  assert.match(send, /if \(r\.ok\) await sendWelcomeEmail\(r\.user\);/);
 });
 
 // Trial sender, lane 4557: trial_started fires only on a real trial
@@ -167,4 +170,23 @@ test('referral mail carries days, no code, never cash', () => {
   assert.match(mail.text, /3 referral days/);
   assert.match(mail.text, /never cash/);
   assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
+});
+
+// Welcome sender, lane 4600: deployed account creation is Clerk
+// first sign-in provisioning, not the local register route deployed
+// mode refuses. Welcome fires once on provisioned true through the
+// one sender, never for a returning user, never without an email.
+test('clerk route sends welcome only on first provisioning', () => {
+  const clerk = server.slice(server.indexOf("'/api/auth/clerk-session'"));
+  const route = clerk.slice(0, clerk.indexOf("'/api/auth/logout'"));
+  assert.match(route, /if \(r\.provisioned\) await sendWelcomeEmail\(r\.user\);/);
+  assert.equal(route.match(/sendWelcomeEmail/g).length, 1);
+});
+
+test('welcome sender guards no email and never throws', () => {
+  const sender = server.slice(server.indexOf('sendWelcomeEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!user\?\.id \|\| !user\.email\) return;/);
+  assert.match(body, /to: user\.email/);
+  assert(!/queued|delivered/.test(body));
 });
