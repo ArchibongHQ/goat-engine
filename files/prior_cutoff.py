@@ -95,3 +95,44 @@ def build_prior(rows, season_id, ko_uts, families, suspect=None,
                         "own_window_overlap": overlap,
                         "missing_uts_rows": missing_uts}
     return out
+
+
+def season_average_as_of(as_of, ko_uts):
+    """As-of stamp for one season-average fallback row.
+
+    Purpose: a season average is only lawful for a fixture when the
+    payload it came from was fetched strictly before kickoff. On a
+    live run that holds. On a historical replay fetched after the
+    board date, the average contains matches played after kickoff,
+    so the row must carry its as-of date and consumers must refuse
+    a stale one instead of pricing on leaked future matches.
+
+    as_of: ISO timestamp string, epoch seconds, or None.
+    ko_uts: fixture kickoff epoch seconds or None.
+
+    Returns {as_of, as_of_uts, status} where status is
+    before_kickoff, stale_at_or_after_kickoff, or as_of_unknown
+    when either input is missing or unparseable. No date is
+    invented and no clock is read.
+    """
+    uts = None
+    if isinstance(as_of, (int, float)) and not isinstance(as_of, bool):
+        uts = float(as_of)
+    elif isinstance(as_of, str) and as_of.strip():
+        text = as_of.strip()
+        try:
+            from datetime import datetime, timezone
+            parsed = datetime.fromisoformat(
+                text[:-1] + "+00:00" if text.endswith("Z") else text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            uts = parsed.timestamp()
+        except ValueError:
+            uts = None
+    if uts is None or not isinstance(ko_uts, (int, float)) \
+            or isinstance(ko_uts, bool):
+        return {"as_of": as_of, "as_of_uts": uts,
+                "status": "as_of_unknown"}
+    status = ("before_kickoff" if uts < ko_uts
+              else "stale_at_or_after_kickoff")
+    return {"as_of": as_of, "as_of_uts": uts, "status": status}

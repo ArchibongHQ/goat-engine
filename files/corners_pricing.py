@@ -334,8 +334,11 @@ def _side_rates(ngr, side):
         f = sum(x["corners_for"] for x in rows) / len(rows)
         a = sum(x["corners_against"] for x in rows) / len(rows)
         if f <= RATE_MAX_PG and a <= RATE_MAX_PG:
-            saf = (d.get("season_average_fallback") or {}) \
-                .get("corner_kicks") or {}
+            _saf_block = d.get("season_average_fallback") or {}
+            if _saf_block.get("as_of_status") == \
+                    "stale_at_or_after_kickoff":
+                _saf_block = {}
+            saf = _saf_block.get("corner_kicks") or {}
             if isinstance(saf.get("avg"), (int, float)) \
                     and saf["avg"] <= RATE_MAX_PG:
                 sn = saf.get("matches") or 9

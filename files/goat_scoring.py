@@ -590,6 +590,8 @@ def _ng_side_rates(d, family, side=None):
                 else None
             return float(lf), against, ln, family + "_lastxextended"
     sf = d.get("season_average_fallback") or {}
+    if sf.get("as_of_status") == "stale_at_or_after_kickoff":
+        return None, None, 0, None
     rec = sf.get(_SEASON_FALLBACK_KEYS.get(family, "")) or {}
     avg, matches = rec.get("avg"), rec.get("matches")
     if isinstance(avg, (int, float)) and isinstance(matches, (int, float)) and matches >= 3:

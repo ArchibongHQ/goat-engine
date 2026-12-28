@@ -1749,9 +1749,18 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 _side_rates = (_side_rates if isinstance(_side_rates, dict)
                                else {})
                 _fb = _side_rates.get("season_average_fallback") or {}
+                if isinstance(_fb, dict) and _fb.get("as_of_status") == \
+                        "stale_at_or_after_kickoff":
+                    # Fetched at or after kickoff: the average can
+                    # contain matches played after kickoff (replay
+                    # leakage, lane 4459 item 5). Refuse, fall through.
+                    _fb = {}
                 _ck = (_fb.get("corner_kicks") or {}) if isinstance(
                     _fb, dict) else {}
                 _season[_side] = _ck
+                _season[_side + "_as_of_status"] = (
+                    _fb.get("as_of_status") if isinstance(_fb, dict)
+                    else None) or "as_of_unknown"
             if all(isinstance(_season[s], dict)
                    and _valid_rate(_season[s].get("avg"), 20.0)
                    and _valid_sample(_season[s].get("matches"), 1)
@@ -1760,12 +1769,17 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                     _raw = _num(_season[_side]["avg"])
                     _n = int(_num(_season[_side].get("matches")) or 0)
                     # Raw entry (lane 4459): count_means shrinks once.
-                    # Season average as-of date is a separate slice.
+                    # Stale as-of rows were refused above.
                     _cc[_side] = _raw
                     _cc["n_" + _side] = _n
                     _cc["src_" + _side] = "season_average"
                     _cc["raw_" + _side] = round(_raw, 3)
                 feats["corners_mu_source"] = "season_average"
+                feats["season_average_as_of_status"] = (
+                    "as_of_unknown" if "as_of_unknown" in (
+                        _season.get("home_as_of_status"),
+                        _season.get("away_as_of_status"))
+                    else "before_kickoff")
     # Gap-filled corners for and against. Verified lastx, season
     # average and structured last-five counts above win. A thin
     # one-row sample is still data: enter it raw, carry the sample,

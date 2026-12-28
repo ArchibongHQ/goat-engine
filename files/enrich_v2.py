@@ -737,14 +737,26 @@ SEASON_AVG_UTS_FAMILIES = ("corner_kicks", "shots_on_goal", "shots_off_goal",
                            "clean_sheet", "goals_scored", "goals_conceded")
 
 
-def season_avg_fallback(unique_entry):
+def season_avg_fallback(unique_entry, as_of=None, ko_uts=None,
+                        as_of_source=None):
     """Season corner/shots/possession averages from
     stats_season_uniqueteamstats, labelled SEASON AVERAGE — a fallback where
-    last-5 is absent, never presented as last-5. Returns dict or None."""
+    last-5 is absent, never presented as last-5. Returns dict or None.
+
+    The row carries an as-of stamp (lane 4459 item 5): the payload
+    fetch time against fixture kickoff, so a historical replay
+    fetched after the board date reads stale_at_or_after_kickoff
+    and consumers refuse it instead of pricing on matches played
+    after kickoff. No stamp input reads as_of_unknown, never a
+    guessed date."""
     if not isinstance(unique_entry, dict):
         return None
+    _stamp = _season_average_as_of(as_of, ko_uts)
     out = {"label": "season average (NOT last-5)",
-           "source": "sportradar gismo stats_season_uniqueteamstats"}
+           "source": "sportradar gismo stats_season_uniqueteamstats",
+           "as_of": _stamp["as_of"], "as_of_uts": _stamp["as_of_uts"],
+           "as_of_source": as_of_source,
+           "as_of_status": _stamp["status"]}
     found = False
     for k in SEASON_AVG_UTS_FAMILIES:
         v = unique_entry.get(k) or {}
@@ -1733,6 +1745,7 @@ print(f"  cross-check: {crosscheck['matches_compared']} matches with both stats+
 # prints the denominator. A match played after fixture A kickoff,
 # fetched for later fixture B, can no longer enter fixture A prior.
 from prior_cutoff import build_prior as _build_prior  # noqa: E402
+from prior_cutoff import season_average_as_of as _season_average_as_of  # noqa: E402
 prior_rows = [{"match_id": mid, "season_id": st.get("season_id"),
                "uts": st.get("uts"), "home": st.get("home") or {},
                "away": st.get("away") or {}}
@@ -2419,7 +2432,11 @@ for ev in events:
                     "source": "sportradar gismo stats_team_lastxextended (league-season filtered, corners per match)",
                     "status": "Not publicly available - no lastxextended data for this team/season"}
             uq = find_unique(ev, uid) if isinstance(uid, int) else None
-            rates[side]["season_average_fallback"] = season_avg_fallback(uq)
+            _as_of = s.get("retrieved_at")
+            rates[side]["season_average_fallback"] = season_avg_fallback(
+                uq, as_of=_as_of or RUN_TS, ko_uts=ko_uts,
+                as_of_source=("stats_retrieved_at" if _as_of
+                              else "enrich_run_ts"))
         # cross-check season averages vs last-5 (corners/cards/shots/offsides)
         add = distill_additions(ev)
         for side in ("home", "away"):
