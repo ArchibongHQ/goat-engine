@@ -44,7 +44,9 @@
 // that letter, a placeholder value joined from plain string
 // pieces or held in a template expression is read joined,
 // parentheses around an outcome value are stripped, and ok or
-// queued written as a negation of a plain literal counts, so
+// queued written as a negation of a plain literal, in any plain
+// number spelling, or of null, undefined, NaN or an empty array
+// counts, so
 // spelling the shape indirectly cannot hide a site either. Only this module own
 // real path is excluded by identity, never a file that merely
 // shares its name, a test-named file, a file under a test
@@ -451,9 +453,11 @@ function stringAssignments(clean) {
 // hide a site. The escape decoding also reads a placeholder
 // value spelled with escapes as the word it spells, plain
 // string pieces joined with a plus or held in a template
-// expression are read joined, parentheses around an outcome
-// value or a joined piece are stripped, and a negation of a
-// plain literal is read as the boolean it evaluates to, so
+// expression, parenthesised or not, are read joined,
+// parentheses around an outcome value or a joined piece are
+// stripped, and a negation of a plain literal, in any plain
+// number spelling, or of null, undefined, NaN or an empty
+// array is read as the boolean it evaluates to, so
 // splitting or wrapping the value cannot hide a site either.
 // Only outcome fields are rewritten as keys. A quoted key
 // naming anything else stays exactly as written.
@@ -468,11 +472,20 @@ function normalizeQuotedKeys(clean) {
     .replace(/\\x([0-9a-fA-F]{2})/g, letter);
   const fields = MUTATION_FIELDS.join('|');
   // One plain literal: a quoted string with no expression inside, a
-  // boolean, or a plain number. Every rewrite below only fires on
-  // these, so a call, a name or an expression stays as written.
+  // boolean, null, undefined, NaN, Infinity, an empty array, or a
+  // plain number in any spelling JavaScript allows, dot decimal,
+  // exponent, hex, binary, octal, underscore separated, bigint or
+  // signed. Every rewrite below only fires on these, so a call, a
+  // name or an expression stays as written.
   const quotedAt = (n) => "(['\"\\x60])((?:(?!\\" + n + "|\\$\\{)[^\\\\])*)\\" + n;
   const joined = new RegExp(String.raw`${quotedAt(1)}\s*\+\s*${quotedAt(3)}`, 'g');
   const templatePiece = /`([^`$\\]*)\$\{\s*(['"`])((?:(?!\2|\$\{)[^\\])*)\2\s*\}([^`$\\]*)`/g;
+  const templateParenPiece = /`([^`$\\]*)\$\{\s*(?:\(\s*)+(['"`])((?:(?!\2|\$\{)[^\\])*)\2(?:\s*\))+\s*\}([^`$\\]*)`/g;
+  const templateParenJoined = new RegExp(
+    '\\x60([^\\x60$\\\\]*)\\$\\{\\s*(?:\\(\\s*)+' + quotedAt(2)
+    + '\\s*\\+\\s*' + quotedAt(4) + '(?:\\s*\\))+\\s*\\}([^\\x60$\\\\]*)\\x60',
+    'g',
+  );
   const parenPieceLeft = new RegExp(String.raw`\(\s*${quotedAt(1)}\s*\)(\s*\+)`, 'g');
   const parenPieceRight = new RegExp(String.raw`(\+\s*)\(\s*${quotedAt(2)}\s*\)`, 'g');
   const fieldParen = new RegExp(
@@ -482,10 +495,12 @@ function normalizeQuotedKeys(clean) {
   );
   // A negation of a plain literal evaluates to a plain boolean:
   // double negation keeps the truthiness, single negation flips
-  // it. An empty string, false and zero are the falsy literals
-  // here, every other plain literal is truthy.
+  // it. An empty string, false, null, undefined, NaN and zero in
+  // any number spelling are the falsy literals here, every other
+  // plain literal is truthy, an empty array included.
+  const plainNumber = String.raw`[+-]?(?:0[xX][0-9a-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|\d[\d_]*n|(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?[\d_]+)?)`;
   const negation = new RegExp(
-    String.raw`(?<![\w$.'\"\x60])(!!|!)(\s*(?:\(\s*)*)(true|false|${quotedAt(4)}|-?\d+(?:\.\d+)?)(\s*(?:\)\s*)*)(?![\w$.])`,
+    String.raw`(?<![\w$.'\"\x60])(!!|!)(\s*(?:\(\s*)*)(true|false|null|undefined|NaN|Infinity|\[\s*\]|${quotedAt(4)}|${plainNumber})(\s*(?:\)\s*)*)(?![\w$.])`,
     'g',
   );
   for (let pass = 0; pass < 32; pass += 1) {
@@ -501,6 +516,14 @@ function normalizeQuotedKeys(clean) {
       if (before.includes('${') || after.includes('${')) return whole;
       return `'${before}${inside}${after}'`;
     });
+    step(templateParenPiece, (whole, before, quote, inside, after) => {
+      if (before.includes('${') || after.includes('${')) return whole;
+      return `'${before}${inside}${after}'`;
+    });
+    step(templateParenJoined, (whole, before, q1, left, q2, right, after) => {
+      if (before.includes('${') || after.includes('${')) return whole;
+      return `'${before}${left}${right}${after}'`;
+    });
     step(parenPieceLeft, (whole, quote, body, plus) => `${quote}${body}${quote}${plus}`);
     step(parenPieceRight, (whole, plus, quote, body) => `${plus}${quote}${body}${quote}`);
     step(joined, (whole, q1, left, q2, right) => `${q1}${left}${right}${q1}`);
@@ -508,9 +531,9 @@ function normalizeQuotedKeys(clean) {
       `${prefix}${quote ? `${quote}${body}${quote}` : value}`));
     step(negation, (whole, bangs, openings, value, quote, body, closings) => {
       const truthy = quote !== undefined ? body.length > 0
-        : value === 'true' ? true
-          : value === 'false' ? false
-            : Number(value) !== 0;
+        : ['true', 'Infinity'].includes(value) || value.startsWith('[') ? true
+          : ['false', 'null', 'undefined', 'NaN'].includes(value) ? false
+            : Number(value.replace(/_/g, '').replace(/n$/, '')) !== 0;
       // Only the closing parentheses that match an opening one
       // belong to the operand. Any excess closes an outer group
       // and stays.
