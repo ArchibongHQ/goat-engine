@@ -4,6 +4,7 @@ import {
   CHANNELS, SECTIONS, ACTIVE_PUSH_CHANNELS, INACTIVE_CHANNELS,
   SEVERITY_ROUTES, defaultToolRegistry, registerChannel,
   createNotificationRouter, lockScreenPayload, checkPermission,
+  soundEligibleUsers,
   requestElevation, assignPermission, revokePermission,
   recertificationState, attemptedMisuseMatrix,
   notificationAccessSummary, SECTIONS as ALL_SECTIONS, ACTIONS,
@@ -789,4 +790,138 @@ test('hostile registry and receiptId never rewrite delivery', async () => {
   assert.equal(router.state().receipts[0].state, 'delivered');
   assert.equal(router.state().receipts[0].receiptId, null);
   assert.equal(router.state().deadLetters.length, 0);
+});
+
+test('shared long object keys stay inside the copy budget', () => {
+  const keys = Array.from({ length: 8 }, (_, i) => `k${i}${'x'.repeat(10000)}`);
+  let node = { v: 'x' };
+  for (let i = 0; i < 7; i += 1) {
+    const next = {};
+    for (const key of keys) next[key] = node;
+    node = next;
+  }
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: { receipts: [{ alertId: 'alert-9', channel: 'slack',
+      state: 'delivered', note: node }] } });
+  const text = JSON.stringify(router.state());
+  assert.equal(text.length < 500000, true, `length ${text.length}`);
+  // Honest keys survive unchanged.
+  const honest = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: { receipts: [{ alertId: 'alert-9', channel: 'slack',
+      state: 'delivered', note: { alpha: { beta: 'kept' } } }] } });
+  assert.deepEqual(honest.state().receipts[0].note, { alpha: { beta: 'kept' } });
+});
+
+test('clock failing after the send never rewrites delivery', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Deliver path: construction and route read a valid time, the
+  // receipt read returns an out of range time after the send.
+  let tick = 0;
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async (call) => { calls.push(call);
+      return { receiptId: 'r1' }; } },
+    now: () => { tick += 1; return tick <= 2 ? nowMs : 1e20; } });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, true);
+  assert.equal(calls.length, 1);
+  assert.equal(router.state().receipts.length, 1);
+  assert.equal(router.state().receipts[0].at, '2026-12-21T10:00:00.000Z');
+  assert.equal(router.state().deadLetters.length, 0);
+  // Escalate path: the receipt clock fails after the escalation
+  // send, so the escalated call must stay a receipt, never a
+  // dead letter a retry could send twice.
+  let clock = nowMs;
+  let failReceiptClock = false;
+  let escalateReads = 0;
+  const escalateCalls = [];
+  const escalating = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async (call) => { escalateCalls.push(call);
+      return { receiptId: 'r2' }; } },
+    now: () => {
+      if (!failReceiptClock) return clock;
+      escalateReads += 1;
+      return escalateReads === 1 ? clock : -1e20;
+    } });
+  const opened = await escalating.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(opened.delivered, true);
+  clock = nowMs + 16 * 60000;
+  failReceiptClock = true;
+  const escalated = await escalating.escalateOverdue();
+  assert.equal(escalated.delivered, true);
+  assert.equal(escalateCalls.length, 2);
+  const escalatedReceipts = escalating.state().receipts
+    .filter((row) => row.state === 'escalated');
+  assert.equal(escalatedReceipts.length, 1);
+  assert.equal(escalatedReceipts[0].at, '2026-12-21T10:00:00.000Z');
+  assert.equal(escalating.state().deadLetters.length, 0);
+  // An honest advancing clock still stamps the receipt time.
+  let honestTick = 0;
+  const honest = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r3' }) },
+    now: () => { honestTick += 1; return nowMs + honestTick * 1000; } });
+  const honestRouted = await honest.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(honestRouted.delivered, true);
+  assert.equal(Date.parse(honest.state().receipts[0].at) > nowMs, true);
+});
+
+test('finite out of range clock at construction never crashes', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const honest = { id: 'alert-9', severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-1', stateChange: 'opened',
+    dedupeKey: 'opening-key', acknowledgedAt: null,
+    createdMs: nowMs - 3600000, occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+    ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  for (const clock of [8640000000000000, 1e20, -1e20]) {
+    const router = createNotificationRouter({ registry: wiredRegistry(),
+      tools: { slack: async () => ({ receiptId: 'r' }) },
+      now: () => clock,
+      initialState: { alerts: [{ ...honest, createdMs: undefined,
+        at: null, ackDeadlineAt: null }] } });
+    assert.equal(typeof JSON.stringify(router.state()), 'string');
+    for (const alert of router.state().alerts) {
+      assert.equal(Number.isFinite(Date.parse(alert.at)), true);
+      assert.equal(Number.isFinite(Date.parse(alert.ackDeadlineAt)), true);
+    }
+  }
+});
+
+test('throwing sound user fields drop only that user', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  for (const field of ['soundEnabled', 'soundSections', 'role', 'grants']) {
+    const hostile = { id: 'hostile-user', role: 'owner' };
+    Object.defineProperty(hostile, field, { enumerable: true,
+      get() { throw new Error('boom'); } });
+    const out = soundEligibleUsers('board',
+      [hostile, { id: 'other-user', role: 'owner' }], nowMs);
+    assert.deepEqual(out.map((user) => user.id), ['other-user'], field);
+  }
+  // Hostile elements inside the section and grant lists drop
+  // only that user too.
+  for (const field of ['soundSections', 'grants']) {
+    const hostileList = [];
+    Object.defineProperty(hostileList, '0', { enumerable: true,
+      get() { throw new Error('boom'); } });
+    hostileList.length = 1;
+    const hostile = { id: 'hostile-user', role: 'viewer',
+      [field]: hostileList };
+    const out = soundEligibleUsers('board',
+      [hostile, { id: 'other-user', role: 'owner' }], nowMs);
+    assert.deepEqual(out.map((user) => user.id), ['other-user'], field);
+  }
+  // Honest eligibility is unchanged.
+  const honest = soundEligibleUsers('board', [
+    { id: 'owner-user', role: 'owner', soundEnabled: true,
+      soundSections: ['board'] },
+    { id: 'muted-user', role: 'owner', soundEnabled: false },
+    { id: 'other-section-user', role: 'owner',
+      soundSections: ['payments'] },
+  ], nowMs);
+  assert.deepEqual(honest.map((user) => user.id), ['owner-user']);
 });

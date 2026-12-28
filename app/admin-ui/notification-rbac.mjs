@@ -128,8 +128,10 @@ const LIFECYCLE_STATE_CHANGES = Object.freeze(['acknowledged',
 // read throws drops that row or field, and honest rows beside
 // it survive. The copy is deep plain data only, bounded in
 // depth and by one total node and character budget across the
-// whole copy, so a shared reference structure cannot expand
-// without bound and a hostile nested value such as a throwing
+// whole copy, with object keys charged against the character
+// budget like string values, so a shared reference structure
+// cannot expand without bound through long keys either, and a
+// hostile nested value such as a throwing
 // toString or toJSON can never ride into a later path or into
 // the persisted state. Functions, symbols and bigints drop.
 const plainRow = (value) => Boolean(value) && typeof value === 'object'
@@ -170,6 +172,11 @@ const deepPlainCopy = (value, depth = 0, seen = new Set(),
     for (const key of keys.slice(0, 1000)) {
       if (key === '__proto__' || key === 'constructor'
         || key === 'prototype') continue;
+      // Keys repeat on every copied path of a shared structure,
+      // so each kept key is charged against the character
+      // budget and a field past the budget drops by name.
+      if (key.length > budget.chars) continue;
+      budget.chars -= key.length;
       let item;
       try { item = value[key]; } catch { continue; }
       const copy = deepPlainCopy(item, depth + 1, seen, budget);
@@ -191,6 +198,26 @@ const copyRow = (row) => safeCopy(row) || {};
 // delivered call as a dead letter and invite a second send.
 const guardedReceiptId = (result) => {
   try { return plainScalar(result?.receiptId); } catch { return null; }
+};
+// The injected clock is read through one guarded reader, so a
+// clock that throws or returns a finite time outside the real
+// Date range can never crash construction or routing, and can
+// never rewrite a delivered call as a dead letter when the
+// receipt is stamped after the send. The bound keeps a week
+// of headroom inside the Date range, so deadline and quiet
+// release arithmetic on a kept time stays a real Date. A
+// refused reading falls back to the sane time the caller
+// names: the real clock at construction and routing, and the
+// alert time on a receipt.
+const MAX_DATE_MS = 8640000000000000;
+const usableClockMs = (value) => typeof value === 'number'
+  && Number.isFinite(value) && value >= 0
+  && value <= MAX_DATE_MS - 7 * 86400000;
+const guardedClockMs = (now, fallbackMs) => {
+  try {
+    const value = now();
+    return usableClockMs(value) ? value : fallbackMs;
+  } catch { return fallbackMs; }
 };
 // Sound recipient identity is bounded plain text only. An
 // object id or an overlong id hears no sound, never rides to
@@ -374,13 +401,33 @@ const storedQuietRow = (row) => {
 export function soundEligibleUsers(section, users = [], now = Date.now()) {
   const canonical = canonicalSection(section);
   if (!canonical || !SECTIONS.includes(canonical)) return [];
-  return users.filter((user) => {
-    if (!boundedRecipient(user)) return false;
-    if (user.soundEnabled === false) return false;
-    if (Array.isArray(user.soundSections) && !user.soundSections
-      .map(canonicalSection).includes(canonical)) return false;
-    return checkPermission({ role: user.role, grants: user.grants || [],
-      section: canonical, action: 'view', now }).ok;
+  // Every eligibility field is read through a guarded reader,
+  // so a throwing getter drops only that user and never loses
+  // the honest users beside it. A refused read is not an
+  // absent field: the user hears no sound.
+  const readField = (user, key) => {
+    try { return { ok: true, value: user?.[key] }; }
+    catch { return { ok: false, value: undefined }; }
+  };
+  let userRows;
+  try { userRows = Array.isArray(users) ? users : []; }
+  catch { return []; }
+  return userRows.filter((user) => {
+    try {
+      if (!boundedRecipient(user)) return false;
+      const soundEnabled = readField(user, 'soundEnabled');
+      if (!soundEnabled.ok || soundEnabled.value === false) return false;
+      const soundSections = readField(user, 'soundSections');
+      if (!soundSections.ok) return false;
+      if (Array.isArray(soundSections.value) && !soundSections.value
+        .map(canonicalSection).includes(canonical)) return false;
+      const role = readField(user, 'role');
+      const grants = readField(user, 'grants');
+      if (!role.ok || !grants.ok) return false;
+      return checkPermission({ role: role.value,
+        grants: grants.value || [],
+        section: canonical, action: 'view', now }).ok;
+    } catch { return false; }
   });
 }
 
@@ -391,9 +438,14 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // caller writes the audit trail entry from the returned record.
 export function createNotificationRouter({ registry = defaultToolRegistry(),
   tools = {}, now = () => Date.now(), initialState = null } = {}) {
-  let referenceMs;
-  try { referenceMs = now(); } catch { referenceMs = Date.now(); }
-  if (!Number.isFinite(referenceMs)) referenceMs = Date.now();
+  const referenceMs = guardedClockMs(now, Date.now());
+  // A receipt is stamped after the send through the guarded
+  // clock reader, falling back to the alert time, so a hostile
+  // clock shape can never rewrite a delivered call as a dead
+  // letter and invite a second send.
+  const receiptAt = (alert) => new Date(guardedClockMs(now,
+    usableClockMs(alert.createdMs) ? alert.createdMs : Date.now()))
+    .toISOString();
   const alerts = new Map(storedRows(initialState, 'alerts')
     .map((row) => storedAlert(row, referenceMs)).filter(Boolean)
     .map((a) => [a.id, a]));
@@ -456,7 +508,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     if (!INCIDENT_STATE_CHANGES.includes(stateChange)) {
       return { ok: false, error: 'unknown_state_change' };
     }
-    const at = now();
+    const at = guardedClockMs(now, Date.now());
     const canonical = knownSection(section);
     // A lifecycle notice routes only where an opening alert for
     // the same incident was delivered or dead-lettered by name.
@@ -568,7 +620,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       try {
         const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
           credentialRef: safeGet(entry, 'credentialRef'), payload });
-        const receipt = { alertId: alert.id, channel, at: new Date(now()).toISOString(),
+        const receipt = { alertId: alert.id, channel, at: receiptAt(alert),
           receiptId: guardedReceiptId(result), state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
       } catch (error) {
@@ -598,7 +650,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             scope: 'notify:sound:send', recipient, section: alert.section,
             payload });
           const receipt = { alertId: alert.id, channel: 'sound', recipient,
-            section: alert.section, at: new Date(now()).toISOString(),
+            section: alert.section, at: receiptAt(alert),
             receiptId: guardedReceiptId(result), state: 'delivered' };
           receipts.push(receipt);
           sent.push({ channel: 'sound', recipient, section: alert.section,
@@ -623,7 +675,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       receipts: sent };
   }
   async function releaseQuietQueue() {
-    const at = now();
+    const at = guardedClockMs(now, Date.now());
     const due = quietQueue.filter((q) => Date.parse(q.releaseAt) <= at);
     const released = [];
     for (const item of due) {
@@ -639,7 +691,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     let alert = alerts.get(id);
     if (!alert) return { ok: false, error: 'alert_not_found' };
     alert = mutableAlert(alert);
-    alert.acknowledgedAt = new Date(now()).toISOString();
+    alert.acknowledgedAt = new Date(guardedClockMs(now, Date.now())).toISOString();
     alert.acknowledgedBy = typeof actor === 'string'
       ? actor.slice(0, 128) : null;
     return { ok: true, alert: copyRow(alert) };
@@ -649,7 +701,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   // same section scoped users, and acknowledgement stops
   // escalation for good. Inactive channels are never called.
   async function escalateOverdue() {
-    const at = now();
+    const at = guardedClockMs(now, Date.now());
     const escalated = []; const deadLettered = []; const held = [];
     for (let alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
@@ -675,7 +727,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
             credentialRef: safeGet(entry, 'credentialRef'), payload: lockScreenPayload(alert),
             escalation: alert.escalations });
-          receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
+          receipts.push({ alertId: alert.id, channel, at: receiptAt(alert),
             receiptId: guardedReceiptId(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId: alert.id, channel,
@@ -698,7 +750,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             payload: { ...lockScreenPayload(alert), section: alert.section },
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel: 'sound', recipient,
-            section: alert.section, at: new Date(now()).toISOString(),
+            section: alert.section, at: receiptAt(alert),
             receiptId: guardedReceiptId(result), state: 'escalated' });
           delivered = true;
         } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
