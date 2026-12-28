@@ -55,9 +55,13 @@ ALLOWED_TRANSITIONS = {
     "unavailable_named": frozenset(),
     "expired": frozenset(),
 }
-# In flight states a dead owner can strand. The saved job holds no
-# answer text, so a replacement owner must re-drive these questions.
-IN_FLIGHT_STATES = frozenset({"claimed", "answered", "accepted", "joined"})
+# Only a claimed task has no answer yet, so only claimed resets to
+# pending on carry or takeover for a replacement owner to re-drive.
+# Answered, accepted and joined mean verbatim evidence already
+# reached the saved answers record: resetting them would re-query
+# work already done and could strand it behind a later block.
+RESET_STATES = frozenset({"claimed"})
+KEPT_ANSWERED_STATES = frozenset({"answered", "accepted", "joined"})
 # Census funnel stages in order. Affected is a milestone, not a state:
 # a consumed answer that changed a selection. It never gates analysis,
 # which must already have run for affected to be known.
@@ -125,29 +129,37 @@ class AcquisitionJob:
         Early pass work reaches the main pass in the same saved job:
         pending and terminal tasks keep state, attempts and funnel
         milestones, so consumed work is never redone and pending
-        work is never lost. In flight tasks return to pending named
-        generation_carry_resume, because the saved job holds no
-        answer text for a replacement owner to consume. Same
-        generation is a no-op. Returns the carry record.
+        work is never lost. Answered, accepted and joined tasks
+        also keep state: their verbatim answers already sit in the
+        saved answers record, so carry never re-queries them and a
+        consumed record can still close them. Only claimed tasks,
+        which hold no answer yet, return to pending named
+        generation_carry_resume. Same generation is a no-op.
+        Returns the carry record naming reset and kept task ids.
         """
         if not generation_id:
             raise ValueError("generation_id is required")
         if generation_id == self.generation_id:
             return {"carried_from_generation": None,
                     "generation_id": generation_id,
-                    "reset_task_ids": []}
+                    "reset_task_ids": [],
+                    "kept_answered_task_ids": []}
         reset = []
+        kept = []
         for task in self.tasks.values():
-            if task["state"] in IN_FLIGHT_STATES:
+            if task["state"] in RESET_STATES:
                 task["state"] = "pending"
                 task["reason"] = "generation_carry_resume"
                 reset.append(task["task_id"])
+            elif task["state"] in KEPT_ANSWERED_STATES:
+                kept.append(task["task_id"])
         carried_from = self.generation_id
         self.generation_history.append(carried_from)
         self.generation_id = generation_id
         return {"carried_from_generation": carried_from,
                 "generation_id": generation_id,
-                "reset_task_ids": sorted(reset)}
+                "reset_task_ids": sorted(reset),
+                "kept_answered_task_ids": sorted(kept)}
 
     def _lease_live(self, now):
         return self.owner is not None and now < self.lease_expires_at
@@ -165,12 +177,14 @@ class AcquisitionJob:
             }
         resumed = self.owner is not None and self.owner != agent_id
         if resumed:
-            # The previous owner is gone, so every in flight task it
-            # left behind resumes as pending instead of staying
-            # stranded where next_batch can never serve it. Terminal
-            # records are untouched.
+            # The previous owner is gone, so claimed tasks it left
+            # behind resume as pending instead of staying stranded
+            # where next_batch can never serve them. Answered,
+            # accepted and joined tasks keep state: their verbatim
+            # answers are already saved, so takeover never
+            # re-queries them. Terminal records are untouched.
             for task in self.tasks.values():
-                if task["state"] in IN_FLIGHT_STATES:
+                if task["state"] in RESET_STATES:
                     task["state"] = "pending"
                     task["reason"] = "owner_takeover_resume"
         self.owner = agent_id
