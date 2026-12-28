@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819 and lane 4844 fixes: resolver.
+"""Lane 4788 plus lane 4819, 4844 and 4861 fixes: resolver.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -368,6 +368,58 @@ class Lane4844FixTwoTests(unittest.TestCase):
             self.assertEqual(len(rows), 1, entries)
             self.assertEqual(rows[0]["state"], "held", entries)
             self.assertIsNone(rows[0]["code"], entries)
+
+class Lane4861FixThreeTests(unittest.TestCase):
+    """Lane 4854 probe shapes: fail closed, never crash."""
+
+    def test_non_text_identity_never_invents_identity(self):
+        cases = []
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], market_name=["Shots"]); cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], selection_desc={"a": 1}); cases.append(odd)
+        odd = leg(); odd["eventId"] = ["E1"]; cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], market_name=True); cases.append(odd)
+        odd = leg(); odd["eventId"] = 10 ** 5000; cases.append(odd)
+        odd = leg(); odd["book_as"] = dict(odd["book_as"], specifier=10 ** 5000); cases.append(odd)
+        for odd in cases:
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "held")
+            self.assertIsNone(rows[0]["code"])
+            self.assertEqual(rows[0]["leg_identities"], [])
+            with self.assertRaises(ValueError):
+                native_booking.journal_record_for(
+                    entry("STATS_SHOTS", [odd]), "ABC123")
+
+    def test_huge_odds_hold_never_crash(self):
+        for odds in (10 ** 5000, float("inf"), "9" * 5000):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [leg(odds=odds)])], {})
+            self.assertEqual(rows[0]["state"], "held", type(odds))
+            self.assertIsNone(rows[0]["code"])
+
+    def test_ready_twin_held_beside_hash_matched_mismatch(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        fouls = entry("STATS_FOULS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        for bad in (dict(record, booked=7),
+                    dict(record, category="STATS_CARDS"),
+                    dict(record, requested=7)):
+            rows = native_booking.resolve_native_booking(
+                [shots, fouls], {"slips": {"STATS_SHOTS": bad}})
+            self.assertEqual([r["state"] for r in rows],
+                             ["held", "held"], bad)
+            self.assertIsNone(rows[1]["code"])
+            self.assertIn("identical leg set", rows[1]["reason"])
+
+    def test_hash_mismatch_different_set_twin_stays_ready(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        fouls = entry("STATS_FOULS", [leg()])
+        other = native_booking.journal_record_for(
+            entry("STATS_SHOTS", [leg("E9")]), "ABC123")
+        rows = native_booking.resolve_native_booking(
+            [shots, fouls], {"slips": {"STATS_SHOTS": other}})
+        self.assertEqual(rows[0]["state"], "held")
+        self.assertEqual(rows[1]["state"], "ready_to_book")
 
 if __name__ == "__main__":
     unittest.main()

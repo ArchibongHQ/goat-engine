@@ -33,10 +33,12 @@ Rules enforced here, in one place:
   verified flag alone never verifies, because the flag is a claim
   and reload legs are the proof.
 - Hostile shapes hold by name, never crash and never invent an
-  identity: a non-text category, a non-scalar specifier, a corrupt
-  journal or slips container, and a non-list entries value. A
-  ready row never mints beside a held identical row whose journal
-  record is corrupt or carries no code for that same leg set.
+  identity: a non-text category, market, outcome or event
+  identity, a non-scalar or unbounded specifier, unbounded odds,
+  a corrupt journal or slips container, and a non-list entries
+  value. A ready row never mints beside a held identical row
+  whose journal record is corrupt, carries no code, or matches
+  the leg set hash while its counts or category mismatch.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -64,6 +66,44 @@ def _text(value):
     return " ".join(str(value or "").split())
 
 
+def _identity_text(value, name):
+    """Bounded plain identity text, or raise naming the part.
+
+    A container, boolean or number is never stringified into an
+    invented market or outcome identity.
+    """
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > 256:
+        raise ValueError(
+            "native leg %s is not plain bounded text" % name)
+    return _text(value)
+
+
+def _event_text(value):
+    """Bounded event identity text, or raise naming the part.
+
+    Text and a bounded integer are the lawful shapes. The bound
+    is checked before any text conversion, so a huge integer
+    holds by name instead of raising on conversion.
+    """
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool) or not isinstance(
+            value, (str, int)):
+        raise ValueError(
+            "native leg eventId is not plain bounded text")
+    if isinstance(value, int):
+        if abs(value) > 10 ** 18:
+            raise ValueError(
+                "native leg eventId is not plain bounded text")
+        return str(value)
+    if len(value) > 256:
+        raise ValueError(
+            "native leg eventId is not plain bounded text")
+    return _text(value)
+
+
 def _safe_reason(value, fallback):
     """Bounded plain reason text, never raw markup or a scheme."""
     if not isinstance(value, str):
@@ -88,10 +128,12 @@ def journal_leg(leg):
         raise ValueError("native leg is not a record")
     book = leg.get("book_as")
     book = book if isinstance(book, dict) else {}
-    market = _text(book.get("market_name") or leg.get("market")
-                   or leg.get("_market"))
-    outcome = _text(book.get("selection_desc") or leg.get("outcome")
-                    or leg.get("_outcome"))
+    market = _identity_text(
+        book.get("market_name") or leg.get("market")
+        or leg.get("_market"), "market")
+    outcome = _identity_text(
+        book.get("selection_desc") or leg.get("outcome")
+        or leg.get("_outcome"), "outcome")
     specifier = book.get("specifier")
     if specifier is None:
         specifier = leg.get("specifier")
@@ -104,11 +146,16 @@ def journal_leg(leg):
     if specifier is not None and (
             isinstance(specifier, bool)
             or not isinstance(specifier, (str, int, float))
+            or (isinstance(specifier, str)
+                and len(specifier) > 256)
+            or (isinstance(specifier, int)
+                and abs(specifier) > 10 ** 18)
             or (isinstance(specifier, float)
                 and not math.isfinite(specifier))):
         raise ValueError(
             "native leg specifier is not a plain value")
-    event_id = _text(leg.get("eventId") or leg.get("event_id"))
+    event_id = _event_text(
+        leg.get("eventId") or leg.get("event_id"))
     missing = [name for name, value in (
         ("eventId", event_id), ("market", market),
         ("outcome", outcome)) if not value]
@@ -116,13 +163,16 @@ def journal_leg(leg):
         raise ValueError(
             "native leg identity is missing %s" % ", ".join(missing))
     odds = leg.get("odds")
-    if isinstance(odds, bool):
+    if isinstance(odds, bool) or (
+            isinstance(odds, int) and abs(odds) > 10 ** 6) or (
+            isinstance(odds, str) and len(odds) > 32):
         odds = None
     try:
         odds = float(odds)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         odds = None
-    if odds is None or not math.isfinite(odds) or odds <= 1.0:
+    if odds is None or not math.isfinite(odds) \
+            or odds <= 1.0 or odds > 10 ** 6:
         raise ValueError("native leg odds are unpriced")
     return {
         "eventId": event_id,
@@ -395,6 +445,12 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 or checked.get("leg_set_hash") != leg_set \
                 or checked.get("booked") != len(legs) \
                 or checked.get("requested") not in (None, len(legs)):
+            if checked.get("leg_set_hash") == leg_set:
+                # The record is journal evidence for this exact
+                # leg set, so an identical ready twin must not
+                # mint beside it. A hash mismatch is a different
+                # set and stays lawful.
+                journal_blocked.add(len(rows))
             rows.append(_row(
                 entry, "held",
                 "journal leg identity does not match the current "
@@ -417,8 +473,9 @@ def _apply_aliases(rows, identity_sets, tombstoned,
 
     A ready row beside a tombstoned identical row holds, and so
     does a ready row beside a held identical row whose journal
-    record is corrupt or carries no code: minting there would
-    book beside journal evidence for the same leg set. An honestly
+    record is corrupt, carries no code, or matches the leg set
+    hash while its counts or category mismatch: minting there
+    would book beside journal evidence for the same leg set. An honestly
     booked identical row still aliases, because its code is the
     one code for the set.
     """
@@ -463,9 +520,9 @@ def _apply_aliases(rows, identity_sets, tombstoned,
             elif blocked:
                 rows[index] = dict(
                     rows[index], state="held",
-                    reason="identical leg set has a corrupt or "
-                           "codeless journal record under %s; "
-                           "never mints beside it"
+                    reason="identical leg set has a corrupt, "
+                           "codeless or mismatched journal record "
+                           "under %s; never mints beside it"
                            % rows[blocked[0]]["category"])
             elif index != canonical:
                 _alias_row(rows, index, canonical)
