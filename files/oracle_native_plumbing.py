@@ -49,8 +49,10 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 FILES_DIR = os.path.dirname(os.path.abspath(__file__))
 ORACLE_ROOT = os.path.join(FILES_DIR, "oracle_imported")
@@ -137,21 +139,44 @@ def freeze_sidecar(sidecar_path, frozen_path):
     The frozen copy is the bucket source for the Oracle card. It is
     never reshaped, truncated or re-serialised. A hash mismatch
     raises, because a changed sidecar is not the acquired sidecar.
+    The write goes through an exclusive mkstemp inode in the target
+    folder, so a planted link at the old fixed temp name or at the
+    target is never written through. Existing permission bits are
+    preserved with special bits masked, a new file gets 0o644, and
+    a failed write removes only its own temp, keeps the old target,
+    and re-raises. Bytes stay exactly as read.
     """
     with open(sidecar_path, "rb") as handle:
         data = handle.read()
     frozen_path = os.path.abspath(frozen_path)
-    os.makedirs(os.path.dirname(frozen_path), exist_ok=True)
-    tmp = frozen_path + ".tmp"
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-    sys.path.insert(0, SHIM_DIR)
+    folder = os.path.dirname(frozen_path)
+    os.makedirs(folder, exist_ok=True)
     try:
-        from atomic_io import atomic_replace_with_retry
-        atomic_replace_with_retry(tmp, frozen_path)
-    finally:
-        if SHIM_DIR in sys.path:
-            sys.path.remove(SHIM_DIR)
+        st = os.lstat(frozen_path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".frozen-sidecar-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        sys.path.insert(0, SHIM_DIR)
+        try:
+            from atomic_io import atomic_replace_with_retry
+            atomic_replace_with_retry(tmp, frozen_path)
+        finally:
+            if SHIM_DIR in sys.path:
+                sys.path.remove(SHIM_DIR)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     with open(frozen_path, "rb") as handle:
         frozen = handle.read()
     proof = {
