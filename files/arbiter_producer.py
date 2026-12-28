@@ -1398,6 +1398,92 @@ def _dnb_recorded_split(row, outcome_text):
     return None
 
 
+_PUSH_LINE_FAMILIES = (
+    "asian_handicap", "handicap", "asian_totals", "totals",
+    "team_totals", "home_team_totals", "away_team_totals")
+
+
+def _push_line_kind(family, final):
+    """Whole, quarter, or half line kind from the parsed value.
+
+    Lane 4465, 28 December 2026: promotion classified push
+    capability by a ".5" substring, so quarter lines such as
+    -0.25 fell into the unknown branch even though a quarter
+    line never fully pushes and upstream pricing already
+    records the halved refund fraction. The line value is
+    parsed from the outcome or specifier and classified by
+    its fraction: whole can push, quarter refunds half the
+    adjacent whole-line push mass, half cannot push. This
+    matches metric_definitions is_push_capable in words.
+    Returns None when no line value can be parsed, so the
+    caller names the split unknown instead of inventing zero.
+    """
+    if family == "draw_no_bet":
+        return "whole"
+    outcome = str(final.get("outcome") or "")
+    specifier = str(final.get("specifier") or "")
+    line = None
+    match = re.search(r"\(([+-]?\d+(?:\.\d+)?)\)", outcome)
+    if match is None:
+        match = re.search(
+            r"\b(?:over|under)\s+(\d+(?:\.\d+)?)\b",
+            outcome, re.IGNORECASE)
+    if match is None:
+        match = re.search(
+            r"([+-]?\d+(?:\.\d+)?)\s*$", outcome.strip())
+    if match is None:
+        match = re.search(
+            r"(?:hcp|total|line)=([+-]?\d+(?:\.\d+)?)",
+            specifier)
+    if match is None:
+        return None
+    line = float(match.group(1))
+    quarters = abs(line) * 4.0
+    if abs(quarters - round(quarters)) > 1e-9:
+        return None
+    fraction = int(round(quarters)) % 4
+    return {0: "whole", 1: "quarter", 2: "half",
+            3: "quarter"}[fraction]
+
+
+def _recorded_push_split(chosen_card, core, final):
+    """Recorded p_push from the chosen card core, or None.
+
+    Lane 4465, 28 December 2026: the chosen card core already
+    carries the recorded push split, stamped by the card
+    producers from the verdict, pick, or chosen leg. Promotion
+    popped it unread for Asian handicap, handicap, and Asian
+    totals, and stamped an invented zero for whole totals and
+    team totals, which were absent from its push list. This
+    helper only carries a split the record proves for the
+    exact chosen leg: market, specifier, and outcome must
+    match the card leg identity, and the value must be a real
+    number in range. No record, a wrong leg, or a hostile
+    value returns None and the caller names the split
+    unknown. Nothing is derived from odds.
+    """
+    leg = (chosen_card or {}).get("leg") or {}
+    if not isinstance(leg, dict) or not isinstance(core, dict):
+        return None
+    leg_market = leg.get("market_name") or leg.get("market")
+    if str(leg_market or "") != str(final.get("market") or ""):
+        return None
+    if str(leg.get("specifier") or "") != str(
+            final.get("specifier") or ""):
+        return None
+    if str(leg.get("outcome") or "") != str(
+            final.get("outcome") or ""):
+        return None
+    p_push = core.get("p_push")
+    if not isinstance(p_push, (int, float)) \
+            or isinstance(p_push, bool) \
+            or p_push != p_push \
+            or abs(float(p_push)) == float("inf") \
+            or not 0.0 <= float(p_push) < 1.0:
+        return None
+    return float(p_push)
+
+
 def _enrich_card(card, row, event, pick, now_ts):
     """Joining metadata the board surfaces read from the final pick.
 
@@ -3010,11 +3096,14 @@ def apply_to_verdicts(result, rows, now=None):
                         new.pop(stale, None)
                     market_text = str(final["market"]).lower()
                     outcome_text = str(final["outcome"]).lower()
-                    push_capable = family in (
-                        "draw_no_bet", "asian_handicap",
-                        "handicap", "asian_totals")
-                    half_line = ".5" in outcome_text or \
-                        ".5" in str(final["specifier"] or "")
+                    # Lane 4465, 28 December 2026: classify
+                    # by parsed line value, not a ".5"
+                    # substring, and include whole totals
+                    # and team totals, which previously
+                    # stamped an invented zero push chance.
+                    line_kind = _push_line_kind(family, final)
+                    push_capable = family == "draw_no_bet" or \
+                        family in _PUSH_LINE_FAMILIES
                     if family == "double_chance":
                         # No push on a cover. The structured
                         # split and the actual triple come from
@@ -3054,7 +3143,8 @@ def apply_to_verdicts(result, rows, now=None):
                         else:
                             new.pop("p_win", None)
                             new.pop("p_draw", None)
-                    elif push_capable and not half_line:
+                    elif push_capable and line_kind in (
+                            "whole", "quarter", None):
                         # Lane 4408, 28 December 2026: a Draw
                         # No Bet split already recorded on the
                         # row was popped unread, so the edge
@@ -3073,7 +3163,52 @@ def apply_to_verdicts(result, rows, now=None):
                         split = _dnb_recorded_split(
                             row, outcome_text) \
                             if family == "draw_no_bet" else None
-                        if split is not None:
+                        recorded_push = None
+                        if family != "draw_no_bet" and \
+                                line_kind in ("whole", "quarter"):
+                            recorded_push = _recorded_push_split(
+                                chosen_card, core, final)
+                            # Basis differs by engine. GOAT
+                            # probability is the unconditional
+                            # outright win chance, so no
+                            # conversion. Oracle probability is
+                            # the conditional win chance given
+                            # no push, so it converts with the
+                            # recorded push chance only, as
+                            # lane 4408 did for Draw No Bet.
+                            # An unknown engine, or a split
+                            # that cannot sum with the win
+                            # chance to at most one, refuses.
+                            engine = final.get("chosen_engine")
+                            if recorded_push is not None and \
+                                    engine == "oracle":
+                                unconditional = probability * (
+                                    1.0 - recorded_push)
+                            elif recorded_push is not None and \
+                                    engine == "goat":
+                                unconditional = probability
+                            else:
+                                unconditional = None
+                            if unconditional is None or \
+                                    unconditional / 100.0 \
+                                    + recorded_push > 1.0 + 1e-9:
+                                recorded_push = None
+                        if recorded_push is not None:
+                            new["p_win"] = unconditional / 100.0
+                            new.pop("p_draw", None)
+                            new["p_push"] = recorded_push
+                            new["p_push_pct"] = \
+                                recorded_push * 100.0
+                            new["push_split_known"] = True
+                            new["push_split_source"] = (
+                                "recorded_core_push_split"
+                                if line_kind == "whole" else
+                                "recorded_core_quarter_refund")
+                            new["confidence"] = unconditional
+                            new["c_hat"] = unconditional
+                            new["confidence_calibrated"] = \
+                                unconditional
+                        elif split is not None:
                             new["p_win"] = split["p_win"]
                             new["p_draw"] = split["p_draw"]
                             new["p_push"] = split["p_draw"]

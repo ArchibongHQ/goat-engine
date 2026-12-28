@@ -1,4 +1,9 @@
 """Lane 4408, 28 December 2026: Draw No Bet split thrown away.
+Lane 4465, 28 December 2026: Asian handicap push split, the
+same defect class plus whole totals invented zero, stacked on
+lane 4408. The lane 4408 asian handicap unchanged expectation
+is superseded by lane 4465 with that named reason: a recorded
+core split now carries, and no record still names unknown.
 
 The 28 December 2026 board carried one Draw No Bet warning:
 Nasarawa United v Abia Warriors FC, Draw No Bet Home chosen by
@@ -62,14 +67,31 @@ def board_row(**over):
 
 
 def result_for(market, outcome, odds, probability, family,
-               specifier=""):
-    """Arbiter result choosing the Oracle leg, as on the board."""
+               specifier="", engine="oracle", core=None,
+               leg_market=None, leg_specifier=None,
+               leg_outcome=None):
+    """Arbiter result choosing one engine leg, as on the board.
+
+    Lane 4465: engine, chosen card core, and card leg identity
+    are parameters so a recorded core p_push and a wrong-leg
+    record can both be shaped. Defaults keep lane 4408 shape.
+    """
+    chosen = {"leg": {"market_name": leg_market or market,
+                      "specifier": (specifier
+                                    if leg_specifier is None
+                                    else leg_specifier),
+                      "outcome": leg_outcome or outcome},
+              "core": dict(core or {}), "decision": "pick"}
+    other = {"leg": {"market_name": "Home O/U",
+                     "specifier": "total=0.5",
+                     "outcome": "Over 0.5"},
+             "core": {}, "decision": "pick"}
     return {"fixtures": [{
         "event_id": "sr:1",
         "final_pick": {"market": market, "specifier": specifier,
                        "outcome": outcome, "odds": odds,
                        "probability": probability,
-                       "chosen_engine": "oracle",
+                       "chosen_engine": engine,
                        "agreement": False, "thin_data": True,
                        "data_tier": "thin",
                        "market_family": family,
@@ -78,14 +100,8 @@ def result_for(market, outcome, odds, probability, family,
         "record": {"slip_eligible": True,
                    "path": "deterministic_fallback",
                    "reason": "chosen_b", "gate_failures": {}},
-        "goat_card": {"leg": {"market_name": "Home O/U",
-                              "specifier": "total=0.5",
-                              "outcome": "Over 0.5"},
-                      "core": {}, "decision": "pick"},
-        "oracle_card": {"leg": {"market_name": market,
-                                "specifier": specifier,
-                                "outcome": outcome},
-                        "core": {}, "decision": "pick"},
+        "goat_card": chosen if engine == "goat" else other,
+        "oracle_card": chosen if engine != "goat" else other,
         "presentation": None}]}
 
 
@@ -168,7 +184,11 @@ class DrawNoBetSplitCarryTest(unittest.TestCase):
         self.assertNotIn("p_win", row)
         self.assertIs(row["push_split_known"], False)
 
-    def test_asian_handicap_unchanged(self):
+    def test_asian_handicap_no_record_still_unknown(self):
+        # Superseded lane 4408 expectation, named reason lane
+        # 4465: asian handicap is no longer unchanged when a
+        # recorded core split exists. With no record it still
+        # names unknown and invents nothing.
         row = self.apply(board_row(), result_for(
             "Asian Handicap", "Home 0", 1.12, 0.836613,
             "asian_handicap", specifier="hcp=0"))
@@ -176,6 +196,145 @@ class DrawNoBetSplitCarryTest(unittest.TestCase):
         self.assertIs(row["push_split_known"], False)
         self.assertEqual(row["push_split_source"],
                          "promotion_no_push_record")
+
+
+class AsianHandicapPushSplitTest(unittest.TestCase):
+    """Lane 4465: recorded core push split carries."""
+
+    def apply(self, row, result):
+        return producer.apply_to_verdicts(
+            result, [row], now=NOW)[0]
+
+    def test_whole_asian_different_leg_carry(self):
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Away (+3.0)", 1.40, 0.645,
+            "asian_handicap", specifier="hcp=3", engine="goat",
+            core={"p_push": 0.17}))
+        self.assertEqual(row["market_family"], "asian_handicap")
+        self.assertAlmostEqual(row["p_win"], 0.645, places=6)
+        self.assertAlmostEqual(row["p_push"], 0.17, places=6)
+        self.assertAlmostEqual(row["p_push_pct"], 17.0, places=6)
+        self.assertAlmostEqual(row["p_lose"], 0.185, places=6)
+        self.assertIs(row["push_split_known"], True)
+        self.assertEqual(row["push_split_source"],
+                         "recorded_core_push_split")
+        total = row["p_win"] + row["p_push"] + row["p_lose"]
+        self.assertAlmostEqual(total, 1.0, places=6)
+        self.assertFalse(row.get("edge_suppressed"))
+
+    def test_quarter_asian_carry_halved_refund(self):
+        # Quarter line never fully pushes. The recorded value
+        # is already the halved refund fraction from upstream
+        # pricing, carried as recorded, never doubled.
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Home (-0.25)", 1.95, 0.50,
+            "asian_handicap", specifier="hcp=-0.25",
+            engine="goat", core={"p_push": 0.11}))
+        self.assertAlmostEqual(row["p_push"], 0.11, places=6)
+        self.assertAlmostEqual(row["p_win"], 0.50, places=6)
+        self.assertIs(row["push_split_known"], True)
+        self.assertEqual(row["push_split_source"],
+                         "recorded_core_quarter_refund")
+        total = row["p_win"] + row["p_push"] + row["p_lose"]
+        self.assertAlmostEqual(total, 1.0, places=6)
+
+    def test_whole_totals_no_invented_zero(self):
+        row = self.apply(board_row(), result_for(
+            "Over/Under", "Over 2.0", 1.80, 0.60,
+            "totals", specifier="total=2"))
+        self.assertIs(row["push_split_known"], False)
+        self.assertEqual(row["push_split_source"],
+                         "promotion_no_push_record")
+        self.assertNotIn("p_win", row)
+        team = self.apply(board_row(), result_for(
+            "Home O/U", "Over 1.0", 1.80, 0.60,
+            "team_totals", specifier="total=1",
+            leg_market="Home O/U"))
+        # Board leg is Home O/U Over 0.5, chosen Over 1.0 is a
+        # different leg with no recorded split.
+        self.assertIs(team["push_split_known"], False)
+        recorded = self.apply(board_row(), result_for(
+            "Over/Under", "Over 2.0", 1.80, 0.80,
+            "totals", specifier="total=2",
+            core={"p_push": 0.25}))
+        self.assertIs(recorded["push_split_known"], True)
+        self.assertAlmostEqual(recorded["p_push"], 0.25,
+                               places=6)
+        self.assertAlmostEqual(recorded["c_hat"], 60.0, places=4)
+
+    def test_no_record_refusal(self):
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Away (+2.0)", 1.50, 0.60,
+            "asian_handicap", specifier="hcp=2", engine="goat"))
+        self.assertNotIn("p_win", row)
+        self.assertIs(row["push_split_known"], False)
+        self.assertTrue(row.get("edge_suppressed"))
+
+    def test_wrong_leg_refusal(self):
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Away (+3.0)", 1.40, 0.645,
+            "asian_handicap", specifier="hcp=3", engine="goat",
+            core={"p_push": 0.17},
+            leg_outcome="Home (+1.0)", leg_specifier="hcp=1"))
+        self.assertNotIn("p_win", row)
+        self.assertIs(row["push_split_known"], False)
+
+    def test_hostile_out_of_range_refusal(self):
+        for hostile in (1.5, -0.2, 1.0, True, "0.17",
+                        float("nan"), float("inf")):
+            with self.subTest(p_push=hostile):
+                row = self.apply(board_row(), result_for(
+                    "Asian Handicap", "Away (+3.0)", 1.40,
+                    0.645, "asian_handicap", specifier="hcp=3",
+                    engine="goat", core={"p_push": hostile}))
+                self.assertNotIn("p_win", row)
+                self.assertIs(row["push_split_known"], False)
+
+    def test_half_line_zero_unchanged(self):
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Away (+1.5)", 1.40, 0.645,
+            "asian_handicap", specifier="hcp=1.5",
+            engine="goat"))
+        self.assertAlmostEqual(row["p_push"], 0.0, places=6)
+        self.assertIs(row["push_split_known"], True)
+        self.assertEqual(row["push_split_source"],
+                         "chosen_leg_no_push_outcome")
+        self.assertAlmostEqual(row["p_win"], 0.645, places=6)
+
+    def test_handicap_3way_zero_unchanged(self):
+        row = self.apply(board_row(), result_for(
+            "Handicap", "Home (0:1)", 2.40, 0.40,
+            "handicap_3way", specifier="hcp=0:1"))
+        self.assertEqual(row["market_family"], "handicap_3way")
+        self.assertAlmostEqual(row["p_push"], 0.0, places=6)
+        self.assertIs(row["push_split_known"], True)
+
+    def test_goat_basis_no_double_count(self):
+        # GOAT probability is unconditional outright win chance.
+        # Converting it again with the push chance would stamp
+        # 64.5 * 0.83 = 53.535 and double-count the push.
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Away (+3.0)", 1.40, 0.645,
+            "asian_handicap", specifier="hcp=3", engine="goat",
+            core={"p_push": 0.17}))
+        self.assertAlmostEqual(row["c_hat"], 64.5, places=4)
+        self.assertNotAlmostEqual(row["c_hat"], 53.535, places=2)
+
+    def test_oracle_conditional_conversion(self):
+        # Oracle probability is conditional win chance given no
+        # push: 80 * (1 - 0.20) = 64 unconditional.
+        row = self.apply(board_row(), result_for(
+            "Asian Handicap", "Home 0", 1.90, 0.80,
+            "asian_handicap", specifier="hcp=0",
+            core={"p_push": 0.20}))
+        self.assertAlmostEqual(row["c_hat"], 64.0, places=4)
+        self.assertAlmostEqual(row["p_win"], 0.64, places=6)
+        self.assertAlmostEqual(row["p_push"], 0.20, places=6)
+        self.assertAlmostEqual(row["p_lose"], 0.16, places=6)
+        self.assertAlmostEqual(
+            row["p_conditional_win_pct"], 80.0, places=4)
+        total = row["p_win"] + row["p_push"] + row["p_lose"]
+        self.assertAlmostEqual(total, 1.0, places=6)
 
 
 if __name__ == "__main__":
