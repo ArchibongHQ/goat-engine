@@ -3148,6 +3148,20 @@ def _report51_safe_row(row, contract_row=None):
     }
 
 
+def _report51_row_fullness(safe):
+    """Honest fullness of a safe row, for duplicate preference.
+
+    A leg counts only when it carries a field. Placeholder legs
+    kept for an honest count in the safe row carry none, so a
+    duplicate padded with junk legs can never look fuller than
+    a thin honest row (lane 4979). Summaries break the next tie.
+    """
+    honest_legs = sum(1 for leg in safe["legs"] if leg)
+    honest_summaries = sum(
+        1 for item in safe["leg_summaries"] if item)
+    return (honest_legs, honest_summaries)
+
+
 def ensure_report51_slips(slips):
     """The 51 report rows, in contract layer order, plus unknowns.
 
@@ -3163,8 +3177,8 @@ def ensure_report51_slips(slips):
     never shifts onto a filled row (lane 4891). Unknown extra
     rows are kept after the 51 up to a bound, with any excess
     named in one omission row. A duplicate contract row
-    prefers a legged row over an empty row and names the
-    duplicate count in its note.
+    prefers the row with more honest legs, then more honest
+    summaries, and names the duplicate count in its note.
     """
     incoming = slips if type(slips) in (list, tuple) else []
     omitted = max(0, len(incoming) - _REPORT51_MAX_SCAN)
@@ -3204,7 +3218,10 @@ def ensure_report51_slips(slips):
             # A booked duplicate must not print a thinner
             # card under its code: the fuller honest row
             # wins, first row kept on a tie (lane 4928).
-            if len(safe["legs"]) > len(found[category]["legs"]):
+            # Fullness counts honest legs and summaries only,
+            # never placeholder legs (lane 4979).
+            if _report51_row_fullness(safe) \
+                    > _report51_row_fullness(found[category]):
                 found[category] = safe
         else:
             found[category] = safe
@@ -3299,6 +3316,18 @@ def slip_table(slips, codes, display=None, booked_names=None,
     codes_missing = codes is None
     codes = codes if type(codes) is dict else {}
     codes_excess = max(0, len(codes) - 512)
+    if codes_excess:
+        # The head names entries past the bound as omitted
+        # from code lookup, so every lookup below reads only
+        # the first 512 entries. A direct name keyed code
+        # past the bound must not link while the head says
+        # it was omitted (lane 4979).
+        bounded_codes = {}
+        for _scan, (_key, _value) in enumerate(codes.items()):
+            if _scan >= 512:
+                break
+            bounded_codes[_key] = _value
+        codes = bounded_codes
     # Recorded inputs are bounded before rendering (lane 4895):
     # one corrupt record must never crash the table, echo
     # unbounded, or make the report walk a hostile list whole.
@@ -3313,11 +3342,18 @@ def slip_table(slips, codes, display=None, booked_names=None,
             row.get("category"), row.get("name"))
         safe_slips.append(_report51_safe_row(row, contract_row))
     # A numeric index claimed by two rows is contested input
-    # data: neither row takes that code (lane 4928).
+    # data: neither row takes that code (lane 4928). Every
+    # row claims its effective index, the recorded marker
+    # when present and its fallback position when absent, so
+    # one forged marker beside a legacy row at that position
+    # is contested too and never duplicates the code onto
+    # both cards (lane 4979). Filled rows claim nothing.
     _index_claims = Counter(
-        row["report51_recorded_index"] for row in safe_slips
+        row["report51_recorded_index"]
         if row["report51_recorded_index"] is not None
-        and not row["report51_filled"])
+        else position
+        for position, row in enumerate(safe_slips, 1)
+        if not row["report51_filled"])
     contested_indexes = {
         index for index, count in _index_claims.items()
         if count > 1}
@@ -3329,8 +3365,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
         if type(verdict) is not dict:
             continue
         event_id = verdict.get("eventId")
-        if type(event_id) in (str, int) \
-                and len(str(event_id)) <= 80:
+        # Integer identity is bounded by value, the same bound
+        # safe legs use, never by text length: converting a
+        # huge integer to text crashes the table (lane 4979).
+        if (type(event_id) is str and len(event_id) <= 80) \
+                or (type(event_id) is int
+                    and abs(event_id) <= 10 ** 18):
             byid.setdefault(event_id, verdict)
     cancelled_upper = {
         code.strip().upper()

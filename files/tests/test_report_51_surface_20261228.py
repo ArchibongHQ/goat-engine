@@ -388,6 +388,70 @@ class Report51Fix2Test(unittest.TestCase):
             rows, {}, display={}, booked_entries=entries)
         self.assertIn("omitted", html.lower())
 
+    def test_forged_index_beside_legacy_fallback_never_duplicates(self):
+        # Lane 4979: one forged marker claiming position 1 beside
+        # a legacy row whose fallback position is 1 must not put
+        # the numeric code on both cards. The index is contested,
+        # so neither row takes it.
+        forged = slip("steady_5", "Steady 5")
+        forged["report51_recorded_index"] = 1
+        html = build_report.slip_table(
+            [slip("lottery_ticket", "Lottery ticket"), forged],
+            {"1": "IDX111"}, display={})
+        self.assertNotIn("IDX111", html)
+        # An honest legacy row alone still takes its index code.
+        html = build_report.slip_table(
+            [slip("lottery_ticket", "Lottery ticket")],
+            {"1": "IDX111"}, display={})
+        self.assertEqual(html.count("shareCode=IDX111"), 2)
+
+    def test_junk_fuller_duplicate_never_displaces_honest_row(self):
+        # Lane 4979: placeholder legs carry no fields, so a junk
+        # duplicate with more of them is not fuller than a thin
+        # honest row with a real leg and summary.
+        junk = slip("steady_5", "Steady 5", legs=0)
+        junk["legs"] = ["junk"] * 5
+        junk["leg_summaries"] = []
+        rows = build_report.ensure_report51_slips(
+            [slip("steady_5", "Steady 5", legs=1), junk])
+        row = [r for r in rows if r["category"] == "steady_5"][0]
+        self.assertEqual(len(row["legs"]), 1)
+        self.assertEqual(row["leg_summaries"], ["Leg 0"])
+        # A fuller honest duplicate still wins, in either order.
+        rows = build_report.ensure_report51_slips(
+            [slip("steady_5", "Steady 5", legs=5),
+             slip("steady_5", "Steady 5", legs=1)])
+        row = [r for r in rows if r["category"] == "steady_5"][0]
+        self.assertEqual(len(row["legs"]), 5)
+
+    def test_huge_integer_verdict_event_id_never_crashes(self):
+        # Lane 4979: integer eventId is bounded by value, never
+        # by text length, so a huge integer cannot crash the
+        # table through integer to text conversion.
+        rows = build_report.ensure_report51_slips(
+            [slip("steady_5", "Steady 5", legs=5)])
+        html = build_report.slip_table(
+            rows, {"Steady 5": "STD111"}, display={},
+            verdicts=[{"eventId": 10 ** 5000,
+                       "verdict": "SELECTION"}])
+        self.assertIn("shareCode=STD111", html)
+
+    def test_code_past_512_bound_omitted_from_every_lookup(self):
+        # Lane 4979: the head says entries past the 512 bound
+        # were omitted from code lookup, so a direct name keyed
+        # code past the bound must not link either.
+        codes = {"junk%d" % i: "JNK111" for i in range(600)}
+        codes["Steady 5"] = "STD111"
+        rows = build_report.ensure_report51_slips(
+            [slip("steady_5", "Steady 5", legs=5)])
+        html = build_report.slip_table(rows, codes, display={})
+        self.assertIn("omitted from code lookup", html)
+        self.assertNotIn("STD111", html)
+        # The same honest code inside the bound still links.
+        html = build_report.slip_table(
+            rows, {"Steady 5": "STD111"}, display={})
+        self.assertIn("shareCode=STD111", html)
+
 
 if __name__ == "__main__":
     unittest.main()
