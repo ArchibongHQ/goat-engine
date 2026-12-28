@@ -23,6 +23,7 @@ product or model name is baked in.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import tempfile
@@ -132,12 +133,36 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
             raise ValueError(
                 "pack provenance stamp does not match board date "
                 "%r generation %r" % (board_date, generation_id))
+        # Lane 4708: stamp lies refuse. Bool is not a count, a
+        # stamped task_count must equal the real task count, and
+        # proven_empty beside real tasks is a contradiction.
+        for key in ("fixture_count", "total_queries", "task_count"):
+            if key in stamp and (
+                    isinstance(stamp[key], bool)
+                    or not isinstance(stamp[key], int)
+                    or stamp[key] < 0):
+                raise ValueError(
+                    "pack provenance stamp %s %r is not a count"
+                    % (key, stamp[key]))
+        if "task_count" in stamp \
+                and stamp["task_count"] != len(tasks):
+            raise ValueError(
+                "pack provenance stamp task_count %r does not "
+                "match %d pack tasks"
+                % (stamp["task_count"], len(tasks)))
+        if stamp.get("proven_empty") is True and tasks:
+            raise ValueError(
+                "pack provenance stamp claims proven_empty beside "
+                "%d pack tasks" % len(tasks))
     if tasks:
         return
     if not stamp or stamp.get("proven_empty") is not True or not (
             isinstance(stamp.get("fixture_count"), int)
+            and not isinstance(stamp.get("fixture_count"), bool)
             and stamp["fixture_count"] > 0) or (
-            stamp.get("total_queries") != 0):
+            stamp.get("total_queries") != 0
+            or isinstance(stamp.get("total_queries"), bool)) or (
+            stamp.get("task_count") != 0):
         raise ValueError(
             "empty pack has no producer provenance proving empty: "
             "proven_empty stamp with fixture_count above zero and "
@@ -390,6 +415,71 @@ def _print_result(result):
                                        gate.get("lease_expires_at")))
 
 
+CONSUMED_PROVENANCE_NAME = "aimode_owner_consumed_provenance.json"
+
+
+def _bound_consumed_record(consumed_path, pack_raw):
+    """Accepted, joined, consumed ids from the producer record.
+
+    Lane 4708 cron seam: both cron bodies pass only --consumed,
+    so that one file carries all three lists, and the provenance
+    sidecar beside it binds its exact bytes and the pack bytes.
+    A self asserted record, a tampered record, or a record for
+    another pack refuses by name before any claim is written.
+    """
+    with open(consumed_path, "rb") as handle:
+        raw = handle.read()
+    try:
+        record = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "consumed record %r malformed: %s"
+            % (consumed_path, error)) from error
+    if not isinstance(record, dict):
+        raise ValueError(
+            "consumed record %r holds no provenance bound dict"
+            % (consumed_path,))
+    sidecar_path = os.path.join(
+        os.path.dirname(os.path.abspath(consumed_path)),
+        CONSUMED_PROVENANCE_NAME)
+    if not os.path.exists(sidecar_path):
+        raise ValueError(
+            "consumed record %r has no provenance sidecar %r: a "
+            "self asserted record cannot open the analysis gate"
+            % (consumed_path, sidecar_path))
+    with open(sidecar_path, encoding="utf-8") as handle:
+        sidecar = json.load(handle)
+    if not isinstance(sidecar, dict) or sidecar.get(
+            "consumed_sha256") != hashlib.sha256(raw).hexdigest():
+        raise ValueError(
+            "consumed record provenance digest does not match "
+            "the consumed file bytes")
+    if sidecar.get("pack_sha256") != hashlib.sha256(
+            pack_raw).hexdigest():
+        raise ValueError(
+            "consumed record provenance pack digest does not "
+            "match the pack file bytes")
+    lists = {}
+    for stage in ("accepted", "joined", "consumed"):
+        ids = record.get(stage + "_task_ids")
+        if not isinstance(ids, list) or not all(
+                isinstance(task_id, str) for task_id in ids):
+            raise ValueError(
+                "consumed record provenance bound %s_task_ids "
+                "is not a list of task ids" % stage)
+        if sidecar.get(stage + "_tasks") != len(ids):
+            raise ValueError(
+                "consumed record provenance %s count does not "
+                "match the record" % stage)
+        lists[stage] = ids
+    if not set(lists["consumed"]) <= set(lists["joined"]) \
+            or not set(lists["joined"]) <= set(lists["accepted"]):
+        raise ValueError(
+            "consumed record provenance funnel is not nested: "
+            "consumed inside joined inside accepted is required")
+    return lists
+
+
 def main(argv=None):
     """Command line entry the cron owner step invokes."""
     parser = argparse.ArgumentParser(
@@ -415,8 +505,9 @@ def main(argv=None):
         if not getattr(args, name):
             parser.error("--%s is required unless --gate-only"
                          % name.replace("_", "-"))
-    with open(args.pack, encoding="utf-8") as handle:
-        pack = json.load(handle)
+    with open(args.pack, "rb") as handle:
+        pack_raw = handle.read()
+    pack = json.loads(pack_raw.decode("utf-8"))
     evidence = {}
     if args.evidence:
         with open(args.evidence, encoding="utf-8") as handle:
@@ -428,12 +519,30 @@ def main(argv=None):
             record = json.load(handle)
         return record.get(key) if isinstance(record, dict) else record
 
+    # Cron seam: accepted and joined proof comes only from the
+    # provenance bound consumed record. Separate files, when
+    # supplied, must agree with that record or refuse by name.
+    bound = {"accepted": None, "joined": None, "consumed": None}
+    if args.consumed:
+        bound = _bound_consumed_record(args.consumed, pack_raw)
+    elif args.accepted or args.joined:
+        raise ValueError(
+            "accepted or joined record without the provenance "
+            "bound consumed record cannot open the analysis gate")
+    for stage, path in (("accepted", args.accepted),
+                        ("joined", args.joined)):
+        supplied = _ids(path, stage + "_task_ids")
+        if supplied is not None and supplied != bound[stage]:
+            raise ValueError(
+                "%s record does not match the provenance bound "
+                "consumed record" % stage)
+
     result = run_caller(
         args.run_dir, args.date, args.generation, pack, args.agent,
-        evidence, consumed_ids=_ids(args.consumed, "consumed_task_ids"),
+        evidence, consumed_ids=bound["consumed"],
         now=args.now,
-        accepted_ids=_ids(args.accepted, "accepted_task_ids"),
-        joined_ids=_ids(args.joined, "joined_task_ids"),
+        accepted_ids=bound["accepted"],
+        joined_ids=bound["joined"],
         affected_ids=_ids(args.affected, "affected_task_ids"))
     _print_result(result)
     if result["refused_unknown_queries"]:
