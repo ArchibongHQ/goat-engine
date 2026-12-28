@@ -20,12 +20,12 @@ const CATS = [
 const dir = mkdtempSync(join(tmpdir(), 'goat-b21-'));
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: '2026-12-18',
-  codes: Object.fromEntries(CATS.map(([id, name], i) => [name, `B21C${i}`])),
+  codes: Object.fromEntries(CATS.map(([id, name], i) => [name, `B21C${String(i).padStart(2, '0')}`])),
   slips: [
     ...CATS.map(([category, display_name], i) => ({
-      category, display_name, code: `B21C${i}`, status: 'booked',
+      category, display_name, code: `B21C${String(i).padStart(2, '0')}`, status: 'booked',
       legs: 3 + i, combined_odds: 2 + i,
-      loadUrl: `http://www.sportybet.com/ng/?shareCode=B21C${i}`,
+      loadUrl: `http://www.sportybet.com/ng/?shareCode=B21C${String(i).padStart(2, '0')}`,
     })),
     { category: 'xg_10', display_name: 'xG 10', code: '', legs: 0 },
     { category: 'nonsenior', display_name: 'NONSENIOR', code: 'B21NS', legs: 1 },
