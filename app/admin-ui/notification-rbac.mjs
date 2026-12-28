@@ -69,8 +69,97 @@ export function defaultToolRegistry() {
         : 'Inactive. Slack is the only active push channel unless Peter later orders otherwise.',
   }]));
 }
-export function registerChannel(registry, { channel, consent,
-  destinationLabel, destinationVerified, credentialRef, actor }) {
+// A credential reference is a plain vault token only, never
+// caller prose, and a dot segment never rides inside it. The
+// shape is rechecked on every delivery and state read, so a
+// hand built registry cannot pass an unchecked reference to a
+// tool.
+const validVaultRef = (value) => typeof value === 'string'
+  && /^vault:[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(value)
+  && !value.slice(6).split('/').some((segment) => segment === '.'
+    || segment === '..');
+// One guarded field reader. A refused read is named apart from
+// an absent field, so a throwing getter can never rebuild as
+// absence and revive what it hid.
+const readField = (object, key) => {
+  try { return { ok: true, value: object?.[key] }; }
+  catch { return { ok: false, value: undefined }; }
+};
+// A primitive field that answers differently on a second read
+// is refused by name, so an inconsistent getter can never pass
+// validation with one value and take effect with another.
+const readFieldStable = (object, key) => {
+  const first = readField(object, key);
+  if (!first.ok) return first;
+  const second = readField(object, key);
+  return second.ok && Object.is(first.value, second.value)
+    ? first : { ok: false, value: undefined };
+};
+// A registry entry is rebuilt from known fields only, the same
+// way stored rows rebuild. Consent, destination label and
+// actor echo cleaned, the tool and scope are the canonical
+// names, the credential reference must keep the vault shape,
+// and a wired state with an invalid reference or an unverified
+// destination downgrades by name, never sends.
+const cleanRegistryEntry = (channel, entry) => {
+  const fallback = defaultToolRegistry()[channel];
+  if (!plainRow(entry)) return fallback;
+  const consent = readField(entry, 'consent');
+  const destination = readField(entry, 'destinationLabel');
+  const verified = readField(entry, 'destinationVerified');
+  const credential = readField(entry, 'credentialRef');
+  const registeredBy = readField(entry, 'registeredBy');
+  const state = readField(entry, 'state');
+  const credentialRef = consent.ok && destination.ok && verified.ok
+    && credential.ok && registeredBy.ok && state.ok
+    && validVaultRef(credential.value) ? credential.value : null;
+  const destinationVerified = verified.ok && verified.value === true;
+  let cleanState = fallback.state;
+  if (channel === 'slack') {
+    cleanState = state.ok && state.value === 'wired'
+      && destinationVerified && credentialRef ? 'wired'
+      : consent.ok && boundedCleanText(consent.value, 128)
+        && destination.ok && boundedCleanText(destination.value, 80)
+        ? 'registered' : 'not_wired';
+  }
+  return { channel, tool: fallback.tool, scope: fallback.scope,
+    consent: consent.ok ? boundedCleanText(consent.value, 128) : null,
+    destinationVerified,
+    destinationLabel: destination.ok
+      ? boundedCleanText(destination.value, 80) : null,
+    credentialRef, state: cleanState, active: channel === 'slack',
+    note: fallback.note,
+    registeredBy: registeredBy.ok
+      ? boundedCleanText(registeredBy.value, 128) : null };
+};
+// The whole registry rebuilds channel by channel from known
+// names, so hostile text in a hand built registry can never
+// echo in state. A registry whose keys cannot be read at all
+// reads as empty in state, while delivery still reads the one
+// channel entry through the same rebuild.
+const cleanRegistry = (registry) => {
+  try { Object.keys(registry); } catch { return {}; }
+  if (!plainRow(registry)) return {};
+  return Object.fromEntries(CHANNELS.map((channel) => {
+    const entry = readField(registry, channel);
+    return [channel, entry.ok
+      ? cleanRegistryEntry(channel, entry.value)
+      : defaultToolRegistry()[channel]];
+  }));
+};
+export function registerChannel(registry, input) {
+  // Every argument field is read once through the guarded
+  // reader, so a throwing getter refuses by name instead of
+  // crashing before cleaning runs.
+  const fields = {};
+  for (const key of ['channel', 'consent', 'destinationLabel',
+    'destinationVerified', 'credentialRef', 'actor']) {
+    const read = readFieldStable(input, key);
+    if (!read.ok) return { ok: false, error: 'registration_unreadable' };
+    fields[key] = read.value;
+  }
+  const { channel, consent, destinationLabel, destinationVerified,
+    credentialRef, actor } = fields;
   if (!CHANNELS.includes(channel)) return { ok: false, error: 'unknown_channel' };
   if (channel === 'sound') {
     return { ok: false, error: 'sound_is_per_user_section_scoped' };
@@ -78,24 +167,27 @@ export function registerChannel(registry, { channel, consent,
   if (channel !== 'slack') {
     return { ok: false, error: 'channel_inactive_slack_only' };
   }
+  if (!plainRow(registry)) return { ok: false, error: 'registry_required' };
+  if (!readField(registry, channel).ok) {
+    return { ok: false, error: 'registry_unreadable' };
+  }
   // Registration echo is cleaned through the one bounded helper,
   // so consent, destination label and actor can never carry
-  // control, format or bidi text into the registry. A credential
-  // reference is a plain vault token only, never caller prose.
+  // control, format or bidi text into the registry.
   const cleanConsent = boundedCleanText(consent, 128);
   const cleanDestination = boundedCleanText(destinationLabel, 80);
   if (!cleanConsent) return { ok: false, error: 'consent_required' };
   if (!cleanDestination) return { ok: false, error: 'destination_required' };
-  if (credentialRef && (typeof credentialRef !== 'string'
-    || !/^vault:[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(credentialRef))) {
+  if (credentialRef && !validVaultRef(credentialRef)) {
     return { ok: false, error: 'credential_must_be_vault_reference' };
   }
-  const next = { ...registry, [channel]: { ...registry[channel],
+  const next = cleanRegistry(registry);
+  next[channel] = { ...defaultToolRegistry()[channel],
     consent: cleanConsent, destinationLabel: cleanDestination,
     destinationVerified: destinationVerified === true,
     credentialRef: credentialRef || null,
     state: destinationVerified === true && credentialRef ? 'wired' : 'registered',
-    registeredBy: boundedCleanText(actor, 128) } };
+    registeredBy: boundedCleanText(actor, 128) };
   return { ok: true, registry: next };
 }
 
@@ -106,13 +198,20 @@ export function lockScreenPayload(alert) {
   // The payload is the stripping boundary, so the alert id is
   // the plain bounded token shape and the time is the exact ISO
   // shape the router writes. Anything else reads as null, never
-  // caller text riding to a lock screen or a tool.
-  const safe = { severity: SEVERITIES.includes(alert?.severity)
-      ? alert.severity : null,
-    title: fixedAlertTitle(alert?.severity),
+  // caller text riding to a lock screen or a tool. Each field
+  // is read through the guarded stable reader, so a throwing
+  // or inconsistent getter can never crash the call or pass
+  // validation with one value and echo another.
+  const severity = readFieldStable(alert, 'severity');
+  const id = readFieldStable(alert, 'id');
+  const at = readFieldStable(alert, 'at');
+  const safeSeverity = severity.ok && SEVERITIES.includes(severity.value)
+    ? severity.value : null;
+  const safe = { severity: safeSeverity,
+    title: fixedAlertTitle(safeSeverity),
     summary: 'Open the operations console for detail.',
-    alertId: validAlertId(alert?.id) ? alert.id : null,
-    at: lockIsoAt(alert?.at) };
+    alertId: id.ok && validAlertId(id.value) ? id.value : null,
+    at: at.ok ? lockIsoAt(at.value) : null };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
   return safe;
 }
@@ -245,16 +344,20 @@ const guardedClockMs = (now, fallbackMs) => {
 // can never ride a recipient, a dead letter reason, a returned
 // reason or an actor name into a rendered or terminal read
 // report and spoof it. The class is the full default ignorable
-// set with both separators. A variation selector is stripped
-// with the class, so an emoji carrying one reads in its plain
+// set with both separators, the blank joiner shapes and lone
+// surrogates, so ill formed text never passes the unchanged
+// check and truncation never splits a surrogate pair. A
+// variation selector is stripped with the class, so an emoji
+// carrying one reads in its plain
 // presentation in echoed text, echo shaping only. Honest
 // accented and emoji text otherwise passes unchanged. Caller
 // text is bounded before cleaning, so a huge message costs
 // work proportional to the bound, never to its whole length.
-const ECHO_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+const ECHO_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffd]|[\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/gu;
 const boundedCleanText = (value, max) => (typeof value === 'string'
   ? value.slice(0, Math.max(max * 4, 256))
-    .replace(ECHO_UNSAFE, '').slice(0, max) : null);
+    .replace(ECHO_UNSAFE, '').slice(0, max)
+    .replace(ECHO_UNSAFE, '') : null);
 // Sound recipient identity is bounded plain text only. An
 // object id, an overlong id, or an id carrying control, format
 // or bidi characters hears no sound, never rides to the sound
@@ -286,39 +389,57 @@ const safeErrorText = (error) => {
 };
 // One guarded row list reader for caller collections. Length
 // and each element are read through a guarded reader, so a
-// proxy whose length get throws reads as empty and an element
-// getter that throws drops only that element, never the honest
-// rows beside it. The limit slices before any per row copying,
-// so a sparse or hostile claimed length costs work proportional
-// to present rows and the named limit, never to the claimed
-// length. Eligibility reads the first 1000 present caller rows,
-// the same named limit route already applies to its soundUsers
+// proxy whose length get throws reads as unreadable and an
+// element getter that throws is named as a refused read.
+// Eligibility reads the first 1000 present caller rows, the
+// same named limit route already applies to its soundUsers
 // copy.
-const guardedRowList = (value, limit = 1000) => {
+const guardedRowListState = (value, limit = 1000) => {
   let length;
   try {
-    if (!Array.isArray(value)) return [];
+    if (!Array.isArray(value)) {
+      return { rows: [], refused: false, unreadable: false };
+    }
     length = value.length;
-  } catch { return []; }
-  if (!Number.isSafeInteger(length) || length < 0) return [];
-  // Present numeric indices only, so holes in a sparse claimed
-  // length are never materialised and an honest row at the end
-  // is still found. The limit slices present rows before any
-  // per row copying or checking.
-  let keys;
-  try { keys = Object.keys(value); } catch { return []; }
-  const rows = [];
-  for (const key of keys) {
-    if (rows.length >= limit) break;
-    if (!/^\d+$/.test(key)) continue;
-    const index = Number(key);
-    if (!Number.isSafeInteger(index) || index >= length) continue;
-    let row;
-    try { row = value[index]; } catch { continue; }
-    rows.push(row);
+  } catch { return { rows: [], refused: true, unreadable: true }; }
+  if (!Number.isSafeInteger(length) || length < 0) {
+    return { rows: [], refused: true, unreadable: true };
   }
-  return rows;
+  // Present rows are read by index and the scan stops at the
+  // limit, so a dense collection costs work proportional to
+  // the limit, never to its whole present size, and holes in a
+  // sparse claimed length are never materialised. Past a large
+  // claimed length with the limit still unfilled, present keys
+  // are enumerated instead, so an honest row at the end of a
+  // sparse collection is still found. A refused element read
+  // is named in the result, apart from an absent row.
+  const rows = [];
+  let refused = false;
+  const readIndex = (index) => {
+    try {
+      if (!(index in value)) return;
+      rows.push(value[index]);
+    } catch { refused = true; }
+  };
+  const scanEnd = Math.min(length, 25000000);
+  for (let index = 0; index < scanEnd && rows.length < limit;
+    index += 1) readIndex(index);
+  if (rows.length < limit && length > scanEnd) {
+    let keys;
+    try { keys = Object.keys(value); } catch { refused = true; keys = []; }
+    for (const key of keys) {
+      if (rows.length >= limit) break;
+      if (!/^\d+$/.test(key)) continue;
+      const index = Number(key);
+      if (!Number.isSafeInteger(index) || index < scanEnd
+        || index >= length) continue;
+      readIndex(index);
+    }
+  }
+  return { rows, refused, unreadable: false };
 };
+const guardedRowList = (value, limit = 1000) =>
+  guardedRowListState(value, limit).rows;
 const storedRows = (state, key) => {
   let value;
   try { value = state?.[key]; } catch { return []; }
@@ -341,10 +462,21 @@ const storedRows = (state, key) => {
 // shape the router itself writes, so stored text can never ride
 // back out of the state as a time.
 // A lock screen time keeps the ISO shape with or without
-// milliseconds, validated as a real date, else null.
-const lockIsoAt = (value) => (typeof value === 'string'
-  && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(value)
-  && Number.isFinite(Date.parse(value)) ? value : null);
+// milliseconds, validated by exact round trip the way the
+// stored time check validates, else null.
+const lockIsoAt = (value) => {
+  if (typeof value !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(value)) {
+    return null;
+  }
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return null;
+  // Exact round trip, so an invalid calendar date that parsing
+  // would roll into the next month reads as null, never echoes.
+  const iso = new Date(parsed).toISOString();
+  return iso === value || iso.replace(/\.000Z$/, 'Z') === value
+    ? value : null;
+};
 const storedIsoAt = (value) => (typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
   && Number.isFinite(Date.parse(value))
@@ -369,9 +501,15 @@ export const ALERT_TITLES = Object.freeze({
   degraded_quality: 'Degraded quality alert',
   cosmetic: 'Cosmetic alert',
 });
-export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
+export const fixedAlertTitle = (severity) => (typeof severity === 'string'
+  && Object.hasOwn(ALERT_TITLES, severity)
+  ? ALERT_TITLES[severity] : 'Operations alert');
 const safeSource = (source) => {
-  const value = String(source || 'operations').trim().toLowerCase()
+  // Only plain text is coerced, bounded before cleaning, so a
+  // throwing toString or a huge source can never crash or slow
+  // routing. Anything else reads as the default source.
+  if (typeof source !== 'string') return 'operations';
+  const value = source.slice(0, 256).trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return value || 'operations';
 };
@@ -413,44 +551,93 @@ const knownSection = (section) => {
 // in state. Identity fields keep only the bounded clean shape
 // the recipient check accepts, role keeps only a known role,
 // grants keep only known permissions with plain date shapes,
-// and sound sections keep only known section names.
+// and sound sections keep only known section names. A refused
+// read drops the user, and the stored grants and sections
+// limit is the first 1000 of each, named here so the loss past
+// that limit is stated, never silent.
 const storedSoundUser = (user) => {
   if (!plainRow(user)) return null;
+  // A refused field read drops the user by name. It never
+  // rebuilds as absence, because absence would revive sound
+  // the refusal hid: no expiry, not revoked, unmuted, or all
+  // sections. The owner skips the grants read whole, the way
+  // the permission check bypasses grants for the owner, so a
+  // hostile grants shape can never mute the owner.
   const identity = (key) => {
-    const value = safeGet(user, key);
-    return typeof value === 'string' && value.length > 0
-      && value.length <= 256
-      && boundedCleanText(value, 256) === value ? value : null;
+    const read = readField(user, key);
+    if (!read.ok) return { refused: true, value: null };
+    const value = read.value;
+    return { refused: false,
+      value: typeof value === 'string' && value.length > 0
+        && value.length <= 256
+        && boundedCleanText(value, 256) === value ? value : null };
   };
-  const role = safeGet(user, 'role');
-  const grants = guardedRowList(safeGet(user, 'grants'), 100)
-    .filter(plainRow)
-    .map((grant) => {
-      const permission = safeGet(grant, 'permission');
-      if (!PERMISSION_CATALOGUE.includes(permission)
-        && !SPECIAL_PERMISSIONS.includes(permission)) return null;
-      const row = { permission };
-      for (const key of ['revokedAt', 'expiresAt', 'suspendedAt',
-        'recertifyBy', 'recertifiedAt']) {
-        const value = safeGet(grant, key);
-        // A date field present in any other shape drops the
-        // grant, never reads as no expiry or not revoked.
-        if (value !== undefined && value !== null
-          && !storedIsoAt(value)) return null;
-        row[key] = storedIsoAt(value);
+  const id = identity('id');
+  const userId = identity('userId');
+  if (id.refused || userId.refused) return null;
+  const role = readField(user, 'role');
+  if (!role.ok) return null;
+  const knownRole = typeof role.value === 'string'
+    && Object.hasOwn(ROLE_PERMISSIONS, role.value) ? role.value : null;
+  let grants = [];
+  const grantsRead = readField(user, 'grants');
+  if (!grantsRead.ok) return null;
+  if (knownRole !== OWNER_ROLE) {
+    if (grantsRead.value !== undefined && grantsRead.value !== null) {
+      if (!Array.isArray(grantsRead.value)) return null;
+      // The named stored limit is the first 1000 grants, the
+      // same limit eligibility applies to caller rows, so an
+      // honest grant past the old 100 slice survives.
+      const grantState = guardedRowListState(grantsRead.value, 1000);
+      if (grantState.refused || grantState.unreadable) return null;
+      for (const grant of grantState.rows.filter(plainRow)) {
+        const permission = readFieldStable(grant, 'permission');
+        if (!permission.ok) return null;
+        if (!PERMISSION_CATALOGUE.includes(permission.value)
+          && !SPECIAL_PERMISSIONS.includes(permission.value)) continue;
+        const row = { permission: permission.value };
+        let dropGrant = false;
+        for (const key of ['revokedAt', 'expiresAt', 'suspendedAt',
+          'recertifyBy', 'recertifiedAt']) {
+          const read = readFieldStable(grant, key);
+          if (!read.ok) return null;
+          // A date field present in any other shape drops the
+          // grant, never reads as no expiry or not revoked.
+          if (read.value !== undefined && read.value !== null
+            && !storedIsoAt(read.value)) { dropGrant = true; break; }
+          row[key] = storedIsoAt(read.value);
+        }
+        if (!dropGrant) grants.push(row);
       }
-      return row;
-    }).filter(Boolean);
-  const soundSections = safeGet(user, 'soundSections');
-  return { id: identity('id'), userId: identity('userId'),
-    role: typeof role === 'string'
-      && Object.hasOwn(ROLE_PERMISSIONS, role) ? role : null,
-    grants,
-    soundEnabled: safeGet(user, 'soundEnabled') === false ? false : true,
-    soundSections: Array.isArray(soundSections)
-      ? guardedRowList(soundSections, 100)
-        .map(canonicalSection).filter((name) => SECTIONS.includes(name))
-      : null };
+    }
+  }
+  const soundEnabled = readField(user, 'soundEnabled');
+  if (!soundEnabled.ok) return null;
+  const sectionsRead = readField(user, 'soundSections');
+  if (!sectionsRead.ok) return null;
+  let soundSections = null;
+  if (sectionsRead.value !== undefined && sectionsRead.value !== null) {
+    if (!Array.isArray(sectionsRead.value)) {
+      // A present sections value in any other shape reads as
+      // no sections, never as all sections.
+      soundSections = [];
+    } else {
+      // The named stored limit is the first 1000 sections, so
+      // an honest section past the old 100 slice survives. A
+      // refused section element drops the user by name.
+      const sectionState = guardedRowListState(sectionsRead.value, 1000);
+      if (sectionState.refused || sectionState.unreadable) return null;
+      soundSections = sectionState.rows.map(canonicalSection)
+        .filter((name) => SECTIONS.includes(name));
+    }
+  }
+  return { id: id.value, userId: userId.value, role: knownRole, grants,
+    // A present mute value in any shape other than boolean
+    // true or absent stays muted, never rebuilds as sound on.
+    soundEnabled: soundEnabled.value === true
+      || soundEnabled.value === undefined
+      || soundEnabled.value === null,
+    soundSections };
 };
 const boundedCount = (value, fallback) => (Number.isSafeInteger(value)
   && value >= fallback ? Math.min(value, 1000000000) : fallback);
@@ -531,32 +718,49 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
   // so a throwing getter drops only that user and never loses
   // the honest users beside it. A refused read is not an
   // absent field: the user hears no sound.
-  const readField = (user, key) => {
-    try { return { ok: true, value: user?.[key] }; }
-    catch { return { ok: false, value: undefined }; }
-  };
   return guardedRowList(users).filter((user) => {
     try {
       if (!boundedRecipient(user)) return false;
       const soundEnabled = readField(user, 'soundEnabled');
-      if (!soundEnabled.ok || soundEnabled.value === false) return false;
+      // Only boolean true or an absent value is unmuted. A
+      // present mute value in any other shape stays muted.
+      if (!soundEnabled.ok || !(soundEnabled.value === true
+        || soundEnabled.value === undefined
+        || soundEnabled.value === null)) return false;
       const soundSections = readField(user, 'soundSections');
       if (!soundSections.ok) return false;
-      if (Array.isArray(soundSections.value)
-        && !guardedRowList(soundSections.value, 100)
-          .map(canonicalSection).includes(canonical)) return false;
+      if (soundSections.value !== undefined
+        && soundSections.value !== null) {
+        if (!Array.isArray(soundSections.value)) return false;
+        const sectionState = guardedRowListState(soundSections.value, 1000);
+        if (sectionState.refused || sectionState.unreadable) return false;
+        if (!sectionState.rows.map(canonicalSection)
+          .includes(canonical)) return false;
+      }
       const role = readField(user, 'role');
+      if (!role.ok) return false;
       const grants = readField(user, 'grants');
-      if (!role.ok || !grants.ok) return false;
+      if (!grants.ok) return false;
+      // The owner is unfettered, so the grants contents
+      // pre-read skips the owner the way the permission check
+      // does. A hostile grants element can never mute the
+      // owner, while a refused grants field still drops.
+      if (role.value === OWNER_ROLE) return true;
       // A grants collection that cannot be read whole drops
       // the user, never reads as no grants beside a role pass.
+      // Length is read through the same guarded path, and a
+      // refused element inside the first 1000 present rows
+      // drops the user by name.
       if (grants.value !== undefined && grants.value !== null) {
         if (!Array.isArray(grants.value)) return false;
-        try {
-          for (const key of Object.keys(grants.value).slice(0, 1000)) {
-            if (/^\d+$/.test(key)) void grants.value[key];
+        const grantState = guardedRowListState(grants.value, 1000);
+        if (grantState.refused || grantState.unreadable) return false;
+        for (const grant of grantState.rows.filter(plainRow)) {
+          for (const key of ['permission', 'revokedAt', 'expiresAt',
+            'suspendedAt', 'recertifyBy', 'recertifiedAt']) {
+            if (!readFieldStable(grant, key).ok) return false;
           }
-        } catch { return false; }
+        }
       }
       return checkPermission({ role: role.value,
         grants: grants.value || [],
@@ -570,8 +774,18 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // and production injects real tools with Secure Vault credentials.
 // Every attempt writes a receipt or a dead letter record, and the
 // caller writes the audit trail entry from the returned record.
-export function createNotificationRouter({ registry = defaultToolRegistry(),
-  tools = {}, now = () => Date.now(), initialState = null } = {}) {
+export function createNotificationRouter(input = {}) {
+  // Constructor fields are read once through the guarded
+  // reader, so a throwing getter falls back by name instead
+  // of crashing construction.
+  const readInput = (key, fallback) => {
+    const read = readField(input, key);
+    return read.ok && read.value !== undefined ? read.value : fallback;
+  };
+  const registry = readInput('registry', defaultToolRegistry());
+  const tools = readInput('tools', {});
+  const now = readInput('now', () => Date.now());
+  const initialState = readInput('initialState', null);
   const referenceMs = guardedClockMs(now, Date.now());
   // A receipt is stamped after the send through the guarded
   // clock reader, falling back to the alert time, so a hostile
@@ -630,11 +844,30 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     return Number.isSafeInteger(value) && value <= 1000000000
       ? Math.max(max, value) : max;
   }, 0);
-  async function route({ severity, source, section = null,
-    soundUsers = [], force = false, existingAlert = null,
-    incidentId = null, stateChange = 'opened' }) {
+  async function route(input) {
+    // Route fields are read through the guarded stable reader,
+    // so a throwing or inconsistent getter refuses or falls
+    // back by name instead of crashing routing.
+    const fields = {};
+    for (const key of ['severity', 'source', 'section', 'soundUsers',
+      'force', 'existingAlert', 'incidentId', 'stateChange']) {
+      const read = ['soundUsers', 'existingAlert'].includes(key)
+        ? readField(input, key) : readFieldStable(input, key);
+      fields[key] = read.ok ? read.value : undefined;
+    }
+    const severity = fields.severity;
+    const section = fields.section === undefined ? null : fields.section;
+    const soundUsers = fields.soundUsers === undefined
+      ? [] : fields.soundUsers;
+    const force = Boolean(fields.force);
+    const existingAlert = fields.existingAlert === undefined
+      ? null : fields.existingAlert;
+    const incidentId = fields.incidentId === undefined
+      ? null : fields.incidentId;
+    const stateChange = fields.stateChange === undefined
+      ? 'opened' : fields.stateChange;
     const title = fixedAlertTitle(severity);
-    source = safeSource(source);
+    const source = safeSource(fields.source);
     if (!SEVERITIES.includes(severity)) return { ok: false, error: 'unknown_severity' };
     if (incidentId !== null && !validIncidentId(incidentId)) {
       return { ok: false, error: 'invalid_incident_identity' };
@@ -741,18 +974,20 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       .filter((channel) => ACTIVE_PUSH_CHANNELS.includes(channel));
     const sent = [];
     for (const channel of channels) {
-      const entry = safeGet(registry, channel);
+      const entryRead = readField(registry, channel);
+      const entry = entryRead.ok
+        ? cleanRegistryEntry(channel, entryRead.value) : null;
       const payload = lockScreenPayload(alert);
-      if (!entry || safeGet(entry, 'state') !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
+      if (!entry || entry.state !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
         const dead = { alertId: alert.id, channel, at: alert.at,
-          reason: !entry || safeGet(entry, 'state') !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+          reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
           payload };
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
         continue;
       }
       try {
-        const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
-          credentialRef: safeGet(entry, 'credentialRef'), payload });
+        const result = await safeGet(tools, channel)({ tool: entry.tool, scope: entry.scope,
+          credentialRef: entry.credentialRef, payload });
         const receipt = { alertId: alert.id, channel, at: receiptAt(alert),
           receiptId: guardedReceiptId(result), state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
@@ -848,16 +1083,18 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       let delivered = false; let dead = false;
       for (const channel of SEVERITY_ROUTES.board_blocking
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
-        const entry = safeGet(registry, channel);
-        if (!entry || safeGet(entry, 'state') !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
+        const entryRead = readField(registry, channel);
+        const entry = entryRead.ok
+          ? cleanRegistryEntry(channel, entryRead.value) : null;
+        if (!entry || entry.state !== 'wired' || typeof safeGet(tools, channel) !== 'function') {
           deadLetters.push({ alertId: alert.id, channel,
             at: new Date(at).toISOString(), escalation: alert.escalations,
-            reason: !entry || safeGet(entry, 'state') !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+            reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
             payload: lockScreenPayload(alert) }); dead = true; continue;
         }
         try {
-          const result = await safeGet(tools, channel)({ tool: safeGet(entry, 'tool'), scope: safeGet(entry, 'scope'),
-            credentialRef: safeGet(entry, 'credentialRef'), payload: lockScreenPayload(alert),
+          const result = await safeGet(tools, channel)({ tool: entry.tool, scope: entry.scope,
+            credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel, at: receiptAt(alert),
             receiptId: guardedReceiptId(result), state: 'escalated' });
@@ -901,7 +1138,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       deadLetters: deadLetters.map(copyRow),
       quietQueue: quietQueue.map(copyRow),
       suppressedEvents: suppressedEvents.map(copyRow),
-      registry: safeCopy(registry) || {} }) };
+      registry: cleanRegistry(registry) }) };
 }
 
 // Role based access control for every dashboard section and
@@ -970,38 +1207,100 @@ export const SEPARATION_OF_DUTIES = Object.freeze([
   Object.freeze(['access:administer', 'audit:administer']),
   Object.freeze(['users:administer', 'payments:administer']),
 ]);
-export function checkPermission({ role, grants = [], section, action,
-  purpose = null, caseReference = null, steppedUpAt = null, now = Date.now() }) {
-  const permission = `${section}:${action}`;
+// A grant date keeps only a plain calendar date shape, with
+// or without a time, validated as a real date. Any other
+// present shape, an object with a throwing conversion, a
+// symbol, or an invalid calendar date drops the grant by
+// name, never crashes and never reads as no expiry.
+const plainGrantDateMs = (value) => {
+  if (typeof value !== 'string' || value.length > 64) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+    .exec(value);
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const calendar = new Date(Date.UTC(Number(year), Number(month) - 1,
+    Number(day)));
+  if (calendar.getUTCFullYear() !== Number(year)
+    || calendar.getUTCMonth() !== Number(month) - 1
+    || calendar.getUTCDate() !== Number(day)) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+export function checkPermission(input) {
+  // Every input field is read through the guarded stable
+  // reader, and caller section, action and role text is
+  // bounded before
+  // echo: only a known permission and a known role ever ride a
+  // return shape, anything else echoes as null.
+  const fields = {};
+  for (const key of ['role', 'grants', 'section', 'action', 'purpose',
+    'caseReference', 'steppedUpAt', 'now']) {
+    const read = key === 'grants' ? readField(input, key)
+      : readFieldStable(input, key);
+    fields[key] = read.ok ? read.value : undefined;
+  }
+  const { role, section, action, purpose, caseReference } = fields;
+  const grants = fields.grants === undefined ? [] : fields.grants;
+  const now = typeof fields.now === 'number'
+    && Number.isFinite(fields.now) ? fields.now : Date.now();
+  const steppedUpAt = typeof fields.steppedUpAt === 'number'
+    && Number.isFinite(fields.steppedUpAt) ? fields.steppedUpAt : null;
+  const knownPermission = SECTIONS.includes(section)
+    && ACTIONS.includes(action) ? `${section}:${action}` : null;
+  const permission = knownPermission;
+  const echoRole = typeof role === 'string'
+    && Object.hasOwn(ROLE_PERMISSIONS, role) ? role : null;
   // The owner is unfettered in every section and action, with no
   // purpose gate, no case reference gate, no second approval
   // gate, and no step-up gate in this permission check. The
   // caller still writes the audit trail entry.
   if (isOwner(role)) return { ok: true, permission, via: 'owner_unfettered' };
-  if (!PERMISSION_CATALOGUE.includes(permission)) {
+  if (!knownPermission
+    || !PERMISSION_CATALOGUE.includes(knownPermission)) {
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
   // Grants are a caller collection, read through the guarded
-  // row list reader with guarded field reads, so an element or
-  // field getter that throws drops only that grant.
+  // row list reader. Each grant field is read into a plain
+  // snapshot through the stable reader, so a getter that
+  // changes its answer cannot flip a revoked or expired grant
+  // into a live one, and a refused field read drops only that
+  // grant.
   const grantRows = guardedRowList(grants, 1000).filter(plainRow)
-    .filter((g) => safeGet(g, 'permission') === permission
-      && !safeGet(g, 'revokedAt')
-      && (!safeGet(g, 'expiresAt')
-        || Date.parse(safeGet(g, 'expiresAt')) > now));
-  const suspended = grantRows.filter((g) => safeGet(g, 'suspendedAt')
-    || (safeGet(g, 'recertifyBy')
-      && Date.parse(safeGet(g, 'recertifyBy')) <= now
-      && !(safeGet(g, 'recertifiedAt')
-        && Date.parse(safeGet(g, 'recertifiedAt')) > now - 30 * 86400000)));
+    .map((grant) => {
+      const snapshot = {};
+      for (const key of ['permission', 'revokedAt', 'expiresAt',
+        'suspendedAt', 'recertifyBy', 'recertifiedAt']) {
+        const read = readFieldStable(grant, key);
+        if (!read.ok) return null;
+        snapshot[key] = read.value;
+      }
+      if (snapshot.permission !== permission) return null;
+      for (const key of ['revokedAt', 'expiresAt', 'suspendedAt',
+        'recertifyBy', 'recertifiedAt']) {
+        const value = snapshot[key];
+        snapshot[`${key}Ms`] = value === undefined || value === null
+          ? null : plainGrantDateMs(value);
+        if (value !== undefined && value !== null
+          && snapshot[`${key}Ms`] === null) return null;
+      }
+      return snapshot;
+    }).filter(Boolean)
+    .filter((g) => g.revokedAtMs === null
+      && (g.expiresAtMs === null || g.expiresAtMs > now));
+  const suspended = grantRows.filter((g) => g.suspendedAtMs !== null
+    || (g.recertifyByMs !== null && g.recertifyByMs <= now
+      && !(g.recertifiedAtMs !== null
+        && g.recertifiedAtMs > now - 30 * 86400000)));
   const liveGrants = grantRows.filter((g) => !suspended.includes(g));
   if (!rolePerms.includes(permission) && !liveGrants.length
     && suspended.length) {
-    return { ok: false, error: 'recertification_overdue', permission, role };
+    return { ok: false, error: 'recertification_overdue', permission,
+      role: echoRole };
   }
   if (!rolePerms.includes(permission) && !liveGrants.length) {
-    return { ok: false, error: 'permission_denied', permission, role };
+    return { ok: false, error: 'permission_denied', permission,
+      role: echoRole };
   }
   // Attribute conditions. Export and personal data actions need a
   // purpose and a case reference. Administer needs fresh step up.

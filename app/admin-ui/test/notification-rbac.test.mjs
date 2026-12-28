@@ -1183,3 +1183,278 @@ test('fix7 caller collection and text work bounded before the bound', async () =
   assert.equal(Date.now() - ackStarted < 1000, true);
   assert.equal(ack.alert.acknowledgedBy.length <= 128, true);
 });
+
+test('fix8 clean class is the full default ignorable set plus blanks', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  for (const cp of [0x180b, 0x180c, 0x180d, 0x180f, 0xfff0, 0xfff8,
+    0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xfffc, 0xfffd]) {
+    const ch = String.fromCodePoint(cp);
+    assert.equal(soundEligibleUsers('board',
+      [{ id: `user${ch}name`, role: 'owner' }], nowMs).length, 0,
+    `U+${cp.toString(16)}`);
+  }
+  // Ill formed identity hears no sound, honest text unchanged.
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'user\ud800name', role: 'owner' }], nowMs).length, 0);
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'renée-\u{1f514}', role: 'owner' }], nowMs).length, 1);
+  // Receipt and actor echo carry none of the shapes, and actor
+  // truncation never splits a surrogate pair.
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r\u180bx\u{1d173}y' }) },
+    now: () => nowMs });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.receipts[0].receiptId, null);
+  const ack = router.acknowledge(routed.alert.id,
+    `ops\u180blead${'a'.repeat(511)}\u{1f514}`);
+  assert.equal(ack.alert.acknowledgedBy.includes('\u180b'), false);
+  assert.equal(ack.alert.acknowledgedBy.isWellFormed(), true);
+  assert.equal(router.acknowledge(routed.alert.id,
+    'renée \u{1f514}').alert.acknowledgedBy, 'renée \u{1f514}');
+});
+
+test('fix8 refused reads never revive sound in rebuild or eligibility', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const routeSound = async (user, section = 'board') => {
+    const calls = [];
+    const router = createNotificationRouter({ registry: wiredRegistry(),
+      tools: { slack: async () => ({ receiptId: 'r' }),
+        sound: async (call) => { calls.push(call);
+          return { receiptId: 's' }; } },
+      now: () => nowMs });
+    await router.route({ severity: 'board_blocking', source: 'board',
+      section, soundUsers: [user] });
+    return calls.length;
+  };
+  const throwing = (object, key) => {
+    Object.defineProperty(object, key, { enumerable: true,
+      get() { throw new Error('boom'); } });
+    return object;
+  };
+  // Throwing grant date, soundEnabled and soundSections getters.
+  for (const key of ['revokedAt', 'expiresAt', 'suspendedAt',
+    'recertifyBy']) {
+    const grant = throwing({ permission: 'payments:view' }, key);
+    assert.equal(await routeSound({ id: 'viewer-user', role: 'viewer',
+      grants: [grant] }, 'payments'), 0, key);
+  }
+  assert.equal(await routeSound(throwing(
+    { id: 'owner-user', role: 'owner' }, 'soundEnabled')), 0);
+  assert.equal(await routeSound(throwing(
+    { id: 'owner-user', role: 'owner' }, 'soundSections')), 0);
+  // Throwing grants, grant element and role getters beside a
+  // role pass or a live grant.
+  assert.equal(await routeSound(throwing(
+    { id: 'viewer-user', role: 'viewer' }, 'grants')), 0);
+  const elementGrants = [{ permission: 'board:view' }];
+  throwing(elementGrants, '0');
+  assert.equal(await routeSound({ id: 'viewer-user', role: 'viewer',
+    grants: elementGrants }), 0);
+  assert.equal(await routeSound(throwing(
+    { id: 'viewer-user', grants: [{ permission: 'payments:view' }] },
+    'role'), 'payments'), 0);
+  // Grants length throw drops the user beside a role pass.
+  const lengthGrants = new Proxy([], {
+    get(target, property, receiver) {
+      if (property === 'length') throw new Error('boom');
+      return Reflect.get(target, property, receiver);
+    },
+    ownKeys() { return ['length']; },
+  });
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'viewer-user', role: 'viewer', grants: lengthGrants }],
+    nowMs).length, 0);
+  assert.equal(await routeSound({ id: 'viewer-user', role: 'viewer',
+    grants: lengthGrants }), 0);
+  // Owner is unfettered: a throwing grants element never mutes
+  // the owner, in eligibility or through route rebuild.
+  const ownerGrants = [{ permission: 'board:view' }];
+  throwing(ownerGrants, '0');
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'owner-user', role: 'owner', grants: ownerGrants }],
+    nowMs).length, 1);
+  assert.equal(await routeSound({ id: 'owner-user', role: 'owner',
+    grants: ownerGrants }), 1);
+  // A refused grants field itself still drops the owner.
+  assert.equal(await routeSound(throwing(
+    { id: 'owner-user', role: 'owner' }, 'grants')), 0);
+  // Honest users unchanged.
+  assert.equal(await routeSound({ id: 'owner-user', role: 'owner' }), 1);
+  assert.equal(await routeSound({ id: 'viewer-user', role: 'viewer',
+    grants: [{ permission: 'payments:view' }] }, 'payments'), 1);
+});
+
+test('fix8 direct permission reads are guarded, single and bounded', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  for (const grant of [
+    { permission: 'payments:view',
+      expiresAt: { toString() { throw new Error('boom'); } } },
+    { permission: 'payments:view',
+      recertifyBy: { toString() { throw new Error('boom'); } } },
+    { permission: 'payments:view', expiresAt: Symbol('x') },
+    { permission: 'payments:view', expiresAt: '2026-02-30T10:00:00.000Z' },
+  ]) {
+    assert.equal(checkPermission({ role: 'viewer', grants: [grant],
+      section: 'payments', action: 'view', now: nowMs }).ok, false);
+  }
+  // A revokedAt getter that changes its answer cannot flip a
+  // revoked grant into a live one.
+  let reads = 0;
+  const flipGrant = { permission: 'payments:view' };
+  Object.defineProperty(flipGrant, 'revokedAt', { enumerable: true,
+    get() { reads += 1;
+      return reads === 1 ? null : '2026-12-20T00:00:00.000Z'; } });
+  assert.equal(checkPermission({ role: 'viewer', grants: [flipGrant],
+    section: 'payments', action: 'view', now: nowMs }).ok, false);
+  // Honest grant unchanged.
+  assert.equal(checkPermission({ role: 'viewer',
+    grants: [{ permission: 'payments:view',
+      expiresAt: '2027-01-21T10:00:00.000Z' }],
+    section: 'payments', action: 'view', now: nowMs }).ok, true);
+  // Caller section, action and role echo is bounded.
+  const huge = 'x'.repeat(1000000);
+  const denied = checkPermission({ role: huge, grants: [],
+    section: huge, action: huge, now: nowMs });
+  assert.equal(denied.ok, false);
+  assert.equal(JSON.stringify(denied).length < 1000, true);
+});
+
+test('fix8 direct surfaces refuse hostile shapes by name', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Lock payload: throwing getters, inconsistent getters and an
+  // invalid calendar date.
+  const throwingSeverity = lockScreenPayload({
+    get severity() { throw new Error('boom'); },
+    id: 'alert-1', at: '2026-12-21T10:00:00.000Z' });
+  assert.equal(throwingSeverity.severity, null);
+  assert.equal(throwingSeverity.alertId, 'alert-1');
+  const throwingId = lockScreenPayload({ severity: 'board_blocking',
+    get id() { throw new Error('boom'); },
+    at: '2026-12-21T10:00:00.000Z' });
+  assert.equal(throwingId.alertId, null);
+  let severityReads = 0;
+  const flipSeverity = lockScreenPayload({
+    get severity() { severityReads += 1;
+      return severityReads === 1 ? 'board_blocking' : 'cosmetic'; },
+    id: 'alert-1', at: '2026-12-21T10:00:00.000Z' });
+  assert.equal(flipSeverity.severity, null);
+  assert.equal(flipSeverity.title, 'Operations alert');
+  assert.equal(lockScreenPayload({ id: 'alert-1',
+    severity: 'board_blocking',
+    at: '2026-02-30T10:00:00.000Z' }).at, null);
+  assert.equal(lockScreenPayload({ id: 'alert-1',
+    severity: 'board_blocking', at: '2026-12-21T10:00:00Z' }).at,
+  '2026-12-21T10:00:00Z');
+  // Registration: null registry, throwing registry entry and
+  // throwing argument fields refuse by name, never crash.
+  assert.equal(registerChannel(null, { channel: 'slack',
+    consent: 'owner', destinationLabel: 'dest' }).ok, false);
+  const throwingRegistry = {};
+  Object.defineProperty(throwingRegistry, 'slack', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  assert.equal(registerChannel(throwingRegistry, { channel: 'slack',
+    consent: 'owner', destinationLabel: 'dest' }).ok, false);
+  const throwingConsent = { channel: 'slack', destinationLabel: 'dest' };
+  Object.defineProperty(throwingConsent, 'consent', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  assert.equal(registerChannel(defaultToolRegistry(),
+    throwingConsent).ok, false);
+  // Credential reference dot segments refuse.
+  assert.equal(registerChannel(defaultToolRegistry(),
+    { channel: 'slack', consent: 'owner', destinationLabel: 'dest',
+      destinationVerified: true, credentialRef: 'vault:a/../../etc',
+      actor: 'ops' }).ok, false);
+  // Hand built registry: state echo cleaned, bad credential
+  // never reaches the tool.
+  const registry = wiredRegistry();
+  registry.slack.consent = 'yes\u001b[31m\u202eevil';
+  registry.slack.destinationLabel = 'dest\u001b[31m\u202eevil';
+  registry.slack.registeredBy = 'ops\u001b[31m\u202eevil';
+  registry.slack.credentialRef = 'vault:x\u001b[31m\u202eevil';
+  const calls = [];
+  const router = createNotificationRouter({ registry,
+    tools: { slack: async (call) => { calls.push(call);
+      return { receiptId: 'r' }; } },
+    now: () => nowMs });
+  const stateText = JSON.stringify(router.state().registry);
+  assert.equal(stateText.includes('\u001b'), false);
+  assert.equal(stateText.includes('\u202e'), false);
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, false);
+  assert.equal(calls.length, 0);
+  // Route source coercion is guarded and bounded.
+  const honest = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs });
+  const badSource = await honest.route({ severity: 'board_blocking',
+    section: 'board',
+    source: { toString() { throw new Error('boom'); } } });
+  assert.equal(badSource.ok, true);
+  assert.equal(badSource.alert.source, 'operations');
+  const hugeStarted = Date.now();
+  const hugeSource = await honest.route({ severity: 'degraded_quality',
+    section: 'board', source: 'x'.repeat(5000000) });
+  assert.equal(Date.now() - hugeStarted < 1000, true);
+  assert.equal(hugeSource.alert.source.length <= 48, true);
+});
+
+test('fix8 stored sound user mute shape and honest fields past 100', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const storedBase = { id: 'alert-9', severity: 'board_blocking',
+    source: 'board', section: 'board', incidentId: 'inc-1',
+    stateChange: 'opened', dedupeKey: 'opening-key',
+    acknowledgedAt: null, createdMs: nowMs - 3600000, occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z', escalations: 0,
+    ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  const storedRouter = (soundUsers) => createNotificationRouter({
+    registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs,
+    initialState: { alerts: [{ ...storedBase, soundUsers }] } });
+  // A stored mute in a non-boolean shape stays muted.
+  const muted = storedRouter([{ id: 'owner-user', role: 'owner',
+    soundEnabled: 'false' }]);
+  assert.equal(muted.state().alerts[0].soundUsers[0].soundEnabled, false);
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'owner-user', role: 'owner', soundEnabled: 'false' }],
+    nowMs).length, 0);
+  // Honest grant and section at position 101 survive. The named
+  // stored limit is the first 1000 grants and sections, the same
+  // limit eligibility applies to caller rows.
+  const manyGrants = Array.from({ length: 100 },
+    () => ({ permission: 'overview:view' }));
+  manyGrants.push({ permission: 'board:view' });
+  const grantRouter = storedRouter([{ id: 'viewer-user', role: 'viewer',
+    grants: manyGrants }]);
+  assert.equal(grantRouter.state().alerts[0].soundUsers[0].grants
+    .some((grant) => grant.permission === 'board:view'), true);
+  const manySections = Array.from({ length: 100 }, () => 'overview');
+  manySections.push('board');
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'owner-user', role: 'owner', soundSections: manySections }],
+    nowMs).length, 1);
+  const sectionRouter = storedRouter([{ id: 'owner-user', role: 'owner',
+    soundSections: manySections }]);
+  assert.equal(sectionRouter.state().alerts[0].soundUsers[0]
+    .soundSections.includes('board'), true);
+});
+
+test('fix8 dense caller collections stop at the present row limit', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const dense = Array.from({ length: 2000000 },
+    () => ({ id: 'owner-user', role: 'owner' }));
+  const started = Date.now();
+  const eligible = soundEligibleUsers('board', dense, nowMs);
+  assert.equal(eligible.length, 1000);
+  assert.equal(Date.now() - started < 1000, true,
+    `elapsed=${Date.now() - started}`);
+  const denseGrants = Array.from({ length: 2000000 },
+    () => ({ permission: 'payments:view' }));
+  const grantStarted = Date.now();
+  assert.equal(checkPermission({ role: 'viewer', grants: denseGrants,
+    section: 'payments', action: 'view', now: nowMs }).ok, true);
+  assert.equal(Date.now() - grantStarted < 1000, true,
+    `elapsed=${Date.now() - grantStarted}`);
+});
