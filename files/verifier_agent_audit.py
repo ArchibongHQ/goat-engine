@@ -64,8 +64,10 @@ Stdlib only.
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -195,10 +197,41 @@ def sha256_bytes(data):
 
 
 def atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(obj, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    """Write a JSON object through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written audit log behind,
+    and a fixed temp name could be planted as a hardlink or symlink
+    and written through, so the temp file is created exclusively in
+    the target folder, flushed and fsynced, given the existing file
+    mode with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp, keeps the
+    old target, and re-raises under the existing contract.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".verifier-agent-audit-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=1, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def new_log(date, run_id, invocation):
