@@ -99,3 +99,39 @@ Secure Vault connector only, never chat, files or logs.
    wait for his explicit approval to apply 0002 to main, with a fresh
    branch snapshot of main taken first as the rollback. Seed nothing
    on main.
+
+## Migration 0004 subscriber records
+
+Apply `0003_durable_collections.sql` and
+`0004_subscriber_records.sql` in filename order on a branch first.
+Verify both new tables have row security enabled and forced, the
+state version row exists at version 0, the owner index exists, and
+the application role can select, insert, update and delete records
+only under the service or administrator role. A user context must not
+read another owner record. No context must read nothing.
+
+Before the first Neon boot, stop the local writer, copy the local
+database and payments files, and dry-run the cutover import with
+`node app/db/scripts/import-local-subscriber-state.mjs --local-db
+<path> --payments <path>`. The dry run writes nothing and prints
+collection counts only. Compare those counts with the copied files.
+Apply only after owner approval, with `--apply
+--confirm-empty-neon`. The import refuses a non-empty target, commits
+once, reloads, and verifies counts. Only then set
+`GOAT_STORAGE_MODE=neon`, pooled `DATABASE_URL` and
+`GOAT_DB_SERVICE_USER_ID` in Coolify secrets or the approved secret
+store. Remove `GOAT_LOCAL_DB`, `GOAT_PAYMENTS_STORE_PATH` and
+`GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH` from the deployed environment.
+The application refuses to start when those local paths ride beside
+Neon mode, and staging or production refuses local development mode.
+Keep the copied local files read-only as cutover evidence. An old
+image that reads only local files is not a safe rollback after Neon
+writes, because it would hide newer Neon registrations and payments.
+
+Rollback starts from the pre-migration Neon branch. If the
+compensating script must run, export `subscriber_records` and
+`subscriber_state_meta`, verify row counts and the state version,
+stop the writer, run
+`app/db/migrations/compensating/0004_subscriber_records.down.sql`,
+then prove the restored branch or export can reload registration,
+entitlement, support and audit records before traffic returns.

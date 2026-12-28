@@ -1,8 +1,7 @@
-// GOAT AI public app, built and run locally first. No hosting, no money,
-// no subscriber data, no domain. Wires the real backend slices in memory:
-// chat tiers, Challenge, Code Hub, Loyalty. Persistence, auth (Clerk),
-// database (Neon) and payments (Paystack, Bachs) plug in at deploy time,
-// after the rebrand name is chosen. Run: node server.mjs (PORT, default 8788)
+// Public application. The deployed entry is app/main.mjs, which loads
+// subscriber records from Neon before creating this application.
+// Running this file directly is local development only. Staging and
+// production refuse to start here without injected Neon storage.
 import { createServer } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -96,7 +95,12 @@ export function installGracefulShutdown(server, {
     const force = setTimeout(() => {
       log('[shutdown] drain deadline hit, force-closing connections');
       server.closeAllConnections?.();
-      exit(0);
+      Promise.resolve(server.flushSubscriberStorage?.())
+        .then(() => exit(0))
+        .catch(() => {
+          log('[shutdown] subscriber storage flush failed');
+          exit(1);
+        });
     }, timeoutMs);
     force.unref?.();
     // Idle keep-alive sockets must not hold the drain open, and a
@@ -107,8 +111,15 @@ export function installGracefulShutdown(server, {
     server.close(() => {
       clearTimeout(force);
       clearInterval(sweep);
-      log('[shutdown] drained, exiting');
-      exit(0);
+      Promise.resolve(server.flushSubscriberStorage?.())
+        .then(() => {
+          log('[shutdown] drained, exiting');
+          exit(0);
+        })
+        .catch(() => {
+          log('[shutdown] subscriber storage flush failed');
+          exit(1);
+        });
     });
     server.closeIdleConnections?.();
   };
@@ -134,7 +145,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, subscriberStorage = null } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -159,7 +170,66 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     : cspWithClerkHost(clerkPage.frontendApi);
   const loadCurrentBoard = () => loadBoard({
     ...(boardDir === undefined ? {} : { dir: boardDir }), env, now: now() });
-  const db = createLocalDb({ path: dbPath });
+  if (deployed && subscriberStorage?.mode !== 'neon') {
+    throw new Error('subscriber_storage_neon_required_in_deployed_mode');
+  }
+  if (subscriberStorage?.mode === 'neon'
+    && (dbPath || env.GOAT_LOCAL_DB || env.GOAT_PAYMENTS_STORE_PATH)) {
+    throw new Error('subscriber_storage_local_path_forbidden_with_neon');
+  }
+  // The composition root loads one subscriber snapshot before the app
+  // starts. Mutations mark that snapshot dirty. The response gate
+  // below waits for the storage transaction, so identity, trial,
+  // referral, entitlement, payment, support, chat and audit writes do
+  // not report success before Neon commits them. A failed commit
+  // poisons this process on purpose: memory and Neon may differ, so
+  // later writes must stop until a restart reloads the stored truth.
+  let storageVersion = subscriberStorage?.version ?? null;
+  let storageDirty = false;
+  let storageError = null;
+  let storageCommitPromise = null;
+  let latestPaymentsState = subscriberStorage?.state?.paymentsState
+    ? structuredClone(subscriberStorage.state.paymentsState) : null;
+  let db;
+  const flushStorage = async () => {
+    if (!subscriberStorage) return;
+    if (storageError) throw storageError;
+    if (storageCommitPromise) {
+      await storageCommitPromise;
+      return flushStorage();
+    }
+    if (!storageDirty) return;
+    storageCommitPromise = (async () => {
+      while (storageDirty) {
+        storageDirty = false;
+        const result = await subscriberStorage.commit({
+          localDb: structuredClone(db.data),
+          paymentsState: latestPaymentsState
+            ? structuredClone(latestPaymentsState) : null,
+          expectedVersion: storageVersion,
+        });
+        storageVersion = result.version;
+      }
+    })().catch((error) => {
+      storageError = error;
+      throw error;
+    }).finally(() => { storageCommitPromise = null; });
+    return storageCommitPromise;
+  };
+  const scheduleStorageCommit = () => {
+    if (!subscriberStorage) return;
+    // Mark dirty only. The response gate and graceful shutdown own
+    // the commit boundary, so a handler that saves and then awaits
+    // outside work does not publish an intermediate state on a
+    // microtask before the operation finishes.
+    storageDirty = true;
+  };
+  db = createLocalDb({
+    path: subscriberStorage ? null : dbPath,
+    initialData: subscriberStorage?.state?.localDb || null,
+    onSave: subscriberStorage ? scheduleStorageCommit : null,
+    mode: subscriberStorage?.mode || null,
+  });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
     bachsEnabled: env.BACHS_STAGED_ENABLED === '1',
@@ -225,10 +295,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // secret in test mode, the local placeholder otherwise.
   const billing = createPayments({
     now: () => now().getTime(), env,
-    // Persistence seam: unset keeps in-memory billing. A path makes
-    // entitlement and webhook replay survive a localhost restart.
-    // The Neon adapter replaces the file store at deploy, gated.
-    store: env.GOAT_PAYMENTS_STORE_PATH ? createFileStore(env.GOAT_PAYMENTS_STORE_PATH) : null,
+    // Persistence seam: subscriber storage is the production path.
+    // The file store remains only for labelled local development.
+    store: subscriberStorage ? {
+      load: () => (latestPaymentsState ? structuredClone(latestPaymentsState) : null),
+      save: (state) => {
+        latestPaymentsState = structuredClone(state);
+        scheduleStorageCommit();
+      },
+    } : env.GOAT_PAYMENTS_STORE_PATH ? createFileStore(env.GOAT_PAYMENTS_STORE_PATH) : null,
     webhookSecret: env.PAYSTACK_SECRET_KEY
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret'),
     bachsWebhookSecret: env.BACHS_WEBHOOK_SECRET
@@ -315,9 +390,20 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // silently carried into a handler that later trusts the body.
   const unknownFields = (body, allowed) =>
     Object.keys(body).filter((k) => !allowed.includes(k));
-  const json = (res, code, body) => {
-    res.writeHead(code, { 'content-type': 'application/json' });
+  const sendJson = (res, code, body) => {
+    if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
+  };
+  const json = (res, code, body) => {
+    if (!subscriberStorage) return sendJson(res, code, body);
+    flushStorage()
+      .then(() => sendJson(res, code, body))
+      .catch(() => sendJson(res, 503, {
+        ok: false,
+        error: 'subscriber_storage_unavailable',
+        note: 'The write was not confirmed by subscriber storage. Retry after the service reloads stored state.',
+      }));
+    return res;
   };
   const readBody = (req) => new Promise((resolve) => {
     let data = '';
@@ -347,6 +433,38 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const apiIdempotency = createIdempotencyStore({ now: () => now().getTime() });
 
   const server = createServer(async (req, res) => {
+    if (subscriberStorage) {
+      const originalEnd = res.end.bind(res);
+      const originalWriteHead = res.writeHead.bind(res);
+      let ending = false;
+      let pendingHead = null;
+      // Hold explicit headers until storage commits. Otherwise a
+      // direct page route could send a success status before the
+      // storage failure is known, and the status could not change.
+      res.writeHead = (statusCode, statusMessage, headers) => {
+        pendingHead = [statusCode, statusMessage, headers];
+        res.statusCode = statusCode;
+        return res;
+      };
+      res.end = (chunk, encoding, callback) => {
+        if (ending) return originalEnd(chunk, encoding, callback);
+        ending = true;
+        flushStorage()
+          .then(() => {
+            if (pendingHead) originalWriteHead(...pendingHead);
+            originalEnd(chunk, encoding, callback);
+          })
+          .catch(() => {
+            if (!res.headersSent) {
+              originalWriteHead(503, { 'content-type': 'application/json' });
+            }
+            originalEnd(JSON.stringify({
+              ok: false, error: 'subscriber_storage_unavailable',
+            }), callback);
+          });
+        return res;
+      };
+    }
     // Security headers on every response. HSTS only in production,
     // where TLS is terminated at the edge; sending it from a plain
     // HTTP localhost would pin a broken scheme in the browser.
@@ -510,7 +628,19 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return v1Error('not_found', 404,
           'No such v1 route. See GET /api/v1/capabilities for the catalog.');
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, storageError ? 503 : 200, {
+        ok: !storageError,
+        mode: subscriberStorage?.mode || 'local-development',
+        storageLabel: subscriberStorage?.label || 'Local development only',
+        storageVersion,
+        envMode,
+        money: false,
+        subscriberData: subscriberStorage?.mode === 'neon',
+        app: 'public',
+        buildId,
+        database: db.mode,
+        counts: db.counts(),
+      });
       // Q84: first ten minutes. Progress from server account state.
       if (path === '/api/onboarding' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
@@ -1506,7 +1636,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     }
   });
   server.draining = false;
-  server.goat = { db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger };
+  server.flushSubscriberStorage = flushStorage;
+  server.goat = {
+    db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger,
+    storage: subscriberStorage ? {
+      mode: subscriberStorage.mode,
+      label: subscriberStorage.label,
+      get version() { return storageVersion; },
+      get error() { return storageError; },
+      flush: flushStorage,
+    } : {
+      mode: db.mode,
+      label: 'Local development only',
+      version: null,
+      error: null,
+      flush: flushStorage,
+    },
+  };
   return server;
 }
 

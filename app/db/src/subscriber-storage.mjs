@@ -531,8 +531,12 @@ function createLocalStore({ path = null } = {}) {
       fsyncSync(fd);
     } finally { closeSync(fd); }
     renameSync(tmp, path);
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    // Directory fsync is unavailable on Windows (EPERM on a read-only
+    // directory handle). POSIX keeps the durability fence.
+    if (process.platform !== 'win32') {
+      const dirFd = openSync(dirname(path), 'r');
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    }
   };
   return {
     mode: path ? 'local-development-file' : 'local-development-memory',
