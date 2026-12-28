@@ -13,7 +13,14 @@ import { BOARD_CATEGORY_VERSION, loadBoard } from '../board-feed.mjs';
 import { CATEGORY_DEFS, signBundle } from '../../board-product/src/index.js';
 
 const DAY = 24 * 3600e3;
-const START = Date.parse('2026-12-24T05:00:00Z'); // 06:00 in Lagos.
+const START = Date.parse('2026-12-23T06:00:00Z'); // 07:00 in Lagos, signup day.
+// Test-change-reason: Peter four-step Free Trial, landed 26 December
+// 2026. The signup day sends nothing. The next day, while the trial
+// is still active, the 3 odds code shows once for 24 hours on the
+// signed-in board and dashboard. This journey signs up on 23 December
+// and reveals the next-day signed board on 24 December at 06:00 Lagos,
+// one hour before the 24 hour trial ends.
+const NEXT_DAY = Date.parse('2026-12-24T05:00:00Z'); // 06:00 in Lagos, next day.
 const DATE = '2026-12-24';
 const fakeKeys = generateKeyPairSync('ed25519');
 const fakePublicKey = fakeKeys.publicKey.export({ type: 'spki', format: 'pem' });
@@ -150,12 +157,6 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal((await call('/api/auth/me', { token: friend.token })).body.user.email, friend.email);
     assert.equal((await call('/api/auth/me')).status, 401);
 
-    const anonymousBoard = await call('/api/board');
-    assert.equal(anonymousBoard.body.access, 'summary');
-    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE03'));
-    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE55'));
-    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FORGED'));
-
     const trial = await call('/api/trial/start', { method: 'POST', token: friend.token, body: {} });
     assert.equal(trial.status, 201, JSON.stringify(trial.body));
     assert.equal(trial.body.trial.cardRequired, false);
@@ -165,16 +166,26 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(trialAgain.status, 422);
     assert.equal(trialAgain.body.reason, 'trial_already_used');
 
+    clock = NEXT_DAY;
+    await login(friend);
+    await login(referrer);
+    const anonymousBoard = await call('/api/board');
+    assert.equal(anonymousBoard.body.access, 'summary');
+    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE03'));
+    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE55'));
+    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FORGED'));
     const revealed = await call('/api/board', { token: friend.token });
     assert.equal(revealed.body.access, 'summary');
     assert.deepEqual(revealed.body.slips.map((s) => s.code), ['FAKE03']);
     assert.ok(!JSON.stringify(revealed.body).includes('FAKE55'));
     assert.ok(!JSON.stringify(revealed.body).includes('FAKE33'));
+    // The code stays visible for 24 hours on the signed-in board and
+    // dashboard, then disappears for good.
     const revealedAgain = await call('/api/board', { token: friend.token });
-    assert.deepEqual(revealedAgain.body.slips, []);
-    assert.equal(revealedAgain.body.freeTrialRevealState, 'already-revealed');
-    assert.ok(!JSON.stringify(revealedAgain.body).includes('FAKE03'));
-    assert.ok(!JSON.stringify((await call('/api/dashboard', { token: friend.token })).body).includes('FAKE03'));
+    assert.deepEqual(revealedAgain.body.slips.map((s) => s.code), ['FAKE03']);
+    assert.equal(revealedAgain.body.freeTrialRevealState, 'revealed');
+    const trialDashboard = await call('/api/dashboard', { token: friend.token });
+    assert.ok(JSON.stringify(trialDashboard.body).includes('FAKE03'));
 
     const mine = await call('/api/referral', { token: referrer.token });
     assert.equal(mine.status, 200, JSON.stringify(mine.body));
@@ -212,11 +223,11 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
 
     const friendPass = await entitlement(friend);
     assert.equal(friendPass.tier, 'odogwu');
-    assert.equal(friendPass.expiresAt, START + 33 * DAY);
+    assert.equal(friendPass.expiresAt, NEXT_DAY + 33 * DAY);
     const referrerPass = await entitlement(referrer);
     assert.equal(referrerPass.tier, 'jjc');
     assert.equal(referrerPass.source, 'referral');
-    assert.equal(referrerPass.expiresAt, START + 3 * DAY);
+    assert.equal(referrerPass.expiresAt, NEXT_DAY + 3 * DAY);
     const rewardedReferral = await call('/api/referral', { token: referrer.token });
     assert.equal(rewardedReferral.body.pending, 0);
     assert.equal(rewardedReferral.body.joined, 1);
@@ -226,8 +237,8 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
       method: 'POST', body: { reference: checkout.body.checkout.reference },
     });
     assert.equal(replay.body.deduped, true);
-    assert.equal((await entitlement(friend)).expiresAt, START + 33 * DAY);
-    assert.equal((await entitlement(referrer)).expiresAt, START + 3 * DAY);
+    assert.equal((await entitlement(friend)).expiresAt, NEXT_DAY + 33 * DAY);
+    assert.equal((await entitlement(referrer)).expiresAt, NEXT_DAY + 3 * DAY);
 
     const paidBoard = await call('/api/board', { token: friend.token });
     assert.equal(paidBoard.body.access, 'full');
@@ -296,8 +307,8 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
       'session issued before restart must survive the local file store restart');
     await login(referrer);
     await login(friend);
-    assert.equal((await entitlement(friend)).expiresAt, START + 33 * DAY);
-    assert.equal((await entitlement(referrer)).expiresAt, START + 3 * DAY);
+    assert.equal((await entitlement(friend)).expiresAt, NEXT_DAY + 33 * DAY);
+    assert.equal((await entitlement(referrer)).expiresAt, NEXT_DAY + 3 * DAY);
     assert.equal((await call('/api/referral', { token: referrer.token })).body.joined, 1);
     assert.equal((await call('/api/trial/start', {
       method: 'POST', token: friend.token, body: {},
@@ -311,14 +322,14 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(restartedSupport.body.threads[0].reference, supportReference);
     assert.equal(restartedSupport.body.threads[0].messages.length, 2);
 
-    clock = START + 36 * DAY;
+    clock = NEXT_DAY + 36 * DAY;
     await login(friend);
     const gracePass = await entitlement(friend);
     assert.equal(gracePass.tier, 'odogwu');
     assert.equal(gracePass.grace, true);
-    assert.equal(gracePass.graceEndsAt, START + 40 * DAY);
+    assert.equal(gracePass.graceEndsAt, NEXT_DAY + 40 * DAY);
 
-    clock = START + 41 * DAY;
+    clock = NEXT_DAY + 41 * DAY;
     await login(friend);
     writeFileSync(join(boardDir, 'signed-bundle.json'), JSON.stringify(fakeSignedEnvelope({
       date: '2027-02-03', sequence: 54,
