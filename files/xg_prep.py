@@ -60,8 +60,10 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -273,21 +275,48 @@ def _run_cli_chunk(cli_path, teams_file, n, sources, out_path, cache_dir,
 
 
 def _write_manifest(manifest_path, manifest):
-    """Write the prep manifest atomically (tmp sibling + os.replace).
+    """Write the prep manifest atomically through an exclusive temp.
 
     A plain open("w") truncates the existing manifest before the new
     JSON lands, so a concurrent reader (the morning join, or a test
     polling for the "started" manifest) can observe an empty/partial
     file and die on JSONDecodeError. Writing a temp file in the same
     directory and renaming it over the manifest means readers only
-    ever see a complete old or complete new manifest.
+    ever see a complete old or complete new manifest. A fixed temp
+    name could be planted as a hardlink or symlink and written
+    through, so the temp file is created exclusively in the target
+    folder, flushed and fsynced, given the existing file mode with
+    special bits masked (0o644 for a new file or a symlink target),
+    then moved over the target with os.replace. The byte format is
+    unchanged: indent 1, key order kept, default ascii escaping, no
+    trailing newline. A failure removes only this temp and keeps the
+    old target, under the existing contract: errors propagate to
+    callers, nothing is swallowed.
     """
-    tmp_path = manifest_path + ".tmp"
-    with open(tmp_path, "w") as f:
-        json.dump(manifest, f, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp_path, manifest_path)
+    folder = os.path.dirname(os.path.abspath(manifest_path))
+    try:
+        mode = stat.S_IMODE(os.lstat(manifest_path).st_mode) & 0o777
+        if os.path.islink(manifest_path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".xg-prep-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, manifest_path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 # --- D-56: kill handling -------------------------------------------------
