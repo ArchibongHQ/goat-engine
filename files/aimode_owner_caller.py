@@ -72,11 +72,17 @@ def _load_record(run_dir):
 
 def _job_for(run_dir, board_date, generation_id, pack, batch_size,
              lease_seconds):
-    """Create the daily job, or resume the saved one exactly.
+    """Create the daily job, or resume the saved one and expand it.
 
-    A saved record for another date or generation, or whose task
-    identity set no longer matches the pack, raises by name instead
-    of silently rebuilding and losing acquisition state.
+    A saved record for another date or generation raises by name.
+    Fixture expansion between early and main passes is lawful: new
+    pack tasks merge pending through expand_job in run_owner_stage,
+    saved tasks absent from the pack are retained and still gate,
+    and synthetic excluded tasks stay terminal with their reason.
+    An overlapping task id whose event, field, side or exact query
+    no longer matches raises, so a different question can never
+    inherit a consumed identity. The returned task list is the
+    union, so evidence for a retained task stays usable.
     """
     tasks = tasks_from_tiers(pack)
     record = _load_record(run_dir)
@@ -90,14 +96,20 @@ def _job_for(run_dir, board_date, generation_id, pack, batch_size,
             "saved owner job is for %r %r, not %r %r" % (
                 record.get("board_date"), record.get("generation_id"),
                 board_date, generation_id))
-    saved_ids = {t["task_id"] for t in record["tasks"]}
-    pack_ids = {t["task_id"] for t in tasks}
-    if saved_ids != pack_ids:
-        raise ValueError(
-            "pack tasks do not match saved owner job: only in pack "
-            "%r, only in job %r" % (sorted(pack_ids - saved_ids),
-                                    sorted(saved_ids - pack_ids)))
-    return load_job(record), tasks
+    saved = {t["task_id"]: t for t in record["tasks"]}
+    for task in tasks:
+        prior = saved.get(task["task_id"])
+        if prior is None:
+            continue
+        for key in ("event_id", "field", "side", "query"):
+            if prior.get(key) != task.get(key):
+                raise ValueError(
+                    "pack task %r %s %r does not match saved owner "
+                    "job %r" % (task["task_id"], key,
+                                task.get(key), prior.get(key)))
+    union = list(record["tasks"]) + [
+        t for t in tasks if t["task_id"] not in saved]
+    return load_job(record), union
 
 
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
@@ -127,13 +139,18 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
 
     # One attempt per task per caller run: a task with no evidence
     # returns to pending by name and waits for the next run, it is
-    # never retried inside this call until the day runs out.
+    # never retried inside this call until the day runs out. Absent
+    # evidence is not a shard attempt, so no retry cap applies here
+    # and repeated no-evidence runs can never terminalise a task
+    # unavailable or open the gate with zero consumed.
     max_batches = max(1, -(-len(tasks) // batch_size))
     result = run_owner_stage(pack, board_date, generation_id,
                              agent_id, runner, now,
                              pace_seconds=0, batch_size=batch_size,
                              lease_seconds=lease_seconds,
-                             max_batches=max_batches, job=job)
+                             max_batches=max_batches, job=job,
+                             max_attempts=None,
+                             missing_reason="evidence_not_yet_gathered")
     if not result["claimed"]:
         return {"exit_code": 3, "claimed": False,
                 "owner": result["owner"],
