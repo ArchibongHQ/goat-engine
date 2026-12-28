@@ -139,5 +139,30 @@ class OracleNativeSlipsTest(unittest.TestCase):
         self.assertEqual(excluded, [])
         self.assertEqual(chosen[0]["p_stats_push"], 0.2)
 
+    def test_specials_exact_booking_identity(self):
+        # Lane 4321: shots on target and other specials carry
+        # the exact triple market, specifier, outcome.
+        verdict = _verdict(1, family="shots_on_target",
+                           market="Team Shots on Target",
+                           outcome="Over 4.5")
+        verdict["bookAs"]["specifier"] = "total=4.5"
+        chosen, excluded = native.chosen_from_arbiter_finals([verdict])
+        self.assertEqual(excluded, [])
+        self.assertEqual(chosen[0]["story"], "SHOTS")
+        self.assertEqual(chosen[0]["booking_identity"], {
+            "market_name": "Team Shots on Target",
+            "specifier": "total=4.5",
+            "selection_desc": "Over 4.5"})
+        self.assertEqual(
+            chosen[0]["key"],
+            "Team Shots on Target|total=4.5|Over 4.5")
+
+    def test_missing_booking_identity_excluded_by_name(self):
+        verdict = _verdict(1, market="", outcome="")
+        chosen, excluded = native.chosen_from_arbiter_finals([verdict])
+        self.assertEqual(chosen, [])
+        self.assertIn("missing exact booking identity",
+                      excluded[0]["reason"])
+
 if __name__ == "__main__":
     unittest.main()

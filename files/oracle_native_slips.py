@@ -286,6 +286,20 @@ def chosen_from_arbiter_finals(verdicts):
         market = book.get("market_name") or v.get("market")
         outcome = book.get("selection_desc") or v.get("outcome")
         specifier = book.get("specifier") or v.get("specifier") or ""
+        # Exact booking identity is the triple market name,
+        # specifier, outcome (lane 4321). Market id is output
+        # only, never the key. A leg without market or outcome
+        # cannot book and is excluded by name, never guessed.
+        market = str(market).strip() if market is not None else ""
+        outcome = str(outcome).strip() if outcome is not None else ""
+        specifier = str(specifier).strip()
+        if not market or not outcome:
+            excluded.append({
+                "fixture": name,
+                "reason": "missing exact booking identity; "
+                          "market name and outcome are required, "
+                          "specifier may be empty"})
+            continue
         if banned_direction(market, outcome, specifier):
             excluded.append({"fixture": name,
                              "reason": "banned direction %s %s, "
@@ -366,6 +380,9 @@ def chosen_from_arbiter_finals(verdicts):
             "book_as": {"market_name": market,
                         "specifier": specifier,
                         "selection_desc": outcome},
+            "booking_identity": {"market_name": market,
+                                 "specifier": specifier,
+                                 "selection_desc": outcome},
             "chance_provenance": "arbiter_final_confidence_mapped, "
                                  "not native stats story chance",
         })
