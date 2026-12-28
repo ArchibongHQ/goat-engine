@@ -42,6 +42,13 @@ def parse_old_codes(specs):
         if not sep or not name or not code:
             raise ValueError(
                 f"--old-code must be 'Slip name=CODE', got {spec!r}")
+        # The name prints verbatim in the plain revised note
+        # (lane 4805): a control character such as a newline
+        # could inject a planted instruction line into the
+        # do-not-place safety text, so refuse it at parse.
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+            raise ValueError(
+                "--old-code name must not hold control characters")
         if "feeling lucky" in name.lower():
             raise ValueError(
                 "the Feeling Lucky code is never listed in board "
@@ -77,8 +84,12 @@ def assert_disjoint(pairs, new_codes):
     One code in two cases is one code (lane 4773), and a new
     code value may be comma-joined, so both sides compare by
     upper-case part. A cancelled code can never ride again as
-    a new code in another case or inside a joined value.
+    a new code in another case or inside a joined value. A
+    plain string new_codes is one code value (lane 4805),
+    never a list of characters to walk past the guard.
     """
+    if isinstance(new_codes, str):
+        new_codes = [new_codes]
     new = set()
     for c in new_codes or []:
         if isinstance(c, str) and c.strip():
