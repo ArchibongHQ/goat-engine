@@ -111,3 +111,25 @@ test('malformed and non-Neon config fail closed, zero network, no secret echo', 
   }
   assert.equal(calls, 0);
 });
+
+test('production naming wins over explicit local placeholder, zero network', async () => {
+  // Lane 4538 census: the client placeholder is the only Neon
+  // ok true placeholder producer. A stray local flag in a deployed
+  // environment must never turn an absent database into success.
+  for (const env of [
+    { NEON_LOCAL_PLACEHOLDER: '1', NODE_ENV: 'production' },
+    { NEON_LOCAL_PLACEHOLDER: '1', GOAT_ENV: 'production' },
+  ]) {
+    let calls = 0;
+    const db = createNeonDatabaseClient({ env, fetchImpl: async () => { calls++; throw new Error('net'); } });
+    const q = await db.neonQuery('select 1');
+    assert.equal(q.ok, false);
+    assert.equal(q.mode, 'vendor-error');
+    assert.equal(q.reason, 'missing_configuration');
+    const rls = await db.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
+      statements: [{ sql: 'SELECT 1', params: [] }] });
+    assert.equal(rls.ok, false);
+    assert.equal(rls.reason, 'missing_configuration');
+    assert.equal(calls, 0);
+  }
+});

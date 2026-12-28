@@ -5,8 +5,9 @@
 // (PR 429 policy boundary, blocker 2). Keys arrive through env /
 // Secure Vault at deploy, never in code, chat or logs. Unconfigured
 // fails closed: the labelled local placeholder shape is returned only
-// when NEON_LOCAL_PLACEHOLDER=1 is set explicitly, so an absent
-// database can never read as success outside local development.
+// when NEON_LOCAL_PLACEHOLDER=1 is set explicitly outside production,
+// so an absent database can never read as success in a deployed
+// environment, even with a stray local flag present.
 // Tests inject fetchImpl, so no test touches the network.
 import { buildRlsTransaction } from './rls.mjs';
 
@@ -26,7 +27,8 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
     }
   };
   const placeholder = (detail) => ({ ok: true, mode: 'local-placeholder', kind: 'neon', ...detail });
-  const localPlaceholder = () => env.NEON_LOCAL_PLACEHOLDER === '1';
+  const localPlaceholder = () => env.NEON_LOCAL_PLACEHOLDER === '1'
+    && env.NODE_ENV !== 'production' && env.GOAT_ENV !== 'production';
   const missing = () => ({ ok: false, mode: 'vendor-error', vendor: 'database',
     reason: 'missing_configuration', rows: [] });
   // SQL over HTTP host rule (lane 4437, proven 18 December 2026): the
