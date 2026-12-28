@@ -75,7 +75,12 @@ class TestAttach(unittest.TestCase):
             out["coverage"]["espn_fixture_discovery"]["present"], 1)
         entry = [e for e in out["consumption_ledger"]
                  if e["family"] == "espn_fixture_discovery"][0]
-        self.assertTrue(entry["consumed"])
+        # Audit-only family: presence is not consumption. The row
+        # stays unread until a downstream consumer reads it.
+        self.assertEqual(entry["present"], 1)
+        self.assertEqual(entry["consumed"], 0)
+        self.assertEqual(entry["unread"], 1)
+        self.assertEqual(entry["affected"], 0)
 
     def test_missing_family_named_honestly(self):
         events = [event()]
@@ -116,7 +121,8 @@ class TestAttach(unittest.TestCase):
     def test_language_model_context_unverified_and_no_price(self):
         events = [event()]
         ref.attach_restored_context(
-            events, record("google_ai_mode"), retrieved_at=NOW)
+            events, record("google_ai_mode", value={"lean": "home"}),
+            retrieved_at=NOW)
         row = events[0]["restored_endpoint_context"]["google_ai_mode"]
         self.assertTrue(row["unverified"])
         self.assertGreater(row["weight"], 0.0)
@@ -202,7 +208,8 @@ class TestAttach(unittest.TestCase):
         first = {"eventId": "sr:match:12345678", "home": "Alpha FC",
                  "away": "Beta United", "retrieved_at": NOW,
                  "source": "first lawful source",
-                 "value": {"note": "synthetic context"}}
+                 "value": {"note": "synthetic context",
+                           "lean": "home"}}
         duplicates = [dict(first, source="x" * 5000)
                       for _ in range(149)]
         duplicates.append(dict(first, source=["y"] * 5000))
@@ -413,7 +420,8 @@ class TestAttach(unittest.TestCase):
         first = {"eventId": "sr:match:12345678", "home": "Alpha FC",
                  "away": "Beta United", "retrieved_at": NOW,
                  "source": "first lawful source",
-                 "value": {"note": "synthetic context"}}
+                 "value": {"note": "synthetic context",
+                           "lean": "home"}}
         unknown = dict(first, eventId="sr:match:unknown",
                        source="unknown source")
         summary = ref.attach_restored_context(
@@ -1483,6 +1491,186 @@ class TestLivescoreProducerTiming(unittest.TestCase):
                 producer=lambda *a: calls.append(a))
             self.assertEqual(out["status"], "refused")
             self.assertEqual(calls, [])
+
+
+class TestConsumptionLedgerRepair(unittest.TestCase):
+    def entry(self, out, family):
+        return [e for e in out["consumption_ledger"]
+                if e["family"] == family][0]
+
+    def test_decision_present_consumed_one_affected_nonzero(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange",
+                           value={"lean": "home"}),
+            retrieved_at=NOW)
+        row = self.entry(out, "betfair_exchange")
+        self.assertEqual(row["present"], 1)
+        self.assertEqual(row["consumed"], 1)
+        self.assertEqual(row["affected"], 1)
+        self.assertEqual(row["unread"], 0)
+        self.assertTrue(
+            events[0]["restored_decision_signal"]["affects_selections"])
+
+    def test_decision_zero_lean_consumed_one_affected_zero(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange",
+                           value={"lean": "nowhere"}),
+            retrieved_at=NOW)
+        row = self.entry(out, "betfair_exchange")
+        self.assertEqual(row["consumed"], 1)
+        self.assertEqual(row["affected"], 0)
+        self.assertFalse(
+            events[0]["restored_decision_signal"]["affects_selections"])
+
+    def test_audit_only_family_affected_zero(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("sky_sports_fixture_discovery"),
+            retrieved_at=NOW)
+        row = self.entry(out, "sky_sports_fixture_discovery")
+        self.assertEqual(row["consumed"], 0)
+        self.assertEqual(row["affected"], 0)
+        self.assertEqual(row["unread"], 1)
+
+    def test_missing_prints_not_publicly_available(self):
+        events = [event()]
+        out = ref.attach_restored_context(events, {},
+                                          retrieved_at=NOW)
+        block = events[0]["restored_endpoint_context"]
+        self.assertEqual(block["espn_fixture_discovery"]["display"],
+                         "Not publicly available")
+        row = self.entry(out, "espn_fixture_discovery")
+        self.assertEqual(row["display"], "Not publicly available")
+
+    def test_duplicate_rows_first_wins_named_and_counted_once(self):
+        # Main's later signed duplicate rule (first wins, later
+        # duplicates named, never silently dropped) stands on the
+        # restack; the ledger counts the surviving row once.
+        events = [event()]
+        rows = record("betfair_exchange",
+                      value={"lean": "home"})["betfair_exchange"]
+        dup = dict(rows[0], source="second route")
+        out = ref.attach_restored_context(
+            events, {"betfair_exchange": [rows[0], dup]},
+            retrieved_at=NOW)
+        row = self.entry(out, "betfair_exchange")
+        self.assertEqual(row["present"], 1)
+        self.assertEqual(row["consumed"], 1)
+        self.assertEqual(row["affected"], 1)
+        block = events[0]["restored_endpoint_context"][
+            "betfair_exchange"]
+        self.assertEqual(block["status"], "present")
+        self.assertEqual(block["source"], "synthetic lawful route")
+        self.assertEqual(block["duplicate_records"], 1)
+        self.assertEqual(block["duplicate_sources"], ["second route"])
+
+    def test_naive_retrieved_time_refused_by_name(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange",
+                           value={"lean": "home"},
+                           retrieved_at="2026-12-21T05:30:00"),
+            retrieved_at=NOW)
+        block = events[0]["restored_endpoint_context"][
+            "betfair_exchange"]
+        self.assertEqual(block["status"], "missing")
+        self.assertIn("naive", block["reason"])
+        self.assertEqual(self.entry(out, "betfair_exchange")["failure"], 1)
+
+    def test_unparsed_time_refused_and_offset_named(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange",
+                           value={"lean": "home"},
+                           retrieved_at="21/12/2026 05:30"),
+            retrieved_at=NOW)
+        self.assertIn("unparsed", events[0][
+            "restored_endpoint_context"]["betfair_exchange"]["reason"])
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange", value={"lean": "home"}),
+            retrieved_at=NOW)
+        # Caller echo stays exact as main's bounded echo contract
+        # requires; the consumed decision row normalises to WAT.
+        self.assertEqual(out["retrieved_at"], NOW)
+        self.assertEqual(events[0]["restored_endpoint_context"][
+            "betfair_exchange"]["retrieved_at"],
+            "2026-12-21T06:30:00+01:00")
+
+    def test_simulated_excluded_counted_zero(self):
+        events = [event(), event(eventId="sr:match:2",
+                                 league="SRL Simulated League")]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange", value={"lean": "home"}),
+            retrieved_at=NOW)
+        self.assertEqual(out["simulated_excluded"], 1)
+        self.assertEqual(out["eligible_fixtures"], 1)
+        row = self.entry(out, "betfair_exchange")
+        self.assertEqual(row["simulated"], 1)
+        self.assertEqual(row["consumed"], 1)
+        self.assertNotIn("restored_decision_signal", events[1])
+
+    def test_synthetic_counted_separately_zero_consumed(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("google_ai_mode", synthetic=True,
+                           value={"lean": "home"}),
+            retrieved_at=NOW)
+        row = self.entry(out, "google_ai_mode")
+        self.assertEqual(row["synthetic"], 1)
+        self.assertEqual(row["present"], 0)
+        self.assertEqual(row["consumed"], 0)
+        self.assertEqual(row["affected"], 0)
+        block = events[0]["restored_endpoint_context"]["google_ai_mode"]
+        self.assertEqual(block["status"], "synthetic")
+        self.assertEqual(
+            events[0]["restored_decision_signal"]["contributions"], [])
+
+    def test_value_shape_refused_by_name(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events, record("betfair_exchange", value={"note": "x"}),
+            retrieved_at=NOW)
+        block = events[0]["restored_endpoint_context"][
+            "betfair_exchange"]
+        self.assertEqual(block["status"], "missing")
+        self.assertIn("value shape refused", block["reason"])
+        self.assertEqual(self.entry(out, "betfair_exchange")["failure"], 1)
+
+    def test_producer_evaluator_blank_or_equal_refused(self):
+        for producer, evaluator in (("", "roundtrip"),
+                                    ("producer", " "),
+                                    ("same", "same"),
+                                    ("Same", " same ")):
+            with self.assertRaises(ValueError):
+                ref.attach_restored_context(
+                    [event()], {}, retrieved_at=NOW,
+                    producer=producer, evaluator=evaluator)
+
+    def test_census_equations_reconcile(self):
+        events = [event(), event(eventId="sr:match:3",
+                                 league="SRL Simulated League")]
+        records = record("betfair_exchange", value={"lean": "home"})
+        out = ref.attach_restored_context(
+            events, records, retrieved_at=NOW,
+            producer="restored_feed", evaluator="separate_readback")
+        self.assertTrue(out["census"]["reconciles"])
+        self.assertEqual(out["census"]["expected_slots"],
+                         out["eligible_fixtures"] * out["families"])
+        self.assertEqual(
+            out["census"]["present"] + out["census"]["synthetic"]
+            + out["census"]["failure"] + out["census"]["missing"],
+            out["census"]["expected_slots"])
+        for row in out["consumption_ledger"]:
+            self.assertEqual(
+                row["present"] + row["synthetic"] + row["failure"]
+                + row["missing"], row["eligible"])
+            self.assertEqual(row["consumed"] + row["unread"],
+                             row["present"])
+        self.assertEqual(out["producer"], "restored_feed")
+        self.assertEqual(out["evaluator"], "separate_readback")
 
 
 if __name__ == "__main__":
