@@ -75,6 +75,62 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             html)
         self.assertIn("data-copy='ALIAS1'", html)
 
+    def test_alias_beside_canonical_one_copy_link_on_both(self):
+        # Lane 5956: the alias disclosure links the canonical
+        # code like every booked category, but exactly one
+        # copy control and one canonical code claim stand in
+        # the whole table, whichever card renders first.
+        canonical = slip("Lottery ticket", "lottery_ticket")
+        alias = slip("Arbiter Best 40", "arbiter_best_40")
+        entries = [
+            {"category": "lottery_ticket", "code": "ALIAS1",
+             "code_claim": True,
+             "alias_categories": ["arbiter_best_40"],
+             "legs": 2, "combined_odds": 2.5},
+            {"category": "arbiter_best_40", "code": "ALIAS1",
+             "code_claim": False, "alias_of": "lottery_ticket",
+             "alias_disclosure":
+                 "Identical leg set as Lottery ticket.",
+             "legs": 2, "combined_odds": 2.5},
+        ]
+        for slips in ([canonical, alias], [alias, canonical]):
+            html = build_report.slip_table(
+                slips, {"Lottery ticket": "ALIAS1"}, display={},
+                booked_entries=entries)
+            self.assertEqual(html.count("data-copy='ALIAS1'"), 1)
+            self.assertEqual(
+                html.count(
+                    "Load: https://www.sportybet.com/ng/"
+                    "?shareCode=ALIAS1"), 2)
+            self.assertIn(
+                "Identical leg set as Lottery ticket.", html)
+
+    def test_basket_alias_beside_single_one_copy_link_on_both(self):
+        # Lane 5956: a Singles Basket alias of Single Pick
+        # links the canonical code on the basket card too,
+        # with one copy control in the whole table.
+        slips = [slip("Single Pick", "single_pick", legs=1),
+                 slip("Singles Basket", "singles_basket", legs=1)]
+        entries = [
+            {"category": "single_pick", "code": "SAME11",
+             "code_claim": True,
+             "alias_categories": ["singles_basket_01"],
+             "legs": 1, "combined_odds": 1.9},
+            {"category": "singles_basket_01", "code": "SAME11",
+             "code_claim": False, "alias_of": "single_pick",
+             "alias_disclosure": "Same single.",
+             "legs": 1, "combined_odds": 1.9},
+        ]
+        html = build_report.slip_table(
+            slips, {"Single Pick": "SAME11"}, display={},
+            booked_entries=entries)
+        self.assertEqual(html.count("data-copy='SAME11'"), 1)
+        self.assertEqual(
+            html.count(
+                "Load: https://www.sportybet.com/ng/"
+                "?shareCode=SAME11"), 2)
+        self.assertIn("Same single.", html)
+
     def test_empty_and_cancelled_never_linked(self):
         slips = [slip("Empty Cat", "empty_cat", legs=0),
                  slip("Gone Cat", "gone_cat")]

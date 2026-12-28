@@ -2912,6 +2912,52 @@ def slip_table(slips, codes, display=None, booked_names=None,
         and not entry.get("cancelled")
         and str(entry.get("status") or "").strip().lower() not in (
             "cancelled", "canceled", "superseded")}
+    # One name, one code, one copy control (lane 5956). Every
+    # booked category card carries its SportyBet load link,
+    # alias cards included, but the copy control belongs to
+    # the canonical code claim. Collect the codes a canonical
+    # card in this table will claim, from booked entries and
+    # from the codes map, so an alias disclosure can link the
+    # canonical code without claiming it a second time. An
+    # alias card whose canonical card is not in this table
+    # still gets the one copy control, so no booked code is
+    # left copyable nowhere.
+    _slip_categories = {
+        s.get("category") for s in slips if isinstance(s, dict)}
+    _canonical_copy_codes = set()
+
+    def _claim_copy_codes(value):
+        valid, _invalid = alias_code(
+            value if isinstance(value, str) else "")
+        for part in booking_links.split_codes(valid):
+            _canonical_copy_codes.add(part.upper())
+
+    for _entry in booked_by_category.values():
+        if (_entry.get("code_claim") is False
+                or _entry.get("alias_of")):
+            continue
+        _category = str(_entry.get("category") or "")
+        if (_category in _slip_categories
+                or (_category.startswith("singles_basket")
+                    and "singles_basket" in _slip_categories)):
+            _claim_copy_codes(_entry.get("code"))
+    for _slip in slips:
+        if not isinstance(_slip, dict):
+            continue
+        _entry = booked_by_category.get(
+            _slip.get("category")) or {}
+        if (_entry.get("code_claim") is False
+                or _entry.get("alias_of")):
+            continue
+        if _slip.get("category") == "singles_basket":
+            for _value in booking_links.numbered_basket_values(
+                    codes):
+                _claim_copy_codes(
+                    _value if isinstance(_value, str) else "")
+        else:
+            _claim_copy_codes(
+                _slip_code(codes, _slip, display))
+    _copy_rendered = set()
     for i, s in enumerate(slips, 1):
         code = ""
         _alias_entry = booked_by_category.get(s.get("category")) or {}
@@ -3191,10 +3237,49 @@ def slip_table(slips, codes, display=None, booked_names=None,
             note += ("<br><span class='meta'>%s</span>" % esc(
                 board_presentation.plain_shortfall_line(
                     booked_entry.get("shortfall") or "short")))
-        copy_buttons = "".join(
-            "<button class='copy' type='button' data-copy='%s'>"
-            "Copy code</button>" % esc(part)
-            for part in booking_links.split_codes(code))
+        # Exactly one copy control per code in the whole
+        # table (lane 5956). The load link above renders on
+        # every booked card, alias disclosure included. The
+        # copy control renders once, on the canonical claim
+        # card when that card is in this table, otherwise on
+        # the first card that carries the code.
+        _alias_copy_parts = set()
+        if _is_alias:
+            _alias_copy_parts = {
+                part.upper()
+                for part in booking_links.split_codes(code)}
+        for _basket_alias in _basket_alias_entries:
+            _valid, _invalid = alias_code(
+                _basket_alias.get("code")
+                if isinstance(_basket_alias.get("code"), str)
+                else "")
+            _alias_copy_parts.update(
+                part.upper()
+                for part in booking_links.split_codes(_valid))
+        if s.get("category") == "singles_basket" and not _is_alias:
+            # A numbered basket code is this card's own claim,
+            # even when a basket alias entry repeats it. The
+            # rendered set still keeps the table at one copy
+            # control for that code.
+            for _value in booking_links.numbered_basket_values(
+                    codes):
+                _valid, _invalid = alias_code(
+                    _value if isinstance(_value, str) else "")
+                _alias_copy_parts.difference_update(
+                    part.upper()
+                    for part in booking_links.split_codes(_valid))
+        copy_buttons = ""
+        for part in booking_links.split_codes(code):
+            _upper = part.upper()
+            if _upper in _copy_rendered:
+                continue
+            if (_upper in _alias_copy_parts
+                    and _upper in _canonical_copy_codes):
+                continue
+            _copy_rendered.add(_upper)
+            copy_buttons += (
+                "<button class='copy' type='button' "
+                "data-copy='%s'>Copy code</button>" % esc(part))
         code_panel = (
             "<div class='code'><div>%s</div><div>%s</div></div>"
             % (code_cell, copy_buttons)) if code else (
