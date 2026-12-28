@@ -293,3 +293,44 @@ test('honest names beside strict six shapes still named, contract resolves first
     ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
   ]);
 });
+
+// Lane 5909: lane 5905 security reaffirm blocker. An exact
+// strict six code embedded in a longer uppercase run echoed
+// whole through kept fields, so padding a code by one
+// character defeated the guard.
+test('embedded strict six codes in kept fields are not echoed', () => {
+  const bad = ['ABCDEF7', 'XABCDEF', 'ABCDEFx', 'xABCDEF',
+    'ABCDEFG', 'ABC-DEF1', 'ABCD EFGH', 'Code ABCDEF7 here',
+    'AB CDEFx', 'xABC DEF', 'ABCxDEF'];
+  for (const value of bad) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: value, code: 'LEAK4' }]);
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes(value), value);
+    assert.ok(!text.includes('ABCDEF'), value);
+    assert.ok(rows.every((r) => r.code === null), value);
+  }
+});
+
+test('honest names beside embedded shapes still named, contract resolves first', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'mystery', name: 'Mystery' },
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'goat_fans', name: 'GOAT Fans' },
+    { category: 'ai_mode_fans', name: 'AI Mode Fans' },
+    { category: 'u21_fans', name: 'U21 Fans' },
+    { category: 'double_pick', name: 'Double Pick' },
+    { category: 'NONSENIOR', name: 'NONSENIOR' },
+    { category: 'x_row', name: 'Oracle and GOAT Best 40' },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.category, r.name]), [
+    ['mystery', 'Mystery'],
+    ['top_20_fans', 'Top 20 Fans'],
+    ['goat_fans', 'GOAT Fans'],
+    ['ai_mode_fans', 'AI Mode Fans'],
+    ['u21_fans', 'U21 Fans'],
+    ['steady_2', 'Double Pick'],
+    ['NONSENIOR', "Women's, youth & reserve"],
+    ['oracle_goat_best_40', 'Oracle and GOAT Best 40'],
+  ]);
+});
