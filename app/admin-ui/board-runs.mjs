@@ -23,12 +23,15 @@ function readJson(path) {
 // width, or variation selector shape can never print verbatim
 // on the admin screens. Input past a named bound refuses
 // instead of scanning unbounded text before the slice.
+// Lane 4975: the slice counts whole code points, never UTF-16
+// code units, so an astral character crossing the limit is
+// kept whole or dropped whole and no lone surrogate can serve.
 const SPOOF_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 function cleanText(value, limit = 240) {
   if (typeof value !== 'string' || value.length > 1024) return null;
   if (SPOOF_TEXT.test(value)) return null;
   const text = value.replace(/[\u2014\u2013]/g, '-').trim();
-  return text ? text.slice(0, limit) : null;
+  return text ? [...text].slice(0, limit).join('') : null;
 }
 
 // Lane 4958: run date is a calendar date, never free text.
