@@ -127,7 +127,9 @@ export function lockScreenPayload(alert) {
   const severity = SEVERITIES.includes(alert?.severity)
     ? alert.severity : null;
   const section = canonicalSection(alert?.section);
-  const atMs = Date.parse(alert?.at || '');
+  // Plain string only. A symbol or throwing toString at value must
+  // read null time, never crash the payload or the route.
+  const atMs = typeof alert?.at === 'string' ? Date.parse(alert.at) : NaN;
   const occurrences = Number.isSafeInteger(alert?.occurrences)
     && alert.occurrences >= 1
     ? Math.min(alert.occurrences, 1000000) : 1;
@@ -177,7 +179,11 @@ export const ALERT_TITLES = Object.freeze({
   degraded_quality: 'Degraded quality alert',
   cosmetic: 'Cosmetic alert',
 });
-export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
+// Own key lookup on a plain string only, so inherited keys such as
+// __proto__ or constructor never return an object or a function.
+export const fixedAlertTitle = (severity) => typeof severity === 'string'
+  && Object.hasOwn(ALERT_TITLES, severity)
+  ? ALERT_TITLES[severity] : 'Operations alert';
 const safeSource = (source) => {
   // Plain string only. An object with a crafted toString must not
   // coerce its way into the stage token or the dedupe key.
@@ -200,7 +206,14 @@ export const SECTION_ALIASES = Object.freeze({
   account: 'users', accounts: 'users', stepup: 'access',
   trinity: 'agents', analytics: 'vendors',
 });
-export const canonicalSection = (section) => SECTION_ALIASES[section] || section;
+// Plain string only with an own key alias lookup. An object section
+// must not coerce through toString into an alias, a throwing
+// toString must not crash, and inherited keys stay plain words.
+export const canonicalSection = (section) => {
+  if (typeof section !== 'string') return null;
+  return Object.hasOwn(SECTION_ALIASES, section)
+    ? SECTION_ALIASES[section] : section;
+};
 // Sound eligibility for one individual user and one section. The
 // user must hold view permission for that section through role
 // or a live grant, must not have muted sound, and, where the user

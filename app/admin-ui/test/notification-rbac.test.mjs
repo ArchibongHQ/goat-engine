@@ -4,6 +4,7 @@ import {
   CHANNELS, SECTIONS, ACTIVE_PUSH_CHANNELS, INACTIVE_CHANNELS,
   SEVERITY_ROUTES, defaultToolRegistry, registerChannel,
   createNotificationRouter, lockScreenPayload, checkPermission,
+  canonicalSection, fixedAlertTitle,
   requestElevation, assignPermission, revokePermission,
   recertificationState, attemptedMisuseMatrix,
   notificationAccessSummary, SECTIONS as ALL_SECTIONS, ACTIONS,
@@ -505,4 +506,48 @@ test('escalation sound payload section is canonical, never the raw stored alias'
   await router.escalateOverdue();
   const soundCall = calls.find((c) => c.channel === 'sound');
   assert.equal(soundCall.call.payload.section, 'users');
+});
+
+test('symbol and throwing toString at values read null time, never crash', () => {
+  for (const at of [Symbol('at'), { toString: () => { throw new Error('boom'); } },
+    1750000000000, null]) {
+    const payload = lockScreenPayload({ id: 'alert-3', severity: 'cosmetic',
+      section: 'payments', source: 'payments', stateChange: 'opened', at });
+    assert.equal(payload.at, null);
+    assert.equal(payload.nigerianTime, null);
+    assert.equal(payload.section, 'payments');
+  }
+});
+
+test('object section never coerces through toString, throwing section never crashes', () => {
+  const coerced = lockScreenPayload({ id: 'alert-4', severity: 'cosmetic',
+    section: { toString: () => 'accounts', secret: 'tok-secret' },
+    source: 'payments', stateChange: 'opened', at: '2026-12-28T07:00:00Z' });
+  assert.equal(coerced.section, null);
+  assert.equal(JSON.stringify(coerced).includes('tok-secret'), false);
+  const throwing = lockScreenPayload({ id: 'alert-5', severity: 'cosmetic',
+    section: { toString: () => { throw new Error('boom'); } },
+    source: 'payments', stateChange: 'opened', at: '2026-12-28T07:00:00Z' });
+  assert.equal(throwing.section, null);
+  assert.equal(canonicalSection('accounts'), 'users');
+  assert.equal(canonicalSection('payments'), 'payments');
+  assert.equal(canonicalSection({ toString: () => 'accounts' }), null);
+  assert.equal(canonicalSection(Symbol('section')), null);
+});
+
+test('inherited keys never return object or function values from lookups', () => {
+  for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    assert.equal(canonicalSection(key), key);
+    assert.equal(fixedAlertTitle(key), 'Operations alert');
+  }
+  assert.equal(fixedAlertTitle('board_blocking'), 'Board blocking alert');
+  assert.equal(fixedAlertTitle(Symbol('severity')), 'Operations alert');
+  assert.equal(fixedAlertTitle({ toString: () => { throw new Error('boom'); } }),
+    'Operations alert');
+  const payload = lockScreenPayload({ id: 'alert-6', severity: '__proto__',
+    section: '__proto__', source: 'payments', stateChange: 'opened',
+    at: '2026-12-28T07:00:00Z' });
+  assert.equal(payload.severity, null);
+  assert.equal(payload.title, 'Operations alert');
+  assert.equal(payload.section, null);
 });
