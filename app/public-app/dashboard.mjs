@@ -276,8 +276,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         trackingWatches: (db.data.trackingWatches || []).filter((x) => x.userId === userId),
         trials: (db.data.trials || []).filter((x) => x.userId === userId),
         founding: (db.data.founding || []).filter((x) => x.userId === userId),
+        referralEmails: (db.data.referralEmails || []).filter((x) => x.userId === userId)
+          .map((x) => ({ template: x.template, days: x.days, status: x.status,
+            createdAt: x.createdAt, sentAt: x.sentAt })),
         referrals: (db.data.referrals || []).filter((x) => x.userId === userId)
-          .map(({ claimedBy, pendingBy, claimLog, claimedReferrerId,
+          .map(({ claimedBy, pendingBy, claimLog, referralReversals, claimedReferrerId,
             rewardedReferrerId, rewardedPaidReference, rewardedIdempotencyKey,
             ...rest }) => ({
             ...rest, joined: (claimedBy || []).length,
@@ -381,6 +384,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.bankrollEntries = (db.data.bankrollEntries || []).filter((e) => e.userId !== userId);
       db.data.trackingWatches = (db.data.trackingWatches || []).filter((x) => x.userId !== userId);
       db.data.trials = (db.data.trials || []).filter((x) => x.userId !== userId);
+      db.data.referralEmails = (db.data.referralEmails || []).filter((x) => x.userId !== userId);
       const anonymisedId = `deleted-${createHash('sha256').update(userId).digest('hex').slice(0, 16)}`;
       for (const row of db.data.founding || []) {
         if (row.userId === userId) row.userId = anonymisedId;
@@ -442,6 +446,28 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         }
         if (row.claimedReferrerId === userId) row.claimedReferrerId = null;
         if (row.rewardedReferrerId === userId) row.rewardedReferrerId = null;
+      }
+      const scrubGrantIntent = (pending) => {
+        if (!pending?.grantIntent) return pending;
+        const scrubPlan = (plan) => plan ? { ...plan,
+          userId: plan.userId === userId ? anonymisedId : plan.userId,
+          idempotencyKey: plan.idempotencyKey
+            ? createHash('sha256').update(plan.idempotencyKey).digest('hex')
+            : plan.idempotencyKey } : plan;
+        return { ...pending, grantIntent: { ...pending.grantIntent,
+          friend: scrubPlan(pending.grantIntent.friend),
+          referrer: scrubPlan(pending.grantIntent.referrer) } };
+      };
+      for (const row of db.data.referrals || []) {
+        row.pendingBy = (row.pendingBy || []).map(scrubGrantIntent);
+        row.referralReversals = (row.referralReversals || []).map((reversal) => ({
+          ...reversal,
+          pending: reversal.pending ? { ...scrubGrantIntent(reversal.pending),
+            userId: reversal.pending.userId === userId ? anonymisedId : reversal.pending.userId,
+            idempotencyKey: reversal.pending.idempotencyKey
+              ? createHash('sha256').update(reversal.pending.idempotencyKey).digest('hex')
+              : reversal.pending.idempotencyKey } : reversal.pending,
+        }));
       }
       // Code Hub: own entries go, own reports come off other rows
       // with counts kept honest. Purge remembers ids so the disk
