@@ -152,5 +152,44 @@ class R1HostileTest(unittest.TestCase):
                 recompute_day([pick()], [close()], stamp)
 
 
+class R1EchoVolumeTest(unittest.TestCase):
+    """Lane 5119: lane 5110 blocker shapes read finding or a bounded
+    result, never a crash, never a raw echo, never unbounded volume."""
+
+    def rec(self):
+        return {"mean_log": round(math.log(2.0 / 1.8), 4),
+                "n_with_closing": 1, "denominator": 1, "decimals": 4}
+
+    def test_huge_integer_mean_is_finding_not_crash(self):
+        for huge in (10 ** 400, -(10 ** 400)):
+            r = recompute_day([pick()], [close()], STAMP,
+                              recorded=dict(self.rec(), mean_log=huge))
+            self.assertEqual(r["reconciliation"]["status"], "finding")
+
+    def test_recorded_echo_keys_are_cleaned(self):
+        hostile = "evil\nhttps://evil.example/\u202e" + "x" * 200
+        rec = dict(self.rec())
+        rec[hostile] = 1
+        r = recompute_day([pick()], [close()], STAMP, recorded=rec)
+        echo = r["reconciliation"]["recorded"]
+        for key in echo:
+            self.assertNotIn("\n", key)
+            self.assertNotIn("\u202e", key)
+            self.assertNotIn("https://", key)
+            self.assertLessEqual(len(key), 120)
+        self.assertIn("mean_log", echo)
+
+    def test_unusable_reasons_volume_is_bounded(self):
+        picks = [pick("e%d" % i) for i in range(300)]
+        rows = [close("e%d" % i, usable=False, reason="reason_%d" % i)
+                for i in range(300)]
+        r = recompute_day(picks, rows, STAMP)
+        self.assertEqual(r["dispositions"]["closing_unusable"], 300)
+        self.assertEqual(sum(r["dispositions"].values()), 300)
+        self.assertLessEqual(len(r["unusable_reasons"]), 17)
+        self.assertEqual(sum(r["unusable_reasons"].values()), 300)
+        self.assertIn("other_reasons", r["unusable_reasons"])
+
+
 if __name__ == "__main__":
     unittest.main()

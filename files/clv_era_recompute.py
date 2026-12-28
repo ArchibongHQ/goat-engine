@@ -18,7 +18,9 @@ headline can be quoted by accident. Reconciliation against the
 recorded tracker block is exact on plain integer counts and inside
 printed rounding on the mean, with decimals a plain integer from 0 to
 12; any other recorded shape is a named finding, never a match, and
-the recorded echo is bounded.
+the recorded echo is bounded in entries, keys and values. Unusable
+reason keys are bounded by count with an overflow bucket, so result
+volume never grows with hostile row count.
 """
 import datetime
 import math
@@ -34,6 +36,8 @@ MAX_DECIMALS = 12
 MAX_REASON_CHARS = 120
 MAX_ECHO_ENTRIES = 16
 MAX_ECHO_CHARS = 120
+MAX_REASON_KEYS = 16
+OTHER_REASONS = "other_reasons"
 
 
 def _identity_field(value, allow_int=False):
@@ -122,6 +126,18 @@ def _reason(value):
     return cleaned[:MAX_REASON_CHARS] or "unusable_unstated"
 
 
+def _count_reason(reasons, reason):
+    """Count one unusable reason with bounded distinct keys.
+
+    At most MAX_REASON_KEYS named reasons ride in the result; further
+    distinct reasons fold into the other_reasons bucket so the total
+    count and the dispositions stay exact while volume stays bounded.
+    """
+    if reason not in reasons and len(reasons) >= MAX_REASON_KEYS:
+        reason = OTHER_REASONS
+    reasons[reason] = reasons.get(reason, 0) + 1
+
+
 def recompute_day(picks, closing_rows, method_stamp, recorded=None):
     """Recompute one day. Inputs are plain row dicts; nothing is read
     from disk and nothing is written. Returns dispositions, coverage
@@ -152,8 +168,8 @@ def recompute_day(picks, closing_rows, method_stamp, recorded=None):
         row = rows[0]
         if row.get("usable") is not True:
             dispositions["closing_unusable"] += 1
-            reason = _reason(row.get("unusable_reason"))
-            unusable_reasons[reason] = unusable_reasons.get(reason, 0) + 1
+            _count_reason(unusable_reasons,
+                          _reason(row.get("unusable_reason")))
             continue
         retrieved = _instant(row.get("retrieved_at"))
         kickoff = _instant(row.get("kickoff_utc"))
@@ -166,8 +182,7 @@ def recompute_day(picks, closing_rows, method_stamp, recorded=None):
         taken, close = _odds(pick.get("odds")), _odds(row.get("odds"))
         if taken is None or close is None:
             dispositions["closing_unusable"] += 1
-            unusable_reasons["odds_not_lawful"] = \
-                unusable_reasons.get("odds_not_lawful", 0) + 1
+            _count_reason(unusable_reasons, "odds_not_lawful")
             continue
         dispositions["consumed"] += 1
         values.append(math.log(taken) - math.log(close))
@@ -193,7 +208,9 @@ def _echo(recorded):
     """Bounded echo of the recorded block for the finding record.
 
     Only plain bounded values ride back; anything else reads as its
-    shape name so hostile text or huge values never echo whole.
+    shape name so hostile text or huge values never echo whole. A key
+    rides only when it is already clean bounded text; any other key
+    reads as the hostile_key shape name, never raw.
     """
     if type(recorded) is not dict:
         return {"shape": type(recorded).__name__}
@@ -201,16 +218,18 @@ def _echo(recorded):
     for key in list(recorded)[:MAX_ECHO_ENTRIES]:
         if type(key) is not str:
             continue
+        echo_key = key if len(key) <= MAX_ECHO_CHARS \
+            and key == _reason(key) else "hostile_key"
         value = recorded[key]
         if type(value) is int and abs(value) <= MAX_ODDS:
-            echo[key[:MAX_ECHO_CHARS]] = value
+            echo[echo_key] = value
         elif type(value) is float and math.isfinite(value) \
                 and abs(value) <= MAX_ODDS:
-            echo[key[:MAX_ECHO_CHARS]] = value
+            echo[echo_key] = value
         elif type(value) is str:
-            echo[key[:MAX_ECHO_CHARS]] = _reason(value)
+            echo[echo_key] = _reason(value)
         else:
-            echo[key[:MAX_ECHO_CHARS]] = {"shape": type(value).__name__}
+            echo[echo_key] = {"shape": type(value).__name__}
     return echo
 
 
@@ -231,8 +250,8 @@ def _reconcile(result, recorded):
                                result["coverage"]["denominator"]) \
                 and mean is not None \
                 and type(recorded_mean) in (int, float) \
-                and math.isfinite(recorded_mean) \
-                and abs(recorded_mean) <= MAX_ODDS:
+                and abs(recorded_mean) <= MAX_ODDS \
+                and math.isfinite(recorded_mean):
             tolerance = 0.5 * (10 ** -decimals)
             match = abs(mean - recorded_mean) <= tolerance
     return {
