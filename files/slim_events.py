@@ -20,7 +20,9 @@ Usage: python3 slim_events.py events.json events_story.json
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 
 STORY_EVENT_KEYS = (
     "eventId", "date", "kickoff", "kickoff_wat", "home", "away",
@@ -301,6 +303,21 @@ def iter_json_items(path, key="events"):
                 raise ValueError("expected ',' or '}' in events object")
 
 
+def _exclusive_temp(dst, label):
+    """Create an exclusive temp file beside dst; return (fd, path).
+
+    Why: a fixed temp name built from dst can be planted as a
+    hardlink or symlink, and opening it for writing truncates the
+    outside file it points at. mkstemp creates a fresh inode nobody
+    else can pre-plant, in the target folder so the final os.replace
+    stays on one filesystem and swaps over the target name itself.
+    The caller owns the fd and must unlink the path when done.
+    """
+    folder = os.path.dirname(os.path.abspath(dst))
+    prefix = ".%s.%s." % (os.path.basename(dst), label)
+    return tempfile.mkstemp(dir=folder, prefix=prefix, suffix=".tmp")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     row_fn = slim_row
@@ -310,24 +327,34 @@ def main(argv=None):
     if len(argv) != 2:
         raise SystemExit("usage: slim_events.py [--backfill] events.json out.json")
     src, dst = argv
-    body_tmp = dst + ".body.tmp"
-    tmp = dst + ".tmp"
+    body_tmp = tmp = None
     try:
-        with open(src, encoding="utf-8") as f, \
-                open(body_tmp, "w", encoding="utf-8") as body:
-            date, count = _stream_events(_Reader(f), body, row_fn)
-        with open(tmp, "w", encoding="utf-8") as out:
+        with open(src, encoding="utf-8") as f:
+            body_fd, body_tmp = _exclusive_temp(dst, "body")
+            with os.fdopen(body_fd, "w", encoding="utf-8") as body:
+                date, count = _stream_events(_Reader(f), body, row_fn)
+        tmp_fd, tmp = _exclusive_temp(dst, "out")
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as out:
             out.write('{"date":')
             json.dump(date, out, ensure_ascii=False)
             out.write(',"events":[')
             with open(body_tmp, encoding="utf-8") as body:
                 shutil.copyfileobj(body, out, _CHUNK)
             out.write("]}")
+        try:
+            mode = stat.S_IMODE(os.stat(dst).st_mode)
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp, mode)
         os.replace(tmp, dst)
+        tmp = None
     finally:
         for path in (body_tmp, tmp):
-            if os.path.exists(path):
-                os.remove(path)
+            if path is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
     print(f"slim_events: {count} fixtures -> {dst} "
           f"({os.path.getsize(dst) / 1e6:.1f} MB, "
           f"full {os.path.getsize(src) / 1e6:.1f} MB)")
