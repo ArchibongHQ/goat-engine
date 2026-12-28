@@ -111,17 +111,41 @@ const ALL_DEFS = [
   [EARLY_DEF[0], EARLY_DEF[1], 'early'],
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
-const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Length bound first: a huge hostile value costs nothing and
+// matches no id or name, every real one is far below 128 chars.
+const norm = (v) => {
+  const t = String(v ?? '');
+  return t.length > 128 ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, '');
+};
+// Safe snapshot of the three naming fields: a hostile getter
+// yields null for that field, never a throw that takes the
+// board down. Values are read once, here.
+function snapRow(entry) {
+  const out = { category: null, display_name: null, name: null };
+  if (!entry || typeof entry !== 'object') return out;
+  for (const field of Object.keys(out)) {
+    try {
+      const v = entry[field];
+      out[field] = typeof v === 'string' && v.length <= 256 ? v : null;
+    } catch { out[field] = null; }
+  }
+  return out;
+}
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
 function resolveDef(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const byId = ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id));
+  const snap = snapRow(entry);
+  const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
-  const label = entry.display_name ?? entry.name;
+  const label = snap.display_name ?? snap.name;
   return ALL_DEFS.find(([, name]) => label && norm(label) === norm(name)) ?? null;
 }
+// Exact case NONSENIOR is the Oracle native engine key, a
+// different row from the lower case GOAT optional shadow key.
+// It routes to unknown naming, where the 51 resolver gives it
+// its oracle-native layer, before case blind shadow matching.
+const isOracleNonsenior = (entry) => snapRow(entry).category?.trim() === 'NONSENIOR';
 const strippedRow = ([category, name, kind]) => ({
   category, name, code: null, legs: 0, status: `${kind}-stripped`,
   label: kind === 'shadow'
@@ -143,10 +167,9 @@ function mergeStripped(existing, found, kind) {
 // never shown with a code. A row inside the 51 contract carries
 // its layer, so not yet live is visible as a named gap.
 function resolve51(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const cat = typeof entry.category === 'string' ? entry.category.trim() : '';
-  const labelRaw = entry.display_name ?? entry.name;
-  const label = typeof labelRaw === 'string' ? labelRaw.trim() : '';
+  const snap = snapRow(entry);
+  const cat = snap.category?.trim() ?? '';
+  const label = (snap.display_name ?? snap.name)?.trim() ?? '';
   // Exact case first: NONSENIOR and nonsenior are different rows.
   if (cat) {
     const exact = BOARD_51_DEFS.find((d) => d.category === cat
@@ -178,24 +201,46 @@ function resolve51(entry) {
 // only inside a safe shape. A booking code placed in either field,
 // markup, or an over-long value becomes a fixed placeholder, never
 // the raw value, so code stripped holds for the name fields too.
-const codeShaped = (v) => /^[A-Za-z]{2,}\d{2,}[A-Za-z0-9]*$/.test(v)
-  || /^\d{4,}$/.test(v);
+// A kept value must carry no code shaped token anywhere inside
+// it: a bare code, a separator or single letter form, a code
+// inside a longer name, a share link, or a script shaped name
+// all refuse, so code stripped holds for the name fields too.
+// Honest names carry short numbers only, Top 20, xG 10, and
+// contract names resolve before this guard is reached.
+function codeShaped(v) {
+  if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
+  if (/=/.test(v)) return true;
+  const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    const letters = (t.match(/[A-Za-z]/g) ?? []).length;
+    const digits = (t.match(/\d/g) ?? []).length;
+    if (letters >= 1 && digits >= 2 && t.length >= 5) return true;
+    if (/^\d{4,}$/.test(t)) return true;
+    // Separator form: short letter segment then a long digit
+    // segment, ABC-1234, ABC 1234. Honest ids keep digits short,
+    // corners_10, and honest names keep numbers short, Top 20.
+    const next = tokens[i + 1];
+    if (/^[A-Za-z]{1,4}$/.test(t) && next && /^\d{3,}$/.test(next)) return true;
+  }
+  return false;
+}
 function safeCategory(v) {
-  if (typeof v !== 'string') return null;
+  if (typeof v !== 'string' || v.length > 256) return null;
   const t = v.trim();
   if (!t || t.length > 64 || codeShaped(t)) return null;
   return /^[A-Za-z][A-Za-z0-9_-]*$/.test(t) ? t : null;
 }
 function safeName(v) {
-  if (typeof v !== 'string') return null;
+  if (typeof v !== 'string' || v.length > 256) return null;
   const t = v.trim();
   if (!t || t.length > 80 || codeShaped(t)) return null;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
 }
 export function unknownCategoryRow(entry) {
-  const row = entry && typeof entry === 'object' ? entry : {};
+  const row = snapRow(entry);
   const def51 = resolve51(row);
-  const numbered = typeof row.category === 'string'
+  const numbered = row.category
     && /^singles_basket_\d+$/.test(row.category.trim())
     ? row.category.trim() : null;
   const category = numbered ?? def51?.category ?? safeCategory(row.category);
@@ -217,10 +262,15 @@ export function mergeUnknownRows(existing, found) {
     ...(Array.isArray(found) ? found : [])].slice(0, 128);
   const byKey = new Map();
   for (const row of rows) {
-    const named = unknownCategoryRow(row);
-    const key = named.category
-      && /^singles_basket_\d+$/.test(named.category)
-      ? named.category : norm(named.category ?? named.name);
+    let named;
+    try { named = unknownCategoryRow(row); } catch {
+      named = { category: null, name: 'Unnamed category', layer: null,
+        code: null, legs: 0, status: 'unknown-stripped',
+        label: 'Unknown category: not in the 51 contract. Reported here, never shown with a code.' };
+    }
+    // Exact category is the key, so distinct ids that normalise
+    // the same, my-slip, my_slip, myslip, stay distinct rows.
+    const key = named.category ? `cat:${named.category}` : `name:${named.name}`;
     if (key && !byKey.has(key)) byKey.set(key, named);
   }
   return [...byKey.values()];
@@ -235,6 +285,7 @@ export function sanitizeBoardPayload(payload) {
   const shadow = [], retired = [], unknown = [];
   let early = out.earlyOvernight ?? null;
   for (const row of Array.isArray(out.categories) ? out.categories : []) {
+    if (isOracleNonsenior(row)) { unknown.push(row); continue; }
     const def = resolveDef(row);
     if (!def) { unknown.push(row); continue; }
     if (def[2] === 'shadow') { shadow.push(row); continue; }
@@ -267,6 +318,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   const present = new Map();
   const unknown = [];
   for (const slip of codesJson.slips ?? []) {
+    if (isOracleNonsenior(slip)) { unknown.push(slip); continue; }
     const def = resolveDef(slip);
     if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
@@ -274,6 +326,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   }
   const codeById = new Map();
   for (const [key, code] of Object.entries(codesJson.codes)) {
+    if (key.trim() === 'NONSENIOR') { unknown.push({ category: key, name: key }); continue; }
     const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
     if (!def) { unknown.push({ category: key, name: key }); continue; }
     present.set(def[0], def);
