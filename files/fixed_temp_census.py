@@ -30,7 +30,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "acquire.py": 1,
     "aimode_xg.py": 1,
     "arbiter_live.py": 1,
     "arbiter_producer.py": 1,

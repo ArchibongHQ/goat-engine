@@ -17,7 +17,7 @@ Stages: 1) S4 odds + market inventory, 2) Sportradar gismo stats,
 No bets, no logins, no invented data: a field with no source is null.
 Run: python3 acquire.py  (writes events.json, coverage.json, report.md)
 """
-import json, os, re, time, unicodedata, sys
+import json, os, re, stat, tempfile, time, unicodedata, sys
 from datetime import datetime, timezone
 from urllib.parse import quote
 import requests
@@ -275,10 +275,40 @@ def mexico_flag(ev):
     return None, "Not verified against the Mexico catalogue (informational only; booking is against Nigeria Bookie)"
 
 def atomic_write(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, path)
+    """Write data as compact JSON to path, replacing it atomically.
+
+    Inputs: target path and JSON serialisable data. Outputs: none;
+    the file holds ensure_ascii False JSON with comma colon
+    separators and no trailing newline, exactly as before.
+    Failure behaviour: the temp is an exclusive mkstemp inode in
+    the target folder, so a planted link at a fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps
+    the old target, and re-raises.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".acquire-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False,
+                      separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 # ---------------------------------------------------------------- fixtures
 fixtures = json.load(open(os.path.join(WORK, "fixtures.json")))
