@@ -97,7 +97,7 @@ export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), p
       if (req.headers.authorization && !bearer(req)) return fail(res, 401, 'auth_required');
       if (path === '/health' && req.method === 'GET') {
         return json(res, 200, {
-          ok: true, app: 'liveproof-admin', mode: 'local live proof, placeholder auth',
+          ok: true, app: 'liveproof-admin', mode: 'local live proof', authWired: false, reason: 'auth_not_wired',
           public: false, bind: '127.0.0.1 only', separateOrigin: true,
           note: 'Admin never serves on the public origin. Deploy gate: real auth roles, real MFA, private network.',
         });

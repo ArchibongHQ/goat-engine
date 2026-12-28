@@ -133,7 +133,7 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
           : 'Live scores run by AI search from day one. No sourced result right now. No scores are invented.' });
       }
       if (path === '/api/community') {
-        return json(res, 200, { ok: true, status: 'placeholder', members: null, posts: [], note: 'Opens with the founding cohort. No members or posts are invented.' });
+        return json(res, 200, { ok: false, status: 'unavailable', reason: 'community_not_open', members: null, posts: [], note: 'Opens with the founding cohort. No members or posts are invented.' });
       }
       if (path === '/api/performance') {
         return json(res, 200, { ok: true, performance: scorePerformance(store.state.scored), entries: store.state.scored });

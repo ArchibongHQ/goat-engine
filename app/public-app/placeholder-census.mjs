@@ -13,16 +13,10 @@ import { join, relative, sep } from 'node:path';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
 // 4558 removed the 12 vendors.mjs sites, lane 4575 removed the 3
-// neon-client sites and lane 4581 removed the 3 payments sites,
-// leaving 5. Each honesty
-// slice that lands removes its sites here in the same change.
-export const PLACEHOLDER_CENSUS = Object.freeze({
-  'beta-gaps/gaps.mjs': 1,
-  'infra-orchestration/core.mjs': 1,
-  'liveproof-admin/server.mjs': 1,
-  'public-app/local-services.mjs': 1,
-  'user-dashboard/server.mjs': 1,
-});
+// neon-client sites, lane 4581 removed the 3 payments sites and
+// lane 4588 removed the last 5, leaving none. Any new placeholder
+// success site fails by name against this empty list.
+export const PLACEHOLDER_CENSUS = Object.freeze({});
 
 const SITE_PATTERNS = [
   // Placeholder helper definition or call. The helper returns ok true,

@@ -201,7 +201,7 @@ export const conversionSpike = (runs) => ({
 
 // 244 Umami: consent first, local outbox only, nothing sent from here.
 export const umamiEvent = ({ consent, name }) => consent === true
-  ? { sent: false, queued: true, name, note: "local outbox placeholder; live send needs consent-gated deploy" }
+  ? { sent: false, queued: false, name, reason: "analytics_not_configured", note: "nothing queued; live send needs consent-gated deploy" }
   : { sent: false, queued: false, name, note: "no tracking before consent" };
 
 // 245 Clarity: closeout consent gate plus masking proof list.

@@ -790,7 +790,7 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       };
       db.data.checkouts.push(checkout);
       db.audit('payments.checkout_started', { reference: checkout.reference, tier, provider }, t);
-      return { ok: true, checkout, hostedCheckoutUrl: `/pay/placeholder?reference=${checkout.reference}`, entitlementGranted: false, note: 'Local placeholder checkout. No money moves. Entitlement comes from the signed webhook only.' };
+      return { ok: false, reason: 'payments_not_configured', mode: 'local-placeholder', checkout, hostedCheckoutUrl: null, entitlementGranted: false, note: 'Local checkout record only. No money moves. Entitlement comes from the signed webhook only.' };
     },
     confirmFromClient() { return { ok: false, reason: 'webhook_only', entitlementGranted: false }; },
     // Paystack webhook verified through the Secure Vault helper verify

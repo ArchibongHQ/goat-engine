@@ -219,7 +219,7 @@ export function createChatAgent({
       }
       if (!reply.ok) {
         // Honest local placeholder: never invent picks, odds or codes.
-        return { ok: true, mode: 'local-placeholder', provider: null, traceId, injectionFlagged,
+        return { ok: false, reason: 'model_not_configured', mode: 'local-placeholder', provider: null, traceId, injectionFlagged,
           text: 'Local beta chat is wired: billing, tier delay and quota passed. Model answers plug in with the Gemini key at deploy. No picks are invented here.' };
       }
       logger.info('chat.turn', { traceId, provider: reply.provider, tier: tierId });
