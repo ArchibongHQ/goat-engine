@@ -95,7 +95,7 @@ async function startWorld(seed = {}) {
   };
 }
 
-function makeUi(world, { postDelayMs = 0 } = {}) {
+function makeUi(world, { postDelayMs = 0, failPosts = false } = {}) {
   const listeners = {};
   const posts = [];
   const fetches = [];
@@ -185,6 +185,7 @@ function makeUi(world, { postDelayMs = 0 } = {}) {
     if (method === 'POST') posts.push(record);
     inFlight++;
     try {
+      if (method === 'POST' && failPosts) throw new Error('forced post failure');
       if (method === 'POST' && postDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, postDelayMs));
       }
@@ -401,6 +402,92 @@ test('every settled payment status shows Record credit and successful records th
     const payments = await world.call('/api/payments', { token: world.token });
     const credited = payments.body.payments.find((p) => p.id === 'p_successful');
     assert.equal(credited.status, 'credit_recorded_local');
+  } finally {
+    await world.close();
+  }
+});
+
+test('kill switch Release asks first: cancel sends no post, confirm sends one', async () => {
+  const world = await startWorld();
+  try {
+    const ui = makeUi(world);
+    ui.setReason('rehearsal');
+    await ui.loadScreen('kill');
+    const before = await world.audit('kill_switch.toggle', 'provider:gemini');
+    const button = ui.findButton('kill', (b) => b.dataset.kill === 'provider:gemini');
+    assert.equal(button.dataset.engaged, 'false', 'switch starts engaged, button releases it');
+    assert.equal(button.classList.contains('danger'), false, 'Release carries no danger class');
+    assert.match(button.dataset.confirm, /Release kill switch provider:gemini/);
+
+    ui.confirmResult = false;
+    ui.click(button);
+    await ui.waitIdle();
+    assert.equal(ui.confirmCalls.length, 1, 'Release must ask for confirmation');
+    assert.match(ui.confirmCalls[0], /provider:gemini/, 'confirm step names the target');
+    assert.equal(ui.posts.length, 0, 'cancel on Release sends no post');
+    let switches = await world.call('/api/kill-switches', { token: world.token });
+    assert.equal(switches.body.switches.find((s) => s.name === 'provider:gemini').engaged, true,
+      'cancel leaves the switch engaged');
+    let after = await world.audit('kill_switch.toggle', 'provider:gemini');
+    assert.equal(after.length, before.length, 'cancel writes no audit row');
+
+    ui.confirmResult = true;
+    ui.click(button);
+    await ui.waitIdle();
+    assert.equal(ui.confirmCalls.length, 2, 'confirm path asks once more');
+    assert.equal(ui.posts.length, 1, 'confirm on Release sends exactly one post');
+    after = await world.audit('kill_switch.toggle', 'provider:gemini');
+    assert.equal(after.length, before.length + 1, 'confirm writes exactly one audit row');
+    switches = await world.call('/api/kill-switches', { token: world.token });
+    assert.equal(switches.body.switches.find((s) => s.name === 'provider:gemini').engaged, false);
+    assert.equal(button.disabled, false, 'button re-enables after the post settles');
+    assert.equal(button.getAttribute('aria-busy'), 'false');
+  } finally {
+    await world.close();
+  }
+});
+
+test('regression gate post carries the same in-flight lock as act', async () => {
+  const world = await startWorld();
+  try {
+    const ui = makeUi(world, { postDelayMs: 60 });
+    ui.setReason('rehearsal');
+    ui.confirmResult = true;
+    await ui.loadScreen('evaluations');
+    const button = ui.findButton('evaluations', (b) => b.dataset.evalGate);
+    ui.click(button);
+    assert.equal(button.disabled, true, 'gate button disables while in flight');
+    assert.equal(button.getAttribute('aria-busy'), 'true', 'gate button is aria-busy while in flight');
+    ui.click(button);
+    await ui.waitIdle();
+    assert.equal(ui.posts.length, 1, 'double click on the gate sends exactly one post');
+    assert.equal(ui.posts[0].path, '/api/evaluations/regression-gate');
+    assert.equal(button.disabled, false, 'gate button re-enables after success');
+    assert.equal(button.getAttribute('aria-busy'), 'false');
+  } finally {
+    await world.close();
+  }
+});
+
+test('action lock re-enables with aria-busy cleared after a failed post', async () => {
+  const world = await startWorld();
+  try {
+    const ui = makeUi(world, { failPosts: true });
+    ui.setReason('rehearsal');
+    ui.confirmResult = true;
+    await ui.loadScreen('evaluations');
+    const gate = ui.findButton('evaluations', (b) => b.dataset.evalGate);
+    ui.click(gate);
+    await ui.waitIdle();
+    assert.equal(gate.disabled, false, 'gate button re-enables after failure');
+    assert.equal(gate.getAttribute('aria-busy'), 'false');
+
+    await ui.loadScreen('kill');
+    const release = ui.findButton('kill', (b) => b.dataset.kill === 'provider:gemini');
+    ui.click(release);
+    await ui.waitIdle();
+    assert.equal(release.disabled, false, 'act button re-enables after failure');
+    assert.equal(release.getAttribute('aria-busy'), 'false');
   } finally {
     await world.close();
   }

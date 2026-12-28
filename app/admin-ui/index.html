@@ -923,18 +923,29 @@ function show(id) {
   document.querySelectorAll('section.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + id));
   loadScreen(id);
 }
+// One in-flight lock for every action post: the button disables with
+// aria-busy true while its request runs and re-enables with aria-busy
+// false when the request settles, on success and on failure alike.
+function lockButton(button) {
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+}
+function unlockButton(button) {
+  if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); }
+}
 async function act(fn, okText, screen, button) {
   if (button && (button.disabled || button.getAttribute('aria-busy') === 'true')) return;
   if (!needReason()) return;
-  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+  lockButton(button);
   try { const r = await fn(); msg(okText + (r.auditId ? ' Audit entry ' + r.auditId + '.' : '')); show(screen); }
   catch (e) { msg(e.message); }
-  finally { if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); } }
+  finally { unlockButton(button); }
 }
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.disabled) return;
-  if (b.classList.contains('danger') && !window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {
+  // Ask whenever a button declares a confirm step, and for any danger
+  // button even without one, so kill switch Release asks like Engage.
+  if ((b.dataset.confirm || b.classList.contains('danger')) && !window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {
     msg('Cancelled. Nothing was sent.');
     return;
   }
@@ -948,7 +959,7 @@ document.addEventListener('click', (ev) => {
   else if (b.dataset.autoRepair) act(() => post('/api/operations/auto-repair', { trigger: $('#repairTrigger').value, target: $('#repairTarget').value }), 'Auto-repair assignment decided and audited.', 'operations', b);
   else if (b.dataset.evalGate) {
     if (!needReason()) return;
-    b.disabled = true;
+    lockButton(b);
     const invariant = $('#evalInvariant').value;
     post('/api/evaluations/regression-gate', {
       workflow: $('#evalWorkflow').value,
@@ -966,7 +977,7 @@ document.addEventListener('click', (ev) => {
     }).catch((e) => {
       msg(e.message);
       const el = $('#evalGateResult'); if (el) el.textContent = e.message;
-    }).finally(() => { b.disabled = false; });
+    }).finally(() => { unlockButton(b); });
   }
   else if (b.dataset.modelPin) act(() => post('/api/trinity/model-pin', {
     route: $('#pinRoute').value, model: $('#pinModel').value,
