@@ -46,7 +46,9 @@ import argparse
 import copy
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 NEWS_NEUTRAL = 50.0
@@ -339,11 +341,41 @@ def ablate(verdicts, top_n=20):
 
 
 def _write_record(record, out):
-    """Atomic sidecar write (tmp + replace), same as the CLI."""
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=1, sort_keys=True)
-    os.replace(tmp, out)
+    """Write the sidecar record as JSON through an exclusive temp inode.
+
+    Inputs: the record dict and the target path.
+    Outputs: none. Failure behaviour: the temp is an exclusive
+    mkstemp inode in the target folder, so a planted link at the
+    old fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created. Bytes stay json.dumps indent 1, sort_keys
+    True, utf-8, no trailing newline, as before.
+    """
+    data = json.dumps(record, indent=1,
+                      sort_keys=True).encode("utf-8")
+    folder = os.path.dirname(os.path.abspath(out))
+    try:
+        st = os.lstat(out)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".news-ablation-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, out)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def run_shadow(run_dir, verdicts, top_n=20, env=None):

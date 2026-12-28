@@ -30,7 +30,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "news_ablation.py": 1,
     "oracle_fetch_results.py": 1,
     "oracle_learning.py": 1,
     "oracle_native_plumbing.py": 1,
