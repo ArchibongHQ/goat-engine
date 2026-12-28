@@ -82,6 +82,9 @@ class AcquisitionJob:
             raise ValueError("batch_size, pace_seconds and lease_seconds out of range")
         self.board_date = board_date
         self.generation_id = generation_id
+        # Earlier generations this job carried through, oldest first,
+        # so early to main carry stays census visible.
+        self.generation_history = []
         self.batch_size = batch_size
         self.pace_seconds = pace_seconds
         self.lease_seconds = lease_seconds
@@ -109,6 +112,36 @@ class AcquisitionJob:
                 "reason": None,
                 "milestones": [],
             }
+
+    def carry_to_generation(self, generation_id):
+        """Carry this job into a later generation of the same board.
+
+        Early pass work reaches the main pass in the same saved job:
+        pending and terminal tasks keep state, attempts and funnel
+        milestones, so consumed work is never redone and pending
+        work is never lost. In flight tasks return to pending named
+        generation_carry_resume, because the saved job holds no
+        answer text for a replacement owner to consume. Same
+        generation is a no-op. Returns the carry record.
+        """
+        if not generation_id:
+            raise ValueError("generation_id is required")
+        if generation_id == self.generation_id:
+            return {"carried_from_generation": None,
+                    "generation_id": generation_id,
+                    "reset_task_ids": []}
+        reset = []
+        for task in self.tasks.values():
+            if task["state"] in IN_FLIGHT_STATES:
+                task["state"] = "pending"
+                task["reason"] = "generation_carry_resume"
+                reset.append(task["task_id"])
+        carried_from = self.generation_id
+        self.generation_history.append(carried_from)
+        self.generation_id = generation_id
+        return {"carried_from_generation": carried_from,
+                "generation_id": generation_id,
+                "reset_task_ids": sorted(reset)}
 
     def _lease_live(self, now):
         return self.owner is not None and now < self.lease_expires_at
@@ -276,6 +309,10 @@ class AcquisitionJob:
         return {
             "board_date": self.board_date,
             "generation_id": self.generation_id,
+            "generation_history": list(self.generation_history),
+            "carried_from_generation": (
+                self.generation_history[-1]
+                if self.generation_history else None),
             "total": len(self.tasks),
             "by_state": by_state,
             "funnel": funnel,

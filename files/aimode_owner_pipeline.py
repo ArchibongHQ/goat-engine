@@ -263,8 +263,16 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                              pace_seconds=pace_seconds,
                              lease_seconds=lease_seconds)
     else:
-        # Early to main expansion cannot be skipped by handing in
-        # the saved job: new fixtures enter pending before claiming.
+        if job.board_date != board_date:
+            raise ValueError(
+                "saved owner job is for %r, not %r"
+                % (job.board_date, board_date))
+        # Early to main carry and expansion cannot be skipped by
+        # handing in the saved job: pending early tasks carry into
+        # the new generation and new fixtures enter pending before
+        # claiming. Carry mutates memory only here, so a live lease
+        # refusal below persists nothing.
+        job.carry_to_generation(generation_id)
         expand_job(job, tiers)
     claim = job.claim(agent_id, read_clock())
     if not claim["claimed"]:
@@ -387,6 +395,7 @@ def save_job(job):
     return {
         "board_date": job.board_date,
         "generation_id": job.generation_id,
+        "generation_history": list(job.generation_history),
         "batch_size": job.batch_size,
         "pace_seconds": job.pace_seconds,
         "lease_seconds": job.lease_seconds,
@@ -417,6 +426,8 @@ def load_job(record):
         # Older saved records have no milestones; empty is truthful,
         # never backfilled from current state.
         task["milestones"] = list(saved.get("milestones") or [])
+    # Older saved records have no history; empty is truthful.
+    job.generation_history = list(record.get("generation_history") or [])
     job.owner = record.get("owner")
     job.lease_expires_at = record.get("lease_expires_at")
     job.last_heartbeat_at = record.get("last_heartbeat_at")
