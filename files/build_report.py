@@ -3046,7 +3046,11 @@ def _report51_resolve_category(category, name=""):
         row = _REPORT51_BY_FOLDED.get(folded)
         if row is not None:
             return row
-    return never_by_name
+        return never_by_name
+    # A legacy row with no category at all proves identity
+    # by its exact contract display name. A row carrying an
+    # unknown category never takes an eligible row by name.
+    return _REPORT51_BY_DISPLAY.get(name_fold)
 
 
 def _report51_never_book_state(category, name=""):
@@ -3094,10 +3098,17 @@ def _report51_safe_row(row, contract_row=None):
                 safe_leg[field] = value
             elif type(value) is int and abs(value) <= 10 ** 18:
                 safe_leg[field] = value
-        for field in ("odds", "probability", "confidence"):
+        for field in ("odds", "probability", "confidence",
+                      "goat_probability", "oracle_probability",
+                      "agreement_gap"):
             number = _finite_number(leg.get(field))
             if number is not None:
                 safe_leg[field] = number
+        origin = leg.get("engine_origin")
+        if type(origin) is str and len(origin) <= 40:
+            safe_leg["engine_origin"] = origin
+        if leg.get("agreement_stamped") is True:
+            safe_leg["agreement_stamped"] = True
         safe_legs.append(safe_leg)
     hit_rate = _finite_number(row.get("hit_rate"))
     combined = _finite_number(row.get("combined_odds"))
@@ -3628,24 +3639,14 @@ def slip_table(slips, codes, display=None, booked_names=None,
             if _index not in contested_indexes:
                 _sources.append(codes.get(str(_index)))
             if s.get("category") == "singles_basket":
-                _numbered = []
-                _basket_keys = []
-                for _scan, _k in enumerate(codes):
-                    if _scan >= 512:
-                        break
-                    if type(_k) is str:
-                        _basket_keys.append(_k)
-                for _k in sorted(_basket_keys):
-                    _tail = _k.rsplit(" ", 1)[-1]
-                    _itail = _k.rsplit("_", 1)[-1]
-                    if type(codes.get(_k)) is str \
-                            and codes[_k] and (
-                            (_k.startswith("Singles Basket")
-                             and _tail.isdigit())
-                            or (_k.startswith("singles_basket_")
-                                and _itail.isdigit())):
-                        if codes[_k] not in _numbered:
-                            _numbered.append(codes[_k])
+                # Numeric order, 2 before 10, through the
+                # shared booking links helper (lane 4956).
+                # Exact type filtering first keeps hostile
+                # key shapes out of the helper.
+                _numbered = booking_links.numbered_basket_values({
+                    key: value for key, value in codes.items()
+                    if type(key) is str
+                    and type(value) is str and value})
                 if _numbered:
                     _sources = [", ".join(_numbered)]
             for _source in _sources:
