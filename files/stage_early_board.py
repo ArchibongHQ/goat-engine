@@ -12,7 +12,7 @@ early_slips.json + early_board_stage.json (dropped phantoms + no-bet record).
 Phantom 11111111 fixtures are NEVER staged (validator structural FAIL, NE6).
 Run: python3 stage_early_board.py
 """
-import json, os, sys
+import json, os, stat, sys, tempfile
 from datetime import datetime, timezone
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
@@ -35,10 +35,40 @@ def load(p):
 
 
 def atomic_write(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """Write JSON through an exclusive temp inode, then replace.
+
+    A fixed temp name could be planted as a hardlink or symlink and
+    written through, so the temp file is created exclusively in the
+    target folder, flushed and fsynced, given the existing file mode
+    with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp, keeps the
+    old target, and re-raises under the existing contract.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".stage-early-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def no_bet_families():
