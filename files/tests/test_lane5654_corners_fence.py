@@ -67,6 +67,16 @@ closes the same shape at the other public collection
 entry points, so a non-dict row, mapping or collection
 fails closed at every public presentation entry point
 without raising.
+
+Lane 5836 fresh review and lane 5837 security review found
+wider shapes in the same class still raising: an unhashable
+reason_code used as a counting key, listed ids tested for
+set membership without a hashable guard, and a non-finite
+count in the heading conversion. Lane 5838 closes them at
+the shared roots, with the same conversion guard at the
+shared numeric reading, so an unhashable or non-finite
+value fails closed at every public presentation entry
+point without raising.
 """
 import copy
 import os
@@ -611,6 +621,106 @@ class TestRemainingEntryPointsLane5835(unittest.TestCase):
             self.assertEqual(
                 board_presentation.value_wording(bad),
                 "value not recorded at this price", bad)
+
+
+class TestUnhashableAndNonFiniteLane5838(unittest.TestCase):
+    def test_unhashable_reason_code_counts_named_fallback(self):
+        # Lanes 5836 and 5837: an accepted exclusion record
+        # whose reason_code is a list passed the named reason
+        # check, then raised as a dictionary key in the
+        # by_reason count.
+        for bad in (["named"], {"named": 1}, {"named"}):
+            record = board_presentation.reconcile_fixture_counts(
+                [{"eventId": "sr:match:1"}], [],
+                excluded=[{"eventId": "sr:match:1",
+                           "reason_code": bad}])
+            self.assertTrue(record["ok"], bad)
+            self.assertEqual(record["excluded_by_reason"],
+                             {"named_reason": 1}, bad)
+        honest = board_presentation.reconcile_fixture_counts(
+            [{"eventId": "sr:match:1"}], [],
+            excluded=[{"eventId": "sr:match:1",
+                       "reason_code": "no_odds"}])
+        self.assertTrue(honest["ok"])
+        self.assertEqual(honest["excluded_by_reason"],
+                         {"no_odds": 1})
+
+    def test_unhashable_listed_id_membership_fails_closed(self):
+        # Lanes 5836 and 5837: listed ids reached set
+        # membership in the return counts without a hashable
+        # guard, alone and beside a derived placeholder row.
+        bad_row = {"eventId": ["corner"]}
+        alone = board_presentation.excluded_reconciliation(
+            [bad_row], [])
+        self.assertEqual(alone["reported"], 0)
+        self.assertEqual(alone["unexplained"], [bad_row])
+        self.assertFalse(alone["ok"])
+        pair = board_presentation.excluded_reconciliation(
+            [{"eventId": "sr:match:111111111"}, bad_row], [],
+            excluded=[])
+        self.assertEqual(pair["reported"], 0)
+        self.assertEqual(pair["excluded_count"], 1)
+        self.assertEqual(pair["unexplained"], [bad_row])
+        self.assertFalse(pair["ok"])
+        honest = board_presentation.excluded_reconciliation(
+            [{"eventId": "sr:match:1"}],
+            [{"eventId": "sr:match:1"}])
+        self.assertTrue(honest["ok"])
+        self.assertEqual(honest["reported"], 1)
+
+    def test_non_finite_count_heading_fails_closed(self):
+        # Lanes 5836 and 5837: an infinite count raised
+        # OverflowError in the integer conversion instead of
+        # reading as no qualified picks.
+        for bad in (float("inf"), float("-inf"), float("nan"),
+                    ["corner"], "corner"):
+            self.assertEqual(
+                board_presentation.strongest_heading(bad),
+                "Strongest picks: none qualified", bad)
+        self.assertEqual(
+            board_presentation.strongest_heading(3),
+            "Strongest 3")
+
+    def test_hostile_numeric_conversion_fails_closed(self):
+        # Same class at the shared numeric reading: a huge
+        # integer overflowed the finite check and the odds
+        # conversion, and an infinite price counted as a
+        # bindable market and printed as infinite odds.
+        huge = 10 ** 400
+        self.assertIsNone(board_presentation.headline_ev(
+            {"odds": huge, "confidence": 50}))
+        self.assertEqual(
+            board_presentation.value_wording(huge),
+            "value not recorded at this price")
+        for bad_odds in (huge, float("inf"), float("nan")):
+            self.assertEqual(
+                board_presentation.bindable_market_count(
+                    {"markets": [{"outcomes": [
+                        {"isActive": True,
+                         "odds": bad_odds}]}]}),
+                0, bad_odds)
+        self.assertEqual(
+            board_presentation.bindable_market_count(
+                {"markets": [{"outcomes": [
+                    {"isActive": True, "odds": 2.5}]}]}), 1)
+        heading = board_presentation.plain_slip_heading(
+            "Long 50 (1 legs)", legs=1, odds=float("inf"))
+        self.assertNotIn("inf", heading)
+        self.assertIn("1 leg", heading)
+
+    def test_extreme_dates_fail_closed(self):
+        # Same hostile scalar class: the day before the
+        # first representable date and a booking time at
+        # the last representable moment raised OverflowError
+        # in date arithmetic.
+        self.assertEqual(
+            board_presentation.postmortem_label("0001-01-01"),
+            "Yesterday")
+        row = {"kickoff_wat": "9999-12-31T23:59:59+01:00"}
+        self.assertFalse(board_presentation.bookable(
+            row, "9999-12-31T23:59:59+01:00"))
+        self.assertTrue(board_presentation.started(
+            row, "9999-12-31T23:59:59+01:00"))
 
 
 if __name__ == "__main__":

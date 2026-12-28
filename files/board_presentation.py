@@ -151,10 +151,15 @@ def presentation_violations(text):
 
 
 def strongest_heading(count):
-    """Heading count always matches the picks actually listed."""
+    """Heading count always matches the picks actually listed.
+
+    A non-finite count reads as no qualified picks, lane
+    5838, never raises: int() on infinity is OverflowError,
+    not the TypeError or ValueError a list or string gives.
+    """
     try:
         n = int(count)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = 0
     if n <= 0:
         return "Strongest picks: none qualified"
@@ -204,8 +209,11 @@ def plain_slip_heading(heading, legs=None, odds=None):
     details = []
     if isinstance(legs, int) and not isinstance(legs, bool):
         details.append("%d leg%s" % (legs, "" if legs == 1 else "s"))
-    if isinstance(odds, (int, float)) and not isinstance(odds, bool):
-        details.append("%.2f odds" % float(odds))
+    # Finite odds only, lane 5838: an infinite or huge
+    # price never prints as infinite odds.
+    odds_num = _num(odds)
+    if odds_num is not None:
+        details.append("%.2f odds" % odds_num)
     suffix = " (%s)" % ", ".join(details) if details else ""
     return "Short today: %s target%s" % (text, suffix)
 
@@ -293,8 +301,18 @@ _REASON_TEXT = {
 
 
 def _num(value):
-    return value if isinstance(value, (int, float)) \
-        and not isinstance(value, bool) and math.isfinite(value) else None
+    """Shared numeric reading: finite numbers only.
+
+    A huge integer overflows the finite check itself, lane
+    5838, so it reads as not recorded, never raises.
+    """
+    if not isinstance(value, (int, float)) \
+            or isinstance(value, bool):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def parse_time(value):
@@ -324,7 +342,10 @@ def bookable(v, booking_time):
     ko, bt = kickoff(v), parse_time(booking_time)
     if ko is None or bt is None:
         return False
-    return ko > bt + timedelta(minutes=BOOKABLE_BUFFER_MINUTES)
+    # Subtract, never add to the booking time, lane 5838:
+    # a booking time at the last representable moment
+    # overflowed the addition instead of failing closed.
+    return ko - bt > timedelta(minutes=BOOKABLE_BUFFER_MINUTES)
 
 
 def started(v, booking_time):
@@ -344,7 +365,11 @@ def _row(v):
     same guard reads mapping arguments and mapping values
     through _mapping, and collection arguments through
     _rows, so a non-dict mapping or collection fails
-    closed at every public presentation entry point."""
+    closed at every public presentation entry point.
+    Unhashable identity and reason values read through
+    _hashable before any dict key or set membership, and
+    non-finite values read through _num, lane 5838, so
+    they fail closed the same way."""
     return v if isinstance(v, dict) else {}
 
 
@@ -1269,10 +1294,19 @@ def is_srl_row(row):
 
 
 def _odds_num(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
+    """Priced odds reading: finite numbers only, lane 5838.
+
+    A huge integer overflows float() and an infinite price
+    is not a price, so both read as unpriced, never raise
+    and never count as a bindable market.
+    """
+    if isinstance(value, bool):
         return None
+    try:
+        odds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return odds if math.isfinite(odds) else None
 
 
 def _market_bindable(market):
@@ -1538,7 +1572,12 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             unexplained.append(eid)
     by_reason = {}
     for rec in excluded_records:
-        code = rec.get("reason_code") or "named_reason"
+        # Unhashable reason code reads as the named reason
+        # fallback, lane 5838: it passed the named reason
+        # check above, so it must not raise as a dict key.
+        code = rec.get("reason_code")
+        if not code or not _hashable(code):
+            code = "named_reason"
         by_reason[code] = by_reason.get(code, 0) + 1
     counts = {"listed": len(listed_rows),
               "reported": len(reported_rows),
@@ -1627,7 +1666,12 @@ def postmortem_label(run_date):
             dt = datetime.strptime(str(run_date), "%Y-%m-%d")
         except (TypeError, ValueError):
             return "Yesterday"
-    yesterday = dt - timedelta(days=1)
+    try:
+        yesterday = dt - timedelta(days=1)
+    except OverflowError:
+        # First representable date, lane 5838: no yesterday
+        # exists to name, so the plain label stands.
+        return "Yesterday"
     return "Yesterday (%s)" % yesterday.strftime("%-d %b")
 
 
@@ -2235,12 +2279,20 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     if derived:
         rows.extend(derived)
         excluded_ids.update(r["eventId"] for r in derived)
+        # Unhashable listed id stays unexplained, lane 5838:
+        # the membership test itself must not raise when a
+        # derived placeholder row stands beside it.
         unexplained = [f for f in unexplained
-                       if f.get("eventId") not in excluded_ids]
+                       if not _hashable(f.get("eventId"))
+                       or f.get("eventId") not in excluded_ids]
+    # Listed ids read through the hashable guard before
+    # every set membership, lane 5838.
+    reported = len([i for i in listed_ids
+                    if _hashable(i) and i in verdict_ids])
     return {"listed": len(listed_ids),
-            "reported": len([i for i in listed_ids if i in verdict_ids]),
+            "reported": reported,
             "excluded": rows,
             "excluded_count": len(rows),
             "unexplained": unexplained,
-            "ok": not unexplained and len(listed_ids) == len(
-                [i for i in listed_ids if i in verdict_ids]) + len(rows)}
+            "ok": not unexplained
+            and len(listed_ids) == reported + len(rows)}
