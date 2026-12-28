@@ -2888,6 +2888,33 @@ def slip_table(slips, codes, display=None, booked_names=None,
                  and part.strip().upper() not in cancelled_upper]
         return ", ".join(parts)
 
+    def alias_code(value):
+        """(code, invalid_count) for an alias-resolved code.
+
+        Alias and basket alias entries are recorded data, not a
+        fresh booking response, so one corrupt part must never
+        crash the whole report table through codes_html
+        validation (lane 4699). Valid parts keep their exact
+        link, deduped in order so one exact code renders once
+        with count one. Invalid parts are counted and named by
+        shape only in the card note, never echoed or linked.
+        Cancelled parts stay unlinked, as live_code drops them.
+        """
+        valid = []
+        invalid = 0
+        for part in str(value or "").split(","):
+            part = part.strip()
+            if not part or part.upper() in cancelled_upper:
+                continue
+            try:
+                booking_links.validate_share_code(part)
+            except ValueError:
+                invalid += 1
+                continue
+            if part not in valid:
+                valid.append(part)
+        return ", ".join(valid), invalid
+
     booked_by_category = {
         entry.get("category"): entry for entry in booked_entries or []
         if isinstance(entry, dict) and entry.get("category")
@@ -2932,18 +2959,21 @@ def slip_table(slips, codes, display=None, booked_names=None,
                             _numbered.append(codes[_k])
                 if _numbered:
                     code = live_code(", ".join(_numbered))
+        _alias_invalid = 0
         if _is_alias and not code:
             # Peter, 28 Dec 2026: every slip category card
             # carries its SportyBet click-to-book link. An
             # alias category claims no second code, but the
             # canonical exact code is still the code its
             # reader books, so resolve it for the link.
-            code = live_code(_alias_entry.get("code"))
+            code, _alias_invalid = alias_code(
+                _alias_entry.get("code"))
         if _basket_alias_entries and not code:
-            code = live_code(", ".join(
+            code, _basket_invalid = alias_code(", ".join(
                 str(entry.get("code") or "")
                 for entry in _basket_alias_entries
                 if entry.get("code")))
+            _alias_invalid += _basket_invalid
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
         # NE27: the code cell must never show a "not booked yet"
@@ -2968,6 +2998,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
             # basket alias entries above, so one link renders.
             if code:
                 code_cell += "<br>" + booking_links.codes_html(code)
+            if _alias_invalid:
+                code_cell += (
+                    "<br><i>%d recorded alias code%s not a valid "
+                    "booking code shape and not linked.</i>"
+                    % (_alias_invalid,
+                       "s are" if _alias_invalid != 1 else " is"))
         elif s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code. It was already booked, "
@@ -3015,6 +3051,12 @@ def slip_table(slips, codes, display=None, booked_names=None,
         for _basket_alias in _basket_alias_entries:
             if code and _basket_alias.get("alias_disclosure"):
                 note_lines.append(_basket_alias["alias_disclosure"])
+        if _alias_invalid and code and not _is_alias:
+            note_lines.append(
+                "%d recorded alias code%s not a valid booking "
+                "code shape and not linked."
+                % (_alias_invalid,
+                   "s are" if _alias_invalid != 1 else " is"))
         _canonical_entry = booked_by_category.get(
             s.get("category")) or {}
         for _alias_category in (

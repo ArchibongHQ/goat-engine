@@ -81,6 +81,59 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             cancelled_codes=["OLD123"])
         self.assertNotIn("shareCode=", html)
 
+    def _alias_html(self, code):
+        slips = [slip("Arbiter Best 40", "arbiter_best_40")]
+        entries = [{
+            "category": "arbiter_best_40", "code": code,
+            "code_claim": False, "alias_of": "lottery_ticket",
+            "alias_disclosure": "Identical leg set as Lottery ticket.",
+            "legs": 2, "combined_odds": 2.5,
+        }]
+        return build_report.slip_table(
+            slips, {}, display={}, booked_entries=entries)
+
+    def _basket_html(self, codes):
+        slips = [slip("Singles Basket", "singles_basket", legs=3)]
+        entries = [{
+            "category": "singles_basket_%d" % (i + 1), "code": code,
+            "code_claim": False, "alias_of": "single_pick",
+            "alias_disclosure": "Same single.",
+            "legs": 1, "combined_odds": 1.9,
+        } for i, code in enumerate(codes)]
+        return build_report.slip_table(
+            slips, {}, display={}, booked_entries=entries)
+
+    def test_corrupt_alias_code_never_crashes_or_links(self):
+        # Lane 4699 blocker 1: one corrupt alias code must not
+        # kill the whole report table.
+        for bad in ('"><script>x</script>', "EVIL?shareCode=HACK1",
+                    "AB1", "BAD CODE!"):
+            html = self._alias_html(bad)
+            self.assertIn("Identical leg set as Lottery ticket.", html)
+            self.assertNotIn("shareCode=", html, bad)
+            self.assertNotIn(bad, html, bad)
+            self.assertIn("not a valid booking code", html, bad)
+
+    def test_corrupt_basket_alias_code_never_crashes_or_links(self):
+        html = self._basket_html(["BAD CODE!"])
+        self.assertNotIn("shareCode=", html)
+        self.assertNotIn("BAD CODE!", html)
+        self.assertIn("not a valid booking code", html)
+
+    def test_mixed_alias_codes_keep_valid_link(self):
+        html = self._alias_html("GOOD11, AB1")
+        self.assertIn("shareCode=GOOD11", html)
+        self.assertIn("data-copy='GOOD11'", html)
+        self.assertIn("not a valid booking code", html)
+
+    def test_basket_alias_duplicates_render_once(self):
+        # Lane 4699 blocker 2: one exact code, one claim.
+        html = self._basket_html(["SAME11", "SAME11", "SAME11"])
+        self.assertEqual(html.count("shareCode=SAME11"), 2)
+        self.assertEqual(html.count("data-copy='SAME11'"), 1)
+        self.assertIn("<b>1</b>", html)
+        self.assertNotIn("<b>3</b>", html)
+
 
 if __name__ == "__main__":
     unittest.main()
