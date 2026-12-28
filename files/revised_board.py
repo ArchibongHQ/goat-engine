@@ -27,6 +27,28 @@ import unicodedata
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9]{4,10}$")
 
+# Default ignorable code points (Unicode DerivedCoreProperties):
+# assigned shapes that render as nothing, so a slip name holding
+# one can hide planted text in the plain revised note. Named as
+# ranges so the whole set is refused at once (lane 4857), not
+# shape by shape as each review finds the next one. Unassigned,
+# private use and surrogate code points are refused by category
+# in parse_old_codes beside this table.
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D182),
+    (0xE0000, 0xE0FFF),
+)
+
+
+def _is_default_ignorable(ch):
+    """True when ch renders as nothing by default."""
+    return any(lo <= ord(ch) <= hi
+               for lo, hi in _DEFAULT_IGNORABLE_RANGES)
+
 
 def parse_old_codes(specs):
     """['3 odds=ABC123', ...] -> [('3 odds', 'ABC123'), ...].
@@ -57,16 +79,18 @@ def parse_old_codes(specs):
         # planted text in plain sight. Invisible shapes in
         # other categories count too (lane 4849): unassigned
         # (Cn), private use (Co) and surrogate (Cs) code
-        # points, the combining grapheme joiner U+034F,
-        # variation selectors, and the Hangul fillers, all
-        # print as nothing and can hide planted text the
-        # same way. Honest accented and right-to-left script
-        # names carry none of these and parse unchanged.
+        # points print as nothing and can hide planted text
+        # the same way. The full default ignorable set counts
+        # too (lane 4857): the Khmer inherent vowels U+17B4
+        # and U+17B5 and the Mongolian free variation
+        # selectors U+180B to U+180F are category Mn, so a
+        # category check alone missed them. The range table
+        # above names the whole set at once. Honest accented
+        # and right-to-left script names carry none of these
+        # and parse unchanged.
         if any(ord(ch) < 32 or 127 <= ord(ch) <= 159
-               or ord(ch) in (0x2028, 0x2029, 0x034F, 0x115F,
-                              0x1160, 0x3164, 0xFFA0)
-               or 0xFE00 <= ord(ch) <= 0xFE0F
-               or 0xE0100 <= ord(ch) <= 0xE01EF
+               or ord(ch) in (0x2028, 0x2029)
+               or _is_default_ignorable(ch)
                or unicodedata.category(ch) in ("Cf", "Cn",
                                                "Co", "Cs")
                for ch in name):
