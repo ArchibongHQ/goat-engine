@@ -185,5 +185,95 @@ class TestEspnConsumptionFixLane4840(unittest.TestCase):
         self.assertEqual(result["counts"]["consumed"], 0)
 
 
+class TestEspnConsumptionFix2Lane4858(unittest.TestCase):
+    """Lane 4853 blockers, each failing first on lane 4840."""
+
+    def test_provenance_bound_to_event_row(self):
+        invented = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(
+                source="invented",
+                retrieved_at="2030-01-01T00:00:00Z")})
+        result = census.census_espn(
+            [event()], {EVENT_ID: invented})
+        self.assertEqual(result["counts"]["joined"], 1)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        bad_event = event(restored_endpoint_context={
+            census.FAMILY: espn_row(source=123,
+                                    retrieved_at=False)})
+        result = census.census_espn(
+            [bad_event], {EVENT_ID: verdict()})
+        self.assertEqual(result["counts"]["consumed"], 0)
+        date_only = "2026-12-28"
+        ev = event(restored_endpoint_context={
+            census.FAMILY: espn_row(retrieved_at=date_only)})
+        vd = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(retrieved_at=date_only)})
+        result = census.census_espn([ev], {EVENT_ID: vd})
+        self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_whitespace_identity_and_simulated_shapes(self):
+        result = census.census_espn(
+            [event(), event(eventId=" " + EVENT_ID + " ")],
+            {EVENT_ID: verdict()})
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(
+            result["reasons"][census.REASON_DUPLICATE], 1)
+        for flag in (1, "yes", "1", "simulated"):
+            result = census.census_espn(
+                [event(simulated=flag)], {EVENT_ID: verdict()})
+            self.assertEqual(result["eligible"], 0, flag)
+            self.assertEqual(result["refused_simulated"], 1, flag)
+            self.assertEqual(result["counts"]["consumed"], 0, flag)
+        for flag in (False, 0, "false", "no", None):
+            result = census.census_espn(
+                [event(simulated=flag)], {EVENT_ID: verdict()})
+            self.assertEqual(result["counts"]["consumed"], 1, flag)
+
+    def test_value_equality_type_strict_bounded(self):
+        class EqTrue:
+            def __eq__(self, other):
+                return True
+
+        class EqRaise:
+            def __eq__(self, other):
+                raise RuntimeError("eq boom")
+
+        for ev_value, vd_value in ((1, True), ("", ""),
+                                   ({"real": 1}, EqTrue()),
+                                   (EqRaise(), EqRaise())):
+            ev = event(restored_endpoint_context={
+                census.FAMILY: espn_row(value=ev_value)})
+            vd = verdict(restored_endpoint_context={
+                census.FAMILY: espn_row(value=vd_value)})
+            result = census.census_espn([ev], {EVENT_ID: vd})
+            self.assertEqual(result["counts"]["consumed"], 0)
+        deep = 1
+        for _ in range(3000):
+            deep = [deep]
+        ev = event(restored_endpoint_context={
+            census.FAMILY: espn_row(value=deep)})
+        vd = verdict(restored_endpoint_context={
+            census.FAMILY: espn_row(value=deep)})
+        result = census.census_espn([ev], {EVENT_ID: vd})
+        self.assertEqual(result["counts"]["consumed"], 0)
+
+    def test_events_container_and_row_shape_named(self):
+        for events in ({"e1": event()},
+                       (item for item in [event()]), "x"):
+            result = census.census_espn(
+                events, {EVENT_ID: verdict()})
+            self.assertEqual(result["eligible"], 0)
+            self.assertEqual(result["counts"]["consumed"], 0)
+            self.assertEqual(
+                result["reasons"][
+                    census.REASON_EVENTS_CONTAINER], 1)
+        result = census.census_espn(["x", 123, None], {})
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(result["refused_simulated"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_MALFORMED_EVENT], 3)
+
+
 if __name__ == "__main__":
     unittest.main()
