@@ -87,14 +87,21 @@ def _load_events(events_path):
         raise ValueError(
             "events packet holds no events list: %r"
             % (events_path,))
-    fixtures = [event for event in events
-                if isinstance(event, dict)
-                and (event.get("eventId") or event.get("event_id"))]
-    if not fixtures:
+    # Lane 4742: unique event ids, never rows, matching the
+    # caller proven empty recount. A duplicate packet is honest
+    # and still passes; five copies of one fixture count once.
+    fixture_ids = {str(event.get("eventId")
+                       or event.get("event_id"))
+                   for event in events
+                   if isinstance(event, dict)
+                   and (event.get("eventId")
+                        or event.get("event_id"))}
+    if not fixture_ids:
         raise ValueError(
             "events packet holds zero fixtures: %r, refusing to "
             "write a pack on an empty universe" % (events_path,))
-    return events, hashlib.sha256(raw).hexdigest(), len(fixtures)
+    return events, hashlib.sha256(raw).hexdigest(), \
+        len(fixture_ids)
 
 
 def _default_builder(events, board_date, run_dir):

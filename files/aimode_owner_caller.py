@@ -457,7 +457,12 @@ def _rederive(consumed_path, sidecar, pack, lists):
     the exact same accepted, joined and consumed lists. Answered
     therefore comes from evidence only, never invented from an
     accepted claim. Empty lists with no apply file stay lawful:
-    the gate waits, it never opens by absence.
+    the gate waits, it never opens by absence. Lane 4742 limit:
+    a fully consistent forged apply, evidence, record and
+    sidecar set still opens, because no signing secret exists
+    for these records. That trusted run folder producer limit
+    is named in the consumed producer header and provenance;
+    consistency and strict trace shape are what is enforced.
     """
     if not any(lists.values()):
         return
@@ -504,8 +509,8 @@ def _verify_proven_empty(pack, run_dir, pack_path):
 
     A consistent stamp alone is forgeable. Empty opens only when
     the stamp events file sits in the run or pack folder, its
-    digest matches the stamp, and a recount of fixture rows with
-    an event id equals fixture_count above zero.
+    digest matches the stamp, and a recount of unique fixture
+    event ids equals fixture_count above zero.
     """
     stamp = pack.get("producer") if isinstance(pack, dict) else None
     if tasks_from_tiers(pack):
@@ -548,16 +553,21 @@ def _verify_proven_empty(pack, run_dir, pack_path):
     if not isinstance(events, list):
         raise ValueError(
             "proven_empty events file holds no events list")
-    fixtures = [event for event in events
-                if isinstance(event, dict)
-                and (event.get("eventId")
-                     or event.get("event_id"))]
-    if len(fixtures) != stamp.get("fixture_count") or \
-            not fixtures:
+    # Lane 4742: unique event ids, never rows. Five copies of
+    # one fixture are one fixture, in the recount and in the
+    # pack producer count alike.
+    fixture_ids = {str(event.get("eventId")
+                       or event.get("event_id"))
+                   for event in events
+                   if isinstance(event, dict)
+                   and (event.get("eventId")
+                        or event.get("event_id"))}
+    if len(fixture_ids) != stamp.get("fixture_count") or \
+            not fixture_ids:
         raise ValueError(
             "proven_empty fixture_count %r does not match %d "
-            "fixtures recounted in the events file"
-            % (stamp.get("fixture_count"), len(fixtures)))
+            "unique fixtures recounted in the events file"
+            % (stamp.get("fixture_count"), len(fixture_ids)))
 
 
 def _bound_consumed_record(consumed_path, pack_raw, pack=None):
