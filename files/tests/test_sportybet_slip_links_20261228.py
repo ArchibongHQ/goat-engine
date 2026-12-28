@@ -134,6 +134,32 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertIn("<b>1</b>", html)
         self.assertNotIn("<b>3</b>", html)
 
+    def test_alias_case_variant_duplicates_render_once(self):
+        # Lane 4724 blocker: same code in two cases is one code,
+        # first spelling kept, one anchor, one copy button.
+        html = self._alias_html("AAA111, aaa111, AaA111")
+        self.assertEqual(html.count("shareCode=AAA111"), 2)
+        self.assertNotIn("shareCode=aaa111", html)
+        self.assertNotIn("shareCode=AaA111", html)
+        self.assertEqual(html.count("data-copy='AAA111'"), 1)
+        self.assertIn("SportyBet code: AAA111", html)
+
+    def test_basket_case_variant_duplicates_render_once(self):
+        html = self._basket_html(["SAME11", "same11", "Same11"])
+        self.assertEqual(html.count("shareCode=SAME11"), 2)
+        self.assertNotIn("shareCode=same11", html)
+        self.assertNotIn("shareCode=Same11", html)
+        self.assertEqual(html.count("data-copy='SAME11'"), 1)
+        self.assertIn("<b>1</b>", html)
+        self.assertNotIn("<b>3</b>", html)
+
+    def test_case_variant_first_spelling_and_order_kept(self):
+        html = self._alias_html("bbb222, AAA111, BBB222")
+        self.assertIn("shareCode=bbb222", html)
+        self.assertNotIn("shareCode=BBB222", html)
+        self.assertLess(html.index("shareCode=bbb222"),
+                        html.index("shareCode=AAA111"))
+
 
 if __name__ == "__main__":
     unittest.main()
