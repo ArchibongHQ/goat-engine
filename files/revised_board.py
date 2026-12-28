@@ -54,14 +54,25 @@ def parse_old_codes(specs):
         # (lane 4836): a bidi override such as U+202E can
         # visually reverse the text after it inside the
         # safety note, and zero width characters can hide
-        # planted text in plain sight.
+        # planted text in plain sight. Invisible shapes in
+        # other categories count too (lane 4849): unassigned
+        # (Cn), private use (Co) and surrogate (Cs) code
+        # points, the combining grapheme joiner U+034F,
+        # variation selectors, and the Hangul fillers, all
+        # print as nothing and can hide planted text the
+        # same way. Honest accented and right-to-left script
+        # names carry none of these and parse unchanged.
         if any(ord(ch) < 32 or 127 <= ord(ch) <= 159
-               or ord(ch) in (0x2028, 0x2029)
-               or unicodedata.category(ch) == "Cf"
+               or ord(ch) in (0x2028, 0x2029, 0x034F, 0x115F,
+                              0x1160, 0x3164, 0xFFA0)
+               or 0xFE00 <= ord(ch) <= 0xFE0F
+               or 0xE0100 <= ord(ch) <= 0xE01EF
+               or unicodedata.category(ch) in ("Cf", "Cn",
+                                               "Co", "Cs")
                for ch in name):
             raise ValueError(
-                "--old-code name must not hold control or "
-                "format characters")
+                "--old-code name must not hold control, "
+                "format or invisible characters")
         if "feeling lucky" in name.lower():
             raise ValueError(
                 "the Feeling Lucky code is never listed in board "

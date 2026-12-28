@@ -359,6 +359,23 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             revised_board.parse_old_codes(["Steady 5=AAA111"]),
             [("Steady 5", "AAA111")])
 
+    def test_revised_parse_old_codes_invisible_name_refuses(self):
+        # Lane 4849 blocker: invisible shapes outside category
+        # Cf printed in the plain revised note. Unassigned,
+        # private use and surrogate code points, the combining
+        # grapheme joiner, a variation selector and a Hangul
+        # filler can hide planted text in plain sight.
+        for inv in ("\u034f", "\ufe0f", "\u115f", "\u3164",
+                    "\uffa0", "\u2065", "\ue000", "\ud800"):
+            with self.assertRaises(ValueError):
+                revised_board.parse_old_codes(
+                    [f"Steady{inv}5=AAA111"])
+        for honest in ("Steady 5", "Café 5", "שלום 5", "سلام 5"):
+            self.assertEqual(
+                revised_board.parse_old_codes(
+                    [f"{honest}=AAA111"]),
+                [(honest, "AAA111")])
+
     def test_revised_disjoint_non_string_new_codes_refuses(self):
         # Lane 4827 blocker 2: bytes and a nested list walked
         # past the guard unseen, so a cancelled code passed
