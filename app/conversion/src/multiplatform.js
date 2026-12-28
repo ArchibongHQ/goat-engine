@@ -163,11 +163,23 @@ function safeItems(arr) {
 // as the plain character, repeated encoding included, so an
 // encoded host or suffix cannot hide behind any separator
 // code; a repeated at sign in userinfo strips
-// with the credential and host. Percent encoded space, tab,
-// null, line feed, carriage return and delete read as a
-// suffix separator after a host shape, repeated encoding
-// included, so a suffix-required host cannot hide its suffix
-// behind whitespace or control codes. A percent encoded
+// with the credential and host. Every percent encoded ASCII
+// whitespace and control code, 00 to 20 plus 7f, reads as a
+// suffix separator after a host shape, trailing dots and an
+// encoded dot in the host included, repeated encoding
+// included and whatever non-space suffix follows, a digit,
+// underscore or hyphen included, so a suffix-required host
+// cannot hide its suffix behind whitespace or control codes.
+// That digit reading is for the encoded separator only: a
+// plain separator followed by a digit stays under its named
+// limit above, because honest odds text carries plain
+// separators and never a percent encoded space, while plain
+// dotted numbers and honest percent text stay unchanged.
+// Percent encoded non-ASCII separator shapes, such as a
+// UTF-8 encoded no-break space, are outside that ASCII bound
+// and are a named limit, because folding multi-byte
+// sequences would also fold honest percent encoded text that
+// no host shape precedes. A percent encoded
 // percent sign is not folded, by name, so honest percent
 // text such as 50% off, Win 100% and 50%20off stays
 // unchanged; a host hiding behind that shape is a named
@@ -195,11 +207,11 @@ function echoLeg(leg) {
       .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .normalize('NFKC')
-      .replace(/(?<=(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])%(?:25)*(?:20|09|00|0a|0d|7f)(?=[\p{L}%])/giu, '/')
       .replace(/%(?:25)*([0-9a-f]{2})/gi, (m, code) => {
         const ch = String.fromCharCode(parseInt(code, 16));
         return /[0-9a-z!"#$&'()*+,.\/:;<=>?@\[\\\]^_`{|}~-]/i.test(ch) ? ch : m;
       })
+      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*)%(?:25)*(?:[01][0-9a-f]|20|7f)(?=[^\s])/giu, '/')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')

@@ -1129,3 +1129,54 @@ test('check leg echo strips remaining percent encoded separator punctuation form
   assert.equal(r.check.extra[0].fixtureId, '50% off [W2] - 50%20off');
   assert.equal(r.check.extra[0].market, 'Win 100%');
 });
+
+test('check leg echo strips percent encoded whitespace and control separator forms complete, honest percent unchanged', async () => {
+  const hostiles = [
+    'evil.a%0bevil', 'evil.a%0cevil', 'evil.a%01evil', 'evil.a%08evil',
+    'evil.a%0eevil', 'evil.a%1bevil', 'evil.a%1fevil', 'evil.a%02evil',
+    'evil.a%03evil', 'evil.a%04evil', 'evil.a%05evil', 'evil.a%06evil',
+    'evil.a%07evil', 'evil.a%0fevil', 'evil.a%10evil', 'evil.a%11evil',
+    'evil.a%12evil', 'evil.a%13evil', 'evil.a%14evil', 'evil.a%15evil',
+    'evil.a%16evil', 'evil.a%17evil', 'evil.a%18evil', 'evil.a%19evil',
+    'evil.a%1aevil', 'evil.a%1cevil', 'evil.a%1devil', 'evil.a%1eevil',
+    'evil.a%250bevil', 'evil.a%25250bevil',
+    'evil.a.%20evil', 'evil.123.%20evil', '123456.%20evil',
+    '0x7f000001.%20evil', 'evil.a.%09evil',
+    'evil%2ea%20evil', 'evil%252ea%20evil',
+    'evil.a%20/evil', 'evil.a%20?evil', 'evil.a%20!evil',
+    'evil.a%20:evil', 'evil.a%20#evil', 'evil.a%20\\evil',
+    'evil.a%201evil', 'evil.a%20_evil', 'evil.a%20-evil',
+    '123456%201evil', '123456%20_evil', '123456%20-evil',
+    'evil.123%201evil', '127.1%201evil', '[fe80::1]%201evil',
+    'evil.a%25201evil',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('fe80'), text);
+    assert.ok(!text.includes('123456'), text);
+    assert.ok(!text.includes('127'), text);
+    assert.ok(!text.includes('0x7f'), text);
+    assert.ok(!text.includes('%'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: '50% off [W2]', Opp2: 'Version 1.2.3', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, '50% off [W2] - Version 1.2.3');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});
