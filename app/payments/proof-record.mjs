@@ -41,6 +41,14 @@
 // personal name refuses. Ping and key registration dates after
 // the record contradict it, like step dates. Separator free key
 // and colon bearer shapes refuse.
+//
+// Lane 4684, from the lane 4680 round 3 review: exact allowlists
+// replace suffix and prefix shapes. A step result, tier, webhook
+// type, mail template and missing setting name pass only when
+// named here, so a failure word ending in a good word and a
+// personal name behind a known prefix both refuse. Separator
+// free key and bearer underscore shapes refuse. Refund or
+// dispute evidence that reverses the payment reads not proven.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -69,8 +77,8 @@ const NESTED_FIELDS = {
 // whole record; the value itself is never copied into the error.
 const SECRET_SHAPES = [
   /\b[sp]k_(live|test)_[A-Za-z0-9]{8,}/, // provider secret or public key
-  /\b[sp]k[._\-\s]*(live|test)[._\-\s]+[A-Za-z0-9]{8,}/i, // split, dotted or joined key
-  /\bBearer[\s:]+[A-Za-z0-9._-]{12,}/i, // bearer token
+  /\b[sp]k[._\-\s]*(live|test)[._\-\s]*[A-Za-z0-9]{8,}/i, // split, dotted, joined or separator free key
+  /\bBearer[\s:_.\-]+[A-Za-z0-9._-]{12,}/i, // bearer token, any separator
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email address
   /(?:\d[ .-]?){12,}\d/, // card or account digit run, dotted too
   /(?:^|\D)\d{10}(?:\D|$)/, // standalone 10 digit account run
@@ -83,10 +91,32 @@ const isText = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_T
 // Kept text is token shaped only, no spaces, so a customer name or
 // address cannot ride into the record through a free text field.
 const isToken = (v) => isText(v) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
-// Missing names name a service setting, never a person: a known
-// service prefix is required, so an env shaped personal name refuses.
-const isEnvName = (v) => isText(v)
-  && /^(PAYSTACK|RESEND|CLERK|NEON|DATABASE|UPSTASH|SENTRY|R2|GEMINI|CLOUDFLARE|TELEGRAM|WHATSAPP|APP|ADMIN|SESSION|JWT|WEBHOOK|PUBLIC)_[A-Z0-9_]+$/.test(v);
+// Missing names name a service setting, never a person: only an
+// exact known setting name passes, so a personal name behind a
+// known prefix refuses. A new setting is added here with a test.
+const ENV_NAMES = new Set([
+  'PAYSTACK_SECRET_KEY', 'PAYSTACK_PUBLIC_KEY', 'PAYSTACK_WEBHOOK_SECRET',
+  'RESEND_API_KEY', 'CLERK_SECRET_KEY', 'CLERK_PUBLISHABLE_KEY',
+  'DATABASE_URL', 'NEON_DATABASE_URL', 'UPSTASH_REDIS_REST_URL',
+  'UPSTASH_REDIS_REST_TOKEN', 'SENTRY_DSN', 'GEMINI_API_KEY',
+  'CLOUDFLARE_API_TOKEN', 'TELEGRAM_BOT_TOKEN', 'WHATSAPP_ACCESS_TOKEN',
+  'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'ADMIN_PASSWORD',
+  'SESSION_SECRET', 'JWT_SECRET', 'WEBHOOK_SECRET',
+]);
+const isEnvName = (v) => ENV_NAMES.has(v);
+// Kept vocabulary fields pass only on exact named values, so a
+// personal name cannot ride in through tier, webhook type or a
+// mail template, and a new value is added here with a test.
+const TIERS = new Set(['free-trial', 'jjc', 'obong-owo', 'odogwu']);
+const WEBHOOK_TYPES = new Set([
+  'charge.success', 'charge.completed', 'charge.failed',
+  'charge.dispute.create', 'charge.dispute.remind',
+  'charge.dispute.resolve', 'refund.processed', 'refund.success',
+  'refund.failed', 'transfer.success', 'transfer.failed',
+]);
+const MAIL_TEMPLATES = new Set([
+  'payment_receipt', 'pass_activated', 'support_ack', 'receipt',
+]);
 // A reference is our own lowercase token carrying a digit, segments
 // joined by dash or underscore only. A dotted or capitalised name
 // and address cannot take that shape.
@@ -192,7 +222,7 @@ export function buildPaystackProofRecord(input) {
       || !readiness.missingNames.every(isEnvName)) errors.push('readiness_invalid');
   }
   if (!isReference(input.reference)) errors.push('reference_invalid');
-  if (input.tier !== undefined && !isToken(input.tier)) errors.push('tier_invalid');
+  if (input.tier !== undefined && !TIERS.has(input.tier)) errors.push('tier_invalid');
   if (!Number.isInteger(input.amountKobo) || input.amountKobo <= 0) {
     errors.push('amount_kobo_invalid');
   }
@@ -206,7 +236,7 @@ export function buildPaystackProofRecord(input) {
   if (input.webhookEvents !== undefined) {
     const events = input.webhookEvents;
     if (!Array.isArray(events) || !events.every((event) => isObject(event)
-      && isToken(event.type) && isCount(event.grantCount))) {
+      && WEBHOOK_TYPES.has(event.type) && isCount(event.grantCount))) {
       errors.push('webhook_events_invalid');
     }
   }
@@ -219,8 +249,15 @@ export function buildPaystackProofRecord(input) {
       .every((field) => isCount(rec[field]))) errors.push('reconciliation_invalid');
   }
   if (input.mail !== undefined) {
+    // A retry key is the template name plus our reference token,
+    // so a personal name cannot ride in as a free retry key.
     if (!Array.isArray(input.mail) || !input.mail.every((item) => isObject(item)
-      && isToken(item.template) && isToken(item.retryKey))) errors.push('mail_invalid');
+      && MAIL_TEMPLATES.has(item.template)
+      && typeof item.retryKey === 'string'
+      && item.retryKey.startsWith(`${item.template}:`)
+      && isReference(item.retryKey.slice(item.template.length + 1)))) {
+      errors.push('mail_invalid');
+    }
   }
   const steps = input.steps === undefined ? [] : input.steps;
   if (!Array.isArray(steps)) {
@@ -299,12 +336,27 @@ export function buildPaystackProofRecord(input) {
   if (input.forgeryResult !== undefined && !forgerySafe.includes(input.forgeryResult)) {
     verdictReasons.push('forgery_not_refused');
   }
-  // A step proves only on a positive outcome token with no negative
-  // word inside; timeout, not_passed and kin read not proven.
-  const stepGood = (result) => !/(fail|error|timeout|incomplete|unsuccess|pending|queued|unknown|not_|denied|abort|cancel|missing|broken)/i.test(result)
-    && /^(passed|ok|success|complete|completed|verified)$|_(success|passed|ok|complete|completed|verified|named|granted|refused|rejected|deduped)$/.test(result);
-  if (steps.some((step) => !stepGood(step.result))) {
+  // A step proves only on an exact named outcome; a failure word
+  // ending in a good word, a mock or a skipped step reads not
+  // proven. A new legitimate outcome is added here with a test.
+  const stepGood = new Set([
+    'passed', 'ok', 'success', 'complete', 'completed', 'verified',
+    'verify_success', 'test_mode_named', 'forgery_refused',
+    'entitlement_granted', 'replay_deduped', 'webhook_received',
+    'ping_ok', 'readiness_configured', 'key_registered',
+  ]);
+  if (steps.some((step) => !stepGood.has(step.result))) {
     verdictReasons.push('steps_failed');
+  }
+  // Refund or dispute evidence that reverses the payment, or any
+  // outcome nobody named safe, reads not proven.
+  const refundSafe = ['credit_only', 'none', 'not_applicable', 'refused', 'rejected'];
+  if (input.refundResult !== undefined && !refundSafe.includes(input.refundResult)) {
+    verdictReasons.push('refund_reverses_payment');
+  }
+  const disputeSafe = ['revoked', 'won', 'none', 'not_applicable', 'resolved'];
+  if (input.disputeResult !== undefined && !disputeSafe.includes(input.disputeResult)) {
+    verdictReasons.push('dispute_reverses_payment');
   }
   const afterRecorded = (at) => Date.parse(at)
     > Date.parse(input.recordedAt) + 7 * 24 * 60 * 60 * 1000;
