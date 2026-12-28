@@ -467,24 +467,176 @@ export function mergeUnknownRows(existing, found) {
   return [...byKey.values()];
 }
 
+
+// Lane 4785 top level fence: sanitize rebuilds the payload from
+// an allowlist, never clones it. Derived views (board51,
+// dailyReport, specialist) and unknown fields have no field to
+// ride in; they are recomputed per tier by their consumers, so a
+// prebuilt container carrying a hostile code or script link can
+// never enter a signed bundle payload. Signed documents (codes,
+// verdicts), selections, and the early report are rebuilt field
+// by field with bounded values. Hostile getters read as null.
+const boundText = (value, max = 240) => typeof value === 'string'
+  && value.length <= max && !/[<>]/.test(value) ? value : null;
+const boundDate = (value) => typeof value === 'string'
+  && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+const boundId = (value) => typeof value === 'string'
+  && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : null;
+const boundNum = (value) => Number.isFinite(value) ? value : null;
+const boundStrings = (value, max = 20) => Array.isArray(value)
+  ? value.slice(0, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
+const boundIds = (value) => Array.isArray(value)
+  ? value.slice(0, 2000).map(boundId).filter(Boolean) : null;
+export function cleanSelection(selection) {
+  if (!selection || typeof selection !== 'object') return null;
+  const out = {};
+  const put = (field, value) => {
+    if (field in selection) out[field] = value;
+  };
+  put('fixtureId', boundId(readField(selection, 'fixtureId')));
+  put('id', boundId(readField(selection, 'id')));
+  for (const f of ['home', 'away', 'fixture', 'market', 'pick', 'story']) {
+    put(f, boundText(readField(selection, f), 160));
+  }
+  for (const f of ['odds', 'confidence', 'probability', 'ev']) {
+    put(f, boundNum(readField(selection, f)));
+  }
+  put('rationale', boundText(readField(selection, 'rationale'), 1000) ?? '');
+  put('labels', boundStrings(readField(selection, 'labels')) ?? []);
+  return out;
+}
+export function cleanEarlyReport(report) {
+  if (!report || typeof report !== 'object') return null;
+  return { date: boundDate(readField(report, 'date')),
+    note: boundLabel(readField(report, 'note'),
+      'Early report: first look before the full board.') };
+}
+function cleanLegTuples(legs) {
+  if (!Array.isArray(legs)) return null;
+  return legs.slice(0, 60).map((leg) => {
+    const specifier = readField(leg, 'specifier');
+    return {
+      eventId: boundId(readField(leg, 'eventId')
+        ?? readField(leg, 'event_id') ?? readField(leg, 'fixtureId')),
+      market: boundText(readField(leg, 'market')
+        ?? readField(leg, 'market_name'), 120),
+      specifier: Number.isFinite(specifier) ? specifier
+        : boundText(specifier, 60),
+      outcome: boundText(readField(leg, 'outcome')
+        ?? readField(leg, 'selection'), 120),
+    };
+  });
+}
+function cleanCodesDoc(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const codes = {};
+  const rawCodes = readField(doc, 'codes');
+  if (rawCodes && typeof rawCodes === 'object' && !Array.isArray(rawCodes)) {
+    for (const key of Object.keys(rawCodes).slice(0, 128)) {
+      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+      if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
+      let value = null;
+      try { value = validBookingCode(rawCodes[key]); } catch { value = null; }
+      if (value && !(def[0] in codes)) codes[def[0]] = value;
+    }
+  }
+  const slips = [];
+  const seen = new Set();
+  for (const slip of (Array.isArray(readField(doc, 'slips'))
+    ? readField(doc, 'slips') : []).slice(0, 128)) {
+    if (isOracleNonsenior(slip)) continue;
+    const def = resolveDef(slip);
+    if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
+    if (seen.has(def[0])) continue;
+    seen.add(def[0]);
+    const row = cleanServedRow(slip, { category: def[0], name: def[1] });
+    const tuples = cleanLegTuples(readField(slip, 'legs'));
+    slips.push(tuples ? { ...row, legs: tuples } : row);
+  }
+  const out = { date: boundDate(readField(doc, 'date')), codes, slips };
+  for (const f of ['generation_id', 'generationId', 'board_generation']) {
+    const v = boundId(readField(doc, f));
+    if (v) out[f] = v;
+  }
+  const generated = boundText(readField(doc, 'generated_at_utc'), 64);
+  if (generated) out.generated_at_utc = generated;
+  const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
+  if (universe) out.fixture_universe_event_ids = universe;
+  if (readField(doc, 'synthetic') === true) out.synthetic = true;
+  return out;
+}
+function cleanVerdictsDoc(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const verdicts = (Array.isArray(readField(doc, 'verdicts'))
+    ? readField(doc, 'verdicts') : []).slice(0, 2000).map((v) => ({
+    eventId: boundId(readField(v, 'eventId') ?? readField(v, 'event_id')),
+    home: boundText(readField(v, 'home'), 120),
+    away: boundText(readField(v, 'away'), 120),
+    league: boundText(readField(v, 'league'), 120),
+    kickoff_wat: boundText(readField(v, 'kickoff_wat'), 64),
+    verdict: boundText(readField(v, 'verdict'), 32),
+    market: boundText(readField(v, 'market'), 120),
+    outcome: boundText(readField(v, 'outcome'), 120),
+    odds: boundNum(readField(v, 'odds')),
+    c_hat: boundNum(readField(v, 'c_hat')),
+    confidence_market_shrunk_pct: boundNum(
+      readField(v, 'confidence_market_shrunk_pct')),
+    lb_ev: boundNum(readField(v, 'lb_ev')),
+    thin_data: readField(v, 'thin_data') === true,
+    gate_labels: boundStrings(readField(v, 'gate_labels')) ?? [],
+    rationale: boundText(readField(v, 'rationale'), 1000),
+    no_bet_reason: boundText(readField(v, 'no_bet_reason'), 1000),
+    story_runner_up: boundText(readField(v, 'story_runner_up'), 1000),
+  }));
+  const out = { date: boundDate(readField(doc, 'date')), verdicts };
+  for (const f of ['generation_id', 'generationId']) {
+    const v = boundId(readField(doc, f));
+    if (v) out[f] = v;
+  }
+  const generated = boundText(readField(doc, 'generated_at_utc'), 64);
+  if (generated) out.generated_at_utc = generated;
+  const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
+  if (universe) out.fixture_universe_event_ids = universe;
+  return out;
+}
+
 // One fence for every surface: approved user rows only, Overnight moved
 // to its early row, shadow and retired codes dropped and reported.
 export function sanitizeBoardPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('board payload object required');
   }
-  // Top level fields clone one by one: a hostile getter drops
-  // its field instead of throwing. Row bearing fields are
-  // fenced below and never cloned raw. Signed bundle documents
-  // (codes, verdicts) are retained by design; served rows are
-  // rebuilt from the allowlist.
-  const FENCED = new Set(['categories', 'slips', 'feelingLucky',
-    'freeTrialSlip', 'earlyOvernight', 'unknownRows',
-    'shadowStripped', 'retiredStripped']);
+  // Top level allowlist, lane 4785: only named scalar fields,
+  // selections, the early report, and the signed codes and
+  // verdicts documents are rebuilt, each bounded. Derived
+  // containers (board51, dailyReport, specialist) and every
+  // unknown field are dropped, never cloned raw; consumers
+  // recompute derived views per tier from the fenced rows.
   const out = {};
-  for (const key of Object.keys(payload)) {
-    if (FENCED.has(key)) continue;
-    try { out[key] = structuredClone(payload[key]); } catch { /* dropped */ }
+  if ('date' in payload) out.date = boundDate(readField(payload, 'date'));
+  if ('generatedAt' in payload) {
+    out.generatedAt = boundText(readField(payload, 'generatedAt'), 64);
+  }
+  if ('synthetic' in payload) out.synthetic = readField(payload, 'synthetic') === true;
+  if ('codeLabel' in payload) {
+    out.codeLabel = boundLabel(readField(payload, 'codeLabel'), null);
+  }
+  const categoryVersion = readField(payload, 'categoryVersion');
+  if (typeof categoryVersion === 'string'
+    && /^[A-Za-z0-9._-]{1,64}$/.test(categoryVersion)) {
+    out.categoryVersion = categoryVersion;
+  }
+  if ('selections' in payload) {
+    out.selections = (Array.isArray(readField(payload, 'selections'))
+      ? readField(payload, 'selections') : [])
+      .slice(0, 2000).map(cleanSelection).filter(Boolean);
+  }
+  if ('earlyReport' in payload) {
+    out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
+  }
+  if ('codes' in payload) out.codes = cleanCodesDoc(readField(payload, 'codes'));
+  if ('verdicts' in payload) {
+    out.verdicts = cleanVerdictsDoc(readField(payload, 'verdicts'));
   }
   const seen = new Set();
   const categories = [];
@@ -601,9 +753,11 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       .map(([category, name]) => ({ category, name })), 'shadow'),
     retiredStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'retired')
       .map(([category, name]) => ({ category, name })), 'retired'),
-    selections: structuredClone(selections),
+    selections: (Array.isArray(selections) ? selections : [])
+      .slice(0, 2000).map(cleanSelection).filter(Boolean),
     feelingLucky: cleanFeelingLucky(feelingLucky),
-    earlyReport: structuredClone(earlyReport ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
+    earlyReport: cleanEarlyReport(earlyReport
+      ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
   };
 }
 
@@ -755,9 +909,7 @@ const TIERS = ['free-trial', 'jjc', 'obong-owo', 'odogwu'];
 
 // Fence by allowlist: a selection may carry slip or code fields upstream,
 // and those must never ride into a tier view nested inside the pick.
-const SELECTION_FIELDS = ['fixtureId', 'home', 'away', 'market', 'pick', 'odds', 'confidence', 'rationale', 'labels'];
-const publicSelection = (s) => s == null ? null
-  : Object.fromEntries(SELECTION_FIELDS.filter((f) => f in s).map((f) => [f, structuredClone(s[f])]));
+const publicSelection = (s) => cleanSelection(s);
 
 // Q69 per-tier read model, precomputed shape. Fencing is by construction:
 // fields a tier may not see are never added to its object.
@@ -818,7 +970,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         ? `${boundLabel(c.label, 'Booked.')} Synthetic fixture code, not bookable.`
         : boundLabel(c.label, 'Booked.'),
     })),
-    selections: board.selections.map(publicSelection),
+    selections: (Array.isArray(board.selections) ? board.selections : [])
+      .map(publicSelection).filter(Boolean),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
   rm.feelingLucky = cleanFeelingLucky(board.feelingLucky)
@@ -827,7 +980,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   rm.specialist = { categories: structuredClone(
     specialistIds.map((id) => paidCategories.find((c) => c.category === id)).filter(Boolean)) };
   if (tier === 'odogwu') {
-    rm.earlyReport = structuredClone(board.earlyReport);
+    rm.earlyReport = cleanEarlyReport(board.earlyReport);
     rm.earlyOvernight = structuredClone(overnight);
   }
   return rm;
