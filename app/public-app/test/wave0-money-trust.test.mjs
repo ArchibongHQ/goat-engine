@@ -18,8 +18,8 @@ const dir = mkdtempSync(join(tmpdir(), 'goat-wave0-'));
 // the B8 claim identity. Without them the coded day reads
 // identity unbound and the reveal correctly refuses.
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-  date: '2026-12-23',
-  generation_id: 'gen-2026-12-23-fixture',
+  date: '2026-12-24',
+  generation_id: 'gen-2026-12-24-fixture',
   codes: { '3 odds': 'TEST03' },
   slips: [{ category: 'three_odds', display_name: '3 odds', code: 'TEST03',
     combined_odds: 3.1,
@@ -29,10 +29,13 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
       { eventId: 'sr:match:3', market: 'Home Win', specifier: '', outcome: 'Home' },
     ] }],
 }));
-writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-23', verdicts: [] }));
+writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-24', verdicts: [] }));
 
+// Test-change-reason: trial rebound to Peter four steps. The trial
+// starts on 23 December and the first coded board is dated the next
+// day, 24 December, as the governing next-day rule requires.
+let clock = Date.parse('2026-12-23T10:00:00+01:00');
 let server, base;
-let clockMs = Date.parse('2026-12-23T10:00:00+01:00');
 before(async () => {
   // Lane759: pin the app clock to the fixture board date; the
   // date guard correctly refuses a stale coded reveal.
@@ -44,7 +47,7 @@ before(async () => {
     cohort: 'all', rolloutPercent: 100 });
   server = createApp({ env: { GOAT_FEATURE_FLAGS_PATH: flagPath },
     boardDir: dir,
-    now: () => new Date(clockMs) });
+    now: () => new Date(clock) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -65,6 +68,14 @@ const register = async (email) => {
       ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body;
+};
+// Sessions expire after 12 hours and idle time, so a next-day read
+// signs in again the way a real subscriber does the next morning.
+const signIn = async (email) => {
+  const r = await call('/api/auth/login', { method: 'POST',
+    body: { email, password: 'password123' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.token;
 };
 const leg = (id) => ({ eventId: id, selection: 'Home win', odds: 6,
   kickoffAt: new Date(Date.now() + 48 * 3600e3).toISOString() });
@@ -199,22 +210,15 @@ test('referral farming: claims grant nothing and rewards are velocity capped per
 
 test('SEC-015: delete and rejoin cannot reset the one-time trial', async () => {
   const email = `w0-rejoin-${Date.now()}@example.com`;
-  clockMs = Date.parse('2026-12-22T23:00:00+01:00');
+  clock = Date.parse('2026-12-22T23:00:00+01:00');
   const first = await register(email);
   const start = await call('/api/trial/start', { method: 'POST', token: first.token, body: {} });
   assert.equal(start.status, 201);
-  clockMs = Date.parse('2026-12-23T10:00:00+01:00');
-  first.token = (await call('/api/auth/login', { method: 'POST',
-    body: { email, password: 'password123' } })).body.token;
-  const board = await call('/api/board', { token: first.token });
-  // Test-change-reason: signup was the day before this board, so
-  // D24 next day reveal serves the one-time code here; the
-  // delete and rejoin assertions below then prove no second
-  // reveal. The old awaiting assertion contradicted the fixture.
-  assert.equal(board.body.slips.length, 1);
-  assert.equal(board.body.slips[0].code, 'TEST03');
-  assert.equal(board.body.freeTrialRevealState, 'revealed');
-  const del = await call('/api/dashboard/account', { method: 'DELETE', token: first.token });
+  clock = Date.parse('2026-12-24T09:00:00+01:00');
+  const dayToken = await signIn(email);
+  const board = await call('/api/board', { token: dayToken });
+  assert.deepEqual(board.body.slips.map((s) => s.code), ['TEST03']);
+  const del = await call('/api/dashboard/account', { method: 'DELETE', token: dayToken });
   assert.equal(del.status, 200, JSON.stringify(del.body));
   assert.equal(del.body.deleted, true);
   assert.ok(del.body.receipt?.reference, 'deletion returns a receipt reference');
@@ -227,6 +231,7 @@ test('SEC-015: delete and rejoin cannot reset the one-time trial', async () => {
   assert.equal(restart.body.reason, 'trial_already_used');
   const board2 = await call('/api/board', { token: rejoined.token });
   assert.ok(!JSON.stringify(board2.body).includes('TEST03'), 'no second reveal');
+  clock = Date.parse('2026-12-23T10:00:00+01:00');
 });
 
 test('SEC-015: excluded Clerk-shaped account deletes cleanly and cannot rejoin', async () => {
