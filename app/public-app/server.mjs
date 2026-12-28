@@ -774,7 +774,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!verified.ok) return json(res,
           verified.reason === 'clerk_not_configured' ? 503 : 401,
           { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
-        const r = auth.provisionClerk(verified.principal, body);
+        // Second factor state comes only from the verified token,
+        // as a separate argument the client body cannot reach.
+        const r = auth.provisionClerk(verified.principal, body,
+          { mfaVerified: verified.mfaVerified, mfaAgeMin: verified.mfaAgeMin });
         if (!r.ok) return json(res, 422, r);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
