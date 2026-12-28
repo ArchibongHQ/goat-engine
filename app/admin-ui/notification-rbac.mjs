@@ -185,7 +185,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       && !a.acknowledgedAt && at - a.createdMs < 3600000);
     if (existing) {
       existing.occurrences += 1;
-      return { ok: true, deduplicated: true, alert: existing, receipts: [] };
+      return { ok: true, delivered: false, state: 'deduplicated', deduplicated: true, alert: existing, receipts: [] };
     }
     if (existingAlert) {
       const alert = existingAlert;
@@ -276,7 +276,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         }
       }
     }
-    return { ok: true, deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
+    const delivered = sent.some((r) => r.state === 'delivered');
+    return { ok: true, delivered, state: quiet ? 'quiet_hours_held'
+      : delivered ? 'delivered' : 'dead_letter',
+      deadLetterReasons: sent.filter((r) => r.state === 'dead_letter')
+        .map((r) => r.reason),
+      deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
   }
   async function releaseQuietQueue() {
     const at = now();
@@ -304,48 +309,65 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   // escalation for good. Inactive channels are never called.
   async function escalateOverdue() {
     const at = now();
-    const escalated = [];
+    const escalated = []; const deadLettered = []; const held = [];
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
+      // Quiet hours hold escalation exactly like first delivery for
+      // non board blocking severities, sound included.
+      if (alert.severity !== 'board_blocking' && inQuietHours(at)) {
+        held.push(alert.id); continue;
+      }
       alert.escalations += 1;
       alert.ackDeadlineAt = new Date(at + ACK_DEADLINE_MINUTES[alert.severity] * 60000).toISOString();
+      let delivered = false; let dead = false;
       for (const channel of SEVERITY_ROUTES.board_blocking
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
         const entry = registry[channel];
-        if (entry?.state === 'wired' && typeof tools[channel] === 'function') {
-          try {
-            const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
-              credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
-              escalation: alert.escalations });
-            receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
-              receiptId: result?.receiptId || null, state: 'escalated' });
-          } catch { deadLetters.push({ alertId: alert.id, channel,
-            at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
-            payload: lockScreenPayload(alert) }); }
+        if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
+          deadLetters.push({ alertId: alert.id, channel,
+            at: new Date(at).toISOString(), escalation: alert.escalations,
+            reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+            payload: lockScreenPayload(alert) }); dead = true; continue;
         }
+        try {
+          const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
+            credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
+            escalation: alert.escalations });
+          receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
+            receiptId: result?.receiptId || null, state: 'escalated' });
+          delivered = true;
+        } catch { deadLetters.push({ alertId: alert.id, channel,
+          at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
+          payload: lockScreenPayload(alert) }); dead = true; }
       }
-      if (typeof tools.sound === 'function') {
-        for (const user of soundEligibleUsers(alert.section,
-          alert.soundUsers || [], at)) {
-          const recipient = user.id || user.userId;
-          try {
-            const result = await tools.sound({ tool: 'notify_sound',
-              scope: 'notify:sound:send', recipient,
-              section: alert.section,
-              payload: { ...lockScreenPayload(alert), section: alert.section },
-              escalation: alert.escalations });
-            receipts.push({ alertId: alert.id, channel: 'sound', recipient,
-              section: alert.section, at: new Date(now()).toISOString(),
-              receiptId: result?.receiptId || null, state: 'escalated' });
-          } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
-            recipient, section: alert.section,
-            at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
-            payload: lockScreenPayload(alert) }); }
+      for (const user of soundEligibleUsers(alert.section,
+        alert.soundUsers || [], at)) {
+        const recipient = user.id || user.userId;
+        if (typeof tools.sound !== 'function') {
+          deadLetters.push({ alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: new Date(at).toISOString(),
+            escalation: alert.escalations, reason: 'tool_not_injected',
+            payload: lockScreenPayload(alert) }); dead = true; continue;
         }
+        try {
+          const result = await tools.sound({ tool: 'notify_sound',
+            scope: 'notify:sound:send', recipient,
+            section: alert.section,
+            payload: { ...lockScreenPayload(alert), section: alert.section },
+            escalation: alert.escalations });
+          receipts.push({ alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: new Date(now()).toISOString(),
+            receiptId: result?.receiptId || null, state: 'escalated' });
+          delivered = true;
+        } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
+          recipient, section: alert.section,
+          at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
+          payload: lockScreenPayload(alert) }); dead = true; }
       }
-      escalated.push(alert.id);
+      if (delivered) escalated.push(alert.id);
+      if (dead) deadLettered.push(alert.id);
     }
-    return { ok: true, escalated };
+    return { ok: true, delivered: escalated.length > 0, escalated, deadLettered, held };
   }
   return { route, acknowledge, escalateOverdue, releaseQuietQueue,
     state: () => ({ alerts: [...alerts.values()], receipts: [...receipts],
