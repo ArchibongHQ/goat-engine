@@ -26,9 +26,11 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import sysconfig
+import tempfile
 from pathlib import Path
 
 BOUND_INPUTS = (
@@ -655,6 +657,42 @@ def _binding_digest(binding):
     return hashlib.sha256(canonical).hexdigest()
 
 
+def _write_binding_atomic(path, data):
+    """Write binding bytes to path through an exclusive temp inode.
+
+    Inputs: target path and the exact bytes to store. Outputs: none.
+    Failure behaviour: the temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created, so a missing
+    target folder raises as the old fixed name write did.
+    """
+    path = Path(path)
+    folder = str(path.absolute().parent)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".held-binding-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _write_binding_two_stage(path, binding, canonical, canonical_before,
                              held_output):
     """Two-stage binding writer with canonical checks at every stage.
@@ -686,10 +724,8 @@ def _write_binding_two_stage(path, binding, canonical, canonical_before,
     _scan_nested_codes(record)
 
     def write_atomically(payload):
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_bytes(json.dumps(
+        _write_binding_atomic(path, json.dumps(
             payload, sort_keys=True, separators=(",", ":")).encode())
-        os.replace(temporary, path)
 
     write_atomically(record)
     _assert_canonical_unchanged(
