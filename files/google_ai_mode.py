@@ -7665,6 +7665,57 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
     return census
 
 
+def _owner_wait(agent, pack, tasks, reason, refusal):
+    """Gate wait state for a refused owner shape, lane 4799.
+
+    Hostile evidence, an unreadable answers file, or an
+    inconsistent apply record never raises out of the stage and
+    never opens the gate. The summary names the refusal and the
+    gate waits with the reason.
+    """
+    return {"claimed": False, "owner": agent, "answers": {},
+            "refused_unknown_queries": [], "census": {},
+            "derived": {"accepted": 0, "joined": 0, "consumed": 0},
+            "refusal": refusal,
+            "gate": {"state": "wait", "pending_task_ids": [],
+                     "reason": reason},
+            "pack": pack, "tasks": tasks}
+
+
+def _evidence_refusal(evidence):
+    """Name why owner evidence is not a query to text map."""
+    if evidence is None:
+        return None
+    if not isinstance(evidence, dict):
+        return ("owner_evidence_not_object: evidence must be a "
+                "JSON object of exact query to verbatim answer "
+                "text, got %s" % type(evidence).__name__)
+    for query, text in evidence.items():
+        if not isinstance(query, str) or not isinstance(text, str):
+            return ("owner_evidence_not_object: evidence keys and "
+                    "answer values must be text")
+    return None
+
+
+def _answers_refusal(run_dir):
+    """Name why the saved owner answers file cannot be read."""
+    from aimode_owner_caller import ANSWERS_NAME
+    answers_path = os.path.join(str(run_dir), ANSWERS_NAME)
+    if not os.path.exists(answers_path):
+        return None
+    try:
+        with open(answers_path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return "owner_answers_unreadable: %s" % exc
+    if not isinstance(saved, dict) or any(
+            not isinstance(q, str) or not isinstance(t, str)
+            for q, t in saved.items()):
+        return ("owner_answers_unreadable: saved answers must be "
+                "a JSON object of exact query to verbatim text")
+    return None
+
+
 def _owner_entry(events, date, run_dir, pack, agent, evidence,
                  generation, now):
     """Claim the owner job at the stage entry, lane 4770.
@@ -7673,12 +7724,21 @@ def _owner_entry(events, date, run_dir, pack, agent, evidence,
     claims under the atomic lease and ingests shard evidence
     verbatim. An empty pack is proven empty only by the fixture
     universe this stage just saw; zero fixtures waits named and
-    never opens the gate by absence.
+    never opens the gate by absence. Lane 4799: hostile evidence
+    or an unreadable answers file waits named, never raises.
     """
     from aimode_owner_caller import run_caller
     from aimode_owner_pipeline import tasks_from_tiers
     epoch = now.timestamp() if hasattr(now, "timestamp") else now
     tasks = tasks_from_tiers(pack)
+    refusal = _evidence_refusal(evidence)
+    if refusal:
+        return _owner_wait(agent, pack, tasks,
+                           "owner_evidence_not_object", refusal)
+    refusal = _answers_refusal(run_dir)
+    if refusal:
+        return _owner_wait(agent, pack, tasks,
+                           "owner_answers_unreadable", refusal)
     if not tasks:
         fixture_ids = {str(e.get("eventId") or e.get("event_id"))
                        for e in events or []
@@ -7696,8 +7756,12 @@ def _owner_entry(events, date, run_dir, pack, agent, evidence,
             "proven_empty": True,
             "fixture_count": len(fixture_ids),
             "total_queries": 0, "task_count": 0})
-    result = run_caller(str(run_dir), date, generation, pack, agent,
-                        evidence or {}, now=epoch)
+    try:
+        result = run_caller(str(run_dir), date, generation, pack,
+                            agent, evidence or {}, now=epoch)
+    except (OSError, ValueError) as exc:
+        return _owner_wait(agent, pack, tasks, "owner_entry_refused",
+                           "owner_entry_refused: %s" % exc)
     result["pack"] = pack
     result["tasks"] = tasks
     return result
@@ -7711,6 +7775,8 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
     derivation; other collector fields are outside the owner
     census. Accepted, joined and consumed ids re-derive through
     derive_consumed, then the caller records them under the lease.
+    Lane 4799: a corrupt answers file or an inconsistent matched
+    apply record waits named with the gate shut, never raises.
     """
     if not state or not state.get("claimed"):
         return state
@@ -7731,21 +7797,47 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
                         and str(side) != str(t["side"]))
                for t in tasks):
             matched.append(record)
+    refusal = _evidence_refusal(evidence) or _answers_refusal(run_dir)
+    if refusal:
+        reason = refusal.split(":", 1)[0]
+        wait = _owner_wait(agent, state["pack"], tasks, reason,
+                           refusal)
+        wait["claimed"] = state.get("claimed", False)
+        wait["census"] = state.get("census", {})
+        return wait
     answers = dict(evidence or {})
     answers_path = os.path.join(str(run_dir), ANSWERS_NAME)
     if os.path.exists(answers_path):
         with open(answers_path, encoding="utf-8") as handle:
             answers.update(json.load(handle))
-    derived = derive_consumed(tasks, answers, matched)
+    try:
+        derived = derive_consumed(tasks, answers, matched)
+    except ValueError as exc:
+        wait = _owner_wait(
+            agent, state["pack"], tasks,
+            "inconsistent_apply_record",
+            "inconsistent_apply_record: %s" % exc)
+        wait["claimed"] = state.get("claimed", False)
+        wait["census"] = state.get("census", {})
+        return wait
     state["derived"] = {key: len(derived[key]) for key in
                         ("accepted", "joined", "consumed")}
     if derived["accepted"] or derived["joined"] or derived["consumed"]:
         epoch = now.timestamp() if hasattr(now, "timestamp") else now
-        result = run_caller(
-            str(run_dir), date, generation, state["pack"], agent,
-            evidence or {}, consumed_ids=derived["consumed"],
-            accepted_ids=derived["accepted"],
-            joined_ids=derived["joined"], now=epoch)
+        try:
+            result = run_caller(
+                str(run_dir), date, generation, state["pack"], agent,
+                evidence or {}, consumed_ids=derived["consumed"],
+                accepted_ids=derived["accepted"],
+                joined_ids=derived["joined"], now=epoch)
+        except (OSError, ValueError) as exc:
+            wait = _owner_wait(
+                agent, state["pack"], tasks,
+                "inconsistent_apply_record",
+                "inconsistent_apply_record: %s" % exc)
+            wait["claimed"] = state.get("claimed", False)
+            wait["census"] = state.get("census", {})
+            return wait
         for key in ("claimed", "owner", "lease_expires_at",
                     "resumed", "census", "gate", "exit_code"):
             if key in result:
@@ -8030,7 +8122,7 @@ def run_backfill_stage(events, date: str, run_dir,
             key: owner_state.get(key) for key in (
                 "claimed", "owner", "lease_expires_at", "resumed",
                 "refused_unknown_queries", "derived", "census",
-                "gate", "exit_code")}
+                "gate", "exit_code", "refusal")}
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),
         summary)
@@ -8216,7 +8308,19 @@ def main(argv=None) -> int:
             cloud_ask = cloud_raw_text_ask(answers)
         owner_evidence = None
         if args.owner_evidence:
-            owner_evidence = load_json(Path(args.owner_evidence), {})
+            # Lane 4799: a named evidence file that is corrupt or
+            # not an object must reach the stage refusal by name,
+            # never collapse to empty evidence. A missing file is
+            # lawful empty evidence, shards not gathered yet.
+            evidence_path = Path(args.owner_evidence)
+            if evidence_path.exists():
+                try:
+                    owner_evidence = json.loads(
+                        evidence_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    owner_evidence = ["owner_evidence_unreadable"]
+            else:
+                owner_evidence = {}
         result = run_backfill_stage(
             events, args.date, run_dir, structured_xg=structured,
             cloud_ask=cloud_ask, live=not args.offline,
