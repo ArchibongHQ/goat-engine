@@ -769,7 +769,11 @@ def run_live(bundle, checker=None, routes=None):
             "final_pick": final_pick,
         })
 
-    slips = arbiter_slips.build_slips(final_picks)
+    # Best 40 slice 3: the persisted per fixture engine legs
+    # feed the five engine pool categories. Plumbing only.
+    slips = arbiter_slips.build_slips(
+        final_picks,
+        engine_legs=[f.get("engine_legs") for f in fixtures])
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
     manifest = arbiter_booking.manifest_for(
         bookable, bundle.get("board_id") or packet["bucket_hash"])
