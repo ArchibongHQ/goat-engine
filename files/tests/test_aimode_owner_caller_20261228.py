@@ -59,8 +59,12 @@ class CallerTest(unittest.TestCase):
             self.assertEqual(json.load(fh),
                              {"xg A": "1.40", "corners A": "5.1"})
         ids = [t["task_id"] for t in self.job_record()["tasks"]]
+        # Lane 4679 test change reason: a bare consumed record no
+        # longer opens the gate, accepted and joined proof rides
+        # with it, as the validator and apply path records do.
         result = run_caller(self.dir, "2026-12-28", "main", pack(),
                             "agent-one", {}, consumed_ids=ids,
+                            accepted_ids=ids, joined_ids=ids,
                             now=1010.0)
         self.assertEqual(result["exit_code"], 0)
         self.assertTrue(result["gate"]["state"] == "ready")
