@@ -92,15 +92,57 @@ export function registerChannel(registry, { channel, consent,
   return { ok: true, registry: next };
 }
 
-const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
-  'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
-  'odds', 'identity'];
+// Severity word labels for the operator card. A word always sits
+// beside any colour, and the label is fixed server wording, never
+// caller text.
+export const SEVERITY_LABELS = Object.freeze({
+  board_blocking: 'Board blocking',
+  money_or_account: 'Money or account',
+  data_corrupting: 'Data integrity',
+  degraded_quality: 'Degraded quality',
+  cosmetic: 'Cosmetic',
+});
+// Sign-in deep link to the notifications screen. A fixed path
+// only, never caller supplied, so no query secret can ride it.
+export const NOTIFICATIONS_DEEP_LINK = '/#notifications';
+const nigerianTimeLabel = (ms) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB',
+    { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short',
+      year: 'numeric', hour: '2-digit', minute: '2-digit',
+      hour12: false }).formatToParts(new Date(ms))
+    .map((part) => [part.type, part.value]));
+  return `${parts.day} ${parts.month} ${parts.year}, `
+    + `${parts.hour}:${parts.minute} WAT`;
+};
+// Operator payload (lane 4546 slice 3). Rebuilt from an allowlist,
+// never spread from the alert, so identity, slip code, pick, odds
+// and secret shaped keys are absent by construction and a hostile
+// caller title or detail never reaches Slack, sound, a lock screen
+// or a dead letter. Section, stage, state change, severity word,
+// Nigerian time, occurrence count and the deep link let an
+// operator act from the card alone. Every field is validated
+// against a fixed vocabulary or bound, else it reads null or the
+// safe default, so hostile stored values cannot ride either.
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
+  const severity = SEVERITIES.includes(alert?.severity)
+    ? alert.severity : null;
+  const section = canonicalSection(alert?.section);
+  const atMs = Date.parse(alert?.at || '');
+  const occurrences = Number.isSafeInteger(alert?.occurrences)
+    && alert.occurrences >= 1
+    ? Math.min(alert.occurrences, 1000000) : 1;
+  return { severity, severityLabel: SEVERITY_LABELS[severity] || null,
+    title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id, at: alert.at };
-  for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
-  return safe;
+    alertId: /^alert-\d{1,12}$/.test(alert?.id || '') ? alert.id : null,
+    section: SECTIONS.includes(section) ? section : null,
+    stage: safeSource(alert?.source),
+    stateChange: INCIDENT_STATE_CHANGES.includes(alert?.stateChange)
+      ? alert.stateChange : null,
+    occurrences,
+    at: Number.isFinite(atMs) ? new Date(atMs).toISOString() : null,
+    nigerianTime: Number.isFinite(atMs) ? nigerianTimeLabel(atMs) : null,
+    deepLink: NOTIFICATIONS_DEEP_LINK };
 }
 export function inQuietHours(now = Date.now()) {
   const hour = Number(new Intl.DateTimeFormat('en-GB',

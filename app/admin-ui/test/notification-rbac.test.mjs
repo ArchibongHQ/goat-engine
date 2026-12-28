@@ -406,3 +406,58 @@ test('invalid incident identity and state change refuse by name', async () => {
     incidentId: 'inc-1', stateChange: 'exploded' })).error,
   'unknown_state_change');
 });
+
+test('operator payload carries section, stage, state, label, Nigerian time, count and deep link', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-28T07:00:00Z') });
+  await router.route({ severity: 'board_blocking', source: 'board-pipeline',
+    section: 'board', incidentId: 'inc-9', stateChange: 'worsened' });
+  assert.equal(calls.length, 1);
+  const payload = calls[0].call.payload;
+  assert.equal(payload.section, 'board');
+  assert.equal(payload.stage, 'board-pipeline');
+  assert.equal(payload.stateChange, 'worsened');
+  assert.equal(payload.severity, 'board_blocking');
+  assert.equal(payload.severityLabel, 'Board blocking');
+  assert.equal(payload.title, 'Board blocking alert');
+  assert.equal(payload.at, '2026-12-28T07:00:00.000Z');
+  assert.equal(payload.nigerianTime, '28 Dec 2026, 08:00 WAT');
+  assert.equal(payload.occurrences, 1);
+  assert.equal(payload.deepLink, '/#notifications');
+});
+
+test('hostile caller title, detail, identity, code, pick and secret never reach the payload', () => {
+  const payload = lockScreenPayload({ id: 'alert-7', severity: 'money_or_account',
+    title: 'Pay secret-user now', detail: 'slip ABC123 pick Over 2.5',
+    section: 'payments', source: 'Payments Stage!', stateChange: 'opened',
+    at: '2026-12-28T07:00:00Z', occurrences: 3,
+    subscriberId: 'secret-user', slipCode: 'ABC123', pick: 'Over 2.5',
+    odds: 2.5, credentialRef: 'vault:notify/slack', token: 'tok-secret' });
+  const text = JSON.stringify(payload);
+  for (const banned of ['secret-user', 'ABC123', 'Over 2.5', 'tok-secret',
+    'vault:notify/slack', 'Pay secret-user now']) {
+    assert.equal(text.includes(banned), false, banned);
+  }
+  assert.equal(payload.title, 'Money or account alert');
+  assert.equal(payload.section, 'payments');
+  assert.equal(payload.stage, 'payments-stage');
+  assert.equal(payload.occurrences, 3);
+});
+
+test('deep link is a fixed path with no query secret, hostile fields read null or bounded', () => {
+  const payload = lockScreenPayload({ id: 'x?token=tok-secret',
+    severity: 'cosmetic', section: 'not-a-section', source: '',
+    stateChange: 'exploded', at: 'not-a-date', occurrences: -4,
+    deepLink: 'https://evil.example/?token=tok-secret' });
+  assert.equal(payload.deepLink, '/#notifications');
+  assert.equal(payload.deepLink.includes('?'), false);
+  assert.equal(payload.alertId, null);
+  assert.equal(payload.section, null);
+  assert.equal(payload.stateChange, null);
+  assert.equal(payload.at, null);
+  assert.equal(payload.nigerianTime, null);
+  assert.equal(payload.occurrences, 1);
+  assert.equal(JSON.stringify(payload).includes('tok-secret'), false);
+  assert.equal(JSON.stringify(payload).includes('evil.example'), false);
+});
