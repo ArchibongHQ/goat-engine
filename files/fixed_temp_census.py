@@ -33,7 +33,6 @@ FROZEN_COUNTS = {
     "accel_dedup_stage.py": 1,
     "acceptance.py": 1,
     "acquire.py": 1,
-    "aimode_gapfill.py": 2,
     "aimode_xg.py": 1,
     "analyse_batch1.py": 2,
     "analyse_batch2.py": 2,
