@@ -8,7 +8,7 @@ import {
 } from '../board-product/src/index.js';
 
 test('contract holds exactly 51 unique rows in layer order 25, 13, 8, 5', () => {
-  assert.equal(BOARD_51_VERSION, 'dashboard-51-v1');
+  assert.equal(BOARD_51_VERSION, 'dashboard-51-v2');
   assert.equal(BOARD_51_DEFS.length, 51);
   assert.equal(new Set(BOARD_51_DEFS.map((d) => d.category)).size, 51);
   assert.equal(new Set(BOARD_51_DEFS.map((d) => d.name)).size, 51);
@@ -48,9 +48,9 @@ test('known 51 rows not yet live are named with layer, never dropped', () => {
   });
   assert.deepEqual(out.categories, []);
   assert.deepEqual(out.unknownRows.map((r) => [r.category, r.layer]), [
-    ['stats_best_40', 'oracle-native'],
+    ['STATS_BEST', 'oracle-native'],
     ['oracle_best_40', 'best-40'],
-    ['double_pick', 'goat-core'],
+    ['steady_2', 'goat-core'],
   ]);
   assert.ok(!JSON.stringify(out).includes('ORACLE1'));
 });
@@ -69,4 +69,98 @@ test('boardFromCodes names unknown slips and code keys', () => {
     ['Mystery Slip', 'Oracle and GOAT Agreement 40']);
   assert.ok(!JSON.stringify(board).includes('SECRET1'));
   assert.ok(!JSON.stringify(board).includes('AGR1'));
+});
+
+// Lane 4694: lane 4685 fresh review blockers. Canonical ids are
+// engine keys, retired ids are aliases only, unknown naming is
+// bounded, hostile shapes fail closed.
+test('canonical ids are engine keys, retired ids alias only', () => {
+  const ids = BOARD_51_DEFS.map((d) => d.category);
+  for (const id of ['STATS_BEST', 'STATS_BEST_TOP5', 'LADDER_OVER15',
+    'LADDER_OVER25', 'LADDER_WEH', 'STATS_TOP20', 'STATS_ODDS100',
+    'MORNING_KO', 'EVENING_KO', 'TOP39_PRICE_ONLY',
+    'steady_2', 'corners_10']) assert.ok(ids.includes(id), id);
+  assert.ok(!ids.includes('double_pick'));
+  assert.ok(!ids.includes('corners_rush_10'));
+  assert.ok(!ids.includes('stats_best_40'));
+  const byId = Object.fromEntries(BOARD_51_DEFS.map((d) => [d.category, d]));
+  assert.equal(byId.steady_2.name, 'Double Pick');
+  assert.equal(byId.corners_10.name, 'Corners Rush 10');
+  assert.equal(byId.LADDER_OVER15.name, 'Ladder: Over 1.5 goals');
+  assert.ok(byId.steady_2.aliases.includes('double_pick'));
+  assert.ok(byId.corners_10.aliases.includes('corners_rush_10'));
+  assert.ok(byId.STATS_BEST.aliases.includes('stats_best_40'));
+});
+
+test('engine keys and retired aliases resolve to contract layer', () => {
+  const out = sanitizeBoardPayload({
+    date: '2026-12-28',
+    categories: [
+      { category: 'STATS_BEST', code: 'ORACLE1', legs: 40, status: 'booked' },
+      { category: 'LADDER_OVER15', code: 'ORACLE2', legs: 5, status: 'booked' },
+      { category: 'MORNING_KO', code: 'ORACLE3', legs: 5, status: 'booked' },
+      { category: 'TOP39_PRICE_ONLY', code: 'ORACLE4', legs: 5, status: 'booked' },
+      { category: 'double_pick', code: 'GOAT1', legs: 2, status: 'booked' },
+      { category: 'corners_rush_10', code: 'GOAT2', legs: 10, status: 'booked' },
+      { category: 'stats_best_40', code: 'ORACLE5', legs: 40, status: 'booked' },
+    ],
+  });
+  assert.deepEqual(out.unknownRows.map((r) => [r.category, r.layer]), [
+    ['STATS_BEST', 'oracle-native'],
+    ['LADDER_OVER15', 'oracle-native'],
+    ['MORNING_KO', 'oracle-native'],
+    ['TOP39_PRICE_ONLY', 'oracle-native'],
+    ['steady_2', 'goat-core'],
+    ['corners_10', 'goat-core'],
+  ]);
+  assert.ok(!JSON.stringify(out).includes('ORACLE'));
+  assert.ok(!JSON.stringify(out).includes('GOAT1'));
+});
+
+test('unknown naming bounded, code in category or name not echoed', () => {
+  const out = sanitizeBoardPayload({
+    date: '2026-12-28',
+    categories: [
+      { category: 'ABC1234', name: 'ABC1234', code: 'XYZ999', legs: 2, status: 'booked' },
+      { category: 'evil', name: `<script>${'x'.repeat(5016)}</script>`, code: 'EVIL1', legs: 2, status: 'booked' },
+      { category: 'a'.repeat(200), name: 'Long Id', code: 'LONG1', legs: 2, status: 'booked' },
+    ],
+  });
+  const text = JSON.stringify(out.unknownRows);
+  assert.ok(!text.includes('ABC1234'));
+  assert.ok(!text.includes('<script>'));
+  assert.ok(!text.includes('a'.repeat(65)));
+  assert.ok(out.unknownRows.every((r) => r.code === null
+    && (r.category === null || r.category.length <= 64)
+    && r.name.length <= 80));
+});
+
+test('hostile unknownRows shapes fail closed, never throw', () => {
+  for (const hostile of [{}, 'nope', 42, [null, 7, 'x', { category: 9, name: [] }]]) {
+    const out = sanitizeBoardPayload({
+      date: '2026-12-28', categories: [], unknownRows: hostile,
+      shadowStripped: hostile, retiredStripped: hostile,
+    });
+    assert.ok(Array.isArray(out.unknownRows));
+    assert.ok(out.unknownRows.every((r) => r.code === null));
+  }
+  const proto = JSON.parse('{"date":"2026-12-28","categories":[{"category":"__proto__","name":"__proto__","code":"PWN1"}],"unknownRows":[]}');
+  const out = sanitizeBoardPayload(proto);
+  assert.equal({}.polluted, undefined);
+  assert.ok(!JSON.stringify(out).includes('PWN1'));
+});
+
+test('singles basket numbered rows stay separate named rows', () => {
+  const out = sanitizeBoardPayload({
+    date: '2026-12-28',
+    categories: [
+      { category: 'singles_basket_01', name: 'Singles Basket', code: 'SB1', legs: 1, status: 'booked' },
+      { category: 'singles_basket_02', name: 'Singles Basket', code: 'SB2', legs: 1, status: 'booked' },
+    ],
+  });
+  assert.deepEqual(out.unknownRows.map((r) => [r.category, r.layer]), [
+    ['singles_basket_01', 'goat-core'],
+    ['singles_basket_02', 'goat-core'],
+  ]);
+  assert.ok(!JSON.stringify(out).includes('SB1'));
 });
