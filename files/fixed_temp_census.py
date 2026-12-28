@@ -37,7 +37,6 @@ FROZEN_COUNTS = {
     "arbiter_live.py": 1,
     "arbiter_producer.py": 1,
     "board_generation.py": 1,
-    "build_batch5.py": 2,
     "build_feeling_lucky.py": 1,
     "build_fixtures_file.py": 1,
     "build_report.py": 1,
