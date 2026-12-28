@@ -81,7 +81,6 @@ FROZEN_COUNTS = {
     "p2_joint_xg.py": 1,
     "paired_settlement.py": 1,
     "pi_ratings.py": 1,
-    "pipeline_watchdog.py": 3,
     "post_delivery_audit.py": 1,
     "prep_snapshot_odds.py": 1,
     "preview_search.py": 1,
