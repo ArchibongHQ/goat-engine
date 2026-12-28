@@ -49,10 +49,12 @@
 // alias passed through a function call or returned from one, a
 // deletion that removes placeholder evidence from a shape another
 // scan already counted, an import that escapes the scan root, and a
-// computed dynamic import or require path are not seen, and a brace
+// computed dynamic import or require path, a nested member or
+// bracket member destructure, a destructure default and a JSON
+// require are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
@@ -667,18 +669,33 @@ function countMutationSites(text, imported = { definitions: new Map(), helpers: 
 // non-relative specifier, a missing file and a path escaping the
 // root resolve to nothing, so the scan never crashes on an import
 // it cannot follow and never reads outside the tree it was given.
+function insideRoot(path, rootDir) {
+  // A symlink inside the root can point outside it, so containment
+  // is judged on the real path, never the spelling. A missing path
+  // is outside by refusal.
+  try {
+    const root = realpathSync(rootDir);
+    const real = realpathSync(path);
+    return real === root || real.startsWith(root + sep);
+  } catch {
+    return false;
+  }
+}
+
 function resolveImport(spec, fromPath, rootDir) {
   if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
   const base = resolve(dirname(fromPath), spec);
-  const root = resolve(rootDir);
   const candidates = /\.(?:mjs|cjs|js)$/.test(base)
     ? [base]
     : [base, `${base}.mjs`, `${base}.cjs`, `${base}.js`,
       join(base, 'index.mjs'), join(base, 'index.cjs'),
       join(base, 'index.js')];
   for (const candidate of candidates) {
-    if (candidate !== root && !candidate.startsWith(root + sep)) continue;
-    if (existsSync(candidate)) return candidate;
+    // A folder candidate is never a file to read: require of a
+    // folder must fall through to its index file.
+    let isFile = false;
+    try { isFile = statSync(candidate).isFile(); } catch { isFile = false; }
+    if (isFile && insideRoot(candidate, rootDir)) return candidate;
   }
   return null;
 }
@@ -828,14 +845,14 @@ function exportedBindings(path, rootDir, seen = new Set()) {
   let cjsWhole = false;
   const bindValue = (exportName, at) => {
     const rest = text.slice(at);
-    const required = rest.match(/^require\s*\(\s*['"]([^'"]+)['"]\s*\)(?:\.([A-Za-z_$][\w$]*))?/);
+    const required = rest.match(/^require\s*\(\s*(['"`])((?:(?!\$\{)[^'"`])+)\1\s*\)(?:\.([A-Za-z_$][\w$]*))?/);
     if (required) {
-      const target = resolveImport(required[1], path, rootDir);
+      const target = resolveImport(required[2], path, rootDir);
       if (!target) return;
       const far = exportedBindings(target, rootDir, new Set(seen));
-      if (required[2]) {
-        if (far.definitions.has(required[2])) definitions.set(exportName, far.definitions.get(required[2]));
-        if (far.helpers.has(required[2])) helpers.set(exportName, far.helpers.get(required[2]));
+      if (required[3]) {
+        if (far.definitions.has(required[3])) definitions.set(exportName, far.definitions.get(required[3]));
+        if (far.helpers.has(required[3])) helpers.set(exportName, far.helpers.get(required[3]));
         return;
       }
       for (const [name, evidence] of far.definitions) {
@@ -1011,7 +1028,8 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
       bindNamespace(far, match[3] ?? match[4]);
     }
   }
-  // A require of a plain relative string literal binds the same
+  // A require of a static relative string or template literal binds
+  // the same
   // evidence as an import. The call rewrites to a synthetic
   // namespace name in the text the spread and mutation scans see,
   // so a destructure, a namespace binding, a member alias and an
@@ -1023,8 +1041,8 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
   let rewritten = text;
   let requireCounter = 0;
   rewritten = rewritten.replace(
-    /(^|[^\w$.]|\.\.\.\s*)require\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    (whole, prefix, spec) => {
+    /(^|[^\w$.]|\.\.\.\s*)require\s*\(\s*(['"`])((?:(?!\$\{)[^'"`])+)\2\s*\)/g,
+    (whole, prefix, quote, spec) => {
       const far = farFor(spec);
       if (!far) return whole;
       let localName = `__requireImport${requireCounter}`;
@@ -1085,12 +1103,19 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
 
 function walk(dir, root, counts) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules' && entry.name !== 'test') {
-        walk(join(dir, entry.name), root, counts);
+    const entryPath = join(dir, entry.name);
+    let entryIsDirectory = entry.isDirectory();
+    if (!entryIsDirectory && entry.isSymbolicLink()) {
+      try { entryIsDirectory = statSync(entryPath).isDirectory(); } catch { entryIsDirectory = false; }
+    }
+    if (entryIsDirectory) {
+      if (entry.name !== 'node_modules' && entry.name !== 'test'
+        && insideRoot(entryPath, root)) {
+        walk(entryPath, root, counts);
       }
     } else if (isProductionFile(entry.name)) {
-      const path = join(dir, entry.name);
+      const path = entryPath;
+      if (!insideRoot(path, root)) continue;
       let sites = 0;
       // Comments blanked and computed outcome keys read as the field
       // they name, once, so every scan below sees the same shape.
