@@ -50,8 +50,10 @@ import html
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reader_wording
@@ -431,6 +433,42 @@ def _text(value, fallback="Not publicly available"):
     return html.escape(text or fallback)
 
 
+def _write_early_report(report_path, page):
+    """Write the report page through an exclusive temp inode.
+
+    Inputs: target report path and the rendered page text. Outputs:
+    none. Failure behaviour: the temp is an exclusive mkstemp inode
+    in the run folder, so a planted link at the old fixed temp name
+    or at the report path is never written through, and only the
+    temp this run created is ever removed. Existing permission bits
+    are preserved with special bits masked, a new report gets
+    0o644, and a failed write removes only its own temp and
+    re-raises. Page bytes are written exactly as rendered.
+    """
+    folder = os.path.dirname(os.path.abspath(report_path))
+    try:
+        st = os.lstat(report_path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp_path = tempfile.mkstemp(dir=folder,
+                                    prefix=".early-report-",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(page)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, report_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def build_early_report(run_dir, date):
     """Build early_report.html from the final early board.
 
@@ -446,7 +484,6 @@ def build_early_report(run_dir, date):
     """
     run_dir = os.path.abspath(run_dir)
     report_path = os.path.join(run_dir, "early_report.html")
-    tmp_path = report_path + ".tmp"
     try:
         verdicts_doc = _load_doc(run_dir, "early_verdicts.json")
         slips_doc = _load_doc(run_dir, "early_slips.json")
@@ -633,15 +670,16 @@ def build_early_report(run_dir, date):
                ("<h2>Cancelled codes</h2><ul>%s</ul>"
                 % cancelled_rows) if cancelled_rows else "",
                "".join(cards)))
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            f.write(page)
-        os.replace(tmp_path, report_path)
+        _write_early_report(report_path, page)
     except Exception:
-        for stale in (report_path, tmp_path):
-            try:
-                os.unlink(stale)
-            except OSError:
-                pass
+        # A failed build removes the stale report so it can never
+        # pass as this board's. Only the report is removed here;
+        # the write helper removes only its own temp, and a file
+        # planted at the old fixed temp name is never touched.
+        try:
+            os.unlink(report_path)
+        except OSError:
+            pass
         raise
     return {"status": "ok",
             "evidence": ("early_report.html built from the final "
