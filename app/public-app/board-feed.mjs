@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { CATEGORY_DEFS, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -36,13 +36,19 @@ const ALL_DEFS = [
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
 const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const field = (row, key) => {
+  try { return row && typeof row === 'object' ? row[key] : null; }
+  catch { return null; }
+};
 function resolveDef(entry) {
   if (!entry || typeof entry !== 'object') return null;
-  return ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id))
-    ?? ALL_DEFS.find(([, name]) => {
-      const label = entry.display_name ?? entry.name;
-      return label && norm(label) === norm(name);
-    }) ?? null;
+  const category = field(entry, 'category');
+  const label = field(entry, 'display_name') ?? field(entry, 'name');
+  const bounded = (v) => typeof v === 'string' && v.length <= 128 ? v : null;
+  return ALL_DEFS.find(([id]) => bounded(category)
+      && norm(category) === norm(id))
+    ?? ALL_DEFS.find(([, name]) => bounded(label)
+      && norm(label) === norm(name)) ?? null;
 }
 const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
   status: `${kind}-stripped`,
@@ -242,26 +248,22 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // from a recorded link.
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
-    const code = validBookingCode(slip.code)
+    const code = validBookingCode(field(slip, 'code'))
       ?? validBookingCode(codeById.get(category));
-    const loadUrl = sportyBetLoadUrl(code);
-    return {
+    return cleanServedRow({
       category,
-      name: safeDisplayName(clean(slip.display_name || slip.name || null), approvedName),
-      code,
-      bookmaker: loadUrl ? 'SportyBet' : null,
-      loadUrl,
-      status: code ? 'booked' : 'empty',
-      legs: code ? (typeof slip.legs === 'number' ? slip.legs
-        : (Array.isArray(slip.legs) ? slip.legs.length : 0)) : 0,
-      combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
-      shortfall: code ? clean(slip.shortfall || null)
-        : ((slip.code || codeById.get(category)) ? INVALID_CODE_LABEL
+      name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
+      code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
+      legs: field(slip, 'legs'),
+      combinedOdds: field(slip, 'combined_odds')
+        ?? field(slip, 'combinedOdds'),
+      shortfall: code ? clean(field(slip, 'shortfall') || null)
+        : ((field(slip, 'code') || codeById.get(category))
+          ? INVALID_CODE_LABEL
           : 'empty: below floor or no clean legs, never padded'),
-      lottery: category === 'lottery_ticket',
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
-    };
+    }, { category, name: approvedName });
   };
   const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   // The 3 odds slip is the one Free Trial code, shown one time only
@@ -451,9 +453,9 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           code: validBookingCode(freeTrialSlip?.code),
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
-          legs: validBookingCode(freeTrialSlip?.code) ? (freeTrialSlip?.legs || 0) : 0,
+          legs: validBookingCode(freeTrialSlip?.code) ? boundLegs(freeTrialSlip?.legs) : 0,
           combinedOdds: validBookingCode(freeTrialSlip?.code)
-            ? (freeTrialSlip?.combinedOdds ?? null) : null,
+            ? boundOdds(freeTrialSlip?.combinedOdds) : null,
           status: validBookingCode(freeTrialSlip?.code) ? 'booked' : 'empty',
           locked: !validBookingCode(freeTrialSlip?.code) },
         ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
@@ -464,8 +466,8 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
             code: validBookingCode(x.code),
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
-            legs: validBookingCode(x.code) ? x.legs : 0,
-            combinedOdds: validBookingCode(x.code) ? x.combinedOdds : null,
+            legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
+            combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
             status: validBookingCode(x.code) ? 'booked'
               : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
             locked: false })),
@@ -488,51 +490,97 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // old check granted full access to any non-empty unknown string.
   const knownTier = Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
   const safe = board && typeof board === 'object' && !Array.isArray(board) ? board : null;
-  if (!safe || safe.status !== 'published') {
-    const empty = safe ?? { status: 'empty', reason: 'no_board_published', date: null,
-      slips: [], fixtures: [], coverage: boardCoverage([]),
-      counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+  const boundCounts = (value) => ({
+    fixtures: boundLegs(field(value, 'fixtures')),
+    selections: boundLegs(field(value, 'selections')),
+    noBets: boundLegs(field(value, 'noBets')),
+    bookedSlips: boundLegs(field(value, 'bookedSlips')),
+  });
+  const boundText = (value, fallback) => {
+    const t = typeof value === 'string' ? clean(value).trim() : '';
+    return t && t.length <= 240 && !/[<>]/.test(t) ? t : fallback;
+  };
+  const boundDate = (value) => typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  if (!safe || field(safe, 'status') !== 'published') {
     // Unpublished means no codes served, whatever a hand built
-    // board object carries in its slip rows.
-    return { ...empty, tier: knownTier, access: 'none', feelingLucky,
-      slips: [], fixtures: [], freeTrialSlip: null, earlyOvernight: null,
-      unknownRows: mergeUnknownRows([], empty.unknownRows),
+    // board object carries. The view is rebuilt from an
+    // allowlist, so raw categories, slips, and Feeling Lucky
+    // have no field to ride in, published or not.
+    const status = ['withheld', 'empty', 'unknown']
+      .includes(field(safe, 'status')) ? field(safe, 'status') : 'unknown';
+    const counts = boundCounts(field(safe, 'counts'));
+    return { status,
+      reason: boundText(field(safe, 'reason'), 'no_board_published'),
+      date: boundDate(field(safe, 'date')), counts,
+      coverage: boardCoverage([]),
+      note: 'No board published yet. Empty is honest, never padded.',
+      tier: knownTier, access: 'none', feelingLucky,
+      categories: [], slips: [], fixtures: [],
+      freeTrialSlip: null, earlyOvernight: null,
+      unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
+      shadowStripped: [], retiredStripped: [],
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
-      dailyReport: { tier: knownTier, date: empty.date ?? null, access: 'none',
-        sections: [], categories: [], counts: empty.counts,
+      dailyReport: { tier: knownTier,
+        date: boundDate(field(safe, 'date')), access: 'none',
+        sections: [], categories: [], counts,
         board51: dashboard51Surface({}, { tier: 'free-trial' }),
         note: 'No board published yet. Empty is honest, never padded.' } };
   }
-  // Served slip rows are rebuilt here: bounded name, link rebuilt
-  // from the code, recorded links never trusted, even on a hand
-  // built board that never went through buildBoard.
+  // Served slip rows are rebuilt from the shared allowlist:
+  // bounded name, label, legs and odds, link rebuilt from the
+  // code, alias fields dropped, even on a hand built board
+  // that never went through buildBoard.
   const cleanSlip = (slip) => {
-    const code = validBookingCode(slip?.code);
-    const loadUrl = sportyBetLoadUrl(code);
-    const name = safeDisplayName(slip?.display_name ?? slip?.name, slip?.category || 'Slip');
-    return { ...slip, name, display_name: name, code,
-      status: code ? 'booked'
-        : (['empty', 'short', 'alias'].includes(slip?.status) ? slip.status : 'empty'),
-      label: code ? slip?.label
-        : (slip?.code ? INVALID_CODE_LABEL : slip?.label),
-      bookmaker: loadUrl ? 'SportyBet' : null, loadUrl };
+    const def = resolveDef(slip);
+    return cleanServedRow(slip,
+      { category: def?.[0] ?? null, name: def?.[1] ?? null });
   };
-  const boardSlips = (Array.isArray(safe.slips) ? safe.slips : []).map(cleanSlip);
-  const boardFixtures = Array.isArray(safe.fixtures) ? safe.fixtures : [];
-  const counts = safe.counts && typeof safe.counts === 'object' ? safe.counts
+  const boardSlips = (Array.isArray(field(safe, 'slips'))
+    ? field(safe, 'slips') : []).map(cleanSlip);
+  const boardFixtures = Array.isArray(field(safe, 'fixtures'))
+    ? field(safe, 'fixtures') : [];
+  const counts = field(safe, 'counts')
+    && typeof field(safe, 'counts') === 'object'
+    ? boundCounts(field(safe, 'counts'))
     : { fixtures: boardFixtures.length, selections: 0, noBets: 0, bookedSlips: 0 };
-  const view = { ...safe, slips: boardSlips, fixtures: boardFixtures, counts };
+  // Board level allowlist: raw categories, selections, and
+  // Feeling Lucky from a hand built board never ride through.
+  // Categories served are the fenced user slips, added below.
+  const view = {
+    status: 'published', date: boundDate(field(safe, 'date')),
+    run: boundDate(field(safe, 'run')),
+    generatedAt: boundText(field(safe, 'generatedAt'), null),
+    source: boundText(field(safe, 'source'), null),
+    slips: boardSlips, fixtures: boardFixtures, counts,
+    coverage: field(safe, 'coverage')
+      && typeof field(safe, 'coverage') === 'object'
+      ? field(safe, 'coverage') : boardCoverage(boardFixtures),
+    note: boundText(field(safe, 'note'),
+      'Clean slips ship short or empty, never padded.'),
+    unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
+    shadowStripped: mergeUnknownRows([], field(safe, 'shadowStripped'))
+      .map((r) => ({ ...r, status: 'shadow-stripped' })),
+    retiredStripped: mergeUnknownRows([], field(safe, 'retiredStripped'))
+      .map((r) => ({ ...r, status: 'retired-stripped' })),
+    freeTrialClaim: field(safe, 'freeTrialClaim')
+      && typeof field(safe, 'freeTrialClaim') === 'object'
+      ? field(safe, 'freeTrialClaim') : null,
+    bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
+      ? field(safe, 'bundleSequence') : null,
+    bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
+  };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
-  const overnightRaw = safe.earlyOvernight
+  const overnightRaw = field(safe, 'earlyOvernight')
     ?? boardSlips.find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
   const overnight = overnightRaw ? cleanSlip(overnightRaw) : null;
-  const trialRaw = safe.freeTrialSlip?.category === 'three_odds'
-    ? safe.freeTrialSlip : null;
+  const trialRaw = field(field(safe, 'freeTrialSlip'), 'category') === 'three_odds'
+    ? field(safe, 'freeTrialSlip') : null;
   const surfaceFor = (tier, revealed = null) => dashboard51Surface({
     categories: userSlips, freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
-    earlyOvernight: overnight, unknownRows: safe.unknownRows,
-    shadowStripped: safe.shadowStripped, retiredStripped: safe.retiredStripped,
+    earlyOvernight: overnight, unknownRows: view.unknownRows,
+    shadowStripped: view.shadowStripped, retiredStripped: view.retiredStripped,
   }, { tier, freeTrialSlip: revealed ? cleanSlip(revealed) : null });
   if (knownTier !== 'free-trial') {
     const threeOdds = trialRaw ? cleanSlip(trialRaw)
@@ -540,7 +588,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const paidSlips = threeOdds?.code && !userSlips.includes(threeOdds) ? [...userSlips, threeOdds] : userSlips;
     const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     const board51 = surfaceFor(knownTier);
-    return { ...view, tier: knownTier, access: 'full', slips, board51,
+    return { ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
       freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
       earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
@@ -548,7 +596,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const revealed = freeTrialSlip?.category === 'three_odds'
     && validBookingCode(freeTrialSlip?.code) ? cleanSlip(freeTrialSlip) : null;
   const revealState = revealed ? 'revealed'
-    : freeTrialRevealState || ((validBookingCode(safe.freeTrialSlip?.code) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
+    : freeTrialRevealState || ((validBookingCode(field(field(safe, 'freeTrialSlip'), 'code')) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
   return {
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
