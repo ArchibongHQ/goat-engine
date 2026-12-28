@@ -33,6 +33,7 @@ the safe shape, and the self-check below is the arbiter.
 import json
 import os
 import re
+import tempfile
 
 BOOKING_CODE_RE = re.compile(r"\b[A-Z0-9]{6}\b")
 # Strings that must never appear in a WITHHELD page (leg data vocabulary).
@@ -172,14 +173,28 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
         "fix_attempts": [],
     }
     path = os.path.join(run_dir, "withheld_%s.json" % date)
-    tmp = path + ".tmp"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    with os.fdopen(os.open(tmp, flags, 0o666), "w",
-                   encoding="utf-8") as handle:
-        json.dump(event, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    # Unique exclusive temp: mkstemp creates a fresh inode with
+    # O_CREAT and O_EXCL, so a planted symlink or hardlink at a
+    # guessed temp name can never be the file written. O_NOFOLLOW
+    # alone stops symlink swap, not hardlink truncation of an
+    # outside inode (lane 4325 finding, 28 December 2026).
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path) or ".",
+        prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        try:
+            os.fchmod(fd, 0o644)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(event, handle, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 
