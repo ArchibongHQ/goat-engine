@@ -89,6 +89,16 @@ HALVES_FAMILIES = ("halves", "both_halves", "second_half_goals")
 # the discount: thin median confidence printed 60.1 on 13 Dec.
 THIN_DISCOUNT_PTS = 5.0
 DATA_FLOOR = 40.0
+# Lane 4387 an-dnb stamp: canonical reader sentence for a bound
+# Double Chance combined cover stamp with no win and draw split.
+# The Arbiter producer writes this sentence, and rationale
+# regeneration must carry it, or the validator fails the row
+# closed (28 December 2026, three R25 fails). Only this constant
+# ever prints, never arbitrary stamp text.
+DC_MISSING_SPLIT_NOTE = (
+    "The win and draw split is missing for this Double Chance "
+    "selection. Only the combined cover chance is recorded, "
+    "and the producer repair to record the split is queued.")
 
 
 def _num(x):
@@ -1375,6 +1385,20 @@ def regenerate_rationale(v, labels=None):
     if labels:
         parts.append("Gate labels (ranking penalty only): %s."
                      % ", ".join(labels))
+    # Lane 4387: a bound combined cover stamp is only verifiable
+    # while its missing split limitation prints in the reader
+    # rationale. Regeneration rebuilds the text from final
+    # fields, so carry the canonical sentence here, at the one
+    # writer every rationale rebuild passes through. A stamp
+    # whose note is not the canonical sentence prints nothing:
+    # hostile or stale stamp text never reaches the reader, and
+    # the validator keeps failing such a row closed by name.
+    _cover = v.get("double_chance_cover")
+    if isinstance(_cover, dict) \
+            and _cover.get("split_status") == "missing" \
+            and _cover.get("missing_split_note") == \
+            DC_MISSING_SPLIT_NOTE:
+        parts.append(DC_MISSING_SPLIT_NOTE)
     return " ".join(parts)
 
 
