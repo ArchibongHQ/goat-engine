@@ -161,5 +161,61 @@ class SportyBetSlipLinksTest(unittest.TestCase):
                         html.index("shareCode=AAA111"))
 
 
+    def test_booked_card_case_variant_duplicates_render_once(self):
+        # Lane 4737 blocker: non-alias booked path, same code in
+        # two cases is one code, one link, one copy button.
+        slips = [slip("Steady 5", "steady_5")]
+        html = build_report.slip_table(
+            slips, {"Steady 5": "AAA111, aaa111"}, display={})
+        self.assertEqual(html.count("shareCode=AAA111"), 2)
+        self.assertNotIn("shareCode=aaa111", html)
+        self.assertEqual(html.count("data-copy='AAA111'"), 1)
+        self.assertNotIn("data-copy='aaa111'", html)
+
+    def test_booked_card_exact_duplicates_render_once(self):
+        slips = [slip("Steady 5", "steady_5")]
+        html = build_report.slip_table(
+            slips, {"Steady 5": "AAA111, AAA111"}, display={})
+        self.assertEqual(html.count("shareCode=AAA111"), 2)
+        self.assertEqual(html.count("data-copy='AAA111'"), 1)
+
+    def test_booked_entry_case_variant_duplicates_render_once(self):
+        slips = [slip("Steady 5", "steady_5")]
+        entries = [{
+            "category": "steady_5", "code": "AAA111, aaa111",
+            "legs": 2, "combined_odds": 2.5,
+        }]
+        html = build_report.slip_table(
+            slips, {"Steady 5": "AAA111"}, display={},
+            booked_entries=entries)
+        self.assertEqual(html.count("shareCode=AAA111"), 2)
+        self.assertNotIn("shareCode=aaa111", html)
+        self.assertEqual(html.count("data-copy='AAA111'"), 1)
+
+    def test_numbered_basket_case_variant_duplicates_render_once(self):
+        slips = [slip("Singles Basket", "singles_basket", legs=2)]
+        codes = {"Singles Basket 1": "SAME11",
+                 "Singles Basket 2": "same11"}
+        html = build_report.slip_table(slips, codes, display={})
+        self.assertEqual(html.count("shareCode=SAME11"), 2)
+        self.assertNotIn("shareCode=same11", html)
+        self.assertEqual(html.count("data-copy='SAME11'"), 1)
+        self.assertIn("<b>1</b>", html)
+
+    def test_split_codes_dedupes_case_insensitively(self):
+        # Root fix: every split_codes caller (report links, copy
+        # buttons, basket metric, telegram, whatsapp, feeling
+        # lucky) sees one code once, first spelling and order.
+        split = build_report.booking_links.split_codes
+        self.assertEqual(split("AAA111, aaa111, BBB222, AAA111"),
+                         ["AAA111", "BBB222"])
+        self.assertEqual(split("bbb222, AAA111, BBB222"),
+                         ["bbb222", "AAA111"])
+        self.assertEqual(split(""), [])
+        self.assertEqual(split(None), [])
+        self.assertEqual(split("AAA111, AAA112"),
+                         ["AAA111", "AAA112"])
+
+
 if __name__ == "__main__":
     unittest.main()
