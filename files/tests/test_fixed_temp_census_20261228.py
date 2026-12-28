@@ -51,7 +51,7 @@ class DetectorTest(unittest.TestCase):
         grown, shrunk = census_mod.ratchet_diff(
             {"new_writer.py": 1, "acquire.py": 1})
         self.assertEqual(grown, {"new_writer.py": 1})
-        self.assertIn("create_whatsapp_jobs.py", shrunk)
+        self.assertIn("post_delivery_audit.py", shrunk)
 
 
 class RealTreeTest(unittest.TestCase):
