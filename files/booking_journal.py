@@ -79,7 +79,26 @@ _KNOWN_CATEGORIES = frozenset((
     "Short 5 by Slip Score (provisional)",
     "Top 8 by Slip Score (provisional, step-up only)",
     "Non-Under Three", "Singles Basket (separate codes)",
-    "Verified Three", "EV +6"))
+    "Verified Three", "EV +6",
+    # Oracle native categories and their display names (lane 4672).
+    "STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10",
+    "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS",
+    "STATS_RESULT_HANDICAP", "STATS_HALVES", "STATS_CORRECT_SCORE",
+    "STATS_CORNERS", "STATS_CARDS", "STATS_SHOTS", "STATS_FOULS",
+    "STATS_OFFSIDES", "STATS_PLAYER_SHOTS", "LADDER_OVER15",
+    "LADDER_OVER25", "LADDER_WEH", "STATS_TOP20", "STATS_ODDS100",
+    "STATS_ODDS1000", "MORNING_KO", "EVENING_KO", "TOP39_PRICE_ONLY",
+    "Stats Best 40", "Stats Best 40 (Top 5)",
+    "Stats Best 40 (Top 10)", "Stats: Goals",
+    "Both teams to score (BTTS)", "Stats: Team goals",
+    "Stats: Result & handicap", "Stats: Halves",
+    "Stats: Correct score", "Stats: Corners", "Stats: Cards",
+    "Stats: Shots", "Stats: Fouls", "Stats: Offsides",
+    "Stats: Player shots", "Ladder: Over 1.5 goals",
+    "Ladder: Over 2.5 goals", "Ladder: Either team to win a half",
+    "Top 20", "100 odds target", "1,000 odds target",
+    "Morning kickoffs", "Evening kickoffs",
+    "Women's, youth & reserve", "Top best 40 (price only)"))
 _GENERATION_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}-(main|early|remaining-fixtures)"
     r"-\d{6}-[0-9a-f]{8,64}$")
