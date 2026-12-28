@@ -1035,6 +1035,63 @@ _KNOWN_FACT_KEYS = frozenset((
 MAX_AUDIENCE_NAMES = 20
 MAX_AUDIENCE_NAME_CHARS = 64
 
+# Lane 5482, lane 5477 blocker and lane 5478 blocker 1: a
+# configured name that is itself claim, stage, generic audience
+# or board vocabulary folds that word to the recipient token
+# everywhere and erases the very claim it should judge, so any
+# reserved token inside a supplied name refuses by name. The
+# list is the claim words, the stage fields, the generic
+# audience roles and the board and code nouns the state shapes
+# bind to, judged on the folded name so an accented or dotted
+# spelling of a reserved word refuses the same way.
+_RESERVED_AUDIENCE_TOKENS = frozenset(
+    CLAIM_WORDS + STAGE_FIELDS + (
+        "board", "code", "codes", "main", "ready", "working",
+        "green", "production", "public", "recipient", "owner",
+        "user", "users", "customer", "customers", "subscriber",
+        "subscribers", "member", "members", "everyone",
+        "everybody", "anyone", "checks", "tests", "suite",
+        "gate", "gates", "result", "hands", "hand", "possession",
+    ))
+
+
+def _folded_audience_name(name):
+    """Configured name folded through the draft scan copy.
+
+    Lane 5482: the pattern was built from the raw supplied name
+    and applied to the normalised scan copy, so an accented
+    name never matched its own accented sentence. Folding the
+    name through the same scan copy, apostrophe shapes read as
+    the straight apostrophe, makes plain, accented and
+    apostrophe spellings judge the same sentence. Exact codes
+    still read the original text, never this copy.
+    """
+    return _scan_copy(str.strip(name)).replace("\u2019", "'")
+
+
+def _audience_name_pattern(name):
+    """Pattern for one folded configured name in the scan copy.
+
+    Lane 5482: the blanket word boundary after a dotted
+    initial could never hold before a space, so that honest
+    name never matched. The pattern is bound by the name own
+    edge characters instead: a word or dot neighbour on either
+    side joins a different token, while spaces, brackets,
+    commas and line ends stay honest boundaries. Internal
+    spaces match any whitespace run and either apostrophe
+    shape matches the folded straight apostrophe.
+    """
+    folded = _folded_audience_name(name)
+    parts = []
+    for char in folded:
+        if char == " ":
+            parts.append(r"\s+")
+        elif char == "'":
+            parts.append(r"['\u2019]")
+        else:
+            parts.append(re.escape(char))
+    return r"(?<![\w.])" + "".join(parts) + r"(?![\w.])"
+
 
 def _validate_facts(facts):
     """Refuse mistyped facts by name instead of reading them as no truth.
@@ -1081,19 +1138,38 @@ def _validate_facts(facts):
                 "as no truth")
     if "audience_names" in facts:
         names = facts["audience_names"]
-        if not isinstance(names, (list, tuple)) \
+        # Lane 5482, lane 5478 blocker 1: a name string subclass
+        # whose strip raises and a names list subclass whose
+        # length raises crashed unnamed on this surface. The
+        # list and each name are read through exact plain types
+        # only, strip and length included, so a subclass shape
+        # refuses by name instead of running caller code. The
+        # space between name words stays lawful here even
+        # though the hostile code root refuses whitespace
+        # inside an exact code.
+        if type(names) not in (list, tuple) \
                 or len(names) > MAX_AUDIENCE_NAMES or any(
-                    not isinstance(name, str) or not name.strip()
+                    type(name) is not str or not str.strip(name)
                     or len(name) > MAX_AUDIENCE_NAME_CHARS
-                    or any(not (char.isalnum() or char in " -'.")
-                           or _hostile_code_char(char)
+                    or not str.strip(name)[0].isalnum()
+                    or any(not (char.isalnum()
+                                or char in " -'.\u2019")
+                           or (char != " "
+                               and _hostile_code_char(char))
                            for char in name)
+                    or any(token in _RESERVED_AUDIENCE_TOKENS
+                           for token in re.split(
+                               r"[^0-9a-z]+",
+                               _folded_audience_name(name).lower())
+                           if token)
                     for name in names):
             raise ValueError(
                 "facts['audience_names'] must be a list of at most "
                 + str(MAX_AUDIENCE_NAMES) + " plain audience names "
                 "of at most " + str(MAX_AUDIENCE_NAME_CHARS)
-                + " characters (value withheld, lengths only)")
+                + " characters, none of them claim, stage, "
+                "generic audience or board vocabulary "
+                "(value withheld, lengths only)")
     unknown = [key for key in facts if key not in _KNOWN_FACT_KEYS]
     if unknown:
         # Lane 5415, blocker 3: a huge integer key crashed this
@@ -1114,9 +1190,17 @@ def _validate_facts(facts):
 # Separator neighbours that join a code token, lane 5429 lane
 # 5401 blocker 3: a middle dot joined code counted as a whole
 # token. The named middle dot shapes join, beside the blank
-# joiner class above.
+# joiner class above. Lane 5482, lane 5478 blocker 2: bullet,
+# dot operator, one dot leader, word separator middle dot,
+# raised dot and runic single punctuation joined a code the
+# same way and counted as preserved. This is a named list of
+# joining punctuation a reader reads as one token separator,
+# never every punctuation shape in unicode; a shape outside
+# the list is a named limit, and honest punctuation, brackets,
+# commas and line ends stay boundaries.
 _SEPARATOR_JOINER_CODES = frozenset(
-    (0x00B7, 0x0387, 0x2027, 0x30FB, 0xFF65))
+    (0x00B7, 0x0387, 0x2027, 0x30FB, 0xFF65,
+     0x2022, 0x22C5, 0x2219, 0x2024, 0x2E31, 0x2E33, 0x16EB))
 
 
 def _hostile_code_char(char):
@@ -1126,8 +1210,14 @@ def _hostile_code_char(char):
     refused, so a code carrying a bidi override or a C1 control
     read as a lawful code shape. Control, format, bidi, blank
     joiner, separator and surrogate shapes refuse by length
-    only at the caller. Honest code letters, digits, hyphen and
-    underscore stay lawful.
+    only at the caller. Lane 5482, lane 5478 blocker 2: a
+    space, a non-breaking space, a combining mark, a banned
+    dash or a bullet inside the expected code itself read as a
+    lawful code shape, so a token no reader copies as one code
+    could read as preserved. Whitespace, combining mark and
+    banned dash shapes refuse through this same root at the
+    checker and the gate. Honest code letters, digits, hyphen
+    and underscore stay lawful.
     """
     code = ord(char)
     if code < 32 or 0x7F <= code <= 0x9F or 0xD800 <= code <= 0xDFFF:
@@ -1135,7 +1225,11 @@ def _hostile_code_char(char):
     if code in _IGNORABLE_CODES or code in _BLANK_JOINER_CODES \
             or code in _SEPARATOR_JOINER_CODES:
         return True
-    return unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp")
+    if char in _BANNED_DASHES or char.isspace():
+        return True
+    category = unicodedata.category(char)
+    return category.startswith("M") or category in (
+        "Cc", "Cf", "Zl", "Zp", "Zs")
 
 
 def _validate_expected_codes(expected_codes):
@@ -1198,7 +1292,10 @@ def _joined_to_code(char):
     # neighbours counted as honest boundaries, and filler shapes
     # join through the default ignorable class. Lane 5429 adds
     # the replacement and noncharacter blank joiners and the
-    # middle dot separator shapes to the same boundary.
+    # middle dot separator shapes to the same boundary. Lane
+    # 5482 adds the bullet, dot operator, dot leader, word
+    # separator, raised dot and runic separator shapes through
+    # the same named class above.
     if ord(char) in _BLANK_JOINER_CODES \
             or ord(char) in _SEPARATOR_JOINER_CODES \
             or ord(char) in _IGNORABLE_CODES:
@@ -1261,9 +1358,12 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # recipient sentence exactly as it judges the generic one.
     # Exact codes still read the original text byte for byte.
     for name in facts.get("audience_names") or ():
-        pattern = r"\b" + re.escape(name.strip()).replace(
-            r"\ ", r"\s+") + r"\b"
-        text = re.sub(pattern, "recipient", text, flags=re.IGNORECASE)
+        # Lane 5482: fold the name through the same scan copy
+        # and bound it by its own edge characters, so accented,
+        # apostrophe and dotted honest names flag exactly as
+        # the generic shape does.
+        text = re.sub(_audience_name_pattern(name), "recipient",
+                      text, flags=re.IGNORECASE)
     sentences = _sentences(text)
 
     for char, name in _BANNED_DASHES.items():
