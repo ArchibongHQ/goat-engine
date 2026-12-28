@@ -121,7 +121,12 @@ async function withServer(server, fn) {
 
 test('W0-05 placeholder register, login and simulate are unreachable in staging', async () => {
   const server = createPublicApp({ env: { GOAT_ENV: 'staging' },
-    boardDir: boardDir() });
+    boardDir: boardDir(),
+    subscriberStorage: {
+      mode: 'neon', label: 'Neon subscriber storage', version: 0,
+      state: { localDb: {}, paymentsState: null },
+      commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+    } });
   await withServer(server, async (call) => {
     const register = await call('/api/auth/register', { method: 'POST',
       body: { email: 'a@example.com', password: 'fake-long-enough-password',

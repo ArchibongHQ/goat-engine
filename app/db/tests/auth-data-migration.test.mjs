@@ -10,10 +10,11 @@ const seed = readFileSync(new URL('../seeds/local_seed.sql', import.meta.url), '
 const down = readFileSync(new URL('compensating/0002_auth_data_expand.down.sql', dir), 'utf8');
 
 test('migration order numbered, expand phase, transactional', () => {
-  // Test-change-reason: B60 adds migration 0003 (durable collections);
-  // the inventory assertion grows with it, nothing is weakened.
+  // Test-change-reason: B60 adds migration 0003 (durable collections)
+  // and lane 22 adds migration 0004 (subscriber records); the
+  // inventory assertion grows with them, nothing is weakened.
   assert.deepEqual(files, ['0001_schema_v1.sql', '0002_auth_data_expand.sql',
-    '0003_durable_collections.sql']);
+    '0003_durable_collections.sql', '0004_subscriber_records.sql']);
   assert.match(m2, /-- phase: expand/);
   assert.match(m2, /^BEGIN;/m); assert.match(m2, /COMMIT;/);
   assert.doesNotMatch(m2, /\b(drop table|drop column|truncate)\b/i);
