@@ -51,7 +51,6 @@ FROZEN_COUNTS = {
     "consumption_ledger.py": 1,
     "corners_coverage_shadow.py": 1,
     "coverage_manifest.py": 1,
-    "create_whatsapp_jobs.py": 4,
     "daily_bundle_ledger.py": 1,
     "direction_caps.py": 1,
     "early_acquire.py": 1,
