@@ -275,5 +275,79 @@ class TestEspnConsumptionFix2Lane4858(unittest.TestCase):
             result["reasons"][census.REASON_MALFORMED_EVENT], 3)
 
 
+class TestEspnConsumptionFix3Lane4874(unittest.TestCase):
+    """Lane 4870 blockers, each failing first on lane 4858."""
+
+    def test_empty_container_value_absent(self):
+        for value in ([], {}, ()):
+            ev = event(restored_endpoint_context={
+                census.FAMILY: espn_row(value=value)})
+            vd = verdict(restored_endpoint_context={
+                census.FAMILY: espn_row(value=value)})
+            result = census.census_espn([ev], {EVENT_ID: vd})
+            self.assertEqual(result["counts"]["present"], 0, value)
+            self.assertEqual(result["counts"]["consumed"], 0, value)
+        for value in (0, False, {"a": []}, [[]]):
+            ev = event(restored_endpoint_context={
+                census.FAMILY: espn_row(value=value)})
+            vd = verdict(restored_endpoint_context={
+                census.FAMILY: espn_row(value=value)})
+            result = census.census_espn([ev], {EVENT_ID: vd})
+            self.assertEqual(result["counts"]["consumed"], 1, value)
+
+    def test_whitespace_mapping_keys_join(self):
+        key = " " + EVENT_ID + " "
+        result = census.census_espn([event()], {key: verdict()})
+        self.assertEqual(result["counts"]["joined"], 1)
+        self.assertEqual(result["counts"]["consumed"], 1)
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()},
+            {key: verdict(probability=0.6)})
+        self.assertEqual(result["counts"]["affected"], 1)
+
+    def test_simulated_identity_never_enters_second_row(self):
+        for events in ([event(simulated=True), event()],
+                       [event(), event(simulated=True)],
+                       [event(simulated=True),
+                        event(eventId=" " + EVENT_ID + " ")]):
+            result = census.census_espn(
+                events, {EVENT_ID: verdict()})
+            self.assertEqual(result["eligible"], 0)
+            self.assertEqual(result["counts"]["consumed"], 0)
+            self.assertEqual(
+                result["reasons"][census.REASON_SIMULATED], 2)
+
+    def test_verdict_ablation_containers_named(self):
+        result = census.census_espn([event()], [verdict()])
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(result["counts"]["consumed"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_VERDICTS_CONTAINER], 1)
+        self.assertNotIn(census.REASON_PRINT_ONLY,
+                         result["reasons"])
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()},
+            [verdict(probability=0.6)])
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(result["counts"]["affected"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_ABLATION_CONTAINER], 1)
+        self.assertNotIn(census.REASON_ABLATION_NOT_RUN,
+                         result["reasons"])
+
+    def test_ablation_pick_whitespace_not_affected(self):
+        for ablation in (verdict(market=" Over 1.5 "),
+                         verdict(outcome=" Over ")):
+            result = census.census_espn(
+                [event()], {EVENT_ID: verdict()},
+                {EVENT_ID: ablation})
+            self.assertEqual(result["counts"]["consumed"], 1)
+            self.assertEqual(result["counts"]["affected"], 0)
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict(market=" Over 1.5 ")},
+            {EVENT_ID: verdict()})
+        self.assertEqual(result["counts"]["affected"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

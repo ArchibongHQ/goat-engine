@@ -16,8 +16,12 @@ the ESPN context row itself under restored_endpoint_context, status
 present, with source and full timestamp retrieved time identical
 to the event row, and a bounded structured value type strictly
 equal to the event block value for the same eventId. Identity is
-normalised before dedupe, truthy simulated shapes refuse, and a
-non-list events container is a named refusal, never a silent zero.
+normalised before dedupe and before verdict and ablation key
+lookup, truthy simulated shapes refuse and claim their identity
+so no second row with that identity counts, empty top level
+container values read absent, and a malformed events, verdicts,
+or ablation container is a named refusal, never a silent zero
+under a false reason.
 
 Outputs: counts arrived, present, joined, consumed, and affected
 over the eligible fixture denominator, plus one named reason per
@@ -47,6 +51,8 @@ REASON_DUPLICATE = "duplicate event row counted once"
 REASON_NO_IDENTITY = "event identity missing or malformed"
 REASON_MALFORMED_EVENT = "event row malformed"
 REASON_EVENTS_CONTAINER = "events container malformed"
+REASON_VERDICTS_CONTAINER = "verdicts container malformed"
+REASON_ABLATION_CONTAINER = "ablation container malformed"
 
 _CLOSED_ABSENT_REASONS = frozenset({REASON_NO_RECORD, REASON_NULL_VALUE})
 
@@ -73,7 +79,9 @@ def _canonical_value(value, depth=0):
     Only bounded structured shapes count, so hostile equality never
     runs, boolean never equals integer, and deep or huge values
     refuse instead of crashing or dressing as present. A top level
-    empty string and a null read absent. Nested empty text is data.
+    empty string, a null, and an empty list, tuple, or dict read
+    absent. Nested empty text and nested empty containers are
+    data, and zero and false are real values.
     """
     if value is None or depth > 8:
         return None
@@ -88,7 +96,7 @@ def _canonical_value(value, depth=0):
             return None
         return ("str", value)
     if isinstance(value, (list, tuple)):
-        if len(value) > 256:
+        if len(value) > 256 or (depth == 0 and not value):
             return None
         items = []
         for item in value:
@@ -98,7 +106,7 @@ def _canonical_value(value, depth=0):
             items.append(canon)
         return ("seq", tuple(items))
     if isinstance(value, dict):
-        if len(value) > 256:
+        if len(value) > 256 or (depth == 0 and not value):
             return None
         items = []
         for key in value:
@@ -231,12 +239,35 @@ def _pick_identity(verdict):
             or not math.isfinite(probability) \
             or not 0 <= probability <= 1:
         return None
-    return (market, outcome, probability)
+    return (market.strip(), outcome.strip(), probability)
 
 
 def _mapping_or_empty(value):
     """Return value when it is a mapping, else an empty mapping."""
     return value if isinstance(value, dict) else {}
+
+
+def _lookup(mapping, event_id, raw_event_id):
+    """Find a record by normalised identity key, or None.
+
+    Direct and raw keys win first. A key that differs only by
+    surrounding whitespace still joins, because identity inside
+    the record is checked against the same normalised value.
+    Hostile iteration fails closed to no record.
+    """
+    record = _safe_get(mapping, event_id)
+    if record is None and raw_event_id != event_id:
+        record = _safe_get(mapping, raw_event_id)
+    if record is not None:
+        return record
+    try:
+        keys = list(mapping)[:10000]
+    except Exception:
+        return None
+    for key in keys:
+        if _normalised_id(key) == event_id:
+            return _safe_get(mapping, key)
+    return None
 
 
 def census_espn(events, verdicts_by_event_id=None,
@@ -250,6 +281,10 @@ def census_espn(events, verdicts_by_event_id=None,
     fixture twice, and never claims affected without a same fixture
     ablation difference in accepted shape.
     """
+    verdicts_refused = verdicts_by_event_id is not None \
+        and not isinstance(verdicts_by_event_id, dict)
+    ablation_refused = ablation_by_event_id is not None \
+        and not isinstance(ablation_by_event_id, dict)
     verdicts_by_event_id = _mapping_or_empty(verdicts_by_event_id)
     ablation_by_event_id = _mapping_or_empty(ablation_by_event_id)
     container_refused = not isinstance(events, (list, tuple))
@@ -268,16 +303,25 @@ def census_espn(events, verdicts_by_event_id=None,
     if container_refused:
         note(REASON_EVENTS_CONTAINER)
 
+    simulated_ids = set()
+    for event in events:
+        if isinstance(event, dict) and _is_simulated(event):
+            sim_id = _normalised_id(_safe_get(event, "eventId"))
+            if sim_id is not None:
+                simulated_ids.add(sim_id)
+
     for event in events:
         if not isinstance(event, dict):
             note(REASON_MALFORMED_EVENT)
             continue
-        if _is_simulated(event):
+        raw_event_id = _safe_get(event, "eventId")
+        event_id = _normalised_id(raw_event_id)
+        if _is_simulated(event) or event_id in simulated_ids:
+            if event_id is not None:
+                seen_event_ids.add(event_id)
             refused_simulated += 1
             note(REASON_SIMULATED)
             continue
-        raw_event_id = _safe_get(event, "eventId")
-        event_id = _normalised_id(raw_event_id)
         if event_id is None:
             note(REASON_NO_IDENTITY)
             continue
@@ -299,11 +343,11 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_NULL_VALUE)
             continue
         counts["present"] += 1
-        verdict = _safe_get(verdicts_by_event_id, event_id)
-        if verdict is None and raw_event_id != event_id:
-            verdict = _safe_get(verdicts_by_event_id, raw_event_id)
+        verdict = _lookup(verdicts_by_event_id, event_id,
+                          raw_event_id)
         if verdict is None:
-            note(REASON_PRINT_ONLY)
+            note(REASON_VERDICTS_CONTAINER if verdicts_refused
+                 else REASON_PRINT_ONLY)
             continue
         if not isinstance(verdict, dict) \
                 or _normalised_id(_safe_get(verdict, "eventId")) \
@@ -315,11 +359,11 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_PRINT_ONLY)
             continue
         counts["consumed"] += 1
-        ablation = _safe_get(ablation_by_event_id, event_id)
-        if ablation is None and raw_event_id != event_id:
-            ablation = _safe_get(ablation_by_event_id, raw_event_id)
+        ablation = _lookup(ablation_by_event_id, event_id,
+                           raw_event_id)
         if ablation is None:
-            note(REASON_ABLATION_NOT_RUN)
+            note(REASON_ABLATION_CONTAINER if ablation_refused
+                 else REASON_ABLATION_NOT_RUN)
             continue
         ablation_pick = _pick_identity(ablation)
         verdict_pick = _pick_identity(verdict)
