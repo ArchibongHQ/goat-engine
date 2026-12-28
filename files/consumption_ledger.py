@@ -17,6 +17,8 @@ scripts, not the engine surface.
 import ast
 import json
 import os
+import stat
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -610,6 +612,46 @@ def validate_broad_ledger(payload, files_dir=None):
     return problems
 
 
+def _atomic_write_json(path, payload):
+    """Atomic JSON write: readers never see a half written ledger.
+
+    Inputs: target path and the payload, written with json.dump
+    indent 1, sort_keys, ensure_ascii False and one trailing
+    newline exactly as the broad ledger write did before. Outputs:
+    none. Failure behaviour: the temp is an exclusive mkstemp
+    inode in the target folder, so a planted link at the fixed
+    temp name or at the target is never written through, and a
+    missing target folder fails as it did before. Existing
+    permission bits are preserved with special bits masked, a new
+    file gets 0o644, and a failed write removes only its own
+    temp, keeps the old target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder,
+                               prefix=".consumption-ledger-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=1, sort_keys=True,
+                      ensure_ascii=False)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def write_broad_ledger(files_dir=None, out_path=None):
     """Build + write consumption_ledger.json. Returns (payload, problems)."""
     files_dir = os.path.abspath(files_dir or HERE)
@@ -617,11 +659,7 @@ def write_broad_ledger(files_dir=None, out_path=None):
     problems = validate_broad_ledger(payload, files_dir)
     if out_path is None:
         out_path = os.path.join(files_dir, "consumption_ledger.json")
-    tmp = out_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, indent=1, sort_keys=True, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, out_path)
+    _atomic_write_json(out_path, payload)
     return payload, problems
 
 
