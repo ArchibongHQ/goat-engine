@@ -40,6 +40,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -517,10 +518,30 @@ def save_chat_id(chat_id, username, first_name):
             "first_name": first_name,
             "saved_at_utc": datetime.now(timezone.utc).isoformat(),
             "source": "getUpdates, most recent private message"}
-    tmp = CHAT_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, CHAT_FILE)
+    folder = os.path.dirname(os.path.abspath(CHAT_FILE))
+    try:
+        mode = stat.S_IMODE(os.lstat(CHAT_FILE).st_mode) & 0o777
+        if os.path.islink(CHAT_FILE):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".telegram-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, CHAT_FILE)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def cmd_verify(args):
