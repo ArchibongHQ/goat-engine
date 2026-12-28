@@ -17,6 +17,82 @@ export const CATEGORY_DEFS = Object.freeze([
   ['clean_sheet', 'Clean Sheet'], ['lottery_ticket', 'Lottery ticket'],
 ].map(([category, name]) => Object.freeze({ category, name })));
 export const CATEGORIES_13 = Object.freeze(CATEGORY_DEFS.map((c) => c.name));
+
+// Lane 4674 dashboard 51 contract: the expected daily inventory in
+// layer order, Oracle native 25, GOAT core 13, GOAT optional 8,
+// Best 40 five. This contract names every expected row so the
+// sanitiser can name a row it cannot serve yet instead of dropping
+// it silently. Live rows stay the approved 13 plus 3 odds and
+// Overnight until Peter layer and tier table lands; naming a row
+// here never serves it with a code.
+export const BOARD_51_VERSION = 'dashboard-51-v2';
+// Canonical category is the engine key. Oracle native keys and
+// names are the DISPLAY map in files/oracle_native_slips.py exactly.
+// Aliases carry the lane 4674 invented id, retired ids, and display
+// variants so old journals resolve to the canonical row. A retired
+// id is an alias only, never a contract row and never served live.
+// NONSENIOR is both an Oracle native engine key and the GOAT
+// optional key in lower case: exact case match wins, a normalised
+// match with no exact case resolves to the Oracle native row first,
+// a named limit until the layer table lands.
+const BOARD_51_ROWS = [
+  ['STATS_BEST', 'Stats Best 40', 'oracle-native', ['stats_best_40']],
+  ['STATS_BEST_TOP5', 'Stats Best 40 (Top 5)', 'oracle-native', ['stats_best_40_top_5']],
+  ['STATS_BEST_TOP10', 'Stats Best 40 (Top 10)', 'oracle-native', ['stats_best_40_top_10']],
+  ['STATS_GOALS', 'Stats: Goals', 'oracle-native', ['stats_goals']],
+  ['STATS_BTTS', 'Both teams to score (BTTS)', 'oracle-native', ['stats_btts']],
+  ['STATS_TEAM_GOALS', 'Stats: Team goals', 'oracle-native', ['stats_team_goals']],
+  ['STATS_RESULT_HANDICAP', 'Stats: Result & handicap', 'oracle-native', ['stats_result_handicap']],
+  ['STATS_HALVES', 'Stats: Halves', 'oracle-native', ['stats_halves']],
+  ['STATS_CORRECT_SCORE', 'Stats: Correct score', 'oracle-native', ['stats_correct_score']],
+  ['STATS_CORNERS', 'Stats: Corners', 'oracle-native', ['stats_corners']],
+  ['STATS_CARDS', 'Stats: Cards', 'oracle-native', ['stats_cards']],
+  ['STATS_SHOTS', 'Stats: Shots', 'oracle-native', ['stats_shots']],
+  ['STATS_FOULS', 'Stats: Fouls', 'oracle-native', ['stats_fouls']],
+  ['STATS_OFFSIDES', 'Stats: Offsides', 'oracle-native', ['stats_offsides']],
+  ['STATS_PLAYER_SHOTS', 'Stats: Player shots', 'oracle-native', ['stats_player_shots']],
+  ['LADDER_OVER15', 'Ladder: Over 1.5 goals', 'oracle-native', ['ladder_over_15', 'Over 1.5 goals ladder']],
+  ['LADDER_OVER25', 'Ladder: Over 2.5 goals', 'oracle-native', ['ladder_over_25', 'Over 2.5 goals ladder']],
+  ['LADDER_WEH', 'Ladder: Either team to win a half', 'oracle-native', ['ladder_either_half', 'Either team to win a half ladder']],
+  ['STATS_TOP20', 'Top 20', 'oracle-native', ['top_20']],
+  ['STATS_ODDS100', '100 odds target', 'oracle-native', ['target_100_odds']],
+  ['STATS_ODDS1000', '1,000 odds target', 'oracle-native', ['target_1000_odds']],
+  ['MORNING_KO', 'Morning kickoffs', 'oracle-native', ['morning_kickoffs']],
+  ['EVENING_KO', 'Evening kickoffs', 'oracle-native', ['evening_kickoffs']],
+  ['NONSENIOR', "Women's, youth & reserve", 'oracle-native', ['womens_youth_reserve', 'Women, youth and reserve']],
+  ['TOP39_PRICE_ONLY', 'Top best 40 (price only)', 'oracle-native', ['top_best_40_price_only', 'TOP39']],
+  ['three_odds', '3 odds', 'goat-core', []],
+  ['lottery_ticket', 'Lottery ticket', 'goat-core', []],
+  ['steady_2', 'Double Pick', 'goat-core', ['double_pick', 'Steady 2']],
+  ['steady_5', 'Steady 5', 'goat-core', []],
+  ['bold_10', 'Bold 10', 'goat-core', []],
+  ['bold_20', 'Bold 20', 'goat-core', []],
+  ['long_50', 'Long 50', 'goat-core', []],
+  ['long_100', 'Long 100+', 'goat-core', []],
+  ['goal_rush', 'Goal Rush', 'goat-core', []],
+  ['corners_10', 'Corners Rush 10', 'goat-core', ['corners_rush_10', 'Corners 10']],
+  ['banker_treble', 'Banker Treble', 'goat-core', []],
+  ['single_pick', 'Single Pick', 'goat-core', []],
+  ['singles_basket', 'Singles Basket', 'goat-core', ['Singles Basket (separate codes)']],
+  ['three_odds_enhanced', '3.0 Odds Enhanced', 'goat-optional', []],
+  ['halves_10', 'Halves 10', 'goat-optional', []],
+  ['value_picks', 'Value Picks', 'goat-optional', []],
+  ['clean_sheet', 'Clean Sheet', 'goat-optional', []],
+  ['ev_plus_six', 'EV+ Six', 'goat-optional', []],
+  ['xg_10', 'xG 10', 'goat-optional', []],
+  ['nonsenior', 'NONSENIOR', 'goat-optional', ['Non-senior', 'Lower Level Fixtures']],
+  ['overnight', 'Overnight', 'goat-optional', []],
+  ['oracle_best_40', 'Oracle only Best 40', 'best-40', []],
+  ['goat_best_40', 'GOAT only Best 40', 'best-40', []],
+  ['oracle_goat_best_40', 'Oracle and GOAT Best 40', 'best-40', []],
+  ['agreement_best_40', 'Oracle and GOAT Agreement 40', 'best-40', []],
+  ['arbiter_best_40', 'Arbiter Best 40', 'best-40', []],
+];
+export const BOARD_51_DEFS = Object.freeze(BOARD_51_ROWS
+  .map(([category, name, layer, aliases]) => Object.freeze({
+    category, name, layer, aliases: Object.freeze([...aliases]),
+  })));
+
 export const SPECIALIST_CATEGORIES = Object.freeze(
   ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
 export const SHADOW_CATEGORIES = Object.freeze(['xG 10', 'NONSENIOR']);
@@ -35,17 +111,41 @@ const ALL_DEFS = [
   [EARLY_DEF[0], EARLY_DEF[1], 'early'],
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
-const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Length bound first: a huge hostile value costs nothing and
+// matches no id or name, every real one is far below 128 chars.
+const norm = (v) => {
+  const t = String(v ?? '');
+  return t.length > 128 ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, '');
+};
+// Safe snapshot of the three naming fields: a hostile getter
+// yields null for that field, never a throw that takes the
+// board down. Values are read once, here.
+function snapRow(entry) {
+  const out = { category: null, display_name: null, name: null };
+  if (!entry || typeof entry !== 'object') return out;
+  for (const field of Object.keys(out)) {
+    try {
+      const v = entry[field];
+      out[field] = typeof v === 'string' && v.length <= 256 ? v : null;
+    } catch { out[field] = null; }
+  }
+  return out;
+}
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
 function resolveDef(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const byId = ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id));
+  const snap = snapRow(entry);
+  const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
-  const label = entry.display_name ?? entry.name;
+  const label = snap.display_name ?? snap.name;
   return ALL_DEFS.find(([, name]) => label && norm(label) === norm(name)) ?? null;
 }
+// Exact case NONSENIOR is the Oracle native engine key, a
+// different row from the lower case GOAT optional shadow key.
+// It routes to unknown naming, where the 51 resolver gives it
+// its oracle-native layer, before case blind shadow matching.
+const isOracleNonsenior = (entry) => snapRow(entry).category?.trim() === 'NONSENIOR';
 const strippedRow = ([category, name, kind]) => ({
   category, name, code: null, legs: 0, status: `${kind}-stripped`,
   label: kind === 'shadow'
@@ -54,23 +154,225 @@ const strippedRow = ([category, name, kind]) => ({
 });
 function mergeStripped(existing, found, kind) {
   const byId = new Map();
-  for (const row of [...(existing ?? []), ...found]) {
+  for (const row of [...(Array.isArray(existing) ? existing : []),
+    ...(Array.isArray(found) ? found : [])]) {
     const def = resolveDef(row);
     if (def && def[2] === kind && !byId.has(def[0])) byId.set(def[0], strippedRow(def));
   }
   return ALL_DEFS.filter(([id, , k]) => k === kind && byId.has(id)).map((def) => byId.get(def[0]));
 }
+
+// Unknown row naming: a category the live rows cannot serve is
+// named here with its code stripped, never dropped silently and
+// never shown with a code. A row inside the 51 contract carries
+// its layer, so not yet live is visible as a named gap.
+function resolve51(entry) {
+  const snap = snapRow(entry);
+  const cat = snap.category?.trim() ?? '';
+  const label = (snap.display_name ?? snap.name)?.trim() ?? '';
+  // Exact case first: NONSENIOR and nonsenior are different rows.
+  if (cat) {
+    const exact = BOARD_51_DEFS.find((d) => d.category === cat
+      || d.aliases.includes(cat));
+    if (exact) return exact;
+  }
+  if (label) {
+    const exact = BOARD_51_DEFS.find((d) => d.name === label
+      || d.aliases.includes(label));
+    if (exact) return exact;
+  }
+  if (cat) {
+    const byNorm = BOARD_51_DEFS.find((d) => norm(cat) === norm(d.category)
+      || d.aliases.some((a) => norm(cat) === norm(a)));
+    if (byNorm) return byNorm;
+    // Singles basket numbered rows belong to the basket contract
+    // row; the number stays on the named row, see below.
+    if (/^singles_basket_\d+$/.test(cat)) {
+      return BOARD_51_DEFS.find((d) => d.category === 'singles_basket');
+    }
+  }
+  if (label) {
+    return BOARD_51_DEFS.find((d) => norm(label) === norm(d.name)
+      || d.aliases.some((a) => norm(label) === norm(a))) ?? null;
+  }
+  return null;
+}
+// Bounded unknown naming: a raw category or name is printed back
+// only inside a safe shape. A booking code placed in either field,
+// markup, or an over-long value becomes a fixed placeholder, never
+// the raw value, so code stripped holds for the name fields too.
+// A kept value must carry no code shaped token anywhere inside
+// it: a bare code, a separator or single letter form, a code
+// inside a longer name, a share link, or a script shaped name
+// all refuse, so code stripped holds for the name fields too.
+// A strict six code is six uppercase letters or digits, and
+// padding it cannot print it back: a kept value carrying six
+// or more uppercase letters or digits in total, in order,
+// refuses however lowercase filler, separators or padding
+// split them, ABCDEF, ABCDEF7, ABCDEFx, AB CD EF, ABC xDEF,
+// ABC and DEF, ABC Fans DEF, A1 B2 C3. An unknown name
+// carrying six or more uppercase letters or digits in total
+// names a placeholder instead of printing, which fails
+// closed on a row never shown with a code.
+// Honest names carry short numbers only, Top 20 Fans, xG 10,
+// Mystery, and contract names resolve before this guard is
+// reached, so a contract name is never refused by it.
+function codeShaped(v) {
+  if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
+  if (/=/.test(v)) return true;
+  // Total count: six or more uppercase letters or digits in
+  // the whole value refuse, in order, however lowercase
+  // filler, separators or padding split them, ABC xDEF,
+  // ABC and DEF, ABC Fans DEF, AxB CxD ExF. Counting pieces
+  // in runs let one lowercase letter reset the scan, so the
+  // exact code pieces printed back. Honest names carry
+  // fewer in total, GOAT Fans, AI Mode Fans, U21 Fans, and
+  // contract names resolve before this guard is reached.
+  if ((v.match(/[A-Z0-9]/g) ?? []).length >= 6) return true;
+  const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    const letters = (t.match(/[A-Za-z]/g) ?? []).length;
+    const digits = (t.match(/\d/g) ?? []).length;
+    // Short mixed tokens are codes too, A123 and AB12, not only
+    // length five and up. Honest short forms carry one digit,
+    // xG 10 resolves in the contract, U21 stays a name.
+    if (letters >= 1 && digits >= 2 && t.length >= 4) return true;
+    if (/^\d{4,}$/.test(t)) return true;
+    // Separator form: short letter segment then a digit segment,
+    // ABC-1234, ABC 1234, and the short forms AB.12 and ABC 12.
+    // A two digit segment refuses when the letter segment is
+    // short all caps, or ends the value after a letter segment
+    // of three or fewer, abc_12. Honest names keep longer words
+    // or numbers mid name, Top 20 Fans and xG Fans 10, and
+    // contract names resolve before this guard is reached.
+    const next = tokens[i + 1];
+    if (/^[A-Za-z]{1,4}$/.test(t) && next && /^\d{3,}$/.test(next)) return true;
+    if (next && /^\d{2}$/.test(next)
+      && (/^[A-Z]{1,4}$/.test(t)
+        || (/^[A-Za-z]{1,3}$/.test(t) && i + 1 === tokens.length - 1))) {
+      return true;
+    }
+  }
+  return false;
+}
+function safeCategory(v) {
+  if (typeof v !== 'string' || v.length > 256) return null;
+  const t = v.trim();
+  if (!t || t.length > 64 || codeShaped(t)) return null;
+  return /^[A-Za-z][A-Za-z0-9_-]*$/.test(t) ? t : null;
+}
+function safeName(v) {
+  if (typeof v !== 'string' || v.length > 256) return null;
+  const t = v.trim();
+  if (!t || t.length > 80 || codeShaped(t)) return null;
+  return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
+}
+const upperDigitCount = (v) => (v?.match(/[A-Z0-9]/g) ?? []).length;
+// The honest title form of a category is the same words in
+// the same order read without case, top_20_fans beside
+// Top 20 Fans, xg_fans_10 beside xG Fans 10, u21_fans
+// beside U21 Fans. Only that form earns the repeated digit
+// run discount below. A name carrying different words, a
+// longer digit run, or several separate digit runs is not
+// the same honest number printed twice.
+const titleTokens = (v) => v.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+function honestTitleForm(category, name) {
+  const a = titleTokens(category);
+  const b = titleTokens(name);
+  return a.length > 0 && a.length === b.length
+    && a.every((token, i) => token === b[i]);
+}
+export function unknownCategoryRow(entry) {
+  const row = snapRow(entry);
+  const def51 = resolve51(row);
+  // A numbered singles basket row keeps its number only
+  // inside the category bound with a suffix of fewer than
+  // six digits, singles_basket_01 and singles_basket_02.
+  // A suffix of six or more digits, or a category past the
+  // bound, names the basket contract row instead, so a
+  // strict six digit suffix never prints whole and the
+  // printed category never passes the bound.
+  const rawCategory = row.category?.trim() ?? '';
+  const numbered = rawCategory.length <= 64
+    && /^singles_basket_\d{1,5}$/.test(rawCategory)
+    ? rawCategory : null;
+  const category = numbered ?? def51?.category ?? safeCategory(row.category);
+  const explicitName = safeName(row.display_name ?? row.name);
+  const derivedName = explicitName ?? safeName(row.category);
+  // Cross field total: outside the contract, the kept
+  // category and the kept name are judged together, so
+  // code pieces split across the two fields, ABC beside
+  // DEF, cannot print back in order. A name derived from
+  // the category is counted once. An unknown row whose
+  // two kept fields together carry six or more uppercase
+  // letters or digits loses its printed name, which fails
+  // closed on a row never shown with a code. Contract
+  // rows and honest numbered rows resolve before this
+  // guard and keep their contract name.
+  // A digit run in the category counts in the name only
+  // when the kept name is the honest title form of the
+  // kept category, top_20_fans beside Top 20 Fans, where
+  // it is the same honest number printed twice. In every
+  // other case the category digits count in full: a run
+  // repeated anywhere else in the name, fans_12 beside
+  // ABxy 12, a run that is only part of a longer run,
+  // AB_2 beside Fans 20, and several separate runs,
+  // ab1_cd2 beside ABC 1 2, are fresh code pieces, AB1
+  // beside CD2, and count with the category letters.
+  const categoryCount = explicitName && category
+    ? upperDigitCount(honestTitleForm(category, derivedName)
+      ? category.replace(/\d+/g, '')
+      : category)
+    : 0;
+  const crossField = !def51 && category && derivedName
+    && categoryCount
+      + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
+  const name = def51?.name
+    ?? (crossField ? 'Unnamed category' : derivedName)
+    ?? 'Unnamed category';
+  return {
+    category, name, layer: def51?.layer ?? null, code: null, legs: 0,
+    status: 'unknown-stripped',
+    label: def51
+      ? `Named in the 51 contract (${def51.layer}) but not a live dashboard row yet. Reported here, never shown with a code.`
+      : 'Unknown category: not in the 51 contract. Reported here, never shown with a code.',
+  };
+}
+export function mergeUnknownRows(existing, found) {
+  // Hostile shapes fail closed: a non-array existing value, a
+  // non-object row, or a flood of rows names placeholders, capped,
+  // and never throws or takes the board down.
+  const rows = [...(Array.isArray(existing) ? existing : []),
+    ...(Array.isArray(found) ? found : [])].slice(0, 128);
+  const byKey = new Map();
+  for (const row of rows) {
+    let named;
+    try { named = unknownCategoryRow(row); } catch {
+      named = { category: null, name: 'Unnamed category', layer: null,
+        code: null, legs: 0, status: 'unknown-stripped',
+        label: 'Unknown category: not in the 51 contract. Reported here, never shown with a code.' };
+    }
+    // Exact category is the key, so distinct ids that normalise
+    // the same, my-slip, my_slip, myslip, stay distinct rows.
+    const key = named.category ? `cat:${named.category}` : `name:${named.name}`;
+    if (key && !byKey.has(key)) byKey.set(key, named);
+  }
+  return [...byKey.values()];
+}
+
 // One fence for every surface: approved user rows only, Overnight moved
 // to its early row, shadow and retired codes dropped and reported.
 export function sanitizeBoardPayload(payload) {
   const out = structuredClone(payload);
   const seen = new Set();
   const categories = [];
-  const shadow = [], retired = [];
+  const shadow = [], retired = [], unknown = [];
   let early = out.earlyOvernight ?? null;
-  for (const row of out.categories ?? []) {
+  for (const row of Array.isArray(out.categories) ? out.categories : []) {
+    if (isOracleNonsenior(row)) { unknown.push(row); continue; }
     const def = resolveDef(row);
-    if (!def) continue;
+    if (!def) { unknown.push(row); continue; }
     if (def[2] === 'shadow') { shadow.push(row); continue; }
     if (def[2] === 'retired') { retired.push(row); continue; }
     if (def[2] === 'early') { early = early ?? { ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] }; continue; }
@@ -84,6 +386,7 @@ export function sanitizeBoardPayload(payload) {
   }
   out.categories = categories;
   out.earlyOvernight = early;
+  out.unknownRows = mergeUnknownRows(out.unknownRows, unknown);
   out.shadowStripped = mergeStripped(out.shadowStripped, shadow, 'shadow');
   out.retiredStripped = mergeStripped(out.retiredStripped, retired, 'retired');
   return out;
@@ -98,16 +401,19 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   if (!codesJson?.date || !codesJson?.codes) throw new Error('codesJson with date and codes required');
   const slipById = new Map();
   const present = new Map();
+  const unknown = [];
   for (const slip of codesJson.slips ?? []) {
+    if (isOracleNonsenior(slip)) { unknown.push(slip); continue; }
     const def = resolveDef(slip);
-    if (!def) continue;
+    if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
     if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
   const codeById = new Map();
   for (const [key, code] of Object.entries(codesJson.codes)) {
+    if (key.trim() === 'NONSENIOR') { unknown.push({ category: key, name: key }); continue; }
     const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) continue;
+    if (!def) { unknown.push({ category: key, name: key }); continue; }
     present.set(def[0], def);
     if (code && !codeById.has(def[0])) codeById.set(def[0], code);
   }
@@ -133,6 +439,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     categories,
+    unknownRows: mergeUnknownRows([], unknown),
     freeTrialSlip: rowFor(FREE_TRIAL_DEF),
     earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
     shadowStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'shadow')
