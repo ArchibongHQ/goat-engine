@@ -46,7 +46,9 @@ import gzip
 import json
 import os
 import sqlite3
+import stat
 import sys
+import tempfile
 from datetime import date, timedelta
 
 try:
@@ -531,6 +533,45 @@ CREATE TABLE IF NOT EXISTS candidate_rows (
 """
 
 
+def _atomic_write_gzip_jsonl(path, rows):
+    """Atomic gzip JSONL write: readers never see a half written log.
+
+    Inputs: target path and the row dicts, written one json.dumps
+    row plus newline per row exactly as the full log write did
+    before. Outputs: none. Failure behaviour: the temp is an
+    exclusive mkstemp inode in the target folder, so a planted
+    link at the fixed temp name or at the target is never written
+    through. Existing permission bits are preserved with special
+    bits masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".candidate-log-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb",
+                               fileobj=raw) as f:
+                for r in rows:
+                    f.write((json.dumps(r) + "\n").encode("utf-8"))
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def write_log(rows, out_dir, run_date, env=None, force=False):
     """Live write: full gzip JSONL (rolling) + permanent priced
     candidate table. No-op returning None only under the kill
@@ -544,11 +585,7 @@ def write_log(rows, out_dir, run_date, env=None, force=False):
     os.makedirs(out_dir, exist_ok=True)
     full_path = os.path.join(
         out_dir, "candidate_log_%s.jsonl.gz" % run_date)
-    tmp = full_path + ".tmp"
-    with gzip.open(tmp, "wt") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
-    os.replace(tmp, full_path)
+    _atomic_write_gzip_jsonl(full_path, rows)
     db_path = os.path.join(out_dir, "candidate_table.db")
     con = sqlite3.connect(db_path)
     try:
