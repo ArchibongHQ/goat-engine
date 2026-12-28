@@ -750,38 +750,52 @@ def push_split_text(v):
             % (split["win"], split["push"], split["lose"]))
 
 
-def fmt_odds(o):
+def _finite_number(value):
+    """A finite float from a recorded number, else None.
+
+    Recorded rows are data, not trusted copy. A bool, a non
+    number, NaN, or an infinity is not a price or a chance and
+    must never print as one (lane 4895).
+    """
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float, str)):
+        return None
     try:
-        return f"{float(o):.2f}"
-    except (TypeError, ValueError):
-        return "—"
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def fmt_odds(o):
+    number = _finite_number(o)
+    return f"{number:.2f}" if number is not None else "—"
 
 
 def fmt_edge(e):
-    try:
-        v = float(e)
-        return f"{v:+.1f}"
-    except (TypeError, ValueError):
-        return "—"
+    number = _finite_number(e)
+    return f"{number:+.1f}" if number is not None else "—"
 
 
 def fmt_hitrate(p):
     """Engine-estimated hit rate from a product of confidences (0..1)."""
-    if p is None:
+    number = _finite_number(p)
+    if number is None or number > 1:
         return "—"
-    if p <= 0:
+    if number <= 0:
         return "<0.01%"
-    if p >= 0.01:
-        return f"{p * 100:.1f}%"
+    if number >= 0.01:
+        return f"{number * 100:.1f}%"
     return "<0.01%"
 
 
 def fmt_combined(o):
-    if o is None:
+    number = _finite_number(o)
+    if number is None or number <= 0:
         return "—"
-    if o >= 1000:
-        return f"{o:,.2f}"
-    return f"{o:.2f}"
+    if number >= 1000:
+        return f"{number:,.2f}"
+    return f"{number:.2f}"
 
 
 def kickoff_hour(v):
@@ -2794,24 +2808,38 @@ def _slip_code(codes, slip, display=None):
     and category keys still resolve). A missing code is "" (never
     invented).
     """
-    if not codes:
+    if not isinstance(codes, dict) or not codes:
         return ""
-    name = (slip or {}).get("name") or ""
-    cat = (slip or {}).get("category") or ""
-    if name and codes.get(name):
-        return codes[name]
-    if display and cat and display.get(cat) and codes.get(display[cat]):
-        return codes[display[cat]]
-    if cat and codes.get(cat):
-        return codes[cat]
+    slip = slip if isinstance(slip, dict) else {}
+    display = display if isinstance(display, dict) else {}
+    name = slip.get("name") if isinstance(slip.get("name"), str) \
+        else ""
+    cat = slip.get("category") \
+        if isinstance(slip.get("category"), str) else ""
+
+    def _text_code(key):
+        value = codes.get(key) if isinstance(key, str) and key \
+            else None
+        return value if isinstance(value, str) and value else ""
+
+    if _text_code(name):
+        return _text_code(name)
+    if _text_code(display.get(cat)):
+        return _text_code(display.get(cat))
+    if _text_code(cat):
+        return _text_code(cat)
     # The booker may key the code by the achieved odds name
     # while the slip carries the base name, for example
     # Double Pick booked as Double Pick with achieved odds
     # in brackets. Judge those as one slip, never print a
     # booked heading without its code.
-    wanted = {name, (display or {}).get(cat) or ""} - {""}
-    for key, code in codes.items():
-        if not code:
+    wanted = {name, display.get(cat) or ""} - {""}
+    # Bounded scan: an honest codes map holds one entry per
+    # category, so a map past the bound is recorded data gone
+    # wrong and must not make every card walk it whole.
+    for key, code in list(codes.items())[:512]:
+        if not isinstance(key, str) or len(key) > 200 \
+                or not isinstance(code, str) or not code:
             continue
         base = key
         for marker in (" (achieved ", " ("):
@@ -2846,11 +2874,12 @@ def slip_note_html(note):
 
 
 def _joint_pct(value):
-    if value is None:
+    number = _finite_number(value)
+    if number is None or not 0 <= number <= 1:
         return "not available"
     if _p2 is not None:
-        return _p2.fmt_pct(value)
-    return "%.1f%%" % (100.0 * float(value))
+        return _p2.fmt_pct(number)
+    return "%.1f%%" % (100.0 * number)
 
 
 # Report 51 surface, lane 4867, slice F of the 51 live plan
@@ -2940,6 +2969,29 @@ REPORT51_CONTRACT = (
 _REPORT51_BY_CATEGORY = {row[0]: row for row in REPORT51_CONTRACT}
 _REPORT51_NEVER_BOOK = {
     row[0]: row[3] for row in REPORT51_CONTRACT if row[3] != "eligible"}
+_REPORT51_NEVER_BY_FOLDED = {
+    row[0].casefold(): row for row in REPORT51_CONTRACT
+    if row[3] != "eligible"}
+_REPORT51_NEVER_BY_DISPLAY = {
+    row[1].casefold(): row for row in REPORT51_CONTRACT
+    if row[3] != "eligible"}
+# Case folded contract lookup, with collisions removed. The one
+# collision is nonsenior: native NONSENIOR is print only and
+# GOAT nonsenior is eligible, so case alone can never decide it.
+_REPORT51_BY_FOLDED = {}
+for _contract_row in REPORT51_CONTRACT:
+    _folded = _contract_row[0].casefold()
+    _REPORT51_BY_FOLDED[_folded] = (
+        None if _folded in _REPORT51_BY_FOLDED else _contract_row)
+# Bounds for recorded data (lane 4895). An honest board holds
+# 51 contract rows, at most 50 legs on one slip by the site
+# cap, and a handful of unknown rows. Anything past these
+# bounds is named as omitted or truncated, never rendered
+# whole and never dropped silently.
+_REPORT51_MAX_SCAN = 500
+_REPORT51_MAX_UNKNOWN = 50
+_REPORT51_MAX_LEGS = 50
+_REPORT51_MAX_ODDS = 1e15
 
 
 def _report51_bounded_text(value, fallback="", limit=160):
@@ -2954,33 +3006,103 @@ def _report51_bounded_text(value, fallback="", limit=160):
     return text[:limit] if text else fallback
 
 
+def _report51_resolve_category(category, name=""):
+    """The contract row a recorded category and name prove.
+
+    Exact category first, so GOAT nonsenior stays eligible and
+    native NONSENIOR stays print only. A stripped or case
+    variant that names a print only or benchmark row resolves
+    to that row, so stray spaces or case can never bypass
+    never book by falling to an unknown row that links by
+    display name (lane 4891). The ambiguous nonsenior variant
+    resolves to GOAT only when the display name proves GOAT,
+    and fails closed to print only otherwise. A display name
+    that is the print only or benchmark display resolves the
+    same way when the category proves nothing eligible.
+    """
+    name_fold = " ".join(name.split()).casefold() \
+        if isinstance(name, str) else ""
+    never_by_name = _REPORT51_NEVER_BY_DISPLAY.get(name_fold)
+    if isinstance(category, str) and category:
+        exact = _REPORT51_BY_CATEGORY.get(category) \
+            or _REPORT51_BY_CATEGORY.get(category.strip())
+        if exact is not None:
+            if exact[3] == "eligible" and never_by_name is not None \
+                    and exact[0].casefold() \
+                    == never_by_name[0].casefold():
+                return never_by_name
+            return exact
+        folded = category.strip().casefold()
+        never = _REPORT51_NEVER_BY_FOLDED.get(folded)
+        if never is not None:
+            if folded == "nonsenior" and name_fold == "nonsenior":
+                return _REPORT51_BY_CATEGORY["nonsenior"]
+            return never
+        row = _REPORT51_BY_FOLDED.get(folded)
+        if row is not None:
+            return row
+    return never_by_name
+
+
+def _report51_never_book_state(category, name=""):
+    """Print only or benchmark state for a row, else None."""
+    row = _report51_resolve_category(category, name)
+    if row is not None and row[3] != "eligible":
+        return row[3]
+    return None
+
+
 def _report51_safe_row(row, contract_row=None):
     """One slip row with the fields slip_table reads made safe.
 
     Honest rows keep their values. Missing or hostile fields get
     empty defaults, so one corrupt row cannot crash the report
-    or invent legs, odds, or a hit rate.
+    or invent legs, odds, or a hit rate. Legs and summaries
+    stop at the 50 leg site cap, with truncation named in the
+    note instead of rendering thousands of recorded rows.
     """
     safe = dict(row)
-    category = row.get("category")
-    safe["category"] = category if isinstance(category, str) \
-        and len(category) <= 80 else ""
+    if contract_row is not None:
+        safe["category"] = contract_row[0]
+    else:
+        category = row.get("category")
+        safe["category"] = category.strip() \
+            if isinstance(category, str) \
+            and len(category.strip()) <= 80 else ""
     fallback_name = contract_row[1] if contract_row else "Slip"
     safe["name"] = _report51_bounded_text(
         row.get("name"), fallback_name)
     legs = row.get("legs")
-    safe["legs"] = legs if isinstance(legs, list) else []
+    legs = legs if isinstance(legs, (list, tuple)) else []
     summaries = row.get("leg_summaries")
+    summaries = summaries if isinstance(summaries, (list, tuple)) \
+        else []
+    safe["legs"] = list(legs[:_REPORT51_MAX_LEGS])
     safe["leg_summaries"] = [
-        _report51_bounded_text(item, "", 300)
-        for item in summaries] if isinstance(summaries, list) else []
-    for field in ("hit_rate", "combined_odds"):
-        value = row.get(field)
-        safe[field] = value if isinstance(value, (int, float)) \
-            and not isinstance(value, bool) else None
+        _report51_bounded_text(item, "", 240)
+        for item in summaries[:_REPORT51_MAX_LEGS]]
+    hit_rate = _finite_number(row.get("hit_rate"))
+    safe["hit_rate"] = hit_rate if hit_rate is not None \
+        and 0 <= hit_rate <= 1 else None
+    combined = _finite_number(row.get("combined_odds"))
+    safe["combined_odds"] = combined if combined is not None \
+        and 0 < combined <= _REPORT51_MAX_ODDS else None
     safe["empty_reason"] = _report51_bounded_text(
         row.get("empty_reason"), "", 300) or None
-    safe["note"] = _report51_bounded_text(row.get("note"), "", 300)
+    note = _report51_bounded_text(row.get("note"), "", 300)
+    if len(legs) > _REPORT51_MAX_LEGS \
+            or len(summaries) > _REPORT51_MAX_LEGS:
+        truncated = ("Leg list truncated at %d legs for this "
+                     "report. The recorded row held more."
+                     % _REPORT51_MAX_LEGS)
+        note = (note + " " + truncated).strip() if note \
+            else truncated
+    safe["note"] = note[:300]
+    index = row.get("report51_recorded_index")
+    safe["report51_recorded_index"] = index \
+        if isinstance(index, int) and not isinstance(index, bool) \
+        and 1 <= index <= _REPORT51_MAX_SCAN else None
+    safe["report51_filled"] = row.get("report51_filled") is True
     return safe
 
 
@@ -2990,29 +3112,60 @@ def ensure_report51_slips(slips):
     A contract category missing from the slips record gets an
     honest empty row with a plain reason and no legs, so Oracle
     native and Best 40 names are never silently dropped from
-    the report. Nothing is invented: a missing row carries no
-    code and no link, and a booked row that arrives in the
-    record renders through slip_table with its exact SportyBet
-    link. Unknown extra rows are kept after the 51, named, not
-    dropped. A duplicate contract row keeps the first row and
-    names the duplicate count in its note.
+    the report. Nothing is invented: a filled row is marked
+    filled and carries no code and no link from any source,
+    and a booked row that arrives in the record renders
+    through slip_table with its exact SportyBet link. Recorded
+    rows carry their original recorded position, so a numeric
+    index code resolves to the recorded slip it named and
+    never shifts onto a filled row (lane 4891). Unknown extra
+    rows are kept after the 51 up to a bound, with any excess
+    named in one omission row. A duplicate contract row
+    prefers a legged row over an empty row and names the
+    duplicate count in its note.
     """
     incoming = slips if isinstance(slips, (list, tuple)) else []
+    omitted = max(0, len(incoming) - _REPORT51_MAX_SCAN)
     found = {}
     duplicates = Counter()
     unknown = []
-    for row in incoming:
+    for position, row in enumerate(
+            incoming[:_REPORT51_MAX_SCAN], 1):
         if not isinstance(row, dict):
+            omitted += 1
             continue
-        category = row.get("category")
-        contract_row = _REPORT51_BY_CATEGORY.get(category) \
-            if isinstance(category, str) else None
+        contract_row = _report51_resolve_category(
+            row.get("category"), row.get("name"))
         if contract_row is None:
-            unknown.append(_report51_safe_row(row))
-        elif category in found:
+            if len(unknown) < _REPORT51_MAX_UNKNOWN:
+                safe = _report51_safe_row(row)
+                safe["report51_filled"] = False
+                if safe["report51_recorded_index"] is None:
+                    safe["report51_recorded_index"] = position
+                unknown.append(safe)
+            else:
+                omitted += 1
+            continue
+        category = contract_row[0]
+        safe = _report51_safe_row(row, contract_row)
+        safe["report51_filled"] = False
+        if safe["report51_recorded_index"] is None:
+            safe["report51_recorded_index"] = position
+        if row.get("category") != category:
+            variant = ("Category identity was a near match and "
+                       "was treated as this contract row.")
+            safe["note"] = (safe["note"] + " " + variant).strip() \
+                if safe["note"] else variant
+            safe["note"] = safe["note"][:300]
+        if category in found:
             duplicates[category] += 1
+            # A booked duplicate must not print as an empty
+            # card with a code: the legged row wins over the
+            # empty row, whichever order they arrived in.
+            if not found[category]["legs"] and safe["legs"]:
+                found[category] = safe
         else:
-            found[category] = _report51_safe_row(row, contract_row)
+            found[category] = safe
     rows = []
     for category, display, layer, booking in REPORT51_CONTRACT:
         row = found.get(category)
@@ -3038,11 +3191,13 @@ def ensure_report51_slips(slips):
                 "note": "",
                 "report51_layer": layer,
                 "report51_state": booking,
+                "report51_filled": True,
+                "report51_recorded_index": None,
             }
         else:
             row = dict(row)
-            row.setdefault("report51_layer", layer)
-            row.setdefault("report51_state", booking)
+            row["report51_layer"] = layer
+            row["report51_state"] = booking
             if duplicates.get(category):
                 note = ("%d duplicate row%s for this category "
                         "in the slips record, shown once."
@@ -3050,9 +3205,38 @@ def ensure_report51_slips(slips):
                            "s" if duplicates[category] != 1 else ""))
                 row["note"] = (row["note"] + " " + note).strip() \
                     if row.get("note") else note
+                row["note"] = row["note"][:300]
         rows.append(row)
-    return rows + unknown
+    omission = []
+    if omitted:
+        omission.append({
+            "category": "",
+            "name": "Additional recorded slips omitted",
+            "legs": [],
+            "leg_summaries": [],
+            "hit_rate": None,
+            "combined_odds": None,
+            "empty_reason": (
+                "%d recorded slip row%s omitted from this "
+                "report surface bound. No slip has been "
+                "invented for the omitted rows."
+                % (omitted, "s were" if omitted != 1 else " was")),
+            "note": "",
+            "report51_layer": "unknown",
+            "report51_state": "unknown",
+            "report51_filled": True,
+            "report51_recorded_index": None,
+        })
+    return rows + unknown + omission
 
+
+def _safe_market_name(verdict):
+    """Display market name for a recorded verdict, never a crash."""
+    try:
+        return _display_market_name(
+            verdict.get("market"), verdict.get("specifier"))
+    except Exception:
+        return _report51_bounded_text(verdict.get("market"), "", 80)
 
 def slip_table(slips, codes, display=None, booked_names=None,
                verdicts=None, booked_entries=None,
@@ -3066,39 +3250,118 @@ def slip_table(slips, codes, display=None, booked_names=None,
             display = slip_builder.display_map(slip_builder.load_config())
         except Exception:
             display = {}
+    display = display if isinstance(display, dict) else {}
+    booked_names = booked_names if isinstance(booked_names, dict) \
+        else {}
     rows = []
     codes_missing = codes is None
-    byid = {v.get("eventId"): v for v in verdicts or []
-            if isinstance(v, dict)}
-    cancelled_upper = {str(code).strip().upper()
-                       for code in cancelled_codes or [] if code}
-    for entry in booked_entries or []:
-        if isinstance(entry, dict) and (
-                entry.get("cancelled") or str(
-                    entry.get("status") or "").strip().lower() in (
-                    "cancelled", "canceled", "superseded")):
-            for part in str(entry.get("code") or "").split(","):
-                if part.strip():
+    codes = codes if isinstance(codes, dict) else {}
+    # Recorded inputs are bounded before rendering (lane 4895):
+    # one corrupt record must never crash the table, echo
+    # unbounded, or make the report walk a hostile list whole.
+    raw_slips = slips if isinstance(slips, (list, tuple)) else []
+    omitted_cards = max(0, len(raw_slips) - 102)
+    safe_slips = []
+    for row in raw_slips[:102]:
+        if not isinstance(row, dict):
+            omitted_cards += 1
+            continue
+        contract_row = _report51_resolve_category(
+            row.get("category"), row.get("name"))
+        safe_slips.append(_report51_safe_row(row, contract_row))
+    has_markers = any(
+        row["report51_filled"]
+        or row["report51_recorded_index"] is not None
+        for row in safe_slips)
+    byid = {}
+    for verdict in (verdicts if isinstance(verdicts, (list, tuple))
+                    else [])[:5000]:
+        if not isinstance(verdict, dict):
+            continue
+        event_id = verdict.get("eventId")
+        if isinstance(event_id, (str, int)) \
+                and not isinstance(event_id, bool) \
+                and len(str(event_id)) <= 80:
+            byid.setdefault(event_id, verdict)
+    cancelled_upper = {
+        code.strip().upper()
+        for code in (cancelled_codes
+                     if isinstance(cancelled_codes,
+                                   (list, tuple, set)) else [])
+        if isinstance(code, str) and code.strip()
+        and len(code.strip()) <= 80}
+    entries = []
+    for entry in (booked_entries
+                  if isinstance(booked_entries, (list, tuple))
+                  else [])[:512]:
+        if not isinstance(entry, dict):
+            continue
+        contract_row = _report51_resolve_category(
+            entry.get("category"), entry.get("display_name"))
+        category = contract_row[0] if contract_row else (
+            entry.get("category").strip()
+            if isinstance(entry.get("category"), str)
+            and len(entry.get("category").strip()) <= 80 else "")
+        status = entry.get("status")
+        cancelled = bool(entry.get("cancelled")) or (
+            isinstance(status, str)
+            and status.strip().lower() in (
+                "cancelled", "canceled", "superseded"))
+        entries.append((category, contract_row, cancelled, entry))
+        if cancelled and isinstance(entry.get("code"), str):
+            for part in entry["code"].split(","):
+                if part.strip() and len(part.strip()) <= 80:
                     cancelled_upper.add(part.strip().upper())
 
-    # Lane 4867: a code planted on a print only or benchmark
-    # booked entry must not leak onto another row through a
-    # shared display name, for example native NONSENIOR beside
-    # GOAT nonsenior. Strip those exact codes everywhere.
+    def _code_parts(value):
+        """Valid recorded code parts, deduped, shape checked.
+
+        A forged codes map value fails closed by shape and
+        never crashes the table or echoes into it (lane 4891).
+        Only text codes count. A number dressed as a code is
+        not a booking response.
+        """
+        parts = []
+        seen = set()
+        if not isinstance(value, str) or len(value) > 4096:
+            return parts
+        for part in value.split(","):
+            part = part.strip()
+            if not part or part.upper() in seen:
+                continue
+            try:
+                booking_links.validate_share_code(part)
+            except ValueError:
+                continue
+            seen.add(part.upper())
+            parts.append(part)
+        return parts
+
+    # Lane 4867, narrowed lane 4895: a code planted on a print
+    # only or benchmark booked entry must not leak onto another
+    # row through a shared display name, for example native
+    # NONSENIOR beside GOAT nonsenior. Strip those codes only
+    # when no eligible booked entry claims the same code, so
+    # an identical set alias claimed by an eligible row keeps
+    # its link instead of losing it to the planted entry.
+    eligible_claimed = {
+        part.upper()
+        for _category, contract_row, cancelled, entry in entries
+        if not cancelled and contract_row is not None
+        and contract_row[3] == "eligible"
+        for part in _code_parts(entry.get("code"))}
     never_book_codes = {
-        part.strip().upper()
-        for entry in booked_entries or []
-        if isinstance(entry, dict)
-        and entry.get("category") in _REPORT51_NEVER_BOOK
-        for part in str(entry.get("code") or "").split(",")
-        if part.strip()}
+        part.upper()
+        for _category, contract_row, _cancelled, entry in entries
+        if contract_row is not None and contract_row[3] != "eligible"
+        for part in _code_parts(entry.get("code"))
+        if part.upper() not in eligible_claimed}
 
     def live_code(value):
-        parts = [part.strip() for part in str(value or "").split(",")
-                 if part.strip()
-                 and part.strip().upper() not in cancelled_upper
-                 and part.strip().upper() not in never_book_codes]
-        return ", ".join(parts)
+        return ", ".join(
+            part for part in _code_parts(value)
+            if part.upper() not in cancelled_upper
+            and part.upper() not in never_book_codes)
 
     def alias_code(value):
         """(code, invalid_count) for an alias-resolved code.
@@ -3111,77 +3374,91 @@ def slip_table(slips, codes, display=None, booked_names=None,
         with count one. Dedupe is case insensitive, first
         spelling kept, because cancelled matching already
         treats codes that way (lane 4724). Invalid parts are
-        counted and named by
-        shape only in the card note, never echoed or linked.
-        Cancelled parts stay unlinked, as live_code drops them.
+        counted and named by shape only in the card note,
+        never echoed or linked. Cancelled parts stay
+        unlinked, as live_code drops them.
         """
-        valid = []
-        seen = set()
-        invalid = 0
-        for part in str(value or "").split(","):
-            part = part.strip()
-            if not part or part.upper() in cancelled_upper \
-                    or part.upper() in never_book_codes:
-                continue
-            try:
-                booking_links.validate_share_code(part)
-            except ValueError:
-                invalid += 1
-                continue
-            if part.upper() not in seen:
-                seen.add(part.upper())
-                valid.append(part)
+        if not isinstance(value, str) or len(value) > 4096 \
+                or not value.strip():
+            return "", 1 if value else 0
+        raw_parts = [part.strip() for part in value.split(",")
+                     if part.strip()]
+        valid = [part for part in _code_parts(value)
+                 if part.upper() not in cancelled_upper
+                 and part.upper() not in never_book_codes]
+        invalid = len({part.upper() for part in raw_parts
+                       if part.upper() not in cancelled_upper
+                       and part.upper() not in never_book_codes}
+                      - {part.upper() for part in valid})
         return ", ".join(valid), invalid
 
-    booked_by_category = {
-        entry.get("category"): entry for entry in booked_entries or []
-        if isinstance(entry, dict) and entry.get("category")
-        and live_code(entry.get("code"))
-        and not entry.get("cancelled")
-        and str(entry.get("status") or "").strip().lower() not in (
-            "cancelled", "canceled", "superseded")}
-    for i, s in enumerate(slips, 1):
+    # An alias entry stays even when its recorded code is
+    # corrupt, so the disclosure and the invalid shape
+    # note still render instead of vanishing (lane 4699).
+    booked_by_category = {}
+    for category, _contract_row, cancelled, entry in entries:
+        if category and not cancelled \
+                and category not in booked_by_category \
+                and (live_code(entry.get("code"))
+                     or entry.get("code_claim") is False
+                     or entry.get("alias_of")):
+            booked_by_category[category] = entry
+    for i, s in enumerate(safe_slips, 1):
         code = ""
-        # Lane 4867: print only and benchmark rows never carry
-        # a code or link, even if recorded data plants one.
-        _never_book = _REPORT51_NEVER_BOOK.get(s.get("category"))
-        _alias_entry = booked_by_category.get(s.get("category")) or {}
+        # Print only, benchmark, and filled missing rows never
+        # carry a code or link, even if recorded data plants
+        # one (lanes 4867 and 4895).
+        _never_book = _report51_never_book_state(
+            s.get("category"), s.get("name"))
+        _filled = s["report51_filled"]
+        _blocked = bool(_never_book) or _filled
+        _alias_entry = {} if _blocked else (
+            booked_by_category.get(s.get("category")) or {})
         _is_alias = (_alias_entry.get("code_claim") is False
                      or bool(_alias_entry.get("alias_of")))
-        _basket_alias_entries = [
-            entry for entry in booked_entries or []
-            if isinstance(entry, dict)
+        _basket_alias_entries = [] if _blocked else [
+            entry for category, _row, cancelled, entry in entries
+            if not cancelled
             and s.get("category") == "singles_basket"
-            and str(entry.get("category") or "").startswith(
-                "singles_basket")
+            and category.startswith("singles_basket")
             and (entry.get("code_claim") is False
                  or entry.get("alias_of"))]
-        if codes and not _is_alias and not _never_book:
+        if not _is_alias and not _blocked:
             # D-21: resolve across the three codes-map keyings
-            # (achieved name, config display name, internal name);
-            # the numeric index is the last resort, as before.
-            _booked_entry = booked_by_category.get(s.get("category")) or {}
+            # (achieved name, config display name, internal
+            # name). The numeric index is the last resort and
+            # names the recorded slip position, never the
+            # contract position after filled rows are inserted.
+            _booked_entry = booked_by_category.get(
+                s.get("category")) or {}
             code = (live_code(_booked_entry.get("code"))
                     if s.get("category") != "singles_basket" else "")
-            code = code or live_code(
-                _slip_code(codes, s, display)) or live_code(
-                codes.get(str(i))) or ""
+            code = code or live_code(_slip_code(codes, s, display))
+            if not code:
+                index = s["report51_recorded_index"]
+                if index is None and not has_markers:
+                    index = i
+                if index is not None:
+                    code = live_code(codes.get(str(index)))
             if s.get("category") == "singles_basket":
                 _numbered = []
-                for _k in sorted(codes):
-                    _tail = str(_k).rsplit(" ", 1)[-1]
-                    _itail = str(_k).rsplit("_", 1)[-1]
-                    if codes.get(_k) and (
-                            (str(_k).startswith("Singles Basket")
+                for _k in sorted(
+                        key for key in list(codes)[:512]
+                        if isinstance(key, str)):
+                    _tail = _k.rsplit(" ", 1)[-1]
+                    _itail = _k.rsplit("_", 1)[-1]
+                    if isinstance(codes.get(_k), str) \
+                            and codes[_k] and (
+                            (_k.startswith("Singles Basket")
                              and _tail.isdigit())
-                            or (str(_k).startswith("singles_basket_")
+                            or (_k.startswith("singles_basket_")
                                 and _itail.isdigit())):
                         if codes[_k] not in _numbered:
                             _numbered.append(codes[_k])
                 if _numbered:
                     code = live_code(", ".join(_numbered))
         _alias_invalid = 0
-        if _never_book:
+        if _blocked:
             _is_alias = False
             _basket_alias_entries = []
             code = ""
@@ -3195,9 +3472,10 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 _alias_entry.get("code"))
         if _basket_alias_entries and not code:
             code, _basket_invalid = alias_code(", ".join(
-                str(entry.get("code") or "")
+                entry["code"]
                 for entry in _basket_alias_entries
-                if entry.get("code")))
+                if isinstance(entry.get("code"), str)
+                and entry["code"]))
             _alias_invalid += _basket_invalid
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
@@ -3214,9 +3492,13 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 "Price benchmark only. No code and no SportyBet "
                 "link for this row.")
         elif _is_alias or (_basket_alias_entries and not code):
-            _disclosure = _alias_entry.get("alias_disclosure") or " ".join(
-                str(entry.get("alias_disclosure") or "")
-                for entry in _basket_alias_entries)
+            _disclosure = _report51_bounded_text(
+                _alias_entry.get("alias_disclosure"), "", 300) \
+                or _report51_bounded_text(" ".join(
+                    entry.get("alias_disclosure")
+                    for entry in _basket_alias_entries
+                    if isinstance(entry.get("alias_disclosure"),
+                                  str)), "", 300)
             code_cell = "<i>%s</i>" % esc(
                 _disclosure
                 or "Alias disclosure only. This category has the "
@@ -3260,6 +3542,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 "so it is listed for the record.")
         labels = board_presentation.slip_label_lines(
             s.get("category"), s.get("name"))
+        labels = [label for label in labels
+                  if isinstance(label, str)] \
+            if isinstance(labels, (list, tuple)) else []
         if any(label.startswith("Slip Score") for label in labels):
             note_lines.append(
                 "Slip Score is still being measured. Its ranking "
@@ -3275,27 +3560,44 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 and "slip score" not in raw_note.lower()):
             note_lines.append(raw_note)
         for _basket_alias in _basket_alias_entries:
-            if code and _basket_alias.get("alias_disclosure"):
-                note_lines.append(_basket_alias["alias_disclosure"])
+            _basket_note = _report51_bounded_text(
+                _basket_alias.get("alias_disclosure"), "", 300)
+            if code and _basket_note:
+                note_lines.append(_basket_note)
         if _alias_invalid and code and not _is_alias:
             note_lines.append(
                 "%d recorded alias code%s not a valid booking "
                 "code shape and not linked."
                 % (_alias_invalid,
                    "s are" if _alias_invalid != 1 else " is"))
-        _canonical_entry = booked_by_category.get(
-            s.get("category")) or {}
+        _canonical_entry = {} if _blocked else (
+            booked_by_category.get(s.get("category")) or {})
+        _alias_categories = _canonical_entry.get("alias_categories")
         for _alias_category in (
-                [] if _never_book else
-                _canonical_entry.get("alias_categories") or []):
-            _alias = booked_by_category.get(_alias_category) or {}
-            _alias_name = (_alias.get("display_name")
-                           or (display or {}).get(_alias_category)
-                           or _alias_category)
-            note_lines.append(
-                "Alias disclosure: %s has the identical leg set and "
-                "same code %s. It is not a separate category claim."
-                % (_alias_name, code or _canonical_entry.get("code")))
+                _alias_categories[:51]
+                if isinstance(_alias_categories, (list, tuple))
+                else []):
+            if not isinstance(_alias_category, str):
+                continue
+            _alias_row = _report51_resolve_category(_alias_category)
+            if _alias_row is not None and _alias_row[3] != "eligible":
+                continue
+            _alias_key = _alias_row[0] if _alias_row \
+                else _alias_category.strip()
+            _alias = booked_by_category.get(_alias_key) or {}
+            _alias_name = _report51_bounded_text(
+                _alias.get("display_name")
+                or display.get(_alias_key)
+                or (_alias_row[1] if _alias_row else _alias_key),
+                "Alias category")
+            _alias_code_text = code or live_code(
+                _canonical_entry.get("code"))
+            if _alias_code_text:
+                note_lines.append(
+                    "Alias disclosure: %s has the identical leg "
+                    "set and same code %s. It is not a separate "
+                    "category claim."
+                    % (_alias_name, _alias_code_text))
         note = "".join(
             "<br><span class='meta'>%s</span>" % esc(line)
             for line in note_lines)
@@ -3344,28 +3646,43 @@ def slip_table(slips, codes, display=None, booked_names=None,
             items = ""
             for leg, summary in zip(s.get("legs") or [],
                                     s["leg_summaries"]):
-                v = byid.get((leg or {}).get("eventId")) \
+                _event_id = leg.get("eventId") \
                     if isinstance(leg, dict) else None
+                v = byid.get(_event_id) \
+                    if isinstance(_event_id, (str, int)) \
+                    and not isinstance(_event_id, bool) else None
                 suffix = ""
                 if v and v.get("verdict") == "SELECTION" and (
                         leg.get("market"), leg.get("outcome"),
                         leg.get("specifier")) != (
                         v.get("market"), v.get("outcome"),
                         v.get("specifier")):
-                    suffix = (
-                        f" Board pick: {_display_market_name(v.get('market'), v.get('specifier'))} "
-                        f"{v.get('outcome')}"
-                        + (f" ({v.get('specifier')})"
-                           if v.get("specifier") else "")
-                        + f" @ {fmt_odds(v.get('odds'))}, different "
-                          "from this slip leg.")
+                    suffix = " " + _report51_bounded_text(
+                        " Board pick: %s %s%s @ %s, different "
+                        "from this slip leg." % (
+                            _report51_bounded_text(
+                                _safe_market_name(v), "", 80),
+                            _report51_bounded_text(
+                                v.get("outcome"), "", 80),
+                            " (%s)" % _report51_bounded_text(
+                                v.get("specifier"), "", 40)
+                            if v.get("specifier") else "",
+                            fmt_odds(v.get("odds"))), "", 240)
                 items += f"<li>{esc(summary + suffix)}</li>"
             if len(s["leg_summaries"]) > len(s.get("legs") or []):
                 items += "".join(
                     f"<li>{esc(x)}</li>"
                     for x in s["leg_summaries"][len(s.get("legs") or []):])
-            _entry = booked_by_category.get(s.get("category")) or {}
-            _booked_n = _entry.get("booked_legs") or _entry.get("legs")
+            _entry = {} if _blocked else (
+                booked_by_category.get(s.get("category")) or {})
+            _booked_n = _entry.get("booked_legs")
+            if not isinstance(_booked_n, int) \
+                    or isinstance(_booked_n, bool):
+                _booked_n = _entry.get("legs")
+            if not isinstance(_booked_n, int) \
+                    or isinstance(_booked_n, bool) \
+                    or not 0 <= _booked_n <= 10000:
+                _booked_n = None
             _legs_label = ("Legs (%d intended, %d booked)"
                            % (len(s["legs"]), _booked_n)
                            if isinstance(_booked_n, int)
@@ -3376,27 +3693,44 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # F-351: heading is the BOOKED (achieved-odds) name when
         # booking renamed the slip -- never the target name over a
         # sub-band slip ("1000 odds" over 462.66 booked).
-        booked_entry = booked_by_category.get(s.get("category")) or {}
+        booked_entry = {} if _blocked else (
+            booked_by_category.get(s.get("category")) or {})
         booked_legs = booked_entry.get("booked_legs")
-        if not isinstance(booked_legs, int) or isinstance(booked_legs, bool):
+        if not isinstance(booked_legs, int) \
+                or isinstance(booked_legs, bool):
             booked_legs = booked_entry.get("legs")
-        if not isinstance(booked_legs, int) or isinstance(booked_legs, bool):
+        if not isinstance(booked_legs, int) \
+                or isinstance(booked_legs, bool) \
+                or not 0 <= booked_legs <= 10000:
             booked_legs = len(s["legs"])
-        booked_odds = (booked_entry.get("achieved_odds")
-                       or booked_entry.get("combined_odds")
-                       or booked_entry.get("recorded_total_odds")
-                       or s.get("combined_odds"))
-        heading = board_presentation.plain_slip_heading(
-            board_presentation.slip_display_name(
-                s.get("category"),
-                booked_entry.get("display_name")
-                or (booked_names or {}).get(s.get("category"))
-                or s["name"]),
-            legs=booked_legs, odds=booked_odds)
+        booked_odds = None
+        for _odds_value in (booked_entry.get("achieved_odds"),
+                            booked_entry.get("combined_odds"),
+                            booked_entry.get("recorded_total_odds"),
+                            s.get("combined_odds")):
+            _odds_number = _finite_number(_odds_value)
+            if _odds_number is not None \
+                    and 0 < _odds_number <= _REPORT51_MAX_ODDS:
+                booked_odds = _odds_number
+                break
+        heading = _report51_bounded_text(
+            board_presentation.plain_slip_heading(
+                board_presentation.slip_display_name(
+                    s.get("category"),
+                    _report51_bounded_text(
+                        booked_entry.get("display_name"), "")
+                    or _report51_bounded_text(
+                        booked_names.get(s.get("category")), "")
+                    or s["name"]),
+                legs=booked_legs, odds=booked_odds),
+            s["name"], 200)
         if heading.startswith("Short today:"):
             note += ("<br><span class='meta'>%s</span>" % esc(
-                board_presentation.plain_shortfall_line(
-                    booked_entry.get("shortfall") or "short")))
+                _report51_bounded_text(
+                    board_presentation.plain_shortfall_line(
+                        _report51_bounded_text(
+                            booked_entry.get("shortfall"), "short",
+                            120)), "", 200)))
         copy_buttons = "".join(
             "<button class='copy' type='button' data-copy='%s'>"
             "Copy code</button>" % esc(part)
@@ -3459,6 +3793,11 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "re-reads live odds for the chosen market. A leg is "
             "dropped only if its market is no longer offered or "
             "its kickoff is inside 30 minutes.</p>")
+    if omitted_cards:
+        head += ("<p class='note'>%d recorded slip row%s omitted "
+                 "from this report surface bound.</p>"
+                 % (omitted_cards,
+                    "s were" if omitted_cards != 1 else " was"))
     if codes_missing:
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")

@@ -139,5 +139,145 @@ class Report51SurfaceTest(unittest.TestCase):
             self.assertEqual(len(rows), 51)
 
 
+class Report51FixTest(unittest.TestCase):
+    """Lane 4895: the six lane 4891 blocker classes."""
+
+    def test_numeric_index_code_lands_on_recorded_slip_only(self):
+        rows = build_report.ensure_report51_slips(
+            [slip("three_odds", "3 odds")])
+        html = build_report.slip_table(
+            rows, {"1": "IDX111"}, display={})
+        self.assertIn("shareCode=IDX111", html)
+        self.assertLess(html.index("3 odds"),
+                        html.index("shareCode=IDX111"))
+        filled = [row for row in rows
+                  if row["category"] == "STATS_BEST"][0]
+        self.assertTrue(filled["report51_filled"])
+        # A filled row carries no code from name or booked entry.
+        html = build_report.slip_table(rows, {
+            "Stats Best 40": "FIL111", "3 odds": "ABC123"},
+            display={}, booked_entries=[
+                {"category": "STATS_BEST", "code": "FIL111",
+                 "legs": 40}])
+        self.assertNotIn("FIL111", html)
+        self.assertIn("shareCode=ABC123", html)
+
+    def test_benchmark_same_code_eligible_alias_keeps_link(self):
+        rows = build_report.ensure_report51_slips([
+            slip("lottery_ticket", "Lottery ticket", legs=40),
+            slip("TOP39_PRICE_ONLY", "Top best 40 (price only)",
+                 legs=40),
+        ])
+        html = build_report.slip_table(
+            rows, {"Lottery ticket": "SAM111"}, display={},
+            booked_entries=[
+                {"category": "lottery_ticket", "code": "SAM111",
+                 "legs": 40},
+                {"category": "TOP39_PRICE_ONLY", "code": "SAM111",
+                 "legs": 40}])
+        self.assertIn("shareCode=SAM111", html)
+        # With no eligible claim, the planted code still strips.
+        rows = build_report.ensure_report51_slips(
+            [slip("nonsenior", "NONSENIOR")])
+        html = build_report.slip_table(
+            rows, {"NONSENIOR": "NON111"}, display={},
+            booked_entries=[
+                {"category": "TOP39_PRICE_ONLY", "code": "NON111",
+                 "legs": 2}])
+        self.assertNotIn("NON111", html)
+
+    def test_alias_disclosure_skips_never_book_and_bounds(self):
+        rows = build_report.ensure_report51_slips(
+            [slip("lottery_ticket", "Lottery ticket", legs=40)])
+        html = build_report.slip_table(
+            rows, {"Lottery ticket": "LOT111"}, display={},
+            booked_entries=[
+                {"category": "lottery_ticket", "code": "LOT111",
+                 "legs": 40, "alias_categories": ["NONSENIOR"]},
+                {"category": "NONSENIOR", "code": "NON111",
+                 "legs": 40,
+                 "display_name": "<script>z</script>" * 200}])
+        self.assertIn("shareCode=LOT111", html)
+        self.assertNotIn("<script>z", html)
+        self.assertNotIn("NON111", html)
+
+    def test_near_miss_print_only_never_links_goat_exact_does(self):
+        for category in ("NONSENIOR ", " nonsenior", "Nonsenior"):
+            rows = build_report.ensure_report51_slips(
+                [slip(category, "Women's, youth & reserve")])
+            html = build_report.slip_table(
+                rows, {"Women's, youth & reserve": "NON111"},
+                display={})
+            self.assertNotIn("NON111", html, category)
+            native = [row for row in rows
+                      if row["category"] == "NONSENIOR"][0]
+            self.assertFalse(native["report51_filled"], category)
+        rows = build_report.ensure_report51_slips(
+            [slip("nonsenior", "NONSENIOR")])
+        html = build_report.slip_table(
+            rows, {"NONSENIOR": "GOA111"}, display={})
+        self.assertIn("shareCode=GOA111", html)
+
+    def test_duplicate_prefers_legged_row(self):
+        rows = build_report.ensure_report51_slips([
+            slip("steady_5", "Steady 5", legs=0),
+            slip("steady_5", "Steady 5", legs=5),
+        ])
+        row = [item for item in rows
+               if item["category"] == "steady_5"][0]
+        self.assertEqual(len(row["legs"]), 5)
+        self.assertIn("duplicate", row["note"].lower())
+        html = build_report.slip_table(
+            rows, {"Steady 5": "STD111"}, display={})
+        self.assertIn("shareCode=STD111", html)
+        self.assertIn("Legs (5)", html)
+
+    def test_hostile_bounds_rows_legs_summaries_numbers(self):
+        bad = slip("bold_10", "Bold 10")
+        bad["legs"] = [{"eventId": i} for i in range(5000)]
+        bad["leg_summaries"] = ["<script>x</script>"] * 5000
+        bad["hit_rate"] = float("nan")
+        bad["combined_odds"] = float("inf")
+        rows = build_report.ensure_report51_slips(
+            [bad] + [slip("unk%d" % i, "U%d" % i)
+                     for i in range(300)])
+        self.assertLessEqual(len(rows), 102)
+        self.assertTrue(any("omitted" in (row.get("empty_reason")
+                                          or "")
+                            for row in rows))
+        bold = [row for row in rows
+                if row["category"] == "bold_10"][0]
+        self.assertLessEqual(len(bold["legs"]), 50)
+        self.assertLessEqual(len(bold["leg_summaries"]), 50)
+        self.assertIsNone(bold["hit_rate"])
+        self.assertIsNone(bold["combined_odds"])
+        html = build_report.slip_table(
+            rows, {"Bold 10": "BLD111"}, display={})
+        self.assertLess(len(html), 80000)
+        self.assertNotIn("<script>x", html)
+        self.assertEqual(build_report.fmt_combined(float("inf")),
+                         "—")
+        self.assertEqual(build_report.fmt_hitrate(float("nan")),
+                         "—")
+        self.assertEqual(build_report.fmt_odds(float("inf")), "—")
+
+    def test_forged_code_value_fails_closed_never_crashes(self):
+        rows = build_report.ensure_report51_slips(
+            [slip("STATS_CORNERS", "Stats: Corners")])
+        html = build_report.slip_table(
+            rows, {"STATS_CORNERS": "javascript:alert(1)"},
+            display={})
+        self.assertNotIn("javascript:", html)
+        self.assertNotIn("shareCode=", html)
+        html = build_report.slip_table(
+            rows, {"Stats: Corners": "COR111,javascript:alert(1)"},
+            display={})
+        self.assertIn("shareCode=COR111", html)
+        self.assertNotIn("javascript:", html)
+        for codes in (None, "junk", 42, {"Stats: Corners": 123456}):
+            html = build_report.slip_table(rows, codes, display={})
+            self.assertNotIn("shareCode=", html)
+
+
 if __name__ == "__main__":
     unittest.main()
