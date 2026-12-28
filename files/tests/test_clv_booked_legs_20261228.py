@@ -162,3 +162,42 @@ class HardeningTest(unittest.TestCase):
         r = recompute_booked_legs([leg()], [closing()], STAMP,
                                   input_names=["booking.json"])
         self.assertEqual(r["dispositions"]["consumed"], 1)
+
+
+class Lane5162FixTest(unittest.TestCase):
+    """Lane 5162 two blockers: separator variants, blank identity."""
+
+    def test_variant_refusal_separator_choice(self):
+        for name in ("booking-old.json", "old booking.json",
+                     "booking.old.json", "booking-back-up.json",
+                     "booking_back_up.json", "back\u200bup.json",
+                     "booking.bak", "pre-verifier.json",
+                     "pre_verifier.json", "super-sede.json"):
+            with self.assertRaises(ValueError, msg=name):
+                recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+        for name in ("booking.json", "golden.json"):
+            r = recompute_booked_legs([leg()], [closing()], STAMP,
+                                      input_names=[name])
+            self.assertEqual(r["dispositions"]["consumed"], 1, name)
+
+    def test_blank_identity_never_joins_or_consumes(self):
+        for blank in ("", " ", "  \t "):
+            r = recompute_booked_legs(
+                [leg(event=blank, market=blank, outcome=blank)],
+                [closing(event=blank, market=blank, outcome=blank)],
+                STAMP)
+            self.assertEqual(r["dispositions"]["consumed"], 0)
+            self.assertEqual(r["dispositions"]["missing_closing_row"], 1)
+            self.assertEqual(r["coverage"]["denominator"], 1)
+        for field in ("event", "market", "outcome"):
+            r = recompute_booked_legs(
+                [leg(**{field: " "})], [closing(**{field: " "})], STAMP)
+            self.assertEqual(r["dispositions"]["consumed"], 0, field)
+        # Blank specifier and integer event identity stay lawful.
+        r = recompute_booked_legs([leg(specifier="")],
+                                  [closing(specifier=None)], STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+        r = recompute_booked_legs([leg(event=7)], [closing(event=7)],
+                                  STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
