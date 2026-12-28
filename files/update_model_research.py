@@ -8,13 +8,51 @@ stored in notes for rationale writing. Never invents a preview: counts come
 straight from the research files.
 Run: python3 update_model_research.py
 """
-import json, os, re, sys
+import json, os, re, stat, sys, tempfile
 from datetime import datetime, timezone
 
 WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
 NEWS_RE = re.compile(r"injur|suspend|line-?up|unavailable|doubtful|ruled out|"
                      r"returns from injury|squad named|missing|out \(|concussion",
                      re.IGNORECASE)
+
+
+def _write_json(path, doc):
+    """Write a JSON doc through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written model file behind,
+    and a fixed temp name could be planted as a hardlink or symlink
+    and written through, so the temp file is created exclusively in
+    the target folder, flushed and fsynced, given the existing file
+    mode with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. The byte
+    format is unchanged. A failure removes only this temp, keeps the
+    old target, and re-raises under the existing contract.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".update-model-research-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def rec_market(fx):
@@ -78,10 +116,7 @@ def main():
             "key_facts": fact_texts,
             "has_team_news": has_news,
         })
-    tmp = mpath + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(m, f, indent=1)
-    os.replace(tmp, mpath)
+    _write_json(mpath, m)
     print(f"research folded: {len(research)} fixtures, missing: {missing}")
     for eid in m["order"]:
         md = m["model"][eid]
