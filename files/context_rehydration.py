@@ -469,9 +469,16 @@ def _str_set(value):
 
 def _plain_path(value):
     """A bounded plain string path, or None for every other shape.
-    A bytes or integer path riding inside a pack hashes nothing or
+    An honest path-like value converts to text, so a Path matrix
+    path builds the same pack as its string spelling. A bytes,
+    integer or list path riding inside a pack hashes nothing or
     crashes the bounded read unnamed; a lone surrogate path does
     the same. Paths refuse by name at the caller instead."""
+    if isinstance(value, os.PathLike):
+        try:
+            value = os.fspath(value)
+        except Exception:
+            return None
     if isinstance(value, str) and value and _plain_shape_ok(value):
         return value
     return None
@@ -650,12 +657,17 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         raise ValueError(
             "malformed_pack recorded owners and coordinators must "
             "be bounded lists of identity strings")
-    if _plain_path(matrix_path) is None \
+    plain_matrix_path = _plain_path(matrix_path)
+    plain_registry_path = _plain_path(registry_path) \
+        if registry_path is not None else None
+    if plain_matrix_path is None \
             or (registry_path is not None
-                and _plain_path(registry_path) is None):
+                and plain_registry_path is None):
         raise ValueError(
             "malformed_pack matrix and registry paths must be "
             "bounded plain strings")
+    matrix_path = plain_matrix_path
+    registry_path = plain_registry_path
     if not isinstance(summary_text, str) \
             or not _plain_shape_ok(summary_text) \
             or not isinstance(heads, (dict, type(None))) \
@@ -677,11 +689,12 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
             "sha256": _sha256_file(registry_path, MAX_INPUT_BYTES)}
     rows, registry_conflicts = _derive_rows(matrix_rows, registry_rows)
     artefacts = []
-    for path in artefact_paths:
-        if _plain_path(path) is None or not os.path.isfile(path):
+    for raw_path in artefact_paths:
+        path = _plain_path(raw_path)
+        if path is None or not os.path.isfile(path):
             raise ValueError(
                 "artefact_missing %s. Refusing to build a pack over "
-                "bytes that do not exist." % _echo(path))
+                "bytes that do not exist." % _echo(raw_path))
         artefacts.append({
             "path": path,
             "exists": True,

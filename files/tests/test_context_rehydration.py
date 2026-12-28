@@ -1499,3 +1499,60 @@ class Lane5395Fix3Test(unittest.TestCase):
                 make_acknowledgement(pack, agent)
         ack = make_acknowledgement(pack, "lane 5395")
         self.assertEqual(ack["agent"], "lane 5395")
+
+    def test_lane5386_wider_shapes_refuse_or_convert(self):
+        # Lane 5386 fresh reaffirm, same two roots, wider shapes:
+        # six chunk and hyphen split spellings, and path-like
+        # builder inputs converting honest values to text.
+        for owner in ("pl ac eh ol de r owner",
+                      "pl-ac-eh-ol-de-r owner",
+                      "un kn ow n owner", "so me bo dy owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("Bl ac kl is t thin leagues.",
+                     "Bl-ac-kl-is-t thin leagues.",
+                     "An up pe r bo un d of two legs.",
+                     "Re st ri ct io ns apply here.",
+                     "No mo re th an two legs."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        from pathlib import Path
+        pack = build_pack(matrix_path=Path(self.matrix_path),
+                          artefact_paths=[Path(self.artefact)],
+                          registry_path=Path(self.matrix_path))
+        self.assertTrue(pack["pack_sha256"])
+        self.assertEqual(pack["matrix"]["path"], self.matrix_path)
+        self.assertEqual(pack["registry"]["path"], self.matrix_path)
+        self.assertEqual(pack["artefacts"][0]["path"], self.artefact)
+
+        class HostilePath(os.PathLike):
+            def __init__(self, value):
+                self.value = value
+
+            def __fspath__(self):
+                if isinstance(self.value, BaseException):
+                    raise self.value
+                return self.value
+
+        for matrix_path in (["x"], HostilePath(b"/tmp/x"),
+                            HostilePath("bad \ud800 path"),
+                            HostilePath(ValueError("boom")),
+                            HostilePath(123)):
+            with self.assertRaises(ValueError, msg=repr(matrix_path)):
+                build_pack(matrix_path=matrix_path, artefact_paths=[])
