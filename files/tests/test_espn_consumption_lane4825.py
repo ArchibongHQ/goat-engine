@@ -578,6 +578,59 @@ class TestEspnConsumptionSecurityFixLane4908(unittest.TestCase):
                 self.assertEqual(
                     result["counts"]["affected"], 0, index)
 
+    def test_simulated_claim_survives_stored_key_and_padding(self):
+        # Lane 4925: a subclass stored eventId key and identity
+        # padding past the plain length bound must still claim
+        # the identity, so the honest twin never counts.
+        class EvilStr(str):
+            def strip(self, *args):
+                raise RuntimeError("strip boom")
+
+            def __eq__(self, other):
+                raise RuntimeError("eq boom")
+
+            __hash__ = str.__hash__
+
+        class LyingKey(str):
+            def __eq__(self, other):
+                return False
+
+            __hash__ = str.__hash__
+
+        ablation = {EVENT_ID: verdict(market="Under 1.5",
+                                       probability=0.6)}
+        stored_key = event(simulated=True)
+        stored_key.pop("eventId")
+        stored_key[EvilStr("eventId")] = EVENT_ID
+        lying_key = event(simulated=True)
+        lying_key.pop("eventId")
+        lying_key[LyingKey("eventId")] = EVENT_ID
+        duplicate_key = event(eventId="sr:match:87654321",
+                              simulated=True)
+        duplicate_key[LyingKey("eventId")] = EVENT_ID
+        shapes = [
+            stored_key,
+            lying_key,
+            duplicate_key,
+            event(eventId=" " * 5000 + EVENT_ID,
+                  simulated=True),
+            event(eventId=EvilStr(" " * 5000 + EVENT_ID),
+                  simulated=True),
+            event(eventId=EVENT_ID + " " * 5000,
+                  simulated=True),
+        ]
+        for index, shape in enumerate(shapes):
+            for events in ([shape, event()], [event(), shape]):
+                result = census.census_espn(
+                    events, {EVENT_ID: verdict()}, ablation)
+                self.assertEqual(result["eligible"], 0, index)
+                self.assertEqual(
+                    result["refused_simulated"], 2, index)
+                self.assertEqual(
+                    result["counts"]["consumed"], 0, index)
+                self.assertEqual(
+                    result["counts"]["affected"], 0, index)
+
     def test_work_budgets_refuse_by_name(self):
         big = {"sr:match:%08d" % i: None for i in range(60000)}
         result = census.census_espn([], big)

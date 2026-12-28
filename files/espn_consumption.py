@@ -28,7 +28,9 @@ over a wrong identity or null record. Truthy simulated shapes
 refuse and claim their identity so no second row with that
 identity counts. The claim scan reads identity and simulated
 evidence by direct lookup, so the record field budget and
-container or identity subclass shapes never hide a claim.
+container, stored key, or identity subclass shapes never hide
+a claim, and identity padding inside the named claim text
+bound still claims the stripped core identity.
 Empty top level container values read absent,
 and a malformed events, verdicts, or ablation container is a
 named refusal noted once up front, even when no fixture reaches
@@ -90,6 +92,14 @@ MAX_RECORD_FIELDS = 1024
 # Fallback scan bound for the simulated claim lookup, used only
 # when a direct lookup raises on a hostile stored key.
 MAX_CLAIM_SCAN = 8192
+# Claim identity text bound. Padding around an identity is
+# stripped before the core length check, so the bound must sit
+# above honest padding while still capping copy and strip work.
+MAX_CLAIM_ID_TEXT = 65536
+_CLAIM_FIELDS = frozenset({
+    "eventId", "simulated", "is_simulated", "isSimulated",
+    "home", "away", "league", "competition", "tournament_name",
+    "category_name", "event_source"})
 
 _CLOSED_ABSENT_REASONS = frozenset({REASON_NO_RECORD, REASON_NULL_VALUE})
 _CLAIM_UNREADABLE = object()
@@ -119,6 +129,47 @@ def _normalised_id(value):
     return text if text and len(text) <= 256 else None
 
 
+def _plain_text(value, bound):
+    """Copy text subclass content as plain text, or None.
+
+    The copy uses the base text methods, so subclass strip,
+    equality, and length overrides never run. The length bound
+    is checked before the copy, so copy work stays bounded.
+    """
+    if type(value) is str:
+        return value if len(value) <= bound else None
+    if isinstance(value, str):
+        try:
+            if str.__len__(value) > bound:
+                return None
+            plain = str.__getitem__(value, slice(None))
+        except Exception:
+            return None
+        if type(plain) is str:
+            return plain
+    return None
+
+
+def _claim_scan(mapping, key):
+    """Bounded scan for a claim field by underlying plain key.
+
+    A stored text subclass key is read by its underlying plain
+    text, so raising or lying subclass equality never hides
+    the field. Exact plain keys match the same way.
+    """
+    try:
+        for index, (stored_key, value) in \
+                enumerate(dict.items(mapping)):
+            if index >= MAX_CLAIM_SCAN:
+                break
+            plain_key = _plain_text(stored_key, 256)
+            if plain_key is not None and plain_key == key:
+                return value
+    except Exception:
+        pass
+    return _CLAIM_UNREADABLE
+
+
 def _claim_get(mapping, key):
     """Direct lookup for the simulated identity claim scan only.
 
@@ -128,50 +179,76 @@ def _claim_get(mapping, key):
     counted. This read goes straight to the underlying dict
     storage, bypassing subclass methods, so neither shape hides
     identity or simulated evidence. A hostile stored key whose
-    equality raises falls back to a bounded scan matching exact
-    plain text keys only, and anything still unreadable returns
-    a sentinel the simulated check refuses on, never a silent
+    equality raises, or a subclass stored key whose equality
+    lies, falls back to a bounded scan matching underlying
+    plain key text, and anything still unreadable returns a
+    sentinel the simulated check refuses on, never a silent
     absent field.
     """
     if not isinstance(mapping, dict):
         return None
     try:
-        return dict.get(mapping, key)
+        value = dict.get(mapping, key)
     except Exception:
-        pass
+        return _claim_scan(mapping, key)
+    if value is not None:
+        return value
+    # A lying subclass stored key reads absent above. Scan only
+    # when a text subclass key is actually stored, so honest
+    # records pay no scan for absent fields.
     try:
-        for index, (stored_key, value) in \
-                enumerate(dict.items(mapping)):
-            if index >= MAX_CLAIM_SCAN:
-                break
-            if type(stored_key) is str and stored_key == key:
-                return value
+        key_types = set(map(type, dict.keys(mapping)))
     except Exception:
-        pass
-    return _CLAIM_UNREADABLE
+        return _CLAIM_UNREADABLE
+    if any(kind is not str and issubclass(kind, str)
+           for kind in key_types):
+        scanned = _claim_scan(mapping, key)
+        if scanned is not _CLAIM_UNREADABLE:
+            return scanned
+    return None
+
+
+def _claim_id_from_raw(raw):
+    """Return the stripped core identity a raw value claims.
+
+    Padding is stripped before the core length check, inside
+    the named claim text bound, so a padded identity claims
+    the same identity normalisation would read unpadded. A
+    text subclass identity claims its underlying plain text.
+    """
+    plain = _plain_text(raw, MAX_CLAIM_ID_TEXT)
+    if plain is None:
+        return None
+    core = plain.strip()
+    return core if core and len(core) <= 256 else None
 
 
 def _claim_id(event):
-    """Return the identity a simulated row claims, or None.
+    """Return the identity a simulated row claims, or None."""
+    return _claim_id_from_raw(_claim_get(event, "eventId"))
 
-    A text subclass identity still claims the identity it
-    carries: the underlying plain text is copied without running
-    subclass methods, bounded before the copy, then normalised
-    the same way as a plain identity.
+
+def _subclass_claim_values(event):
+    """Claim field values stored under text subclass keys.
+
+    One bounded scan collects every such value, so a plain
+    field beside a subclass field of the same name cannot
+    hide simulated evidence or a second claimed identity.
     """
-    raw = _claim_get(event, "eventId")
-    if type(raw) is str:
-        return _normalised_id(raw)
-    if isinstance(raw, str):
-        try:
-            if str.__len__(raw) > 4096:
-                return None
-            plain = str.__getitem__(raw, slice(None))
-        except Exception:
-            return None
-        if type(plain) is str:
-            return _normalised_id(plain)
-    return None
+    values = {}
+    try:
+        for index, (stored_key, value) in \
+                enumerate(dict.items(event)):
+            if index >= MAX_CLAIM_SCAN:
+                break
+            if type(stored_key) is str:
+                continue
+            plain_key = _plain_text(stored_key, 256)
+            if plain_key in _CLAIM_FIELDS:
+                values.setdefault(plain_key, []).append(value)
+    except Exception:
+        pass
+    return values
 
 
 def _canonical_value(value, depth=0, budget=None):
@@ -271,6 +348,33 @@ def _is_simulated(event, get=_safe_get):
                    and not unicodedata.combining(char)).lower()
     return "simulated" in text \
         or "srl" in re.findall(r"[a-z0-9]+", text)
+
+
+def _claim_info(event):
+    """Return claimed identities and simulated evidence state.
+
+    Computed once per event and reused by both census passes,
+    so the subclass stored key scan runs once. Simulated
+    evidence under a subclass stored key refuses the same way
+    as evidence under a plain key, and every identity stored
+    under either key shape is claimed.
+    """
+    if not isinstance(event, dict):
+        return frozenset(), False
+    subclass_values = _subclass_claim_values(event)
+    claim_ids = set()
+    plain_id = _claim_id(event)
+    if plain_id is not None:
+        claim_ids.add(plain_id)
+    for raw in subclass_values.get("eventId", ()):
+        claimed = _claim_id_from_raw(raw)
+        if claimed is not None:
+            claim_ids.add(claimed)
+    simulated = _is_simulated(event, _claim_get) or any(
+        _is_simulated({field: value}, _safe_get)
+        for field, field_values in subclass_values.items()
+        for value in field_values)
+    return frozenset(claim_ids), simulated
 
 
 def _espn_row(container):
@@ -464,27 +568,21 @@ def census_espn(events, verdicts_by_event_id=None,
     elif ablation_refused:
         note(REASON_ABLATION_CONTAINER)
 
+    claim_infos = [_claim_info(event) for event in events]
     simulated_ids = set()
-    for event in events:
-        if isinstance(event, dict) \
-                and _is_simulated(event, _claim_get):
-            sim_id = _claim_id(event)
-            if sim_id is not None:
-                simulated_ids.add(sim_id)
+    for claim_ids, claim_simulated in claim_infos:
+        if claim_simulated:
+            simulated_ids.update(claim_ids)
 
-    for event in events:
-        claim_id = _claim_id(event) \
-            if isinstance(event, dict) else None
-        claim_simulated = isinstance(event, dict) \
-            and _is_simulated(event, _claim_get)
+    for event, (claim_ids, claim_simulated) in \
+            zip(events, claim_infos):
         event_id = _normalised_id(_safe_get(event, "eventId")) \
             if type(event) is dict else None
         if claim_simulated or event_id in simulated_ids \
-                or claim_id in simulated_ids:
+                or claim_ids & simulated_ids:
             if event_id is not None:
                 seen_event_ids.add(event_id)
-            if claim_id is not None:
-                seen_event_ids.add(claim_id)
+            seen_event_ids.update(claim_ids)
             refused_simulated += 1
             note(REASON_SIMULATED)
             continue
