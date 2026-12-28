@@ -200,7 +200,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
           return { ok: false, mode: 'vendor-error', status: data.status, error: data.message || data.error || 'paystack_init_failed', reference };
         }
-        if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
+        // No key means no checkout exists. Never return ok or a
+        // placeholder URL a caller could redirect a payer to.
+        if (!env.PAYSTACK_SECRET_KEY) return { ok: false, mode: 'local-placeholder', kind: 'paystack', reference, authorizationUrl: null, reason: 'vendor_not_configured' };
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         return attempt('payments', { reference }, async () => {
           const data = await call('https://api.paystack.co/transaction/initialize', {
@@ -217,7 +219,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
           return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
         }
-        if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
+        if (!env.PAYSTACK_SECRET_KEY) return { ok: false, mode: 'local-placeholder', kind: 'paystack', reference, verified: false, reason: 'vendor_not_configured' };
         return attempt('payments', { reference, verified: false }, async () => {
           const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
@@ -237,7 +239,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')
           || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
           return invalid('bachs', { reference });
-        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return { ok: false, mode: 'local-placeholder', kind: 'bachs', reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: null };
         return attempt('bachs', { reference }, async () => {
           const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
             headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },

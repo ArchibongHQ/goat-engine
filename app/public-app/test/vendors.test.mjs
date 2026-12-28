@@ -17,6 +17,29 @@ test('unconfigured vendors are local placeholders, no network', async () => {
   assert.equal(v.outbox.emails.length, 1);
 });
 
+test('unconfigured payments never read as a working checkout', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
+  const init = await v.payments.paystackInitialize({ email: 'a@b.ng', amountMinor: 20000, reference: 'r1' });
+  assert.equal(init.ok, false);
+  assert.equal(init.mode, 'local-placeholder');
+  assert.equal(init.kind, 'paystack');
+  assert.equal(init.authorizationUrl, null);
+  assert.equal(init.reason, 'vendor_not_configured');
+  const verify = await v.payments.paystackVerify('r1');
+  assert.equal(verify.ok, false);
+  assert.equal(verify.mode, 'local-placeholder');
+  assert.equal(verify.verified, false);
+  assert.equal(verify.reason, 'vendor_not_configured');
+  const bachs = await v.payments.bachsCheckout({ email: 'a@b.ng', amountMinor: 20000, reference: 'r1' });
+  assert.equal(bachs.ok, false);
+  assert.equal(bachs.mode, 'local-placeholder');
+  assert.equal(bachs.kind, 'bachs');
+  assert.equal(bachs.checkoutUrl, null);
+  assert.equal(bachs.reason, 'bachs_terms_and_test_key_pending');
+  assert.equal(calls.length, 0);
+});
+
 test('configured Resend, Upstash, Paystack call vendor APIs with auth header', async () => {
   const calls = [];
   const v = createVendorClients({
