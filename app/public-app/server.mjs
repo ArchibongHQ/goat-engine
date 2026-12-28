@@ -202,6 +202,30 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     try { await vendors.email.send({ to: user.email, ...renderTemplate('trial_started'), idempotencyKey: `trial_started:${user.id}:${started.row.boardDate}` }); }
     catch (e) { await vendors.errors.capture(e, { route: 'trial-started-email' }); }
   };
+  // Account email payment sender, lane 4573: one sender for every
+  // grant route. Sends the registry payment_receipt and
+  // pass_activated templates only on a real entitlement grant, so a
+  // deduped replay or a failed charge sends nothing. Stable retry
+  // keys from the entitlement reference, the receipt number and pass
+  // id lane 4533 named, so a retry never sends a second copy. The
+  // account email comes from the stored user row, never the webhook
+  // body. The send result is never read as receipt, and a failure
+  // never blocks the grant reply.
+  const sendPaymentEmail = async (result) => {
+    if (!result?.entitlementGranted || !result.entitlement?.reference) return;
+    const entitlement = result.entitlement;
+    const user = db.data.users.find((u) => u.id === entitlement.userId);
+    if (!user?.email) return;
+    const amountLabel = Number.isFinite(entitlement.amountMinor)
+      ? `NGN ${(entitlement.amountMinor / 100).toLocaleString('en-NG')}` : undefined;
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('payment_receipt', { plan: entitlement.tier, amountLabel }), idempotencyKey: `payment_receipt:${entitlement.reference}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'payment-receipt-email' }); }
+    const expiresAt = entitlement.expiresAt ?? entitlement.expiresAtMs;
+    const endsOn = Number.isFinite(expiresAt)
+      ? new Date(expiresAt).toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }) : undefined;
+    try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_activated', { plan: entitlement.tier, endsOn }), idempotencyKey: `pass_activated:${entitlement.reference}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'pass-activated-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -842,9 +866,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           }
           const verified = await vendors.payments.paystackVerify(reference);
           const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+          await sendPaymentEmail(r);
           return json(res, r.ok ? 200 : 422, r);
         }
         const r = payments.handleWebhook(req.rawBody, req.headers['x-local-signature']);
+        await sendPaymentEmail(r);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
@@ -854,6 +880,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (deployed || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
+        await sendPaymentEmail(r);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
       }
       if (path === '/api/payments/verify-reference' && req.method === 'POST') {
@@ -866,6 +893,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body?.reference) return json(res, 400, { error: 'reference_required' });
         const verified = await vendors.payments.paystackVerify(body.reference);
         const r = payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+        await sendPaymentEmail(r);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/entitlement') {
@@ -1503,6 +1531,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           : provider === 'second-ngn' ? req.headers['verif-hash']
             : req.headers['x-paystack-signature']) || '';
         const r = billing.handleWebhook(req.rawBody, signature, { provider });
+        await sendPaymentEmail(r);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path.startsWith('/api/billing/')) {

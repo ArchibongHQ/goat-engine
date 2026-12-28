@@ -72,3 +72,59 @@ test('trial mail names the dashboard, carries no code, failure captured', () => 
   assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'trial-started-email' \}\); \}/);
   assert(!/queued|delivered/.test(body));
 });
+
+// Payment sender, lane 4573: payment_receipt and pass_activated fire
+// only on a real entitlement grant, from every grant route, through
+// one sender. Deduped replays grant nothing and send nothing.
+test('registry names the payment caller events and retry bases', () => {
+  const receipt = templateInfo('payment_receipt');
+  assert.equal(receipt.event, 'payment settled');
+  assert.equal(receipt.idempotencyBasis, 'receipt number');
+  assert.equal(receipt.carriesCode, false);
+  const activated = templateInfo('pass_activated');
+  assert.equal(activated.event, 'pass activated');
+  assert.equal(activated.idempotencyBasis, 'pass id');
+  assert.equal(activated.carriesCode, false);
+});
+
+test('one sender wires both payment templates with reference keys', () => {
+  assert.equal(server.match(/renderTemplate\('payment_receipt'/g).length, 1);
+  assert.equal(server.match(/renderTemplate\('pass_activated'/g).length, 1);
+  assert.match(server, /idempotencyKey: `payment_receipt:\$\{entitlement\.reference\}`/);
+  assert.match(server, /idempotencyKey: `pass_activated:\$\{entitlement\.reference\}`/);
+});
+
+test('sender fires only on a real grant to a known account email', () => {
+  const sender = server.slice(server.indexOf('sendPaymentEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!result\?\.entitlementGranted \|\| !result\.entitlement\?\.reference\) return;/);
+  assert.match(body, /db\.data\.users\.find\(\(u\) => u\.id === entitlement\.userId\)/);
+  assert.match(body, /if \(!user\?\.email\) return;/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'payment-receipt-email' \}\); \}/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'pass-activated-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('every grant route sends through the one payment sender', () => {
+  const hook = server.slice(server.indexOf("'/api/payments/webhook'"));
+  assert.match(hook.slice(0, hook.indexOf("'/api/payments/simulate-success'")),
+    /grantVerifiedPaystack[\s\S]*?await sendPaymentEmail\(r\)[\s\S]*?handleWebhook[\s\S]*?await sendPaymentEmail\(r\)/);
+  const sim = server.slice(server.indexOf("'/api/payments/simulate-success'"));
+  assert.match(sim.slice(0, sim.indexOf("'/api/payments/verify-reference'")),
+    /simulateProviderSuccess[\s\S]*?await sendPaymentEmail\(r\)/);
+  const verify = server.slice(server.indexOf("'/api/payments/verify-reference'"));
+  assert.match(verify.slice(0, verify.indexOf("'/api/payments/entitlement'")),
+    /grantVerifiedPaystack[\s\S]*?await sendPaymentEmail\(r\)/);
+  const billing = server.slice(server.indexOf("'/api/billing/webhook/'"));
+  assert.match(billing.slice(0, billing.indexOf("'/api/billing/'")),
+    /billing\.handleWebhook[\s\S]*?await sendPaymentEmail\(r\)/);
+});
+
+test('payment mail carries no code and names the plan', () => {
+  const receipt = renderTemplate('payment_receipt', { plan: 'odogwu', amountLabel: 'NGN 9,999' });
+  assert.match(receipt.text, /odogwu/);
+  assert.match(receipt.text, /NGN 9,999/);
+  const activated = renderTemplate('pass_activated', { plan: 'odogwu', endsOn: '2027-01-27' });
+  assert.match(activated.text, /2027-01-27/);
+  assert(!/booking code is|your code is/i.test(receipt.subject + receipt.text + activated.subject + activated.text));
+});
