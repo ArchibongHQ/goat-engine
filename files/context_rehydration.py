@@ -565,7 +565,7 @@ _DIGIT_LOOKALIKES = {"0": "o", "3": "e", "4": "a", "5": "s",
                      "7": "t", "8": "b"}
 
 
-def _lookalike_stream(tokens, one_reading):
+def _lookalike_stream(tokens, one_reading, collapse_repeats=False):
     """One lookalike stream: each digit token expands digit by
     digit as the letters the digits spell, with the digit 1 read
     as one_reading, so b10ck spells block, fl00r spells floor
@@ -573,12 +573,16 @@ def _lookalike_stream(tokens, one_reading):
     out of the expansion. An expansion longer than the joining
     cap can join to no listed word, so it drops out whole
     instead of stretching the scan, exactly as digit filler
-    drops on the dropped stream."""
+    drops on the dropped stream. With collapse_repeats, a run
+    of one repeated digit reads as its single letter, so bl00ck
+    and bl 00 ck spell block beside the expanded reading."""
     stream = []
     for token in tokens:
         if token.isdigit():
             if len(token) > 24:
                 continue
+            if collapse_repeats and len(set(token)) == 1:
+                token = token[:1]
             expanded = "".join(
                 one_reading if digit == "1"
                 else _DIGIT_LOOKALIKES.get(digit, "")
@@ -596,14 +600,17 @@ def _scan_token_streams(tokens):
     bl 0 ck states block and s0mebody spells somebody while
     ca1 ps2 still spells caps on the dropped stream. The digit
     1 spells both l and i to a reader, b10ck and f1lter alike,
-    so both readings judge in two bounded streams beside the
-    dropped one, never a stream per digit. Honest numbered
-    text joins to no listed word on any stream."""
+    so both readings judge in bounded streams beside the
+    dropped one, expanded and repeated digit collapsed, never
+    a stream per digit. Honest numbered text joins to no
+    listed word on any stream."""
     streams = [_letter_tokens(tokens)]
     for one_reading in ("l", "i"):
-        lookalike = _lookalike_stream(tokens, one_reading)
-        if lookalike not in streams:
-            streams.append(lookalike)
+        for collapse_repeats in (False, True):
+            lookalike = _lookalike_stream(tokens, one_reading,
+                                          collapse_repeats)
+            if lookalike not in streams:
+                streams.append(lookalike)
     return tuple(streams)
 
 

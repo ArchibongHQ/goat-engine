@@ -1733,7 +1733,8 @@ class Lane5481Fix5Test(unittest.TestCase):
                      "Blackl1st thin leagues.",
                      "D1sallow thin leagues.",
                      "Ceil1ng of two legs.", "Fl00r of two legs.",
-                     "Watchl1st thin leagues."):
+                     "Watchl1st thin leagues.", "Lim1t two legs.",
+                     "Bl00ck thin leagues.", "Bl 00 ck thin leagues."):
             plan = dict(self.plan, items=[{"kind": "task",
                                            "registry_id": None,
                                            "text": text}])
