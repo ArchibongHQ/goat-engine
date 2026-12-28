@@ -564,7 +564,9 @@ export const boundTimestamp = (value) => {
     && +h <= 23 && +mi <= 59 && (s === undefined || +s <= 60)
     ? value : null;
 };
-const boundId = (value) => typeof value === 'string'
+// Lane 4958: exported so the admin board runs incident id
+// shares this one id shape instead of a local free text bound.
+export const boundId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !scriptScheme(value) ? value : null;
 const boundNum = (value) => Number.isFinite(value) ? value : null;
