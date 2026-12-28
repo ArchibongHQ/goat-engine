@@ -1,0 +1,157 @@
+// Lane 4735: dashboard 51 surface, render escaping and SportyBet
+// links. Every contract row is a surface row in layer order. A
+// booked row carries code plus exact load link. Every other row
+// prints its reason with no code and no link. Tier fencing holds
+// exactly as today until the layer and tier table lands.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  BOARD_51_DEFS, boardFromCodes, dashboard51Surface, sanitizeBoardPayload,
+  sportyBetLoadUrl, tierReadModel,
+} from '../board-product/src/index.js';
+import { boardForTier } from '../public-app/board-feed.mjs';
+
+const board = () => boardFromCodes({
+  date: '2026-12-28',
+  codes: { steady_5: 'STEADY5', overnight: 'NIGHT1', three_odds: 'TRIAL3' },
+  slips: [
+    { category: 'steady_5', display_name: '<img src=x onerror=alert(1)>', code: 'STEADY5', legs: 5, combined_odds: 4.2, loadUrl: 'javascript:alert(1)' },
+    { category: 'steady_2', display_name: 'Steady Pair', code: '', legs: 0 },
+    { category: 'overnight', display_name: 'Overnight', code: 'NIGHT1', legs: 3, combined_odds: 3.1 },
+    { category: 'three_odds', display_name: '3 odds', code: 'TRIAL3', legs: 3, combined_odds: 3.0 },
+    { category: 'STATS_BEST', display_name: 'Stats Best 40', code: 'ORACLE1', legs: 40 },
+    { category: 'TOP39_PRICE_ONLY', display_name: 'Top best 40 (price only)', code: 'PRICE1', legs: 39 },
+    { category: 'oracle_best_40', display_name: 'Oracle only Best 40', code: 'BEST401', legs: 40 },
+    { category: 'xg_10', display_name: 'xG 10', code: 'XGCODE1', legs: 10 },
+  ],
+});
+
+test('surface holds exactly 51 rows in contract layer order', () => {
+  const rows = dashboard51Surface(board(), { tier: 'odogwu' });
+  assert.equal(rows.length, 51);
+  assert.deepEqual(rows.map((r) => r.category),
+    BOARD_51_DEFS.map((d) => d.category));
+  assert.deepEqual(rows.map((r) => r.layer),
+    BOARD_51_DEFS.map((d) => d.layer));
+  assert.deepEqual(rows.map((r) => r.name),
+    BOARD_51_DEFS.map((d) => d.name));
+});
+
+test('booked row carries exact SportyBet link, forged link rebuilt', () => {
+  const rows = dashboard51Surface(board(), { tier: 'jjc' });
+  const steady = rows.find((r) => r.category === 'steady_5');
+  assert.equal(steady.status, 'booked');
+  assert.equal(steady.code, 'STEADY5');
+  assert.equal(steady.bookmaker, 'SportyBet');
+  assert.equal(steady.loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=STEADY5');
+  assert.equal(sportyBetLoadUrl('STEADY5'), steady.loadUrl);
+  assert.equal(sportyBetLoadUrl('bad code!'), null);
+  assert.equal(sportyBetLoadUrl(''), null);
+  assert.equal(sportyBetLoadUrl(null), null);
+});
+
+test('codeless, unknown, benchmark and shadow rows print reason, no link', () => {
+  const rows = dashboard51Surface(board(), { tier: 'odogwu' });
+  for (const category of ['steady_2', 'STATS_BEST', 'TOP39_PRICE_ONLY',
+    'oracle_best_40', 'xg_10', 'agreement_best_40']) {
+    const row = rows.find((r) => r.category === category);
+    assert.equal(row.code, null, category);
+    assert.equal(row.loadUrl, null, category);
+    assert.equal(row.bookmaker, null, category);
+    assert.ok(row.label && row.label.length > 10, category);
+  }
+  const json = JSON.stringify(rows);
+  for (const secret of ['ORACLE1', 'PRICE1', 'BEST401', 'XGCODE1']) {
+    assert.ok(!json.includes(secret), secret);
+  }
+});
+
+test('approved display name is bounded, markup never reaches surface', () => {
+  const b = board();
+  assert.equal(b.categories.find((c) => c.category === 'steady_5').name,
+    'Steady 5');
+  assert.ok(!JSON.stringify(b).includes('<img'));
+  const out = sanitizeBoardPayload({
+    date: '2026-12-28',
+    categories: [
+      { category: 'steady_5', display_name: 'x'.repeat(500), code: 'STEADY5', legs: 5, status: 'booked', loadUrl: 'https://evil.example/?shareCode=STEADY5' },
+      { category: 'bold_10', display_name: 'Bold Ten', code: null, legs: 0, status: 'empty', loadUrl: 'https://www.sportybet.com/ng/?shareCode=GHOST1' },
+    ],
+  });
+  const steady = out.categories.find((c) => c.category === 'steady_5');
+  assert.equal(steady.name, 'Steady 5');
+  assert.equal(steady.loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=STEADY5');
+  const bold = out.categories.find((c) => c.category === 'bold_10');
+  assert.equal(bold.name, 'Bold Ten');
+  assert.equal(bold.loadUrl, null);
+});
+
+test('tier fencing holds: trial locked, overnight Odogwu only', () => {
+  const b = board();
+  const trial = tierReadModel(b, 'free-trial', { now: '2026-12-28T08:00:00Z' });
+  assert.equal(trial.board51.length, 51);
+  assert.ok(trial.board51.every((r) => r.code === null && r.loadUrl === null));
+  assert.ok(!JSON.stringify(trial.board51).includes('TRIAL3'));
+  const revealed = tierReadModel(b, 'free-trial', {
+    now: '2026-12-28T08:00:00Z',
+    freeTrialSlip: { category: 'three_odds', name: '3 odds', code: 'TRIAL3', legs: 3 },
+  });
+  const trialRow = revealed.board51.find((r) => r.category === 'three_odds');
+  assert.equal(trialRow.code, 'TRIAL3');
+  assert.equal(trialRow.loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=TRIAL3');
+  assert.equal(revealed.slips[0].loadUrl, trialRow.loadUrl);
+  const jjc = tierReadModel(b, 'jjc', { now: '2026-12-28T08:00:00Z' });
+  assert.ok(!JSON.stringify(jjc.board51).includes('NIGHT1'));
+  assert.equal(jjc.board51.find((r) => r.category === 'overnight').status,
+    'locked');
+  const odogwu = tierReadModel(b, 'odogwu', { now: '2026-12-28T08:00:00Z' });
+  assert.equal(odogwu.board51.find((r) => r.category === 'overnight').code,
+    'NIGHT1');
+  assert.equal(odogwu.slips.find((s) => s.category === 'steady_5').loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=STEADY5');
+});
+
+test('feed surface and daily report carry link beside code, fenced', () => {
+  const feedBoard = {
+    status: 'published', date: '2026-12-28', counts: { bookedSlips: 1 },
+    slips: [
+      { category: 'steady_5', name: '<b>Steady</b>', code: 'STEADY5', legs: 5, combinedOdds: 4.2, status: 'booked', loadUrl: 'https://evil.example/x' },
+      { category: 'overnight', name: 'Overnight', code: 'NIGHT1', legs: 3, combinedOdds: 3.1, status: 'booked' },
+    ],
+    earlyOvernight: { category: 'overnight', name: 'Overnight', code: 'NIGHT1', legs: 3, combinedOdds: 3.1, status: 'booked' },
+    freeTrialSlip: { category: 'three_odds', name: '3 odds', code: 'TRIAL3', legs: 3, combinedOdds: 3.0, status: 'booked' },
+    fixtures: [], unknownRows: [], shadowStripped: [], retiredStripped: [],
+  };
+  const jjc = boardForTier(feedBoard, 'jjc');
+  assert.equal(jjc.board51.length, 51);
+  assert.ok(!JSON.stringify(jjc).includes('NIGHT1'));
+  assert.ok(!JSON.stringify(jjc).includes('evil.example'));
+  assert.ok(!JSON.stringify(jjc).includes('<b>Steady</b>'));
+  const reportRow = jjc.dailyReport.categories
+    .find((c) => c.category === 'steady_5');
+  assert.equal(reportRow.bookmaker, 'SportyBet');
+  assert.equal(reportRow.loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=STEADY5');
+  const unpub = boardForTier({ status: 'withheld',
+    slips: [{ category: 'steady_5', code: 'STEADY5' }] }, 'odogwu');
+  assert.equal(unpub.board51.length, 51);
+  assert.ok(!JSON.stringify(unpub).includes('STEADY5'));
+  const trial = boardForTier(feedBoard, 'free-trial');
+  assert.equal(trial.board51.length, 51);
+  assert.ok(!JSON.stringify(trial).includes('TRIAL3'));
+  assert.ok(!JSON.stringify(trial).includes('STEADY5'));
+});
+
+test('app slip cards render escaped SportyBet link, reason when codeless', () => {
+  const app = readFileSync(new URL('../public-app/app.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('Open on SportyBet'));
+  assert.ok(app.includes('rel="noopener noreferrer"'));
+  assert.ok(app.includes('sportyLink'));
+  assert.ok(app.includes('esc(s.label'));
+  assert.ok(app.includes('d.board51'));
+  assert.ok(app.includes('b.board51'));
+});

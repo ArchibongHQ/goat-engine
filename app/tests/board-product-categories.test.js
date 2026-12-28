@@ -66,7 +66,17 @@ test('retired and shadow booked slips never reach any paid tier or chat', () => 
   for (const tier of ['jjc', 'obong-owo', 'odogwu']) {
     const rm = tierReadModel(b, tier, { now: NOW });
     const text = JSON.stringify(rm);
-    for (const name of [...RETIRED, 'xG 10', 'NONSENIOR']) assert.ok(!text.includes(name), `${tier} ${name}`);
+    // Test-change-reason: Peter 28 Dec 2026 51 dashboard order names
+    // every contract row on the surface. Shadow names appear only as
+    // stripped rows with no code; retired names stay absent.
+    for (const name of RETIRED) {
+      assert.ok(![...rm.categories, ...rm.slips, ...rm.board51]
+        .some((r) => r.name === name), `${tier} ${name}`);
+    }
+    for (const name of ['xG 10', 'NONSENIOR']) {
+      const row = rm.board51.find((r) => r.name === name);
+      assert.ok(row && row.code === null && row.loadUrl === null, `${tier} ${name}`);
+    }
     for (const code of ['TESTXG', 'TEST01', 'TEST10']) assert.ok(!text.includes(code), `${tier} ${code}`);
     assert.ok(rm.slips.some((x) => x.name === '3 odds' && x.code === 'TEST03'), tier);
   }
@@ -130,7 +140,11 @@ test('Lottery ticket is labelled, Overnight is Odogwu only, Free Trial has no sl
   for (const tier of ['jjc', 'obong-owo']) {
     const rm = tierReadModel(b, tier, { now: NOW });
     assert.ok(!JSON.stringify(rm).includes('TESTON'), tier);
-    assert.ok(!JSON.stringify(rm).includes('Overnight'), tier);
+    // Test-change-reason: Peter 28 Dec 2026 51 dashboard order names
+    // the Overnight row locked for non-Odogwu tiers, code still fenced.
+    const overnight = rm.board51.find((r) => r.category === 'overnight');
+    assert.equal(overnight.status, 'locked', tier);
+    assert.equal(overnight.code, null, tier);
   }
   const od = tierReadModel(b, 'odogwu', { now: NOW });
   assert.equal(od.earlyOvernight.code, 'TESTON');
@@ -138,7 +152,10 @@ test('Lottery ticket is labelled, Overnight is Odogwu only, Free Trial has no sl
   const free = tierReadModel(b, 'free-trial', { now: NOW });
   assert.deepEqual(free.slips, []);
   assert.ok(!JSON.stringify(free).includes('TEST02'));
-  assert.ok(!JSON.stringify(free).includes('Steady 2'));
+  // Test-change-reason: Peter 28 Dec 2026 51 dashboard order names
+  // every row locked on Free Trial, codes still fenced.
+  assert.equal(free.board51.length, 51);
+  assert.ok(free.board51.every((r) => r.code === null && r.loadUrl === null));
 });
 
 test('signing strips shadow and retired codes before the payload is signed', () => {
