@@ -2143,11 +2143,39 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const emptyNote = 'Local placeholder state. Empty until real records exist. Nothing here is invented.';
 
   // Mutating posts must carry JSON and, when a browser sends an
-  // Origin header, that origin must be this admin itself or a
-  // configured admin origin. A hostile page in a local browser can
-  // then never drive setup, login, or any other admin post with a
-  // simple form body. The token lives in session storage, never a
-  // cookie, and this guard keeps that boundary honest.
+  // Origin header, that full origin, scheme and host together, must
+  // be this admin itself or a configured admin origin. Same host on
+  // the other scheme is a different origin and is refused. The scheme
+  // comes from trusted deployment configuration: ADMIN_UI_SCHEME when
+  // set, else a forwarded proto header only when ADMIN_UI_TRUST_PROXY
+  // is on, else the plain HTTP socket this server actually listens on.
+  // An untrusted forwarded header never decides the scheme. Origins
+  // carrying userinfo, a path, a query or a fragment are refused, so
+  // only a plain serialized origin can ever match. A hostile page in
+  // a local browser can then never drive setup, login, or any other
+  // admin post with a simple form body. The token lives in session
+  // storage, never a cookie, and this guard keeps that boundary honest.
+  const plainOrigin = (value) => {
+    try {
+      const parsed = new URL(String(value || ''));
+      if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+      if (parsed.username || parsed.password) return null;
+      if (parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
+      if (String(value) !== parsed.origin) return null;
+      return parsed.origin;
+    } catch { return null; }
+  };
+  const requestScheme = (req) => {
+    const configured = String(env.ADMIN_UI_SCHEME || '').trim().toLowerCase();
+    if (configured === 'http' || configured === 'https') return configured;
+    if (['1', 'true'].includes(
+      String(env.ADMIN_UI_TRUST_PROXY || '').trim().toLowerCase())) {
+      const forwarded = String(req.headers['x-forwarded-proto'] || '')
+        .split(',')[0].trim().toLowerCase();
+      if (forwarded === 'http' || forwarded === 'https') return forwarded;
+    }
+    return req.socket?.encrypted ? 'https' : 'http';
+  };
   const mutatingGuard = (req) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return null;
     const mediaType = String(req.headers['content-type'] || '')
@@ -2158,13 +2186,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     const origin = req.headers.origin;
     if (origin) {
+      const shown = plainOrigin(origin);
       const configured = String(env.ADMIN_UI_ORIGIN || '')
-        .split(',').map((value) => value.trim()).filter(Boolean);
-      let sameHost = false;
+        .split(',').map((value) => plainOrigin(value.trim())).filter(Boolean);
+      const host = String(req.headers.host || '');
+      let selfOrigin = null;
       try {
-        sameHost = new URL(origin).host === String(req.headers.host || '');
-      } catch { sameHost = false; }
-      if (!sameHost && !configured.includes(origin)) {
+        const parsed = new URL(`${requestScheme(req)}://${host}`);
+        if (!parsed.username && !parsed.password
+          && parsed.pathname === '/' && !parsed.search && !parsed.hash) {
+          selfOrigin = parsed.origin;
+        }
+      } catch { selfOrigin = null; }
+      if (!shown || (shown !== selfOrigin && !configured.includes(shown))) {
         return { code: 403, error: 'origin_refused',
           hint: 'This post came from another origin and was refused.' };
       }

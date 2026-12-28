@@ -154,8 +154,16 @@ async function restart() {
     ? await status('/api/milestones', { headers: { authorization: `Bearer ${body.token}` } })
     : 0;
   if (body.token) {
+    // Logout is a mutating post, so it carries JSON like every other
+    // admin post. Without it the guard refuses and the session the
+    // proof just opened would stay open.
     await fetch(`${BASE}/api/auth/logout`, {
-      method: 'POST', headers: { authorization: `Bearer ${body.token}` },
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${body.token}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
     }).catch(() => {});
   }
   password = ''; again = '';

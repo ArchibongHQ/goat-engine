@@ -1,12 +1,14 @@
 // This module reads the summary records from the local daily board
 // run folders so the admin overview and board runs screens can show
 // real run history. It returns counts and status only. It never
-// returns slip codes, fixture picks, or credentials. The one path it
-// returns is the configured run directory itself, named only when that
-// directory is missing, so an operator can fix the setting.
+// returns slip codes, fixture picks, or credentials, and it never
+// returns the configured run directory path. A missing or unreadable
+// directory is named by state in a generic note, so overview and board
+// runs viewers learn the truth without learning the host path. The
+// bounded path lives only in the operations payload failure states.
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { discoverDatedRuns } from './run-date.mjs';
+import { discoverDatedRuns, runsDirectoryState } from './run-date.mjs';
 import { dirname, join } from 'node:path';
 
 const MAX_RUNS = 14;
@@ -120,14 +122,19 @@ function summariseRun(root, runId, date) {
 }
 
 export function loadBoardRunHistory({ dir = defaultDailyRunsDir(), limit = MAX_RUNS } = {}) {
-  if (!dir || !existsSync(dir)) {
+  // Present means a readable directory only. Missing and unreadable
+  // states are named in a generic note with no host path, so every
+  // gated viewer reads the same truth and none reads the setting.
+  const dirState = runsDirectoryState(dir);
+  if (dirState !== 'present') {
     return {
-      status: 'not_configured',
-      reason: 'runs_dir_missing',
-      runsDir: dir || null,
+      status: dirState === 'runs_dir_missing' ? 'not_configured' : 'unreadable',
+      reason: dirState,
       runs: [],
       incidents: [],
-      note: `runs_dir_missing: the configured daily run folder ${dir || '(unset)'} does not exist, so the admin screens show an honest empty board history. Check GOAT_DAILY_RUNS_DIR against the pipeline run folder.`,
+      note: dirState === 'runs_dir_missing'
+        ? 'runs_dir_missing: the configured daily run folder does not exist, so the admin screens show an honest empty board history. Check GOAT_DAILY_RUNS_DIR against the pipeline run folder.'
+        : 'runs_dir_unreadable: the configured daily run folder cannot be read as a directory, so the admin screens show an honest empty board history. Check GOAT_DAILY_RUNS_DIR against the pipeline run folder.',
     };
   }
   let discovered;
