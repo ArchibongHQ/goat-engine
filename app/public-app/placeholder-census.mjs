@@ -25,14 +25,18 @@
 // same-file helper that writes outcome fields onto its parameter as
 // those assignments at each call on a plain object name, so moving
 // the completing assignment into a helper cannot hide a site either.
+// A deletion scan also sees the sent false honesty blocker deleted
+// after the literal, directly, through an alias or through a helper,
+// so removing the blocker cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of imported, parameter or
 // call-result values, a computed key built from a call, a parameter,
 // an import or a template expression, a helper imported from another
 // file, reached through a property or a variable holding it, or
 // mutating through a nested call or a returned object, an alias
-// passed through a function call or returned from one, and deletion
-// of a field are not seen, and a brace
+// passed through a function call or returned from one, and a
+// deletion that removes placeholder evidence from a shape another
+// scan already counted are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -420,6 +424,16 @@ function helperDefinitions(clean, blocks) {
       );
       const writes = [...body.matchAll(writePattern)]
         .map((write) => ({ field: write[1], value: write[2].trim() }));
+      const deletePattern = new RegExp(
+        String.raw`(?:\bdelete\s+${params[0]}(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])|\bReflect\.deleteProperty\s*\(\s*${params[0]}\s*,\s*['"](${fieldPattern})['"]\s*\))`,
+        'g',
+      );
+      for (const deletion of body.matchAll(deletePattern)) {
+        writes.push({
+          field: deletion[1] ?? deletion[2] ?? deletion[3],
+          value: null, deletion: true,
+        });
+      }
       if (writes.length === 0) continue;
       helpers.push({
         name: match[1], params, writes, declaration,
@@ -519,9 +533,9 @@ function countMutationSites(text) {
     }
   }
   const mutations = new Map();
-  function addMutation(name, at, field, value) {
+  function addMutation(name, at, field, value, deletion = false) {
     if (!mutations.has(name)) mutations.set(name, []);
-    mutations.get(name).push({ at, field, value });
+    mutations.get(name).push({ at, field, value, deletion });
   }
   const helpers = helperDefinitions(clean, blocks);
   for (const match of clean.matchAll(mutationPattern)) {
@@ -532,6 +546,29 @@ function countMutationSites(text) {
     if (insideHelper) continue;
     addMutation(resolveAlias(match[1], match.index), match.index,
       match[2] ?? match[3], match[4].trim());
+  }
+  // A deletion of an outcome field is an event on that object too.
+  // Deleting sent removes the sent false honesty blocker, so the
+  // shape left behind counts. A delete inside a helper body performs
+  // nothing until a call runs it, the same rule as a helper write.
+  const deletionPatterns = [
+    new RegExp(
+      String.raw`\bdelete\s+([A-Za-z_$][\w$]*)(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])`,
+      'g',
+    ),
+    new RegExp(
+      String.raw`\bReflect\.deleteProperty\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*['"](${fieldPattern})['"]\s*\)`,
+      'g',
+    ),
+  ];
+  for (const deletionPattern of deletionPatterns) {
+    for (const match of clean.matchAll(deletionPattern)) {
+      const insideHelper = helpers.some((helper) => helper.params[0] === match[1]
+        && match.index > helper.bodyStart && match.index < helper.bodyEnd);
+      if (insideHelper) continue;
+      addMutation(resolveAlias(match[1], match.index), match.index,
+        match[2] ?? match[3], null, true);
+    }
   }
   // Each call to a remembered helper on a plain object name adds the
   // helper writes on that object at the call position. The latest
@@ -555,14 +592,15 @@ function countMutationSites(text) {
       for (const write of helper.writes) {
         const paramAt = helper.params.indexOf(write.value);
         const value = paramAt > 0 ? (args[paramAt] ?? 'undefined') : write.value;
-        addMutation(name, match.index, write.field, value);
+        addMutation(name, match.index, write.field, value, write.deletion === true);
       }
     }
   }
   let sites = 0;
   for (const [name, assigned] of mutations) {
     const literal = literals.get(name);
-    const after = literal ? assigned.filter((item) => item.at > literal.at) : assigned;
+    const after = (literal ? assigned.filter((item) => item.at > literal.at) : assigned)
+      .sort((a, b) => a.at - b.at);
     if (after.length === 0) continue;
     if (literal && shapeHit(literal.evidence)) continue;
     let base = literal ? literal.evidence : '';
@@ -572,7 +610,15 @@ function countMutationSites(text) {
         ' ',
       );
     }
-    const evidence = `${base}\n${after.map((item) => `${item.field}: ${item.value}`).join('\n')}`;
+    // Events apply in file order, so the last word on a field wins:
+    // a deletion drops the field, a later assignment restores it.
+    const finalFields = new Map();
+    for (const item of after) {
+      if (item.deletion) finalFields.delete(item.field);
+      else finalFields.set(item.field, item.value);
+    }
+    const evidence = `${base}\n${[...finalFields]
+      .map(([field, value]) => `${field}: ${value}`).join('\n')}`;
     if (!shapeHit(evidence)) continue;
     if (after.some((item) => guardedLocalMock(clean, item.at, ''))) continue;
     sites += 1;
