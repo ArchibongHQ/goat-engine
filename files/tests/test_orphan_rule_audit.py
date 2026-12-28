@@ -876,7 +876,7 @@ class Lane339Probes(unittest.TestCase):
                     {"id": "LC1", "kind": "lane_choice",
                      "date_wat": "2026-12-25", "scope": "ranking only",
                      "owner": "lane 212",
-                     "review_date": "2026-12-26"}]}, handle)
+                     "review_date": "2027-06-30"}]}, handle)
             digest = hashlib.sha256(
                 open(registry, "rb").read()).hexdigest()
             warn_diff = os.path.join(tmp, "warn.diff")
