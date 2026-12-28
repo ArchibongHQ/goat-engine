@@ -182,8 +182,11 @@ function safeItems(arr) {
 // encoded code folds with the code on suffix-required,
 // credential, single integer, numeric final and hex
 // hosts, repeated separator and digit led groups, dot
-// and mark led forms, and label characters or further
-// separator runs inside or after the segment included,
+// and mark led forms, label characters or further
+// separator runs inside or after the segment, and
+// number class characters leading or inside the segment,
+// parenthesised number forms that fold to a bracketed
+// label included,
 // because honest odds text carries plain separators
 // and never a percent encoded space. A
 // credential single label host with trailing dots and a
@@ -237,7 +240,7 @@ function echoLeg(leg) {
         const ch = String.fromCharCode(parseInt(code, 16));
         return /[0-9a-z!"#$&'()*+,.\/:;<=>?@\[\\\]^_`{|}~-]/i.test(ch) ? ch : m;
       })
-      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]+)[_-]*\p{M}*\p{Nd}[\p{L}\p{M}\p{Nd}\p{P}\p{S}]*%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
+      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]+)[_-]*[\p{M}\p{P}\p{S}]*[\p{L}\p{N}][\p{L}\p{M}\p{N}\p{P}\p{S}]*%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
       .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]*)%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')

@@ -1379,3 +1379,62 @@ test('check leg echo strips repeated digit segment and digit tail encoded forms,
   assert.equal(r.check.extra[3].fixtureId, 'Ratio 1:2 - 15:00');
   assert.equal(r.check.extra[3].market, '50%20off');
 });
+
+test('check leg echo strips number class digit segment encoded forms, honest unchanged', async () => {
+  const hostiles = [
+    // Number-other character in the tail and leading the segment, suffix-required host.
+    'evil.a!1\u0bf0%20evil', 'evil.a!\u0bf0%20evil', 'evil.a!\u0bf01%20evil',
+    'evil.a!1\u0bf0!2%20evil', 'evil.a!1!\u0bf0%20evil',
+    // Number-letter character in the tail and leading the segment.
+    'evil.a!1\u3021%20evil', 'evil.a!\u3021%20evil', 'evil.a!\u30211%20evil',
+    // Number class forms per host class.
+    'user:secret@evil.a!1\u0bf0%20evil', 'user@evil.a!\u0bf0%20evil',
+    '123456!1\u0bf0%20evil', '123456!\u3021%20evil',
+    'evil.123!1\u0bf0%20evil', 'evil.123!\u3021%20evil',
+    '0x7f000001!1\u0bf0%20evil', '0x7f000001!\u3021%20evil',
+    '[fe80::1]!1\u0bf0%20evil', '[fe80::1]!\u3021%20evil',
+    // Encoded code variants and suffix shapes.
+    'evil.a!1\u3220%20evil', 'evil.a!\u3220%20evil',
+    'evil.a!1\u0bf0%0bevil', 'evil.a!\u3021%2520evil',
+    'evil.a!1\u0bf0%20', 'evil.a!\u3021%20 steal',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('secret'), text);
+    assert.ok(!text.includes('user'), text);
+    assert.ok(!text.includes('fe80'), text);
+    assert.ok(!text.includes('123456'), text);
+    assert.ok(!text.includes('0x7f'), text);
+    assert.ok(!text.includes('%'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: '50% off [W2]', Opp2: 'St. Johnstone', MarketName: 'Win 100%', Type: 3, Param: 0 },
+      { Opp1: 'Version 1.2.3', Opp2: 'J.R.R. Tolkien', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+      { Opp1: 'Home +1.5', Opp2: '1.5+2.5', MarketName: 'St.%20Johnstone', Type: 3, Param: 0 },
+      { Opp1: 'Ratio 1:2', Opp2: '15:00', MarketName: '50%20off', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, '50% off [W2] - St. Johnstone');
+  assert.equal(r.check.extra[0].market, 'Win 100%');
+  assert.equal(r.check.extra[1].fixtureId, 'Version 1.2.3 - J.R.R. Tolkien');
+  assert.equal(r.check.extra[1].market, 'Over 1.5');
+  assert.equal(r.check.extra[2].fixtureId, 'Home +1.5 - 1.5+2.5');
+  assert.equal(r.check.extra[2].market, 'St.%20Johnstone');
+  assert.equal(r.check.extra[3].fixtureId, 'Ratio 1:2 - 15:00');
+  assert.equal(r.check.extra[3].market, '50%20off');
+});
