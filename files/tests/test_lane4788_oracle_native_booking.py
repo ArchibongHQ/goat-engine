@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819, 4844, 4861, 4869 and 4888 fixes.
+"""Lane 4788 plus lane 4819, 4844, 4861, 4869, 4888 and 4909 fixes.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -544,6 +544,94 @@ class Lane4888FixFiveTests(unittest.TestCase):
             self.assertEqual(
                 rows[0]["leg_identities"],
                 [["E1", "Shots on Target", "total=4.5", "Over"]])
+
+
+class Lane4909SecurityFixTests(unittest.TestCase):
+    """Lane 4903 probe shapes: bounds, finite odds, reason text."""
+
+    def test_leg_cap_holds_entry_and_builder(self):
+        over = entry("STATS_SHOTS",
+                     [leg("E%d" % i) for i in range(51)])
+        rows = native_booking.resolve_native_booking([over], {})
+        self.assertEqual(rows[0]["state"], "held")
+        self.assertIn("50", rows[0]["reason"])
+        self.assertIsNone(rows[0]["code"])
+        self.assertEqual(rows[0]["leg_identities"], [])
+        with self.assertRaises(ValueError):
+            native_booking.journal_record_for(over, "ABC123")
+        at_cap = entry("STATS_SHOTS",
+                       [leg("E%d" % i) for i in range(50)])
+        rows = native_booking.resolve_native_booking([at_cap], {})
+        self.assertEqual(rows[0]["state"], "ready_to_book")
+        self.assertEqual(rows[0]["legs"], 50)
+
+    def test_entries_bound_and_duplicate_kind_hold(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        rows = native_booking.resolve_native_booking(
+            [shots, entry("STATS_SHOTS", [leg("E2")])], {})
+        self.assertEqual(rows[0]["state"], "ready_to_book")
+        self.assertEqual(rows[1]["state"], "held")
+        self.assertIn("duplicate", rows[1]["reason"])
+        self.assertIsNone(rows[1]["code"])
+        many = [entry(kind, []) for kind in native.DISPLAY]
+        many.append(entry("STATS_SHOTS", [leg()]))
+        rows = native_booking.resolve_native_booking(many, {})
+        self.assertEqual(len(rows), 26)
+        self.assertEqual(rows[25]["state"], "held")
+        self.assertIn("25", rows[25]["reason"])
+        self.assertIsNone(rows[25]["code"])
+        self.assertEqual(rows[25]["leg_identities"], [])
+
+    def test_reload_leg_cap_unverified_named(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        reload_legs = {"ABC123": [leg("E%d" % i)
+                                  for i in range(51)]}
+        rows = native_booking.resolve_native_booking(
+            [shots], {"slips": {"STATS_SHOTS": record}},
+            reload_legs=reload_legs)
+        self.assertEqual(rows[0]["state"], "booked_unverified")
+        self.assertFalse(rows[0]["reload_verified"])
+        self.assertIn("50", rows[0]["reason"])
+
+    def test_combined_odds_overflow_refuses(self):
+        # Lane 4903 shape: sixty legs at odds 1,000,000 wrote
+        # totalOdds infinity. The leg cap refuses it now.
+        huge = entry("STATS_SHOTS",
+                     [leg("E%d" % i, odds=1000000)
+                      for i in range(60)])
+        with self.assertRaises(ValueError):
+            native_booking.journal_record_for(huge, "ABC123")
+        rows = native_booking.resolve_native_booking([huge], {})
+        self.assertEqual(rows[0]["state"], "held")
+        self.assertIsNone(rows[0]["code"])
+        # At the cap the product stays finite and the record
+        # passes the journal validator it will be read by.
+        at_cap = entry("STATS_SHOTS",
+                       [leg("E%d" % i, odds=1000000)
+                        for i in range(50)])
+        record = native_booking.journal_record_for(
+            at_cap, "ABC123")
+        self.assertTrue(record["totalOdds"] > 0)
+        self.assertEqual(
+            record["totalOdds"], record["totalOdds"])
+        booking_journal.validate_journal_entry(
+            "STATS_SHOTS", dict(record))
+
+    def test_reason_format_characters_fall_back(self):
+        fallback = "no qualified legs; short and honest, no code"
+        for bad in ("thin \u202e day", "thin\u2028day",
+                    "thin\x00day", "thin\u200bday",
+                    "thin\u2066day", "thin\u00adday"):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [], reason=bad)], {})
+            self.assertEqual(rows[0]["state"], "empty", repr(bad))
+            self.assertEqual(rows[0]["reason"], fallback, repr(bad))
+        rows = native_booking.resolve_native_booking(
+            [entry("STATS_SHOTS", [],
+                   reason="no qualified legs today")], {})
+        self.assertEqual(rows[0]["reason"],
+                         "no qualified legs today")
 
 
 if __name__ == "__main__":
