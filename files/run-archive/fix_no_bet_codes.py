@@ -16,18 +16,55 @@ code. The 1 remaining data_void (sr:match:77260348, 9 prop markets only, no
 core market to analyse) is a genuine data problem and stays data_void.
 
 This script changes ONLY no_bet_reason_code (data_void -> no_markets) and
-the rationale for those 80 verdicts, in verdicts.json, atomically (tmp +
-replace). It changes nothing else. Evidence: the 80 eventIds are printed
+the rationale for those 80 verdicts, in verdicts.json, atomically through
+an exclusive temp inode in the target folder, moved onto the target with
+os.replace, so a name planted at the old fixed temp path is never written
+through. It changes nothing else. Evidence: the 80 eventIds are printed
 and the before/after counts are asserted.
 Usage: GOAT_RUN_DIR=~/workspace/daily-runs/2026-12-05 python3 fix_no_bet_codes.py
 """
 import json
 import os
+import stat
 import sys
+import tempfile
 
 RUN = os.environ.get("GOAT_RUN_DIR", os.path.expanduser("~/workspace/daily-runs/2026-12-05"))
 VERDICTS = os.path.join(RUN, "verdicts.json")
 SUMMARY = os.path.join(RUN, "rebuild_events_odds_summary.json")
+
+
+def _atomic_write_json(path, data):
+    """Write data as JSON to path atomically.
+
+    Inputs: target path and JSON-ready data. Output: none. Failure:
+    any write or replace error propagates, the old target is kept,
+    and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".fix-no-bet-codes-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def main():
@@ -54,10 +91,7 @@ def main():
     assert len(items) == 720, f"verdict count changed: {len(items)}"
     assert len({x.get("eventId") for x in items if isinstance(x, dict)}) == 720, \
         "eventId set changed"
-    tmp = VERDICTS + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(v, f, indent=2)
-    os.replace(tmp, VERDICTS)
+    _atomic_write_json(VERDICTS, v)
     print(f"reclassified {len(changed)} data_void -> no_markets")
     print(f"no-bet reasons now: {dict(reasons)}")
     print(f"data_void remaining: {n_dv}")
