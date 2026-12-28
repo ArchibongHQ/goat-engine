@@ -444,7 +444,9 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
   return {
     tier, date: board.date, access: preview ? 'preview' : 'full',
     sections: REPORT_SECTIONS[tier] ?? REPORT_SECTIONS['free-trial'],
-    counts: board.counts, coverage: board.coverage ?? boardCoverage(board.fixtures || []),
+    counts: board.counts, coverage: cleanCoverage(board.coverage,
+      (Array.isArray(board.fixtures) ? board.fixtures : [])
+        .slice(0, 2000).map(cleanFixture).filter(Boolean)),
     // Promise 14: all 13 categories listed. Preview rows are locked
     // names only, with no code, legs or odds to leak.
     board51,
@@ -475,6 +477,98 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
       ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
   };
+}
+
+
+// Lane 4785 top level fence for the published view: fixtures,
+// coverage, and the free trial claim are rebuilt from allowlists,
+// never carried raw from a hand built board. A hostile code,
+// link, or markup value in any of them has no field to ride in.
+const boundFeedText = (value, max = 240) => typeof value === 'string'
+  && value.length <= max && !/[<>]/.test(value) ? value : null;
+const boundFeedId = (value) => typeof value === 'string'
+  && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : null;
+function cleanFixture(f) {
+  if (!f || typeof f !== 'object') return null;
+  const explanation = field(f, 'explanation');
+  return {
+    eventId: boundFeedId(field(f, 'eventId')),
+    home: boundFeedText(field(f, 'home'), 120),
+    away: boundFeedText(field(f, 'away'), 120),
+    league: boundFeedText(field(f, 'league'), 120),
+    kickoffWat: boundFeedText(field(f, 'kickoffWat'), 64),
+    decision: ['selection', 'no_bet'].includes(field(f, 'decision'))
+      ? field(f, 'decision') : 'no_bet',
+    pick: boundFeedText(field(f, 'pick'), 160),
+    odds: num(field(f, 'odds')),
+    confidencePct: num(field(f, 'confidencePct')),
+    marketShrunkPct: num(field(f, 'marketShrunkPct')),
+    lbEv: num(field(f, 'lbEv')),
+    thinData: field(f, 'thinData') === true,
+    labels: (Array.isArray(field(f, 'labels')) ? field(f, 'labels') : [])
+      .slice(0, 20).map((v) => boundFeedText(v, 120)).filter(Boolean),
+    rationale: boundFeedText(field(f, 'rationale'), 1000),
+    runnerUp: boundFeedText(field(f, 'runnerUp'), 1000),
+    explanation: explanation && typeof explanation === 'object' ? {
+      probabilityPct: num(field(explanation, 'probabilityPct')),
+      lowerBoundEv: num(field(explanation, 'lowerBoundEv')),
+      story: boundFeedText(field(explanation, 'story'), 1000),
+      alternative: boundFeedText(field(explanation, 'alternative'), 1000),
+      odds: num(field(explanation, 'odds')),
+      missing: (Array.isArray(field(explanation, 'missing'))
+        ? field(explanation, 'missing') : [])
+        .slice(0, 20).map((v) => boundFeedText(v, 60)).filter(Boolean),
+      note: boundFeedText(field(explanation, 'note')),
+    } : null,
+  };
+}
+function cleanCoverage(coverage, fixtures) {
+  if (!coverage || typeof coverage !== 'object') return boardCoverage(fixtures);
+  const counts = field(coverage, 'counts');
+  const ids = (value) => (Array.isArray(value) ? value : [])
+    .slice(0, 100).map(boundFeedId).filter(Boolean);
+  return {
+    status: ['complete', 'incomplete', 'universe-not-supplied']
+      .includes(field(coverage, 'status'))
+      ? field(coverage, 'status') : 'universe-not-supplied',
+    complete: field(coverage, 'complete') === true,
+    universeSupplied: field(coverage, 'universeSupplied') === true,
+    counts: {
+      expected: boundLegs(field(counts, 'expected')),
+      accounted: boundLegs(field(counts, 'accounted')),
+      selections: boundLegs(field(counts, 'selections')),
+      noBets: boundLegs(field(counts, 'noBets')),
+      problems: boundLegs(field(counts, 'problems')),
+    },
+    missingEventIds: ids(field(coverage, 'missingEventIds')),
+    extraEventIds: ids(field(coverage, 'extraEventIds')),
+    duplicateEventIds: ids(field(coverage, 'duplicateEventIds')),
+    problems: (Array.isArray(field(coverage, 'problems'))
+      ? field(coverage, 'problems') : []).slice(0, 100).map((problem) => ({
+      eventId: boundFeedId(field(problem, 'eventId')),
+      issue: boundFeedText(field(problem, 'issue'), 80),
+    })),
+    truncated: field(coverage, 'truncated') === true,
+    note: boundFeedText(field(coverage, 'note'))
+      ?? 'Coverage is stated from the board audit, never estimated.',
+  };
+}
+function cleanFreeTrialClaim(claim) {
+  if (!claim || typeof claim !== 'object') return null;
+  const hash = (value) => typeof value === 'string'
+    && /^[a-f0-9]{64}$/.test(value) ? value : null;
+  const legIdentityHash = hash(field(claim, 'legIdentityHash'));
+  const codeHash = hash(field(claim, 'codeHash'));
+  const generationId = boundFeedId(field(claim, 'generationId'));
+  const boardDate = typeof field(claim, 'boardDate') === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(field(claim, 'boardDate'))
+    ? field(claim, 'boardDate') : null;
+  if (field(claim, 'category') !== 'three_odds'
+    || !legIdentityHash || !codeHash || !generationId || !boardDate) return null;
+  return { category: 'three_odds', boardDate, generationId,
+    legIdentityHash, codeHash,
+    legCount: boundLegs(field(claim, 'legCount')),
+    combinedOdds: boundOdds(field(claim, 'combinedOdds')) };
 }
 
 // Tiered delivery: the Free Trial user sees the 3 odds slip code one
@@ -538,8 +632,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   };
   const boardSlips = (Array.isArray(field(safe, 'slips'))
     ? field(safe, 'slips') : []).map(cleanSlip);
-  const boardFixtures = Array.isArray(field(safe, 'fixtures'))
-    ? field(safe, 'fixtures') : [];
+  const boardFixtures = (Array.isArray(field(safe, 'fixtures'))
+    ? field(safe, 'fixtures') : []).slice(0, 2000)
+    .map(cleanFixture).filter(Boolean);
   const counts = field(safe, 'counts')
     && typeof field(safe, 'counts') === 'object'
     ? boundCounts(field(safe, 'counts'))
@@ -553,9 +648,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     generatedAt: boundText(field(safe, 'generatedAt'), null),
     source: boundText(field(safe, 'source'), null),
     slips: boardSlips, fixtures: boardFixtures, counts,
-    coverage: field(safe, 'coverage')
-      && typeof field(safe, 'coverage') === 'object'
-      ? field(safe, 'coverage') : boardCoverage(boardFixtures),
+    coverage: cleanCoverage(field(safe, 'coverage'), boardFixtures),
     note: boundText(field(safe, 'note'),
       'Clean slips ship short or empty, never padded.'),
     unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
@@ -563,9 +656,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       .map((r) => ({ ...r, status: 'shadow-stripped' })),
     retiredStripped: mergeUnknownRows([], field(safe, 'retiredStripped'))
       .map((r) => ({ ...r, status: 'retired-stripped' })),
-    freeTrialClaim: field(safe, 'freeTrialClaim')
-      && typeof field(safe, 'freeTrialClaim') === 'object'
-      ? field(safe, 'freeTrialClaim') : null,
+    freeTrialClaim: cleanFreeTrialClaim(field(safe, 'freeTrialClaim')),
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),

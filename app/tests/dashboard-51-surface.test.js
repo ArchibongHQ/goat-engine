@@ -344,3 +344,61 @@ test('sanitize hostile code getter fails closed, never throws', () => {
   assert.equal(cat.code, null);
   assert.equal(cat.loadUrl, null);
 });
+
+// Lane 4785: lane 4778 fresh review round 3 blocker. Prebuilt
+// derived containers and unknown top level fields rode verbatim
+// through sanitizeBoardPayload into a signed bundle payload.
+test('sanitize drops derived containers and unknown top level fields', () => {
+  const clean = sanitizeBoardPayload({
+    date: '2026-12-28', categoryVersion: 'approved-13-v1',
+    categories: [{ category: 'steady_5', code: 'STEADY5', legs: 5 }],
+    board51: [{ category: 'bold_10', code: BAD, loadUrl: 'javascript:alert(1)' }],
+    dailyReport: { categories: [{ category: 'bold_10', code: BAD }] },
+    specialist: { categories: [{ category: 'bold_10', code: BAD }] },
+    fixtures: [{ name: BAD, code: BAD }], coverage: { note: BAD },
+    freeTrialClaim: { code: BAD }, note: BAD, evil: BAD,
+    selections: [{ fixtureId: 'sr:match:1', home: 'A', away: 'B',
+      market: 'Over 1.5', pick: 'Over 1.5', odds: 1.4, confidence: 0.8,
+      rationale: 'Both sides score often.', labels: [], code: BAD }],
+    earlyReport: { date: '2026-12-28', note: BAD, code: BAD },
+    codes: { date: '2026-12-28', codes: { steady_5: 'STEADY5', bold_10: BAD },
+      slips: [{ category: 'steady_5', code: 'STEADY5', legs: 5 },
+        { category: 'bold_10', code: BAD, legs: 10 }] },
+    verdicts: { date: '2026-12-28', verdicts: [{ eventId: 'e1',
+      home: 'A', away: 'B', verdict: 'SELECTION', market: 'Over 1.5',
+      outcome: 'Over', odds: 1.4, rationale: 'Story.', note: BAD }] },
+  });
+  const text = JSON.stringify(clean);
+  assert.ok(!text.includes('alert(1)'), text.slice(0, 400));
+  assert.ok(!('board51' in clean));
+  assert.ok(!('dailyReport' in clean));
+  assert.ok(!('specialist' in clean));
+  assert.ok(!('fixtures' in clean) && !('coverage' in clean));
+  assert.ok(!('freeTrialClaim' in clean) && !('evil' in clean));
+  assert.equal(clean.categoryVersion, 'approved-13-v1');
+  assert.equal(clean.categories[0].loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=STEADY5');
+  assert.equal(clean.selections[0].rationale, 'Both sides score often.');
+  assert.equal(clean.codes.codes.steady_5, 'STEADY5');
+  assert.ok(!('bold_10' in clean.codes.codes));
+  assert.equal(clean.verdicts.verdicts[0].eventId, 'e1');
+});
+
+test('feed fences fixtures coverage and claim on published board', () => {
+  const view = boardForTier({ status: 'published', date: '2026-12-28',
+    slips: [{ category: 'steady_5', name: 'Steady 5', code: 'STEADY5',
+      legs: 5, status: 'booked' }],
+    fixtures: [{ eventId: 'e1', home: BAD, away: 'B', league: 'L',
+      decision: 'selection', pick: 'Over 1.5', odds: 1.4,
+      confidencePct: 80, rationale: BAD, code: BAD, loadUrl: BAD }],
+    coverage: { status: 'complete', complete: true, note: BAD,
+      counts: { expected: 1, accounted: 1, selections: 1, noBets: 0,
+        problems: 0 } },
+    freeTrialClaim: { category: 'three_odds', code: BAD, note: BAD },
+    counts: { fixtures: 1, selections: 1, noBets: 0, bookedSlips: 1 } },
+  'odogwu');
+  assert.ok(!JSON.stringify(view).includes('alert(1)'));
+  assert.equal(view.fixtures[0].eventId, 'e1');
+  assert.equal(view.coverage.status, 'complete');
+  assert.equal(view.freeTrialClaim, null);
+});
