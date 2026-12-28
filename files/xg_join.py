@@ -50,7 +50,9 @@ import argparse
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 from datetime import date, datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -365,6 +367,47 @@ def _xg_zero_record(coverage, failures=None):
     }
 
 
+def _atomic_write_json(path, obj):
+    """Write JSON through an exclusive temp inode, then replace.
+
+    A crash mid-write never leaves a half-written coverage file
+    behind, and a fixed temp name could be planted as a hardlink or
+    symlink and written through, so the temp file is created
+    exclusively in the target folder, flushed and fsynced, given the
+    existing file mode with special bits masked (0o644 for a new
+    file or a symlink target), then moved over the target with
+    os.replace. The byte format is unchanged: indent 1, key order
+    kept, default ascii escaping, no trailing newline. A failure
+    removes only this temp and keeps the old target, under the
+    existing contract: errors propagate to the caller, which still
+    catches OSError and ValueError, so nothing new is swallowed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".coverage-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
 def _publish_xg_zero(run_dir, coverage, failures=None):
     """Put the loud zero record in coverage, coverage.json, health.
 
@@ -383,10 +426,7 @@ def _publish_xg_zero(run_dir, coverage, failures=None):
         if isinstance(existing, dict):
             record["coverage_json_updated"] = True
             existing["xg_enrichment_failed"] = record
-            tmp = coverage_path + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(existing, f, indent=1)
-            os.replace(tmp, coverage_path)
+            _atomic_write_json(coverage_path, existing)
     except (OSError, ValueError):
         record["coverage_json_updated"] = False
     try:
