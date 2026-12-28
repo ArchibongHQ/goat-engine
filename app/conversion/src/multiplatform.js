@@ -64,6 +64,13 @@ function validCode(value) {
 // minted or carrying raw platform text into a caller message.
 const MAX_IDENTITY_TEXT = 256;
 const MAX_ECHO_TEXT = 120;
+// Echo input is bounded before any pattern runs, since the output
+// is capped at MAX_ECHO_TEXT. A crafted dotted field from the
+// resolver otherwise hangs echo shaping inside exactReload after
+// a code was minted, because the URL pattern is quadratic on
+// dotted text. Honest fixture, market and outcome text is far
+// shorter than this bound.
+const MAX_ECHO_INPUT = 512;
 // Echoed dropped and extra legs are capped by count as well as by
 // field length, so a reload with thousands of extra rows cannot
 // hand back a result sized by the platform response. The full
@@ -105,46 +112,55 @@ function safeItems(arr) {
 }
 
 // Check legs are echoed to callers, so each field is bounded and
-// sanitised. Control characters become spaces; format, bidi, zero
-// width, private use, unassigned and default ignorable characters
-// are removed; URL shapes are removed whatever the host shape: a
-// scheme followed by a slash or backslash run, a web scheme
-// (http, https, ws, wss) after its colon, a protocol-relative
-// (double slash or double backslash) or www prefix removes the
-// whole non-space token, and user at a single label, dotted,
-// IPv4 or bracketed host, bare host with an alphabetic final
-// label, bare IPv4 including shorthand, hex and single integer
-// forms of six or more digits and one character final label
-// hosts with a slash, backslash, port, query or fragment
-// suffix, each allowing trailing dots and hyphen, underscore
-// or tilde separators before the suffix, and bracketed IPv6
-// hosts including an IPv4 tail, an IPvFuture form and an
-// optional zone identifier remove too, so a short hostile
-// extra leg cannot
-// plant a tappable link or a
-// direction override beside the withheld result. Honest dotted
-// text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3
-// and Over 1.5 stays unchanged, as do the type:3;param:0
-// specifier and a 15:00 clock time. A single integer host of
-// fewer than six digits, such as 12345/evil, stays by name as
-// a stated limit, so honest fraction text is never stripped.
-// Unknown scheme tokens without a slash, such as sms:, stay
-// by name. Text is folded with unicode NFKC first, so
-// fullwidth host letters and digits read as the plain host a
-// URL parser would see and strip the same way. Ideographic
-// full stops and commas read as a plain dot before the URL
-// pattern, so they join host labels instead of vanishing, and
-// unicode slash lookalikes count as a suffix separator.
-// Honest ideographic punctuation in echoed text reads as a
-// dot, echo shaping only.
-// Identity comparison already ran on the full values; this only
-// shapes what is handed back.
-const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\uff0e]/gu;
-const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\d{1,3}){0,3}|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|(?:[^\s@]+@)?[a-z0-9_-]+\.[a-z]\.*[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*|[^\s@]+@[a-z0-9_-]+(?!\.[a-z0-9_-])\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|(?:[^\s@]+@)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.[a-z]{2,}\.*(?:[-_~.]*[:/?#\\⁄∕⧸∖⧵][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
+// sanitised. Input is bounded before any pattern runs. Control
+// characters, C0, DEL and C1 alike, become spaces; format, bidi,
+// zero width, private use, unassigned and default ignorable
+// characters are removed; URL shapes are removed whatever the
+// host shape: a scheme followed by a slash or backslash run, a
+// web scheme (http, https, ws, wss) after its colon, a
+// protocol-relative (double slash or double backslash) or www
+// prefix removes the whole non-space token, and user at a single
+// label, dotted, IPv4 or bracketed host, bare host with an
+// alphabetic final label, bare IPv4 including shorthand, hex and
+// single integer forms of six or more digits and one character
+// final label hosts with a slash, backslash, port, query or
+// fragment suffix, each allowing trailing dots and a run of
+// punctuation or symbol separators before the suffix, and
+// bracketed IPv6 hosts including an IPv4 tail with any number
+// of numeric segments, an IPvFuture form and an optional zone
+// identifier remove too, so a short hostile extra leg cannot
+// plant a tappable link or a direction override beside the
+// withheld result. Host labels allow unicode letters and marks,
+// so accented and homoglyph labels strip whole, and empty
+// labels between dots strip when a suffix follows. Honest dotted
+// text such as St. Johnstone, A.B. Copenhagen, Version 1.2.3,
+// U.S. Soccer, 1. FC Köln and Over 1.5 stays unchanged, as do
+// the type:3;param:0 specifier and a 15:00 clock time. A single
+// integer host of fewer than six digits, such as 12345/evil,
+// stays by name as a stated limit, so honest fraction text is
+// never stripped. Unknown scheme tokens without a slash, such
+// as sms:, stay by name. Text is folded with unicode NFKC first,
+// so fullwidth host letters and digits read as the plain host a
+// URL parser would see and strip the same way. Dot lookalikes,
+// ideographic, Armenian, Ethiopic, Mongolian, Myanmar, Syriac,
+// runic, middle dot and hyphenation point forms alike, read as
+// a plain dot before the URL pattern, so they join host labels
+// instead of vanishing, and one slash lookalike class counts as
+// a suffix separator for every suffix shape. Honest dot
+// lookalike punctuation in echoed text reads as a dot, dash,
+// tilde and low line lookalikes read as the plain separator,
+// echo shaping only. Identity comparison already ran on the full
+// values; this only shapes what is handed back.
+const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\ufe00-\ufe0f\uffa0\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\uff0e]/gu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2}|www\.)[^\s]*|\b(?:https?|wss?):[^\s]*|(?:[^\s@]+@)?\[(?:[0-9a-f:]+(?:\.\d{1,3})*|v[0-9a-f]+\.[a-z0-9._~-]+)(?:%(?:25)?[a-z0-9._~-]*)?\]\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){3}\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?\b\d{1,3}(?:\.\d{1,3}){1,2}\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|(?:[^\s@]+@)?\b(?:0x[0-9a-f]+(?:\.(?:0x[0-9a-f]+|\d{1,3})){0,3}|\d{6,})\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|(?:[^\s@]+@)?(?:[\p{L}\p{M}0-9_-]+\.+)+[\p{L}\p{M}]\.*[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*|[^\s@]+@[\p{L}\p{M}0-9_-]+(?!\.+[\p{L}\p{M}0-9_-])\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|(?:[^\s@]+@)?(?:[\p{L}\p{M}0-9_-]+\.+)+[\p{L}\p{M}]{2,}\.*(?:[\p{P}\p{S}]*[:/?#\\\u2044\u2215\u2216\u2571\u2572\u27cb\u27cd\u29f5\u29f6\u29f7\u29f8][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/giu;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
-    ? v.normalize('NFKC').replace(/[\u3002\u3001]/g, '.')
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    ? v.slice(0, MAX_ECHO_INPUT)
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .replace(/\u223c/g, '~').replace(/\u2017/g, '_')
+      .normalize('NFKC')
+      .replace(/[\u00b7\u0589\u0701\u0702\u104a\u104b\u1362\u16eb\u16ec\u1803\u2024\u2027\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64]/g, '.')
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')
       .replace(ECHO_URL_RE, ' ')
       .replace(/ {2,}/g, ' ').trim()

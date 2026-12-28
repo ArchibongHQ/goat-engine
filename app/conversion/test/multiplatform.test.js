@@ -747,3 +747,95 @@ test('check leg echo strips dotted userinfo, bracketed and separator host forms,
   assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - A.B. Copenhagen');
   assert.equal(r.check.extra[0].market, 'Over 1.5');
 });
+
+test('check leg echo strips dot and slash lookalike, invisible, accented and C1 forms, honest text unchanged', async () => {
+  const hostiles = [
+    'evil\u2024com/evil', 'evil\u00b7com/evil', 'evil\u2027com/evil',
+    'evil\u30fbcom/evil', 'evil\ufe52com/evil',
+    'evil\u034f.com/evil', 'evil\u0301.com/evil', 'evil\u180e.com/evil',
+    'evil\u115f.com/evil',
+    'ev\u00edl.com/evil', 'evil.c\u00f6m/evil',
+    '127.1\u29f6evil', '2130706433\u29f7evil', 'evil.a\u2571evil',
+    '0x7f.1\u29f6evil',
+    'evil.com+\\evil', 'evil.com=\\evil', 'evil.com;\\evil', 'evil.com,\\evil',
+    'evil.com!\\evil', 'evil.com$\\evil', 'evil.com&\\evil', "evil.com'\\evil",
+    'evil.com(\\evil', 'evil.com)\\evil', 'evil.com*\\evil', 'evil.com<\\evil',
+    'evil.com>\\evil', 'evil.com|\\evil', 'evil.com^\\evil', 'evil.com`\\evil',
+    'evil.com{\\evil', 'evil.com}\\evil', 'evil.com"\\evil',
+    'evil.com\u2010\\evil', 'evil.com\u2011\\evil', 'evil.com\u2012\\evil',
+    'evil.com\u2013\\evil', 'evil.com\u2014\\evil', 'evil.com\u2015\\evil',
+    'evil.com\u2212\\evil', 'evil.com\u223c\\evil', 'evil.com\u2017\\evil',
+    'evil.com\u2571evil', 'evil.com\u2572evil', 'evil.com\u29f6evil',
+    'evil.com\u29f7evil', 'evil.com\u27cbevil', 'evil.com\u27cdevil',
+    'evil\u0589com/evil', 'evil\u1362com/evil', 'evil\u1803com/evil',
+    'evil\u104acom/evil', 'evil\u0701com/evil', 'evil\u16ebcom/evil',
+    'evil..com\\evil', 'evil...com/evil', 'user.name@evil..com\\evil',
+    'evil.com..\\evil', '[::1]..\\evil',
+    'ev\u00efl.com/evil', '\u0435vil.com/evil', 'evil.c\u00f6m/evil',
+    '[::ffff:127.0.0.1.5]/evil',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('127'), text);
+    assert.ok(!text.includes('2130706433'), text);
+  }
+  const c1 = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'Home\u009b31mred', Opp2: 'Away\u0085Town', MarketName: 'W2', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const rc = await createOnexbetAdapter({ brand: 'Helabet', transport: c1, resolveLeg: async () => resolved }).create([leg]);
+  assert.ok(!/[\u0080-\u009f]/.test(JSON.stringify(rc.check.extra)), JSON.stringify(rc.check.extra));
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'Atl\u00e9tico Madrid', Opp2: 'St. Johnstone', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'Atl\u00e9tico Madrid - St. Johnstone');
+  const honest2 = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: '1. FC K\u00f6ln', Opp2: 'U.S. Soccer', MarketName: 'Over 1.5, Under 2.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r2 = await createOnexbetAdapter({ brand: 'Helabet', transport: honest2, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r2.check.extra[0].fixtureId, '1. FC K\u00f6ln - U.S. Soccer');
+  assert.equal(r2.check.extra[0].market, 'Over 1.5, Under 2.5');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});
+
+test('check leg echo input is bounded before the URL pattern, dotted repeat stays fast', async () => {
+  const huge = 'a.'.repeat(5000);
+  const hugeLeg = { fixtureId: huge, market: '1X2', specifier: '', outcome: 'W2' };
+  const hugeResolved = { ...resolved, reloadLeg: { fixtureId: huge, market: 'W2', specifier: 'type:3;param:0', outcome: 'W2' } };
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const started = Date.now();
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => hugeResolved }).create([hugeLeg]);
+  const elapsed = Date.now() - started;
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+  assert.ok(r.check.dropped[0].fixtureId.length <= 120, r.check.dropped[0].fixtureId);
+  assert.ok(elapsed < 1000, `echo shaping took ${elapsed}ms`);
+});
