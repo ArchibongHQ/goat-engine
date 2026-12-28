@@ -113,3 +113,78 @@ test('onexbet resolver identity mismatch refuses before any request', async () =
   assert.equal(r.status, 'refused');
   assert.equal(called, 0);
 });
+
+test('onexbet hostile booking code shape withheld, error flag bounded', async () => {
+  const mk = (saved) => ({ async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return saved;
+    return { Success: true, Value: { Events: [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 }] } };
+  } });
+  for (const code of ['A&coupon-code=OTHER#x', '../../evil?x=1', 'AB CD', '<script>ABC</script>', 'A'.repeat(65)]) {
+    const a = createOnexbetAdapter({ brand: 'Helabet', transport: mk({ Value: code, Success: true }), resolveLeg: async () => resolved });
+    const r = await a.create([leg]);
+    assert.equal(r.status, 'failed', code);
+    assert.equal(r.code, null);
+    assert.equal(r.link, null);
+  }
+  const bad = createOnexbetAdapter({ brand: 'Helabet', transport: mk({ Success: false, ErrorCode: '<script>' + 'x'.repeat(500) }), resolveLeg: async () => resolved });
+  const r = await bad.create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.ok(r.flags.join(' ').length < 80);
+  assert.ok(!r.flags.join(' ').includes('<'));
+});
+
+test('betika hostile booking code shape withheld', async () => {
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const transport = { async request(req) {
+    if (req.path.includes('encode')) return { code: '../../evil?x=1' };
+    return { data: [{ home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: '1' }] };
+  } };
+  const r = await createBetikaAdapter({ transport, resolveLeg: async () => sel }).create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+  assert.equal(r.link, null);
+});
+
+test('resolver reload fixture must bind to requested leg before any request', async () => {
+  let called = 0;
+  const transport = { async request() { called++; } };
+  const wrong = { ...resolved, reloadLeg: { ...reloadLeg, fixtureId: 'Arsenal - Liverpool' } };
+  const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => wrong }).create([leg]);
+  assert.equal(r1.status, 'refused');
+  const selWrong = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Arsenal - Liverpool', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const r2 = await createBetikaAdapter({ transport, resolveLeg: async () => selWrong }).create([leg]);
+  assert.equal(r2.status, 'refused');
+  assert.equal(called, 0);
+});
+
+test('SaveCoupon payload refuses hostile numerics by name', () => {
+  for (const bad of [
+    { ...resolved, coef: Infinity }, { ...resolved, coef: NaN },
+    { ...resolved, type: 0 }, { ...resolved, type: -5 }, { ...resolved, type: 1.5 },
+    { ...resolved, param: '4.5' }, { ...resolved, param: Infinity }, { ...resolved, param: NaN },
+  ]) {
+    assert.throws(() => buildSaveCouponPayload(237, [bad]));
+  }
+  const ok = buildSaveCouponPayload(237, [{ ...resolved, type: 180, param: 4.5 }]);
+  assert.equal(ok.Events[0].Param, 4.5);
+});
+
+test('duplicate reload leg is not exact in either adapter', async () => {
+  const ev = { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 };
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [ev, ev] } };
+  } };
+  const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r1.status, 'failed');
+  assert.equal(r1.code, null);
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const row = { home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: '1' };
+  const bt = { async request(req) {
+    if (req.path.includes('encode')) return { code: 'KMLSec' };
+    return { data: [row, row] };
+  } };
+  const r2 = await createBetikaAdapter({ transport: bt, resolveLeg: async () => sel }).create([leg]);
+  assert.equal(r2.status, 'failed');
+  assert.equal(r2.code, null);
+});

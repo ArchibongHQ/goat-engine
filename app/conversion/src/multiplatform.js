@@ -45,6 +45,48 @@ export const PLATFORM_PROOF = Object.freeze({
   localShapeOnly: Object.freeze(['Bet9ja', '1xBet', 'BetKing', 'MSport', 'Betano', 'Premier Bet']),
 });
 
+// Booking code shape shared by both adapters. Discovery codes are
+// short alphanumeric tokens (HHZJL, KMLSec). Anything outside this
+// bounded shape is withheld, never interpolated into a link, so a
+// hostile code cannot add a second query parameter or walk the
+// share path. The link still encodes the validated code.
+export const BOOKING_CODE_RE = /^[A-Za-z0-9_-]{3,64}$/;
+
+function validCode(value) {
+  const code = typeof value === 'string' ? value.trim() : '';
+  return BOOKING_CODE_RE.test(code) ? code : '';
+}
+
+// Error flags carry shape only. A platform error code is echoed
+// only as a bounded integer or short token, never raw text.
+function errorFlag(value) {
+  if (Number.isSafeInteger(value)) return `error-${value}`;
+  if (typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value.trim())) {
+    return `error-${value.trim()}`;
+  }
+  return 'error-unknown';
+}
+
+// Reload fixture identity binds to the requested leg before any
+// request. Market and outcome naming differ by platform and stay
+// in the reload leg, but the fixture must be the fixture asked
+// for, or a resolver mapping to another match self-verifies.
+function fixtureBinds(leg, resolved) {
+  const want = typeof leg?.fixtureId === 'string' ? leg.fixtureId.trim().toLowerCase() : '';
+  const got = typeof resolved?.reloadLeg?.fixtureId === 'string'
+    ? resolved.reloadLeg.fixtureId.trim().toLowerCase() : '';
+  return want !== '' && got === want;
+}
+
+// Exact reload also means counts match. verifyReload keys legs in
+// a map, so a duplicated reload leg would otherwise read complete
+// with more legs back than were saved.
+function exactReload(expectedLegs, reloadedLegs) {
+  const check = verifyReload(expectedLegs, reloadedLegs);
+  const countsMatch = check.reloaded === check.expected;
+  return { ...check, complete: check.complete && countsMatch, proven: check.proven && countsMatch };
+}
+
 function refuseCredentials(obj, what) {
   if (obj && ('credentials' in obj || 'password' in obj || 'session' in obj || 'stake' in obj)) {
     throw new Error(`${what} must never carry credentials or a stake`);
@@ -60,14 +102,19 @@ export function buildSaveCouponPayload(partner, resolvedLegs) {
   const Events = resolvedLegs.map((r) => {
     if (r?.kind !== 3) throw new Error('Kind must be 3 (pre-match) or reload fails with 159271');
     if (!Number.isSafeInteger(r.gameId) || r.gameId <= 0) throw new Error('gameId must be a positive integer');
-    if (![1, 2, 3].includes(r.type) && !Number.isSafeInteger(r.type)) throw new Error('selection type required');
-    if (!(typeof r.coef === 'number' && r.coef > 1)) throw new Error('coef must be a number above 1');
+    if (!Number.isSafeInteger(r.type) || r.type <= 0) throw new Error('selection type must be a positive integer');
+    if (!(typeof r.coef === 'number' && Number.isFinite(r.coef) && r.coef > 1)) throw new Error('coef must be a finite number above 1');
+    const param = r.param ?? 0;
+    if (!(typeof param === 'number' && Number.isFinite(param))) throw new Error('selection param must be a finite number');
     return {
-      GameId: r.gameId, Type: r.type, Coef: r.coef, Param: r.param ?? 0,
+      GameId: r.gameId, Type: r.type, Coef: r.coef, Param: param,
       PV: null, PlayerId: 0, Kind: 3, InstrumentId: 0, Seconds: 0,
       Price: 0, Expired: 0, PlayersDuel: [],
     };
   });
+  // Summ is the coupon shape field from the discovery capture.
+  // Anonymous coupon creation places no stake; slot proof shows
+  // the capture before any live claim.
   return { notWait: true, CheckCf: 1, partner, AntiExpressCoef: 4, Summ: 1000, Events, Vid: 0 };
 }
 
@@ -76,7 +123,7 @@ export function buildSaveCouponPayload(partner, resolvedLegs) {
 // on target, so both belong in identity. A label-only match would
 // let a moved line pass as exact, which booking must never allow.
 export function onexbetReloadSpecifier(type, param) {
-  if (!Number.isSafeInteger(type)) throw new Error('selection type required for exact reload identity');
+  if (!Number.isSafeInteger(type) || type <= 0) throw new Error('selection type required for exact reload identity');
   if (!(typeof param === 'number' && Number.isFinite(param))) {
     throw new Error('selection param required for exact reload identity');
   }
@@ -130,6 +177,9 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
         // Resolver identity must agree with the selection being saved,
         // checked before any request so a mismatched mapping mints
         // no code at all.
+        if (!fixtureBinds(leg, r)) {
+          return { status: 'refused', code: null, link: null, flags: ['leg-fixture-mismatch', 'refuse-whole'] };
+        }
         if (r.reloadLeg?.specifier !== onexbetReloadSpecifier(r.type, r.param ?? 0)) {
           return { status: 'refused', code: null, link: null, flags: ['leg-identity-mismatch', 'refuse-whole'] };
         }
@@ -139,19 +189,20 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
         method: 'POST', path: '/service-api/LiveBet/Open/SaveCoupon', headers,
         body: buildSaveCouponPayload(cfg.partner, resolved),
       });
-      const code = typeof saved?.Value === 'string' ? saved.Value.trim() : '';
+      const code = validCode(saved?.Value);
       if (!saved?.Success || !code) {
-        return { status: 'failed', code: null, link: null, flags: ['save-failed', `error-${saved?.ErrorCode ?? 'unknown'}`] };
+        const shape = saved?.Success ? 'code-shape-invalid' : errorFlag(saved?.ErrorCode);
+        return { status: 'failed', code: null, link: null, flags: ['save-failed', shape, 'code-withheld'] };
       }
       const loaded = await transport.request({
         method: 'POST', path: '/service-api/LiveBet/Open/GetCoupon', headers,
         body: { guid: code, coefViewId: 0, lng: 'en', partner: cfg.partner },
       });
-      const check = verifyReload(resolved.map((r) => r.reloadLeg), parseGetCoupon(loaded));
+      const check = exactReload(resolved.map((r) => r.reloadLeg), parseGetCoupon(loaded));
       if (!check.complete) {
         return { status: 'failed', code: null, link: null, check, flags: ['reload-not-exact', 'code-withheld', 'refuse-whole'] };
       }
-      return { status: 'complete', code, link: `${cfg.base}/en?coupon-code=${code}`, check, flags: ['reload-verified'] };
+      return { status: 'complete', code, link: `${cfg.base}/en?coupon-code=${encodeURIComponent(code)}`, check, flags: ['reload-verified'] };
     },
   });
 }
@@ -203,6 +254,9 @@ export function createBetikaAdapter({ transport, resolveLeg } = {}) {
       for (const leg of legs) {
         const r = await resolveLeg(structuredClone(leg));
         if (!r) return { status: 'refused', code: null, link: null, flags: ['leg-unresolved', 'refuse-whole'] };
+        if (!fixtureBinds(leg, r)) {
+          return { status: 'refused', code: null, link: null, flags: ['leg-fixture-mismatch', 'refuse-whole'] };
+        }
         resolved.push(r);
       }
       const encoded = await transport.request({
@@ -210,17 +264,17 @@ export function createBetikaAdapter({ transport, resolveLeg } = {}) {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: buildBetikaEncodePayload(resolved),
       });
-      const code = typeof encoded?.code === 'string' ? encoded.code.trim() : '';
-      if (!code) return { status: 'failed', code: null, link: null, flags: ['encode-failed'] };
+      const code = validCode(encoded?.code);
+      if (!code) return { status: 'failed', code: null, link: null, flags: ['encode-failed', 'code-shape-invalid', 'code-withheld'] };
       const decoded = await transport.request({
         method: 'GET', path: `/v2/share/decode?code=${encodeURIComponent(code)}&src=MOBILE_WEB`,
         headers: { Accept: 'application/json' }, body: null,
       });
-      const check = verifyReload(resolved.map((r) => r.reloadLeg), parseBetikaDecode(decoded));
+      const check = exactReload(resolved.map((r) => r.reloadLeg), parseBetikaDecode(decoded));
       if (!check.complete) {
         return { status: 'failed', code: null, link: null, check, flags: ['reload-not-exact', 'code-withheld', 'refuse-whole'] };
       }
-      return { status: 'complete', code, link: `${BETIKA_BASE}/share/${code}`, check, flags: ['reload-verified', 'browser-page-transport'] };
+      return { status: 'complete', code, link: `${BETIKA_BASE}/share/${encodeURIComponent(code)}`, check, flags: ['reload-verified', 'browser-page-transport'] };
     },
   });
 }
