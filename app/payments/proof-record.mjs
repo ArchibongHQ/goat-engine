@@ -66,6 +66,12 @@
 // shared reference off the current path snapshots normally;
 // only a true cycle refuses. A dispute resolve webhook beside
 // charge success reads not proven.
+//
+// Lane 4727, from the lane 4723 round 6 review: a kept date must
+// exist on the calendar, leap year aware, so an invalid date
+// refuses instead of rolling into the next month. A dispute
+// result of resolved reads not proven, like the resolve webhook,
+// because resolved can close against the merchant.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -146,11 +152,18 @@ const isDateText = (v) => {
   if (!isText(v)) return false;
   const parts = ISO_DATE.exec(v);
   if (!parts) return false;
-  const [, , month, day, hour, minute, second] = parts;
-  if (+month < 1 || +month > 12 || +day < 1 || +day > 31
+  const [, yearText, month, day, hour, minute, second] = parts;
+  if (+month < 1 || +month > 12 || +day < 1
     || (hour !== undefined && +hour > 23)
     || (minute !== undefined && +minute > 59)
     || (second !== undefined && +second > 59)) return false;
+  // Date.parse rolls an invalid date into the next month, so the
+  // day must exist in its month, leap year aware.
+  const yearNum = +yearText;
+  const leap = yearNum % 4 === 0 && (yearNum % 100 !== 0 || yearNum % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30,
+    31, 31, 30, 31, 30, 31][+month - 1];
+  if (+day > daysInMonth) return false;
   const parsed = Date.parse(v);
   if (Number.isNaN(parsed)) return false;
   const year = new Date(parsed).getUTCFullYear();
@@ -457,7 +470,7 @@ function buildRecord(rawInput) {
   if (input.refundResult !== undefined && !refundSafe.includes(input.refundResult)) {
     verdictReasons.push('refund_reverses_payment');
   }
-  const disputeSafe = ['revoked', 'won', 'none', 'not_applicable', 'resolved'];
+  const disputeSafe = ['revoked', 'won', 'none', 'not_applicable'];
   if (input.disputeResult !== undefined && !disputeSafe.includes(input.disputeResult)) {
     verdictReasons.push('dispute_reverses_payment');
   }
@@ -488,8 +501,8 @@ function buildRecord(rawInput) {
     forgeryResult: new Set([...forgerySafe, 'accepted', 'granted']),
     refundResult: new Set([...refundSafe, 'refunded_full', 'refunded_partial',
       'processed', 'success', 'failed', 'pending']),
-    disputeResult: new Set([...disputeSafe, 'lost', 'chargeback', 'open',
-      'created', 'pending']),
+    disputeResult: new Set([...disputeSafe, 'resolved', 'lost',
+      'chargeback', 'open', 'created', 'pending']),
     readinessState: new Set(['ready', 'configured', 'not_ready', 'failed',
       'broken', 'down', 'degraded', 'unknown']),
     stepResult: new Set([...stepGood, 'failed', 'timeout', 'not_passed',
