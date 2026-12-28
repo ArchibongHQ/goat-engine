@@ -257,6 +257,14 @@ loadOnboarding();loadHelp();
 // 18 or older declaration; the app token it returns is stored as
 // goatToken, the same slot every other route already reads.
 let clerkCfg=null,clerkReady=false,clerkFlow=null;
+// ClerkJS exact pin, checked 28 December 2026. The bare @5 tag
+// resolves to the newest 5.x release on the day a user loads the
+// page, so sign-in could change with no diff in this repo. Upgrade
+// check: read Clerk release notes for a newer 5.x, bump this
+// version and the wiring test together, and prove one real sign-in
+// on the development instance before the bump lands. Moving to
+// ClerkJS 6 is a separate upgrade decision, not a pin bump.
+const CLERK_JS_VERSION='5.127.2';
 const clerkOut=m=>{$('clerkOut').textContent=m};
 const clerkButtons=on=>document.querySelectorAll('[data-action^="clerk"]').forEach(b=>{b.disabled=!on});
 function clerkDeclared(){return $('clerkLegal').checked||sessionStorage.getItem('goatClerkAge18')===(clerkCfg&&clerkCfg.legalVersion)}
@@ -277,7 +285,7 @@ async function initClerk(){try{const r=await api('/api/auth/clerk-config');clerk
 if(!clerkCfg.configured){clerkButtons(false);
 clerkOut('Clerk sign-in is not configured on this server yet. Missing env names: '+clerkCfg.missing.join(', ')+'. The local beta test account below still works on localhost.');return}
 const script=document.createElement('script');
-script.src='https://'+clerkCfg.frontendApi+'/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
+script.src='https://'+clerkCfg.frontendApi+'/npm/@clerk/clerk-js@'+CLERK_JS_VERSION+'/dist/clerk.browser.js';
 script.dataset.clerkPublishableKey=clerkCfg.publishableKey;
 script.onload=async()=>{try{await Clerk.load({});
 if(location.search.includes('__clerk'))await Clerk.handleRedirectCallback({afterSignInUrl:'/#account',afterSignUpUrl:'/#account'});

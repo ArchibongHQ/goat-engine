@@ -85,7 +85,16 @@ test('page carries social phone username buttons, disabled until configured', as
 test('app script exchanges the Clerk session token and stores the app token', () => {
   const js = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.ok(js.includes("api('/api/auth/clerk-config')"));
-  assert.ok(js.includes("'/npm/@clerk/clerk-js@5/dist/clerk.browser.js'"));
+  // Test-change-reason: the old assertion required the unpinned
+  // @5 tag, which is the defect lane 4456 gap 7 named. ClerkJS is
+  // pinned to one exact release, so sign-in cannot change with no
+  // diff in this repo. A version bump changes the pin and this
+  // assertion together, after the upgrade check in app.js.
+  assert.ok(js.includes("const CLERK_JS_VERSION='5.127.2'"));
+  assert.ok(js.includes("'/npm/@clerk/clerk-js@'+CLERK_JS_VERSION+'/dist/clerk.browser.js'"));
+  assert.ok(!js.includes('@clerk/clerk-js@5/'), 'bare major tag must never return');
+  const pin = js.match(/CLERK_JS_VERSION='([^']+)'/);
+  assert.match(pin[1], /^\d+\.\d+\.\d+$/, 'pin must be an exact three-part version');
   assert.ok(js.includes('data-clerk-publishable-key') || js.includes('clerkPublishableKey'));
   assert.ok(js.includes('authenticateWithRedirect'));
   assert.ok(js.includes('handleRedirectCallback'));
