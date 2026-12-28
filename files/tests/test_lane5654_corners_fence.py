@@ -16,6 +16,12 @@ Lane 5728 closes the two lane 5708 fresh review blockers:
 the printed card line scopes UNVERIFIABLE the same way the
 gate does, and corners identity reads the singular corner
 shape the market register owns, in both directions.
+
+Lane 5758 closes the three lane 5746 security blockers:
+card text judges stale through the one audit_stale
+definition, corners identity counts only real string family
+and market values, and non-dict rows fail closed without
+raising while a string gate label reads as one label.
 """
 import copy
 import os
@@ -155,6 +161,99 @@ class TestCardTextAndSingularCornerIdentity(unittest.TestCase):
         self.assertIn(
             "analysis only",
             board_presentation.card_text(row, NOW))
+
+
+class TestSecurityBlockersLane5758(unittest.TestCase):
+    def test_every_stale_spelling_fences_gate_reason_and_card(self):
+        shapes = (
+            {"evidence_audit_stale": True},
+            {"audit_stale": True},
+            {"gate_labels": ["evidence_audit_stale"]},
+            {"gate_labels": "evidence_audit_stale"},
+            {"goal_verifier": {
+                "action": "KEEP", "trigger": "NONE",
+                "evidence_audit": {"verdict": "UNVERIFIABLE",
+                                   "stale": True}}},
+            {"engine_selfcheck": {
+                "evidence_audit": {"verdict": "UNVERIFIABLE",
+                                   "evidence_stale": True}}},
+        )
+        for kw in shapes:
+            row = corners_row(**kw)
+            text = board_presentation.card_text(row, NOW)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW), kw)
+            self.assertIn(
+                "stale",
+                board_presentation.watchlist_reason(row, NOW), kw)
+            self.assertIn("stale", text, kw)
+            self.assertNotIn("printed ranking evidence", text, kw)
+            self.assertNotIn("does not fence it", text, kw)
+
+    def test_stale_not_supported_card_never_stays_in_slips(self):
+        row = corners_row(
+            audit_stale=True, evidence_verdict="NOT_SUPPORTED",
+            gate_labels=[],
+            goal_verifier={"evidence_audit": {
+                "verdict": "NOT_SUPPORTED"}})
+        text = board_presentation.card_text(row, NOW)
+        self.assertIn("stale", text)
+        self.assertNotIn("stays in slips", text)
+
+    def test_hostile_stale_values_do_not_split_card_from_gate(self):
+        for value in ("false", 1, [True]):
+            row = corners_row(evidence_audit_stale=value)
+            text = board_presentation.card_text(row, NOW)
+            self.assertTrue(
+                board_presentation.gate_pass(row, NOW), value)
+            self.assertNotIn(
+                "watchlist until a fresh exact audit", text, value)
+            self.assertIn("printed ranking evidence", text, value)
+
+    def test_padded_family_counts_both_directions(self):
+        for family in (" corner ", "Corner", "CORNERS",
+                       "\tcorners\n"):
+            row = corners_row(market="Total",
+                              market_family=family)
+            self.assertFalse(
+                board_presentation.audit_blocked(row), family)
+            unsigned = corners_row(
+                market="Total", market_family=family,
+                arbiter_final=False, arbiter=None)
+            self.assertIn(
+                "SUPPORTED",
+                board_presentation.watchlist_reason(
+                    unsigned, NOW), family)
+
+    def test_hostile_family_and_market_fail_closed(self):
+        for family in (["corner"], {"x": "corner"}, b"corner",
+                       123, True):
+            row = corners_row(market="Total Goals",
+                              market_family=family,
+                              specifier="total=2.5",
+                              outcome="Over 2.5")
+            self.assertTrue(
+                board_presentation.audit_blocked(row), family)
+        for market in (["Total Corner"],
+                       {"name": "Total Corner"},
+                       b"Total Corner", 123, None):
+            row = corners_row(market=market,
+                              market_family="goals",
+                              specifier="total=2.5",
+                              outcome="Over 2.5")
+            self.assertTrue(
+                board_presentation.audit_blocked(row), market)
+            self.assertIn(
+                "analysis only",
+                board_presentation.card_text(row, NOW), market)
+
+    def test_non_dict_rows_fail_closed_without_raising(self):
+        for bad in (None, {}, [], "corner", 123, True):
+            self.assertIsInstance(
+                board_presentation.audit_blocked(bad), bool)
+            self.assertFalse(board_presentation.arbiter_final(bad))
+            self.assertFalse(board_presentation.audit_stale(bad))
+            self.assertFalse(board_presentation._is_corners(bad))
 
 
 if __name__ == "__main__":

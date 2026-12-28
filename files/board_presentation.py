@@ -332,9 +332,18 @@ def started(v, booking_time):
 
 def _labels(v):
     out = []
+    if not isinstance(v, dict):
+        return out
     for key in ("labels", "gate_labels"):
-        val = (v or {}).get(key)
-        if isinstance(val, (list, tuple)):
+        val = v.get(key)
+        if isinstance(val, str):
+            # One string is one label, the same reading
+            # leg_parity.gate_label_list applies on the slip
+            # side, lane 5758: a string stale label must not
+            # evade the board stale fence.
+            if val.strip():
+                out.append(val.strip())
+        elif isinstance(val, (list, tuple)):
             out.extend(str(x) for x in val)
     return out
 
@@ -348,6 +357,10 @@ def arbiter_final(v):
     it never proves a signed final. An explicit false stamp
     wins over a copied source label.
     """
+    if not isinstance(v, dict):
+        # A non-dict row carries no signed identity, lane
+        # 5758: fail closed instead of raising.
+        return False
     try:
         import leg_parity
         return leg_parity.arbiter_final(v)
@@ -435,7 +448,7 @@ def audit_state(v):
     NOT_SUPPORTED recorded in any location wins as the label,
     fail closed. Header, cards, headline pool and slip pool
     all read this one label, so they cannot disagree."""
-    v = v or {}
+    v = v if isinstance(v, dict) else {}
     direct = []
     for key in ("evidence_audit_accepted_verdict",
                 "evidence_audit_verdict", "evidence_verdict",
@@ -531,13 +544,15 @@ def audit_stale(v):
     """Stale evidence audit, wherever recorded. A stale audit
     judged a different pick, so it never slips: a fresh audit on
     the exact final leg is required first, fail closed."""
-    v = v or {}
+    v = v if isinstance(v, dict) else {}
     if v.get("evidence_audit_stale") is True \
             or v.get("audit_stale") is True \
             or "evidence_audit_stale" in _labels(v):
         return True
     for block in ("engine_selfcheck", "goal_verifier"):
-        audit = ((v.get(block) or {}).get("evidence_audit") or {})
+        holder = v.get(block)
+        audit = (holder.get("evidence_audit")
+                 if isinstance(holder, dict) else None) or {}
         if isinstance(audit, dict) and (
                 audit.get("evidence_stale") is True
                 or audit.get("stale") is True):
@@ -584,12 +599,22 @@ def _is_corners(v):
     the card fence can never split from the register on the
     singular shape in either direction, lane 5728: a signed
     singular final ships, and an unsigned singular leg still
-    needs a SUPPORTED audit.
+    needs a SUPPORTED audit. Only real string values count,
+    lane 5758: the family stamp stripped and lowercased, and
+    a real string market name. Containers, bytes, numbers
+    and booleans fail closed as not corners, so a malformed
+    row can never gain the exemption from a representation,
+    and an honest padded stamp still counts.
     """
-    fam = str((v or {}).get("market_family")
-              or (v or {}).get("family") or "").lower()
-    return fam in ("corner", "corners") or "corner" in str(
-        (v or {}).get("market") or "").lower()
+    if not isinstance(v, dict):
+        return False
+    raw_fam = v.get("market_family") or v.get("family")
+    fam = raw_fam.strip().lower() \
+        if isinstance(raw_fam, str) else ""
+    market = v.get("market")
+    return fam in ("corner", "corners") or (
+        isinstance(market, str)
+        and "corner" in market.lower())
 
 
 def _is_clean_sheet(v):
@@ -1786,7 +1811,12 @@ def card_text(v, booking_time=None):
         "penalty of %.1f points, no edge claimed." % penalty_pts
         if below_floor else "")
     audit_note = ""
-    if v.get("evidence_audit_stale"):
+    # Lane 5758: stale judged through audit_stale, the one
+    # definition audit_blocked uses, before the signed
+    # branches below, so every stale spelling prints the
+    # watchlist line and a hostile stale value cannot split
+    # the card from the gate.
+    if audit_stale(v):
         audit_note = (" Evidence audit is stale for the final "
                       "pick and odds, so this pick is watchlist "
                       "until a fresh exact audit passes.")
