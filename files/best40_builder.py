@@ -20,6 +20,15 @@ identity. The combined category takes Oracle best 20 plus GOAT
 best 20 with one leg per fixture and refill. Agreement takes
 exact identity only, ranked by the weaker engine probability.
 
+Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
+into this builder are the midrank story percentile, Oracle rank
+field validation recomputed from leg fields with invalid fields
+named, deterministic duplicate fixture and final dedupe, rank
+rule and gate class printed on every row, agreement near reason
+classification with odds mismatch named, and combined refill
+census detail. Slice 1 input shape, wiring and expected return
+edge stay Muse. PR 1150 stays unmerged extraction source.
+
 Pure and deterministic: no file, network or clock reads. A leg
 whose origin is unknown, whose identity is incomplete, or
 whose booking identity fault is named is excluded and counted
@@ -28,6 +37,7 @@ invented. Oracle No bet contributes no Oracle leg and no
 agreement leg.
 """
 import copy
+import json
 import math
 
 CAP = 40
@@ -36,6 +46,28 @@ HALF = 20
 CATEGORIES = ("oracle_best_40", "goat_best_40",
               "oracle_goat_best_40", "agreement_best_40",
               "arbiter_best_40")
+
+GATE_CLASS = "optional"
+
+# Rank rule printed on every row so no reader guesses the order.
+RANK_RULES = {
+    "oracle_best_40": "oracle rank: data tier, story strength "
+                      "percentile inside its own story family, "
+                      "stats chance, event identity; fallback "
+                      "without strength: data tier, stats chance, "
+                      "delta, event identity",
+    "goat_best_40": "goat probability, then edge, kickoff, "
+                    "event identity",
+    "oracle_goat_best_40": "oracle best 20 by oracle rank plus "
+                           "goat best 20 by probability, one leg "
+                           "per fixture with refill from the "
+                           "same half",
+    "agreement_best_40": "weaker engine probability, then mean "
+                         "chance, edge, kickoff, event identity; "
+                         "exact identity only",
+    "arbiter_best_40": "arbiter final probability, then edge, "
+                       "kickoff, event identity",
+}
 
 
 def _num(value):
@@ -66,6 +98,40 @@ def _edge(leg):
 def _kickoff(leg):
     value = leg.get("kickoff")
     return str(value) if value else "9999"
+
+
+def _fixture_event(row):
+    """Event identity of a fixture row from its engine legs."""
+    for engine in ("goat", "oracle"):
+        leg = row.get(engine)
+        if isinstance(leg, dict) and leg.get("event_id"):
+            return str(leg["event_id"])
+    return None
+
+
+def _dedupe_rows(rows, event_of):
+    """One row per event identity, duplicates counted.
+
+    Duplicate rows would allow one fixture twice in one slip.
+    The kept row is chosen by canonical content, never input
+    position, so a shuffled input keeps the same row. Rows
+    without an event identity stay for the malformed path.
+    Returns (kept rows, duplicate count).
+    """
+    ordered = sorted(
+        rows, key=lambda row: (
+            event_of(row) or "",
+            json.dumps(row, sort_keys=True, default=str)))
+    kept, seen, duplicates = [], set(), 0
+    for row in ordered:
+        event = event_of(row)
+        if event is not None:
+            if event in seen:
+                duplicates += 1
+                continue
+            seen.add(event)
+        kept.append(row)
+    return kept, duplicates
 
 
 def _clean_leg(leg, engine, census):
@@ -114,14 +180,30 @@ def _ranked_probability(legs):
 def _ranked_oracle(legs, census):
     """Oracle rank method exactly, unrankable excluded named."""
     rankable = []
+    reasons = census.setdefault("unrankable_reasons", {})
     for leg in legs:
-        missing = [name for name in
-                   ("data_tier", "story_family", "p_stats", "delta_p")
-                   if leg.get(name) is None
-                   or (name != "story_family"
-                       and _num(leg.get(name)) is None)]
-        if leg.get("rankable") is False or missing:
+        # Recompute the rank gate from leg fields so a stale
+        # rankable flag cannot dress an invalid leg as rankable.
+        # Data tier is zero based in the slice 1 persisted shape.
+        invalid = []
+        tier = leg.get("data_tier")
+        if isinstance(tier, bool) or not isinstance(tier, int) \
+                or tier < 0:
+            invalid.append("data_tier")
+        family = leg.get("story_family")
+        if not isinstance(family, str) or not family.strip():
+            invalid.append("story_family")
+        p_stats = _num(leg.get("p_stats"))
+        if p_stats is None or not 0.0 < p_stats < 1.0:
+            invalid.append("p_stats")
+        if _num(leg.get("delta_p")) is None:
+            invalid.append("delta_p")
+        if leg.get("rankable") is False and not invalid:
+            invalid.append("rankable_flag")
+        if invalid:
             census["unrankable"] += 1
+            for name in invalid:
+                reasons[name] = reasons.get(name, 0) + 1
             continue
         rankable.append(leg)
     families = {}
@@ -133,12 +215,16 @@ def _ranked_oracle(legs, census):
         values.sort()
 
     def percentile(leg):
+        # Midrank percentile: equal strengths share one value and
+        # a family with one measured leg gives it 0.5, so a
+        # singleton family never inflates to the top.
         values = families.get(leg["story_family"]) or []
         strength = _num(leg.get("story_strength"))
         if strength is None or not values:
             return None
-        below_or_equal = sum(1 for v in values if v <= strength)
-        return below_or_equal / len(values)
+        below = sum(1 for v in values if v < strength)
+        equal = sum(1 for v in values if v == strength)
+        return (below + 0.5 * equal) / len(values)
 
     def key(leg):
         pct = percentile(leg)
@@ -155,10 +241,11 @@ def _ranked_oracle(legs, census):
     return sorted(rankable, key=key)
 
 
-def _row(legs, qualified, census, shortfall, notes):
+def _row(category, legs, qualified, census, shortfall, notes):
     return {"legs": legs, "qualified": qualified,
             "census": census, "shortfall": shortfall,
-            "notes": notes,
+            "notes": notes, "gate_class": GATE_CLASS,
+            "cap": CAP, "rank_rule": RANK_RULES[category],
             "leg_identities": [_identity(leg) for leg in legs]}
 
 
@@ -182,8 +269,11 @@ def build_best40(engine_legs_by_fixture, final_picks):
     """
     fixtures = [row for row in (engine_legs_by_fixture or [])
                 if isinstance(row, dict)]
+    fixtures, duplicate_fixtures = _dedupe_rows(
+        fixtures, _fixture_event)
     goat_census = {"unknown_origin": 0, "identity_fault": 0,
-                   "malformed": 0, "no_bet": 0}
+                   "malformed": 0, "no_bet": 0,
+                   "duplicate_fixtures": duplicate_fixtures}
     oracle_census = dict(goat_census, unrankable=0)
     goat_legs, oracle_legs = [], []
     for row in fixtures:
@@ -210,24 +300,29 @@ def build_best40(engine_legs_by_fixture, final_picks):
                      "the reason named, never ranked on probability"
                      % oracle_census["unrankable"])
     out["oracle_best_40"] = _row(
+        "oracle_best_40",
         legs, len(ranked_oracle), dict(oracle_census),
         _shortfall("Oracle only Best 40", legs, "oracle pool",
                    len(ranked_oracle)), notes)
 
     legs = ranked_goat[:CAP]
     out["goat_best_40"] = _row(
+        "goat_best_40",
         legs, len(ranked_goat), dict(goat_census),
         _shortfall("GOAT only Best 40", legs, "goat pool",
                    len(ranked_goat)), [])
 
-    out["oracle_goat_best_40"] = _combined(ranked_oracle, ranked_goat,
-                                           oracle_census, goat_census)
-    out["agreement_best_40"] = _agreement(fixtures)
+    out["oracle_goat_best_40"] = _combined(
+        ranked_oracle, ranked_goat, oracle_census, goat_census,
+        duplicate_fixtures)
+    out["agreement_best_40"] = _agreement(fixtures,
+                                          duplicate_fixtures)
     out["arbiter_best_40"] = _arbiter(final_picks)
     return out
 
 
-def _combined(ranked_oracle, ranked_goat, oracle_census, goat_census):
+def _combined(ranked_oracle, ranked_goat, oracle_census,
+              goat_census, duplicate_fixtures=0):
     """Oracle best 20 plus GOAT best 20, one leg per fixture.
 
     A shared fixture stays with the half where it ranks higher
@@ -249,37 +344,51 @@ def _combined(ranked_oracle, ranked_goat, oracle_census, goat_census):
     # widened by the collisions ahead of it. The greedy fill
     # below settles the rest by construction.
     oracle_keeps, goat_keeps = set(), set()
+    rank_ties = []
     for event in shared:
         if oracle_rank[event] < HALF and goat_rank[event] < HALF:
             if oracle_rank[event] <= goat_rank[event]:
                 oracle_keeps.add(event)
+                if oracle_rank[event] == goat_rank[event]:
+                    rank_ties.append(event)
             else:
                 goat_keeps.add(event)
 
-    def fill(ranked, keeps, taken):
+    refills = {"oracle": [], "goat": []}
+    collisions = {"oracle": [], "goat": []}
+
+    def fill(ranked, keeps, taken, half):
         legs = []
-        for leg in ranked:
+        for index, leg in enumerate(ranked):
             if len(legs) >= HALF:
                 break
             event = leg["event_id"]
-            if event in taken:
-                continue
-            if event in (oracle_keeps | goat_keeps) \
-                    and event not in keeps:
+            if event in taken or (
+                    event in (oracle_keeps | goat_keeps)
+                    and event not in keeps):
+                collisions[half].append(event)
                 continue
             legs.append(leg)
             taken.add(event)
+            if index >= HALF:
+                refills[half].append(event)
         return legs
 
     taken = set()
-    oracle_half = fill(ranked_oracle, oracle_keeps, taken)
-    goat_half = fill(ranked_goat, goat_keeps, taken)
+    oracle_half = fill(ranked_oracle, oracle_keeps, taken, "oracle")
+    goat_half = fill(ranked_goat, goat_keeps, taken, "goat")
     legs = oracle_half + goat_half
     census = {"oracle_pool": len(ranked_oracle),
               "goat_pool": len(ranked_goat),
               "oracle_half": len(oracle_half),
               "goat_half": len(goat_half),
               "shared_fixtures": len(oracle_keeps | goat_keeps),
+              "shared_fixture_ids": sorted(
+                  oracle_keeps | goat_keeps),
+              "rank_ties_kept_by_oracle": sorted(rank_ties),
+              "refills": refills,
+              "collisions_skipped": collisions,
+              "duplicate_fixtures": duplicate_fixtures,
               "oracle_unrankable": oracle_census["unrankable"]}
     short_parts = []
     if len(oracle_half) < HALF:
@@ -294,15 +403,18 @@ def _combined(ranked_oracle, ranked_goat, oracle_census, goat_census):
                  + "; ".join(short_parts)
                  + ", none padded across engines"
                  if short_parts else None)
-    return _row(legs, len(ranked_oracle) + len(ranked_goat),
+    return _row("oracle_goat_best_40", legs,
+                len(ranked_oracle) + len(ranked_goat),
                 census, shortfall, [])
 
 
-def _agreement(fixtures):
+def _agreement(fixtures, duplicate_fixtures=0):
     """Exact agreement only, weaker probability first."""
     census = {"exact": 0, "near_excluded": 0, "oracle_no_bet": 0,
               "goat_no_bet": 0, "unknown_origin": 0,
-              "identity_fault": 0, "malformed": 0}
+              "identity_fault": 0, "malformed": 0,
+              "duplicate_fixtures": duplicate_fixtures,
+              "near_reasons": {}}
     legs = []
     for row in fixtures:
         goat_raw, oracle_raw = row.get("goat"), row.get("oracle")
@@ -318,6 +430,15 @@ def _agreement(fixtures):
             continue
         if _identity(goat) != _identity(oracle):
             census["near_excluded"] += 1
+            if goat["market"] != oracle["market"]:
+                reason = "different_market"
+            elif (goat.get("specifier") or "") != \
+                    (oracle.get("specifier") or ""):
+                reason = "different_line"
+            else:
+                reason = "different_outcome"
+            near = census["near_reasons"]
+            near[reason] = near.get(reason, 0) + 1
             continue
         census["exact"] += 1
         detail = row.get("agreement") or {}
@@ -327,6 +448,15 @@ def _agreement(fixtures):
         leg["oracle_probability"] = oracle["probability"]
         leg["agreement_gap"] = abs(goat["probability"]
                                    - oracle["probability"])
+        leg["weaker_probability"] = min(goat["probability"],
+                                        oracle["probability"])
+        leg["mean_probability"] = (goat["probability"]
+                                   + oracle["probability"]) / 2.0
+        # Odds mismatch named with both odds. Oracle odds stay
+        # on the leg for booking, never silently replaced.
+        leg["odds_mismatch"] = (
+            [goat["odds"], oracle["odds"]]
+            if goat["odds"] != oracle["odds"] else None)
         leg["agreement_stamped"] = detail.get("stamped") is True
         leg["agreement_strong"] = detail.get("strong") is True
         legs.append(leg)
@@ -345,7 +475,7 @@ def _agreement(fixtures):
         notes.append("%d near agreement fixture(s) excluded, "
                      "exact identity only, never padded"
                      % census["near_excluded"])
-    return _row(legs, census["exact"], census,
+    return _row("agreement_best_40", legs, census["exact"], census,
                 _shortfall("Oracle and GOAT Agreement 40", legs,
                            "exact agreement pool from oracle pool",
                            census["exact"]),
@@ -355,12 +485,16 @@ def _agreement(fixtures):
 def _arbiter(final_picks):
     """Arbiter final signed selections only, probability first."""
     census = {"unknown_origin": 0, "identity_fault": 0,
-              "malformed": 0,
+              "malformed": 0, "duplicate_finals": 0,
               "chosen_engine_split": {"goat": 0, "oracle": 0}}
+    picks = [pick for pick in (final_picks or [])
+             if isinstance(pick, dict)]
+    picks, census["duplicate_finals"] = _dedupe_rows(
+        picks, lambda pick: str(pick["event_id"])
+        if pick.get("event_id") else None)
     legs = []
-    for pick in final_picks or []:
-        if not isinstance(pick, dict) \
-                or pick.get("source") != "arbiter_final":
+    for pick in picks:
+        if pick.get("source") != "arbiter_final":
             census["unknown_origin"] += 1
             continue
         leg = dict(pick)
@@ -374,6 +508,6 @@ def _arbiter(final_picks):
         chosen = leg.get("chosen_engine")
         if chosen in census["chosen_engine_split"]:
             census["chosen_engine_split"][chosen] += 1
-    return _row(legs, pool, census,
+    return _row("arbiter_best_40", legs, pool, census,
                 _shortfall("Arbiter Best 40", legs,
                            "arbiter final pool", pool), [])
