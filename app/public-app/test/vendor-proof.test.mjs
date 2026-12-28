@@ -248,3 +248,60 @@ test('umami track with a wrong host makes zero fetch calls', async () => {
     assert.equal(calls, 0, url);
   }
 });
+
+// Lane 4478: Sentry event shape. The event must be triageable (id,
+// time, level, environment, release marker, error type, file and line
+// stack), bounded in size, redacted, and placeholder mode must never
+// read as captured.
+test('sentry event carries triage fields, caps, redaction, returned id', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { SENTRY_DSN: 'https://publickey@o1.ingest.sentry.io/42' },
+    fetchImpl: fake(calls, () => jsonRes({ id: 'returned-event-id' }, 200)),
+  });
+  const err = new TypeError(`boom ${'x'.repeat(2000)}`);
+  err.stack = [
+    'TypeError: boom token=tok_secret_value',
+    '    at handler (/srv/app/server.mjs:120:5)',
+    '    at mail a@b.ng (/srv/app/mail.mjs:7:1)',
+  ].join('\n');
+  const context = { route: 'chat', note: 'y'.repeat(2000),
+    list: Array.from({ length: 50 }, (_, i) => i) };
+  for (let i = 0; i < 50; i += 1) context[`k${i}`] = i;
+  const cap = await v.errors.capture(err, context);
+  assert.equal(cap.captured, true);
+  assert.equal(cap.eventId, 'returned-event-id');
+  const lines = calls[0].opts.body.split('\n');
+  const header = JSON.parse(lines[0]);
+  const event = JSON.parse(lines[2]);
+  assert.match(header.event_id, /^[0-9a-f]{32}$/);
+  assert.equal(event.event_id, header.event_id);
+  assert.ok(!Number.isNaN(Date.parse(event.timestamp)));
+  assert.equal(event.level, 'error');
+  assert.equal(event.environment, 'development');
+  assert.equal(event.release, 'release_absent');
+  assert.ok(event.message.length <= 1012, event.message.length);
+  assert.match(event.message, /\[truncated\]$/);
+  const exc = event.exception.values[0];
+  assert.equal(exc.type, 'TypeError');
+  assert.ok(exc.value.length <= 1012);
+  const frames = exc.stacktrace.frames;
+  assert.deepEqual(frames.map((f) => [f.filename, f.lineno]),
+    [['mail.mjs', 7], ['server.mjs', 120]]);
+  assert.doesNotMatch(calls[0].opts.body, /tok_secret_value|a@b\.ng/);
+  assert.ok(Object.keys(event.extra).length <= 21);
+  assert.equal(event.extra.__truncated__, true);
+  assert.ok(event.extra.note.length <= 512);
+  assert.match(event.extra.note, /\[truncated\]$/);
+  assert.ok(event.extra.list.length <= 21);
+  assert.equal(event.extra.list.at(-1), '[truncated]');
+});
+
+test('sentry placeholder records locally and never reads as captured', async () => {
+  const v = createVendorClients({ env: {}, fetchImpl: noNetwork });
+  const cap = await v.errors.capture(new Error('local boom'), { route: 'chat' });
+  assert.equal(cap.mode, 'local-placeholder');
+  assert.equal(cap.captured, false);
+  assert.equal(v.outbox.errors.length, 1);
+  assert.equal(v.outbox.errors[0].message, 'local boom');
+});

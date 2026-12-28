@@ -7,7 +7,7 @@
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { execFile } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-services.mjs';
 
 export { validateVendorEnv };
@@ -333,32 +333,78 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     errors: {
+      // Sentry event shape (lane 4478): triageable and bounded. The
+      // event carries id, time, level, environment, a named release
+      // absent marker (no version value exists to read), error type,
+      // and a stack reduced to file and line only, so no path, secret
+      // or personal data rides along. Message, strings and context
+      // breadth are capped with named truncation markers, so an error
+      // storm cannot spend quota on oversized events. Placeholder
+      // mode records locally and reports captured false, never a
+      // success a caller can misread as a real capture.
       async capture(error, context = {}) {
         const gated = gate('errors', { captured: false }); if (gated) return gated;
+        const capText = (text, max) => (text.length > max
+          ? `${text.slice(0, max)}[truncated]` : text);
         const clean = (v, depth = 0) => {
           if (depth > 4) return '[truncated]';
-          if (typeof v === 'string') return stripPersonalData(v);
-          if (Array.isArray(v)) return v.map((x) => clean(x, depth + 1));
-          if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) =>
-            [k, /(pass|secret|token|key|auth|cookie|dsn|card|cvv|email|phone)/i.test(k) ? '[redacted]' : clean(x, depth + 1)]));
+          if (typeof v === 'string') return capText(stripPersonalData(v), 500);
+          if (Array.isArray(v)) {
+            const items = v.slice(0, 20).map((x) => clean(x, depth + 1));
+            if (v.length > 20) items.push('[truncated]');
+            return items;
+          }
+          if (v && typeof v === 'object') {
+            const entries = Object.entries(v);
+            const out = Object.fromEntries(entries.slice(0, 20).map(([k, x]) =>
+              [k, /(pass|secret|token|key|auth|cookie|dsn|card|cvv|email|phone)/i.test(k) ? '[redacted]' : clean(x, depth + 1)]));
+            if (entries.length > 20) out.__truncated__ = true;
+            return out;
+          }
           return v;
         };
-        const message = stripPersonalData(String(error?.message || error));
-        if (!env.SENTRY_DSN) { outbox.errors.push({ message, context: clean(context) }); return placeholder('sentry', { captured: true }); }
+        const message = capText(stripPersonalData(String(error?.message || error)), 1000);
+        if (!env.SENTRY_DSN) {
+          outbox.errors.push({ message, context: clean(context) });
+          return placeholder('sentry', { captured: false, reason: 'vendor_not_configured' });
+        }
+        const frames = String(error?.stack || '').split('\n').slice(1)
+          .map((line) => line.match(/([^\s()]+):(\d+):\d+\)?\s*$/))
+          .filter(Boolean)
+          .map((m) => ({ filename: stripPersonalData(m[1].split(/[\\/]/).at(-1)),
+            lineno: Number(m[2]) }))
+          .slice(0, 20).reverse();
+        const eventId = randomUUID().replaceAll('-', '');
+        const event = {
+          event_id: eventId,
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          environment: production ? 'production' : 'development',
+          release: 'release_absent',
+          message,
+          exception: { values: [{
+            type: stripPersonalData(String(error?.name || 'Error')).slice(0, 100),
+            value: message,
+            ...(frames.length ? { stacktrace: { frames } } : {}),
+          }] },
+          extra: clean(context),
+        };
         const dsn = new URL(env.SENTRY_DSN);
         const projectId = dsn.pathname.replace('/', '');
         try {
           const res = await fetchImpl(`https://${dsn.host}/api/${projectId}/envelope/`, {
             method: 'POST',
             headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${dsn.username}` },
-            body: `${JSON.stringify({ sent_at: new Date().toISOString() })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify({ message, extra: clean(context) })}`,
+            body: `${JSON.stringify({ event_id: eventId, sent_at: event.timestamp })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify(event)}`,
             signal: AbortSignal.timeout(budget('errors')),
           });
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
+          const data = await res.json().catch(() => ({}));
+          return { ok: true, mode: 'vendor', captured: true,
+            eventId: typeof data?.id === 'string' && data.id ? data.id : eventId };
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
         }
-        return { ok: true, mode: 'vendor', captured: true };
       },
     },
 
