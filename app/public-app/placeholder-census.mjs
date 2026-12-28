@@ -27,20 +27,25 @@
 // the completing assignment into a helper cannot hide a site either.
 // A deletion scan also sees the sent false honesty blocker deleted
 // after the literal, directly, through an alias or through a helper,
-// so removing the blocker cannot hide a site either.
+// so removing the blocker cannot hide a site either. An imported
+// scan also follows a relative import inside the scan root, named,
+// default, namespace or re-exported, so moving the placeholder base
+// or the completing helper into another file cannot hide a site
+// either.
 // Named limits remain: prose-only placeholder wording in a note field,
-// splits under non-envelope keys, spreads of imported, parameter or
+// splits under non-envelope keys, spreads of parameter or
 // call-result values, a computed key built from a call, a parameter,
-// an import or a template expression, a helper imported from another
-// file, reached through a property or a variable holding it, or
-// mutating through a nested call or a returned object, an alias
-// passed through a function call or returned from one, and a
+// an import or a template expression, a helper reached through a
+// property other than an imported namespace or a variable holding
+// it, or mutating through a nested call or a returned object, an
+// alias passed through a function call or returned from one, a
 // deletion that removes placeholder evidence from a shape another
-// scan already counted are not seen, and a brace
+// scan already counted, an import that escapes the scan root, a
+// dynamic import, and a CommonJS require are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
 // 4558 removed the 12 vendors.mjs sites, lane 4575 removed the 3
@@ -185,10 +190,11 @@ function countMultilineSites(text) {
 
 // Simple same-file object literal definitions, by name, with their
 // field evidence. Only a direct const, let or var assignment of an
-// object literal is remembered. An imported, parameter or call-result
-// value has no definition here, so spreading it stays unseen, a named
-// limit in the header. The first definition of a name wins, so a later
-// honest redefinition in another scope cannot hide an earlier base.
+// object literal is remembered. A parameter or call-result value has
+// no definition here, so spreading it stays unseen, a named limit in
+// the header. An imported definition is folded in by the imported
+// scan below. The first definition of a name wins, so a later honest
+// redefinition in another scope cannot hide an earlier base.
 function objectDefinitions(text, blocks) {
   const definitions = new Map();
   const pattern = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g;
@@ -209,7 +215,7 @@ function objectDefinitions(text, blocks) {
 function spreadEvidence(evidence, definitions, seen = new Set(), depth = 0) {
   if (depth > 4) return '';
   let folded = '';
-  for (const match of evidence.matchAll(/\.\.\.\s*([A-Za-z_$][\w$]*)/g)) {
+  for (const match of evidence.matchAll(/\.\.\.\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)/g)) {
     const name = match[1];
     if (!definitions.has(name) || seen.has(name)) continue;
     const nextSeen = new Set(seen).add(name);
@@ -254,10 +260,13 @@ function aliasAssignments(clean) {
 // without the folded evidence does not already count under the line
 // or multiline scans. Honest rules carry over from shapeHit and the
 // local mock guard.
-function countSpreadSites(text) {
+function countSpreadSites(text, importedDefinitions = new Map()) {
   const blocks = braceBlocks(text)
-    .sort((a, b) => (a[1] - a[0]) - (b[1] - b[0]));
+    .sort((a, b) => (a[1] - a[0]) - (b[1] - b[1]));
   const definitions = objectDefinitions(text, blocks);
+  for (const [name, evidence] of importedDefinitions) {
+    if (!definitions.has(name)) definitions.set(name, evidence);
+  }
   if (definitions.size === 0) return 0;
   // An alias of a remembered base carries the base evidence, so
   // spreading the alias folds the same shape in. Assignments read in
@@ -304,7 +313,7 @@ function countSpreadSites(text) {
       .map(([cs, ce]) => ownEvidence(text, blocks, cs, ce)).join('\n');
     let folded = '';
     for (const name of definitions.keys()) {
-      if (new RegExp(`(^|[,\\s])${name}([,\\s]|$)`).test(args)) {
+      if (new RegExp(`(^|[,\\s])${name.replace(/\./g, '\\.')}([,\\s]|$)`).test(args)) {
         folded += `\n${definitions.get(name)}`;
         folded += spreadEvidence(definitions.get(name), definitions, new Set([name]));
       }
@@ -400,8 +409,32 @@ function normalizeComputedKeys(clean) {
 // held in a plain name. Each write is remembered with its value. A
 // value that is exactly another parameter name takes the matching
 // call argument, so passing the completing value in cannot hide it.
-// A helper imported from another file, or reached through a property
-// or a variable holding it, stays unseen, a named limit above.
+// A helper reached through a property other than an imported
+// namespace or a variable holding it stays unseen, a named limit
+// above. An imported helper is folded in by the imported scan.
+// Outcome field writes and deletions on one helper parameter inside
+// one helper body, in the shape the mutation scan applies at a call.
+function helperWrites(body, param) {
+  const fieldPattern = MUTATION_FIELDS.join('|');
+  const writePattern = new RegExp(
+    String.raw`(?<![\w$.])${param}\.(${fieldPattern})\s*=(?![=>])\s*([^;\n}]+)`,
+    'g',
+  );
+  const writes = [...body.matchAll(writePattern)]
+    .map((write) => ({ field: write[1], value: write[2].trim() }));
+  const deletePattern = new RegExp(
+    String.raw`(?:\bdelete\s+${param}(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])|\bReflect\.deleteProperty\s*\(\s*${param}\s*,\s*['"](${fieldPattern})['"]\s*\))`,
+    'g',
+  );
+  for (const deletion of body.matchAll(deletePattern)) {
+    writes.push({
+      field: deletion[1] ?? deletion[2] ?? deletion[3],
+      value: null, deletion: true,
+    });
+  }
+  return writes;
+}
+
 function helperDefinitions(clean, blocks) {
   const helpers = [];
   const patterns = [
@@ -417,23 +450,7 @@ function helperDefinitions(clean, blocks) {
       const block = blocks.find(([cs]) => cs === start);
       if (!block) continue;
       const body = clean.slice(block[0], block[1] + 1);
-      const fieldPattern = MUTATION_FIELDS.join('|');
-      const writePattern = new RegExp(
-        String.raw`(?<![\w$.])${params[0]}\.(${fieldPattern})\s*=(?![=>])\s*([^;\n}]+)`,
-        'g',
-      );
-      const writes = [...body.matchAll(writePattern)]
-        .map((write) => ({ field: write[1], value: write[2].trim() }));
-      const deletePattern = new RegExp(
-        String.raw`(?:\bdelete\s+${params[0]}(?:\.(${fieldPattern})|\[\s*['"](${fieldPattern})['"]\s*\])|\bReflect\.deleteProperty\s*\(\s*${params[0]}\s*,\s*['"](${fieldPattern})['"]\s*\))`,
-        'g',
-      );
-      for (const deletion of body.matchAll(deletePattern)) {
-        writes.push({
-          field: deletion[1] ?? deletion[2] ?? deletion[3],
-          value: null, deletion: true,
-        });
-      }
+      const writes = helperWrites(body, params[0]);
       if (writes.length === 0) continue;
       helpers.push({
         name: match[1], params, writes, declaration,
@@ -486,10 +503,13 @@ function callArguments(clean, openAt) {
 // plain object name adds the helper writes as assignments on that
 // object at the call, and the writes inside the helper body alone
 // count nothing until a call performs them.
-function countMutationSites(text) {
+function countMutationSites(text, imported = { definitions: new Map(), helpers: [] }) {
   const clean = blankComments(text);
   const blocks = braceBlocks(clean);
   const definitions = objectDefinitions(clean, blocks);
+  for (const [name, evidence] of imported.definitions) {
+    if (!definitions.has(name)) definitions.set(name, evidence);
+  }
   // Last literal assigned to each name, definition or reassignment,
   // with spread evidence folded in the same way the spread scan does.
   const literals = new Map();
@@ -506,6 +526,14 @@ function countMutationSites(text) {
       at: match.index,
       evidence: `${own}\n${spreadEvidence(own, definitions)}`,
     });
+  }
+  // An imported base is a literal that exists before this file runs,
+  // so a field assigned or deleted on it here completes its shape
+  // the same way a same-file literal does.
+  for (const [name, evidence] of imported.definitions) {
+    if (!name.includes('.') && !literals.has(name)) {
+      literals.set(name, { at: -1, evidence });
+    }
   }
   const fieldPattern = MUTATION_FIELDS.join('|');
   const mutationPattern = new RegExp(
@@ -537,7 +565,7 @@ function countMutationSites(text) {
     if (!mutations.has(name)) mutations.set(name, []);
     mutations.get(name).push({ at, field, value, deletion });
   }
-  const helpers = helperDefinitions(clean, blocks);
+  const helpers = [...imported.helpers, ...helperDefinitions(clean, blocks)];
   for (const match of clean.matchAll(mutationPattern)) {
     // A write onto a helper parameter inside its own body performs
     // nothing until a call runs it, so it is not a site by itself.
@@ -578,7 +606,7 @@ function countMutationSites(text) {
   // call inside the helper body adds nothing on its own.
   for (const helper of helpers) {
     const callPattern = new RegExp(
-      String.raw`(?<![\w$.])${helper.name}\s*\(`,
+      String.raw`(?<![\w$.])${helper.name.replace(/\./g, '\\.')}\s*\(`,
       'g',
     );
     for (const match of clean.matchAll(callPattern)) {
@@ -626,6 +654,198 @@ function countMutationSites(text) {
   return sites;
 }
 
+// Resolves a relative import specifier to a file inside the scan
+// root, with the extension and index spellings the app uses. A
+// non-relative specifier, a missing file and a path escaping the
+// root resolve to nothing, so the scan never crashes on an import
+// it cannot follow and never reads outside the tree it was given.
+function resolveImport(spec, fromPath, rootDir) {
+  if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
+  const base = resolve(dirname(fromPath), spec);
+  const root = resolve(rootDir);
+  const candidates = /\.(?:mjs|js)$/.test(base)
+    ? [base]
+    : [base, `${base}.mjs`, `${base}.js`,
+      join(base, 'index.mjs'), join(base, 'index.js')];
+  for (const candidate of candidates) {
+    if (candidate !== root && !candidate.startsWith(root + sep)) continue;
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Import and export name lists, each entry the name on the far side
+// and the name on this side, renamed entries included.
+function parseNameList(list) {
+  return list.split(',').map((part) => part.trim()).filter(Boolean)
+    .map((part) => {
+      const renamed = part.match(/^([A-Za-z_$][\w$]*|default)\s+as\s+([A-Za-z_$][\w$]*|default)$/);
+      return renamed
+        ? { from: renamed[1], to: renamed[2] }
+        : { from: part, to: part };
+    })
+    .filter(({ from, to }) => /^[A-Za-z_$][\w$]*$|^default$/.test(from)
+      && /^[A-Za-z_$][\w$]*$|^default$/.test(to));
+}
+
+// Exported object evidence and helper writes of one file, by export
+// name. A re-export follows to the defining file, with the seen set
+// stopping a cycle. Evidence folds spread bases from the same file,
+// so an exported base built on another base carries both halves.
+function exportedBindings(path, rootDir, seen = new Set()) {
+  const definitions = new Map();
+  const helpers = new Map();
+  if (seen.has(path)) return { definitions, helpers };
+  seen.add(path);
+  let text;
+  try {
+    text = normalizeComputedKeys(blankComments(readFileSync(path, 'utf8')));
+  } catch {
+    return { definitions, helpers };
+  }
+  const blocks = braceBlocks(text);
+  const local = objectDefinitions(text, blocks);
+  for (const alias of aliasAssignments(text)) {
+    if (local.has(alias.target) && !local.has(alias.name)) {
+      local.set(alias.name, local.get(alias.target));
+    }
+  }
+  const evidenceOf = (name) => (local.has(name)
+    ? `${local.get(name)}\n${spreadEvidence(local.get(name), local)}`
+    : null);
+  const localHelpers = new Map();
+  for (const helper of helperDefinitions(text, blocks)) {
+    localHelpers.set(helper.name, helper);
+  }
+  const bind = (exportName, localName) => {
+    const evidence = evidenceOf(localName);
+    if (evidence !== null) definitions.set(exportName, evidence);
+    if (localHelpers.has(localName)) helpers.set(exportName, localHelpers.get(localName));
+  };
+  for (const match of text.matchAll(/\bexport\s+(?:const|let|var|function|async\s+function)\s+([A-Za-z_$][\w$]*)/g)) {
+    bind(match[1], match[1]);
+  }
+  for (const match of text.matchAll(/\bexport\s*\{([^}]*)\}(\s*from\s*['"]([^'"]+)['"])?/g)) {
+    const names = parseNameList(match[1]);
+    if (!match[3]) {
+      for (const { from, to } of names) bind(to, from);
+      continue;
+    }
+    const target = resolveImport(match[3], path, rootDir);
+    if (!target) continue;
+    const far = exportedBindings(target, rootDir, seen);
+    for (const { from, to } of names) {
+      if (far.definitions.has(from)) definitions.set(to, far.definitions.get(from));
+      if (far.helpers.has(from)) helpers.set(to, far.helpers.get(from));
+      for (const [name, evidence] of far.definitions) {
+        if (name.startsWith(`${from}.`)) definitions.set(to + name.slice(from.length), evidence);
+      }
+      for (const [name, helper] of far.helpers) {
+        if (name.startsWith(`${from}.`)) helpers.set(to + name.slice(from.length), helper);
+      }
+    }
+  }
+  for (const match of text.matchAll(/\bexport\s*\*\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?from\s*['"]([^'"]+)['"]/g)) {
+    const target = resolveImport(match[2], path, rootDir);
+    if (!target) continue;
+    const far = exportedBindings(target, rootDir, seen);
+    const prefix = match[1] ? `${match[1]}.` : '';
+    for (const [name, evidence] of far.definitions) {
+      if (prefix || name !== 'default') definitions.set(prefix + name, evidence);
+    }
+    for (const [name, helper] of far.helpers) {
+      if (prefix || name !== 'default') helpers.set(prefix + name, helper);
+    }
+  }
+  const defaultName = text.match(/\bexport\s+default\s+([A-Za-z_$][\w$]*)\s*;/);
+  if (defaultName) bind('default', defaultName[1]);
+  const defaultObject = text.match(/\bexport\s+default\s*\{/);
+  if (defaultObject) {
+    const start = defaultObject.index + defaultObject[0].length - 1;
+    const block = blocks.find(([cs]) => cs === start);
+    if (block) {
+      const own = ownEvidence(text, blocks, block[0], block[1]);
+      definitions.set('default', `${own}\n${spreadEvidence(own, local)}`);
+    }
+  }
+  const defaultHelper = text.match(/\bexport\s+default\s+(?:async\s*)?(?:function\s*(?:[A-Za-z_$][\w$]*)?\s*)?\(([^)]*)\)\s*(?:=>\s*)?\{/);
+  if (defaultHelper && !helpers.has('default')) {
+    const params = defaultHelper[1].split(',').map((part) => part.trim().split('=')[0].trim())
+      .filter((part) => /^[A-Za-z_$][\w$]*$/.test(part));
+    const start = defaultHelper.index + defaultHelper[0].length - 1;
+    const block = blocks.find(([cs]) => cs === start);
+    if (params.length > 0 && block) {
+      const writes = helperWrites(text.slice(block[0], block[1] + 1), params[0]);
+      if (writes.length > 0) {
+        helpers.set('default', {
+          name: 'default', params, writes, declaration: true,
+          at: -1, bodyStart: -1, bodyEnd: -1,
+        });
+      }
+    }
+  }
+  return { definitions, helpers };
+}
+
+// Object evidence and helper writes one file imports, under the
+// local names the import binds. Named, default and namespace
+// imports all bind, renamed imports under their local name. An
+// imported helper is marked as existing before this file runs, so
+// every call in the file counts the same way a hoisted declaration
+// does, and its body offsets in the defining file never leak in.
+function importedBindings(text, path, rootDir) {
+  const definitions = new Map();
+  const helpers = [];
+  const bind = (far, exportName, localName) => {
+    if (far.definitions.has(exportName)) {
+      definitions.set(localName, far.definitions.get(exportName));
+    }
+    if (far.helpers.has(exportName)) {
+      helpers.push({
+        ...far.helpers.get(exportName),
+        name: localName, declaration: true, at: -1, bodyStart: -1, bodyEnd: -1,
+      });
+    }
+    for (const [name, evidence] of far.definitions) {
+      if (name.startsWith(`${exportName}.`)) {
+        definitions.set(localName + name.slice(exportName.length), evidence);
+      }
+    }
+    for (const [name, helper] of far.helpers) {
+      if (name.startsWith(`${exportName}.`)) {
+        helpers.push({
+          ...helper,
+          name: localName + name.slice(exportName.length),
+          declaration: true, at: -1, bodyStart: -1, bodyEnd: -1,
+        });
+      }
+    }
+  };
+  const pattern = /\bimport\s+(?:([^'";]+?)\s+from\s+)?['"]([^'"]+)['"]/g;
+  for (const match of text.matchAll(pattern)) {
+    if (!match[1]) continue;
+    const target = resolveImport(match[2], path, rootDir);
+    if (!target) continue;
+    const far = exportedBindings(target, rootDir);
+    let clause = match[1].trim();
+    const named = clause.match(/\{([^}]*)\}/);
+    if (named) {
+      for (const { from, to } of parseNameList(named[1])) bind(far, from, to);
+      clause = clause.replace(named[0], '').replace(/,\s*$/, '').trim();
+    }
+    const namespace = clause.match(/\*\s+as\s+([A-Za-z_$][\w$]*)/);
+    if (namespace) {
+      for (const name of new Set([...far.definitions.keys(), ...far.helpers.keys()])) {
+        bind(far, name, `${namespace[1]}.${name}`);
+      }
+      clause = clause.replace(namespace[0], '').replace(/,\s*$/, '').trim();
+    }
+    const fallback = clause.match(/^([A-Za-z_$][\w$]*)$/);
+    if (fallback) bind(far, 'default', fallback[1]);
+  }
+  return { definitions, helpers };
+}
+
 function walk(dir, root, counts) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -658,9 +878,10 @@ function walk(dir, root, counts) {
         const guardedMock = /\blocalMock\(\)/.test(line);
         if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
       }
+      const imported = importedBindings(text, path, root);
       sites += countMultilineSites(text);
-      sites += countSpreadSites(text);
-      sites += countMutationSites(text);
+      sites += countSpreadSites(text, imported.definitions);
+      sites += countMutationSites(text, imported);
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
   }
