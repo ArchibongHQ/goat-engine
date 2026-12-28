@@ -308,13 +308,23 @@ export function createPayments({
     };
   }
 
-  // Provider adapters, test-mode ready behind config. Mock is the
-  // default and makes no network call. A live key fails closed.
+  // Provider adapters, test-mode ready behind config. Mock is an
+  // explicit local opt-in only, never the default: absence of a key
+  // fails closed by name so no caller reads no payment route as a
+  // working checkout or a paid verify. Production naming wins over
+  // the opt-in. A live key fails closed.
+  const localMock = () => env.PAYMENTS_LOCAL_MOCK === '1'
+    && env.NODE_ENV !== 'production' && env.GOAT_ENV !== 'production';
+  const notConfigured = () => ({
+    ok: false, mode: 'local-placeholder', hostedCheckoutUrl: null,
+    reason: 'payments_not_configured',
+  });
   async function providerInitialize(provider, checkout, email) {
     if (provider === 'paystack') {
       const key = env.PAYSTACK_SECRET_KEY || '';
       if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
-      if (!key) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      if (!key && localMock()) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      if (!key) return notConfigured();
       let res;
       try {
         res = await fetchImpl('https://api.paystack.co/transaction/initialize', {
@@ -331,7 +341,8 @@ export function createPayments({
     if (provider === 'bachs') {
       const key = env.BACHS_API_KEY || '';
       if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
-      if (!key || !bachs.apiUrl) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      if ((!key || !bachs.apiUrl) && localMock()) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      if (!key || !bachs.apiUrl) return notConfigured();
       let res;
       try {
         res = await fetchImpl(`${bachs.apiUrl.replace(/\/$/, '')}/checkouts`, {
@@ -375,11 +386,18 @@ export function createPayments({
       const data = await res.json().catch(() => ({}));
       return { status: data.data?.status, amountMinor: data.data?.amount, currency: data.data?.currency || 'NGN' };
     }
-    if (provider === 'second-ngn' && typeof secondRail.verify === 'function') return secondRail.verify(reference);
-    // Mock provider: a hosted checkout the user completed reports
-    // success at the exact amount. Tests drive failures through the
-    // webhook path, which is where real providers report them.
-    return { status: 'success', amountMinor: checkout?.amountMinor, currency: 'NGN', mode: 'mock' };
+    if (provider === 'second-ngn') {
+      return typeof secondRail.verify === 'function'
+        ? secondRail.verify(reference)
+        : { status: 'unknown', reason: 'second_rail_not_configured' };
+    }
+    // Mock provider, explicit local opt-in only: a hosted checkout
+    // the user completed reports success at the exact amount. Tests
+    // drive failures through the webhook path, which is where real
+    // providers report them. Without the opt-in, verify is unknown
+    // and grants nothing.
+    if (localMock()) return { status: 'success', amountMinor: checkout?.amountMinor, currency: 'NGN', mode: 'mock' };
+    return { status: 'unknown', reason: 'payments_not_configured' };
   }
 
   function settleSuccess(checkout, { amountMinor, currency, source }) {

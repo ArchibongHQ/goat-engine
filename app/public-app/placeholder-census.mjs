@@ -12,14 +12,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
-// 4558 removed the 12 vendors.mjs sites and lane 4575 removed the 3
-// neon-client sites, leaving 8. Each honesty
+// 4558 removed the 12 vendors.mjs sites, lane 4575 removed the 3
+// neon-client sites and lane 4581 removed the 3 payments sites,
+// leaving 5. Each honesty
 // slice that lands removes its sites here in the same change.
 export const PLACEHOLDER_CENSUS = Object.freeze({
   'beta-gaps/gaps.mjs': 1,
   'infra-orchestration/core.mjs': 1,
   'liveproof-admin/server.mjs': 1,
-  'payments/payments.mjs': 3,
   'public-app/local-services.mjs': 1,
   'user-dashboard/server.mjs': 1,
 });
@@ -68,7 +68,11 @@ function walk(dir, root, counts) {
         const queued = SITE_PATTERNS[4].test(line);
         if (!queued && /\bsent\s*:\s*false\b/.test(line)) continue;
         const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
-        if (queued || patterns.some((pattern) => pattern.test(line))) sites += 1;
+        // A mock success guarded on the same line by the explicit
+        // local mock opt-in is a configured local mode, not a
+        // placeholder. An unguarded mock success still counts.
+        const guardedMock = /\blocalMock\(\)/.test(line);
+        if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
       }
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
