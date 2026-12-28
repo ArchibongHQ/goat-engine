@@ -1101,59 +1101,94 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
   return { definitions, helpers, text: rewritten };
 }
 
-function walk(dir, root, counts) {
+// Collects production files under a directory, once each. A
+// symlinked directory or file inside the root is an alias for a
+// file the walk may already have, so directories are visited by
+// real path and files are kept by device and inode, which also
+// folds a hard link. Without that, a loop symlink to the root
+// counts one file until path limits stop it and an alias counts
+// it twice. The caller walks plain entries first, so a file keeps
+// its real name over an alias name.
+function collectFiles(dir, root, files, seenDirs, followSymlinks) {
+  let realDir;
+  try { realDir = realpathSync(dir); } catch { return; }
+  if (seenDirs.has(realDir)) return;
+  seenDirs.add(realDir);
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const entryPath = join(dir, entry.name);
+    const isLink = entry.isSymbolicLink();
+    if (isLink && !followSymlinks) continue;
     let entryIsDirectory = entry.isDirectory();
-    if (!entryIsDirectory && entry.isSymbolicLink()) {
-      try { entryIsDirectory = statSync(entryPath).isDirectory(); } catch { entryIsDirectory = false; }
+    let entryIsFile = entry.isFile();
+    if (isLink) {
+      try {
+        const stat = statSync(entryPath);
+        entryIsDirectory = stat.isDirectory();
+        entryIsFile = stat.isFile();
+      } catch { entryIsDirectory = false; entryIsFile = false; }
     }
     if (entryIsDirectory) {
       if (entry.name !== 'node_modules' && entry.name !== 'test'
         && insideRoot(entryPath, root)) {
-        walk(entryPath, root, counts);
+        collectFiles(entryPath, root, files, seenDirs, followSymlinks);
       }
-    } else if (isProductionFile(entry.name)) {
-      const path = entryPath;
-      if (!insideRoot(path, root)) continue;
-      let sites = 0;
-      // Comments blanked and computed outcome keys read as the field
-      // they name, once, so every scan below sees the same shape.
-      const text = normalizeComputedKeys(blankComments(readFileSync(path, 'utf8')));
-      // Placeholder calls count only while the file defines the
-      // helper returning ok true. Once the helper returns ok false
-      // with a named reason, its call sites are honest shapes. The
-      // helper definition may itself be split across lines.
-      const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*true\b/.test(text);
-      for (const line of text.split('\n')) {
-        // Full-line comments name the shape, they do not return it.
-        if (line.trimStart().startsWith('//')) continue;
-        // Queued true beside placeholder counts even with sent false,
-        // because queued still reads as accepted. Any other sent false
-        // line is honest however ok reads beside it.
-        const queued = SITE_PATTERNS[4].test(line);
-        if (!queued && /\bsent\s*:\s*false\b/.test(line)) continue;
-        const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
-        // A mock success guarded on the same line by the explicit
-        // local mock opt-in is a configured local mode, not a
-        // placeholder. An unguarded mock success still counts.
-        const guardedMock = /\blocalMock\(\)/.test(line);
-        if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
-      }
-      const imported = importedBindings(text, path, root);
-      sites += countMultilineSites(text);
-      sites += countSpreadSites(imported.text, imported.definitions);
-      sites += countMutationSites(imported.text, imported);
-      if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
+    } else if (entryIsFile && isProductionFile(entry.name)
+      && insideRoot(entryPath, root)) {
+      let key;
+      try {
+        const stat = statSync(entryPath);
+        key = `${stat.dev}:${stat.ino}`;
+      } catch { continue; }
+      if (!files.has(key)) files.set(key, entryPath);
     }
   }
+}
+
+function scanFile(path, root, counts) {
+  let sites = 0;
+  // Comments blanked and computed outcome keys read as the field
+  // they name, once, so every scan below sees the same shape.
+  const text = normalizeComputedKeys(blankComments(readFileSync(path, 'utf8')));
+  // Placeholder calls count only while the file defines the
+  // helper returning ok true. Once the helper returns ok false
+  // with a named reason, its call sites are honest shapes. The
+  // helper definition may itself be split across lines.
+  const helperSuccess = /\bplaceholder\s*=[^;]{0,200}?\bok\s*:\s*true\b/.test(text);
+  for (const line of text.split('\n')) {
+    // Full-line comments name the shape, they do not return it.
+    if (line.trimStart().startsWith('//')) continue;
+    // Queued true beside placeholder counts even with sent false,
+    // because queued still reads as accepted. Any other sent false
+    // line is honest however ok reads beside it.
+    const queued = SITE_PATTERNS[4].test(line);
+    if (!queued && /\bsent\s*:\s*false\b/.test(line)) continue;
+    const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
+    // A mock success guarded on the same line by the explicit
+    // local mock opt-in is a configured local mode, not a
+    // placeholder. An unguarded mock success still counts.
+    const guardedMock = /\blocalMock\(\)/.test(line);
+    if (!guardedMock && (queued || patterns.some((pattern) => pattern.test(line)))) sites += 1;
+  }
+  const imported = importedBindings(text, path, root);
+  sites += countMultilineSites(text);
+  sites += countSpreadSites(imported.text, imported.definitions);
+  sites += countMutationSites(imported.text, imported);
+  if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
 }
 
 // Counts placeholder success sites under rootDir, by file path relative
 // to rootDir with forward slashes. Files with no site are absent.
 export function scanPlaceholderSuccess(rootDir) {
   const counts = {};
-  walk(rootDir, rootDir, counts);
+  const files = new Map();
+  const seenDirs = new Set();
+  collectFiles(rootDir, rootDir, files, seenDirs, false);
+  // Second pass follows symlinks inside the root for files the
+  // plain walk could not reach. Kept files carry over, so an alias
+  // adds nothing the real path already gave, and a fresh visited
+  // set stops a loop in this pass too.
+  collectFiles(rootDir, rootDir, files, new Set(), true);
+  for (const path of files.values()) scanFile(path, rootDir, counts);
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }
 
