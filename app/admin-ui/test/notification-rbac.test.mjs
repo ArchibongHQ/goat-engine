@@ -277,3 +277,41 @@ test('owner assigns and revokes admin access with expiry', () => {
   assert.equal(revokePermission({ actorRole: 'admin',
     grant: assigned.grant, now }).error, 'owner_assignment_only');
 });
+
+test('unwired Slack route reads not delivered with dead letter state', async () => {
+  const router = createNotificationRouter({ now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board' });
+  assert.equal(result.delivered, false);
+  assert.equal(result.state, 'dead_letter');
+  assert.deepEqual(result.deadLetterReasons, ['channel_not_wired']);
+});
+
+test('unwired escalation dead letters and does not claim delivery', async () => {
+  let at = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ now: () => at });
+  const first = await router.route({ severity: 'board_blocking', source: 'board' });
+  const before = router.state().deadLetters.length;
+  at += 16 * 60000;
+  const result = await router.escalateOverdue();
+  assert.equal(result.delivered, false);
+  assert.deepEqual(result.escalated, []);
+  assert.deepEqual(result.deadLettered, [first.alert.id]);
+  assert.equal(router.state().deadLetters.length, before + 1);
+  assert.equal(router.state().deadLetters.at(-1).reason, 'channel_not_wired');
+});
+
+test('quiet held degraded alert does not escalate by sound at night', async () => {
+  let at = Date.parse('2026-12-21T22:30:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const held = await router.route({ severity: 'degraded_quality', source: 'vendor',
+    section: 'vendors', soundUsers: [{ id: 'u1', role: 'owner' }] });
+  assert.equal(held.delivered, false);
+  assert.equal(held.state, 'quiet_hours_held');
+  at += 121 * 60000;
+  const result = await router.escalateOverdue();
+  assert.deepEqual(result.escalated, []);
+  assert.deepEqual(result.held, [held.alert.id]);
+  assert.equal(calls.length, 0);
+});
