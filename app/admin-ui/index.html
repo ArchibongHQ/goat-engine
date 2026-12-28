@@ -217,6 +217,7 @@ async function api(path, opts = {}) {
   return body;
 }
 const post = (path, data) => api(path, { method: 'POST', body: JSON.stringify({ ...data, reason: reason() }) });
+const SETTLED_PAYMENT_STATUSES = ['paid', 'success', 'successful'];
 function needReason() { if (!reason()) { msg('Write a reason first. Every privileged action needs one.'); $('#reason').focus(); return false; } return true; }
 
 function table(headers, rows) {
@@ -650,7 +651,7 @@ const RENDER = {
     const userTable = (rows) => table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], rows.map((u) => [
       esc(u.id) + (u.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(u.email || 'not recorded'), esc(u.tier || 'none'), esc(u.accountState || u.status || 'active'),
       esc(u.betaCohort || 'none'), u.foundingBadge === true ? badge('founding', 'ok') : esc(u.foundingBadge || 'no'), sourceLabel(u),
-      u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>',
+      u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '" data-suspended="' + String((u.accountState || u.status) === 'suspended') + '">' + ((u.accountState || u.status) === 'suspended' ? 'Restore access' : 'Suspend') + '</button>',
     ]));
     return '<p class="sub">' + esc(d.note || '') + (d.asOfWAT ? ' As of ' + esc(d.asOfWAT) + '.' : '') + '</p>' +
       table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
@@ -665,7 +666,7 @@ const RENDER = {
         esc(e.id), esc(e.userId), esc(e.tier), esc(e.status), esc(e.grantedAt || 'unknown'),
         esc(e.expiresAt || 'unknown'), sourceLabel(e),
         e.readOnly ? badge('read only') : e.status === 'revoked' ? ''
-          : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>',
+          : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '" data-confirm="Revoke entitlement ' + esc(e.id) + '">Revoke</button>',
       ]));
   },
   payments(d) {
@@ -676,7 +677,7 @@ const RENDER = {
       p.reconciled ? badge('yes', 'ok') : badge(p.reconciliationStatus || 'no', 'bad'), sourceLabel(p),
       p.readOnly ? badge('read only')
         : (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
-          (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record credit</button>' : ''),
+          (SETTLED_PAYMENT_STATUSES.includes(p.status) ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '" data-confirm="Record credit for payment ' + esc(p.id) + '">Record credit</button>' : ''),
     ]));
     return '<p class="sub">' + esc(d.note || '') + (d.asOfWAT ? ' As of ' + esc(d.asOfWAT) + '.' : '') + '</p>' +
       '<div class="cards"><div class="card"><b>' + (r.total === null ? 'not joined' : r.total) + '</b><span>payments</span></div>' +
@@ -711,7 +712,7 @@ const RENDER = {
           + '<br><span class="sub">' + i.detail.legs.map((l) => esc(l.selection) + ' at ' + esc(l.odds)).join(', ')
           + (i.detail.moderationHistory.length ? '<br>History: ' + i.detail.moderationHistory.map((h) => esc(h.decision || h.action) + ' by ' + esc(h.by) + (h.reason ? ': ' + esc(h.reason) : '')).join('; ') : '') + '</span>' : '',
         esc(i.status),
-        i.status === 'pending' ? '<button class="act" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : ''])) +
+        i.status === 'pending' ? '<button class="act" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="reject" data-confirm="Reject Challenge entry ' + esc(i.id) + '">Reject</button>' : ''])) +
       '<h3>Prize fulfilment</h3>' + table(['Prize', 'Status', 'Actions'], d.prizes.map((p) => [esc(p.title || p.id) + ph(p), esc(p.status),
         p.status === 'pending' ? '<button class="act" data-prize="' + esc(p.id) + '">Mark fulfilled</button>' : '']));
   },
@@ -722,7 +723,7 @@ const RENDER = {
           + '<br><span class="sub">Reports: ' + esc(i.detail.reportCount) + (i.detail.reports.length ? ' (' + i.detail.reports.map((r) => esc(r.reason)).join(', ') + ')' : '')
           + (i.detail.moderationHistory.length ? '<br>History: ' + i.detail.moderationHistory.map((h) => esc(h.decision || h.action) + ' by ' + esc(h.by) + (h.reason ? ': ' + esc(h.reason) : '')).join('; ') : '') + '</span>' : '',
         esc(i.status),
-        i.status === 'pending' ? '<button class="act" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : '']));
+        i.status === 'pending' ? '<button class="act" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="reject" data-confirm="Reject Code Hub post ' + esc(i.id) + '">Reject</button>' : '']));
   },
   support(d) {
     return '<p class="sub">' + esc(d.rule) + '</p>' + seedBtn('support', 'Add local placeholder thread') +
@@ -735,7 +736,7 @@ const RENDER = {
           : esc(i.draft || ''),
         esc(i.status),
         i.status === 'pending' || i.status === 'draft_rejected' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-prepare">Prepare draft</button>' :
-        i.status === 'draft_prepared' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-approve">Owner approve</button><button class="act danger" data-support="' + esc(i.id) + '" data-decision="draft-reject">Owner reject</button>' :
+        i.status === 'draft_prepared' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-approve">Owner approve</button><button class="act danger" data-support="' + esc(i.id) + '" data-decision="draft-reject" data-confirm="Reject draft for support thread ' + esc(i.id) + '">Owner reject</button>' :
         i.status === 'draft_approved' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="send">' + (i.source === 'user_thread' ? 'Send into thread' : 'Queue send') + '</button>' : ''])) +
       '<h3>Support operating system</h3>' +
       '<p class="sub">Tags: ' + d.tags.map(esc).join(', ') + '. Satisfaction question: ' + esc(d.satisfactionQuestion) + '</p>' +
@@ -845,7 +846,7 @@ const RENDER = {
   },
   kill(d) {
     return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
-      '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
+      '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '" data-confirm="' + (s.engaged ? 'Release' : 'Engage') + ' kill switch ' + esc(s.name) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
   },
   audit(d) {
     return '<p class="sub">' + esc(d.note) + ' Chain check: ' + (d.chain.ok ? 'ok' : 'broken') + ' across ' + d.total + ' entries. Filter with ?actor=, ?reference= or ?action= on the API.</p>' +
@@ -882,7 +883,7 @@ const RENDER = {
         ['Cooling-off hours', d.controls.coolingOffHours]]) +
       '<h3>Self-exclusions</h3>' +
       table(['Exclusion', 'User', 'Status', 'Ends', 'Actions'], d.selfExclusions.map((x) => [esc(x.id), esc(x.userId), esc(x.status), esc(x.endsAt),
-        x.status === 'active' ? '<button class="act danger" data-excl-reverse="' + esc(x.id) + '">Reverse</button>' : '']));
+        x.status === 'active' ? '<button class="act danger" data-excl-reverse="' + esc(x.id) + '" data-confirm="Reverse self-exclusion ' + esc(x.id) + '">Reverse</button>' : '']));
   },
   announcements(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +
@@ -934,23 +935,32 @@ function show(id) {
   document.querySelectorAll('section.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + id));
   loadScreen(id);
 }
-async function act(fn, okText, screen) {
+async function act(fn, okText, screen, button) {
+  if (button && (button.disabled || button.getAttribute('aria-busy') === 'true')) return;
   if (!needReason()) return;
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
   try { const r = await fn(); msg(okText + (r.auditId ? ' Audit entry ' + r.auditId + '.' : '')); show(screen); }
   catch (e) { msg(e.message); }
+  finally { if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); } }
 }
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
+  if (b.disabled) return;
+  if (b.classList.contains('danger') && !window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {
+    msg('Cancelled. Nothing was sent.');
+    return;
+  }
   const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
   if (b.dataset.screen) show(b.dataset.screen);
-  else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
+  else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current, b);
   else if (b.dataset.opsDemo) { api('/api/operations/demo').then((data) => { const el = $('#screen-operations'); el.innerHTML = '<h2>Operations console</h2><p class="sub">Demonstration data on every panel. Every value is invented.</p>' + RENDER.operations(data); observeMotion(); enhanceTables(el); syncMotionButtons(); }).catch((e) => msg(e.message)); }
-  else if (b.dataset.restriction) act(() => post('/api/operations/restrictions/' + encodeURIComponent(b.dataset.restriction), { enabled: b.dataset.enabled === 'true', secondApprover: $('#opsSecond')?.value || null }), 'Restriction toggle updated and audited.', 'operations');
-  else if (b.dataset.opsPersonal) act(() => post('/api/operations/personal-record', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, recordReference: $('#opsRecord').value }), 'Masked record opening decided and audited before fields.', 'operations');
-  else if (b.dataset.opsExport) act(() => post('/api/operations/export', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, secondApprover: $('#opsSecond').value, recipient: $('#opsRecipient').value, expiresAt: $('#opsExpiry').value ? new Date($('#opsExpiry').value).toISOString() : null, retention: $('#opsRetention').value }), 'Export decision recorded with recipient, expiry and retention.', 'operations');
-  else if (b.dataset.autoRepair) act(() => post('/api/operations/auto-repair', { trigger: $('#repairTrigger').value, target: $('#repairTarget').value }), 'Auto-repair assignment decided and audited.', 'operations');
+  else if (b.dataset.restriction) act(() => post('/api/operations/restrictions/' + encodeURIComponent(b.dataset.restriction), { enabled: b.dataset.enabled === 'true', secondApprover: $('#opsSecond')?.value || null }), 'Restriction toggle updated and audited.', 'operations', b);
+  else if (b.dataset.opsPersonal) act(() => post('/api/operations/personal-record', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, recordReference: $('#opsRecord').value }), 'Masked record opening decided and audited before fields.', 'operations', b);
+  else if (b.dataset.opsExport) act(() => post('/api/operations/export', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, secondApprover: $('#opsSecond').value, recipient: $('#opsRecipient').value, expiresAt: $('#opsExpiry').value ? new Date($('#opsExpiry').value).toISOString() : null, retention: $('#opsRetention').value }), 'Export decision recorded with recipient, expiry and retention.', 'operations', b);
+  else if (b.dataset.autoRepair) act(() => post('/api/operations/auto-repair', { trigger: $('#repairTrigger').value, target: $('#repairTarget').value }), 'Auto-repair assignment decided and audited.', 'operations', b);
   else if (b.dataset.evalGate) {
     if (!needReason()) return;
+    b.disabled = true;
     const invariant = $('#evalInvariant').value;
     post('/api/evaluations/regression-gate', {
       workflow: $('#evalWorkflow').value,
@@ -968,15 +978,15 @@ document.addEventListener('click', (ev) => {
     }).catch((e) => {
       msg(e.message);
       const el = $('#evalGateResult'); if (el) el.textContent = e.message;
-    });
+    }).finally(() => { b.disabled = false; });
   }
   else if (b.dataset.modelPin) act(() => post('/api/trinity/model-pin', {
     route: $('#pinRoute').value, model: $('#pinModel').value,
     expiresAt: $('#pinExpiry').value ? new Date($('#pinExpiry').value).toISOString() : null,
-  }), 'Model pin saved with expiry. Latest in family returns when it expires.', 'trinity');
-  else if (b.dataset.repairExecute) act(() => post('/api/agents/auto-repair/execute', { queueId: b.dataset.repairExecute }), 'Safe repair finished, tested, and audited.', 'agents');
-  else if (b.dataset.repairEscalateQueue) act(() => post('/api/agents/auto-repair/escalate', { queueId: b.dataset.repairEscalateQueue, escalationReason: 'operator_escalation' }), 'Queued repair escalated and saved.', 'agents');
-  else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  }), 'Model pin saved with expiry. Latest in family returns when it expires.', 'trinity', b);
+  else if (b.dataset.repairExecute) act(() => post('/api/agents/auto-repair/execute', { queueId: b.dataset.repairExecute }), 'Safe repair finished, tested, and audited.', 'agents', b);
+  else if (b.dataset.repairEscalateQueue) act(() => post('/api/agents/auto-repair/escalate', { queueId: b.dataset.repairEscalateQueue, escalationReason: 'operator_escalation' }), 'Queued repair escalated and saved.', 'agents', b);
+  else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill', b);
   else if (b.dataset.analyticsSubtab) {
     document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {
       const on = tab.dataset.analyticsSubtab === b.dataset.analyticsSubtab;
@@ -987,28 +997,32 @@ document.addEventListener('click', (ev) => {
       panel.classList.toggle('hidden', panel.dataset.analyticsPanel !== b.dataset.analyticsSubtab);
     });
   }
-  else if (b.dataset.claritySave) act(() => post('/api/analytics/clarity-project', { projectId: $('#clarityProjectId').value }), 'Clarity project setting saved.', 'analytics');
-  else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity');
-  else if (b.dataset.trinityTier) act(() => post('/api/trinity/token-pass-tier', { tier: b.dataset.trinityTier }), 'Token Pass tier selected. Nothing was bought and no key was captured.', 'trinity');
-  else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
-  else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
+  else if (b.dataset.claritySave) act(() => post('/api/analytics/clarity-project', { projectId: $('#clarityProjectId').value }), 'Clarity project setting saved.', 'analytics', b);
+  else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity', b);
+  else if (b.dataset.trinityTier) act(() => post('/api/trinity/token-pass-tier', { tier: b.dataset.trinityTier }), 'Token Pass tier selected. Nothing was bought and no key was captured.', 'trinity', b);
+  else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags', b);
+  else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current, b);
   else if (b.dataset.support) {
     const draftEl = document.querySelector('[data-draft-for="' + CSS.escape(b.dataset.support) + '"]');
     const editedDraft = draftEl ? draftEl.value.trim() : '';
     act(() => post('/api/support/' + encodeURIComponent(b.dataset.support) + '/' + b.dataset.decision, editedDraft ? { editedDraft } : {}),
-      b.dataset.decision === 'send' ? 'Send recorded. A real thread reply is now in the user thread; a placeholder stays queued-not-sent.' : 'Draft decision recorded. Nothing was sent yet.', 'support');
+      b.dataset.decision === 'send' ? 'Send recorded. A real thread reply is now in the user thread; a placeholder stays queued-not-sent.' : 'Draft decision recorded. Nothing was sent yet.', 'support', b);
   }
-  else if (b.dataset.prize) act(() => post('/api/challenge/prizes/' + encodeURIComponent(b.dataset.prize) + '/fulfil', {}), 'Prize marked fulfilled.', 'challenge');
-  else if (b.dataset.incAck) act(() => post('/api/board-runs/incidents/' + encodeURIComponent(b.dataset.incAck) + '/acknowledge', {}), 'Incident acknowledged.', 'board');
-  else if (b.dataset.payReconcile) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payReconcile) + '/reconcile', {}), 'Payment marked reconciled.', 'payments');
-  else if (b.dataset.entRevoke) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entRevoke) + '/revoke', {}), 'Entitlement revoked.', 'entitlements');
-  else if (b.dataset.entExtend) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entExtend) + '/extend', { days: 1 }), 'Entitlement extended by 1 day.', 'entitlements');
-  else if (b.dataset.payRefund) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payRefund) + '/refund', {}), 'Refund recorded locally. No money moved.', 'payments');
-  else if (b.dataset.exclReverse) act(() => post('/api/harm/self-exclusions/' + encodeURIComponent(b.dataset.exclReverse) + '/reverse', {}), 'Self-exclusion reversed.', 'harm');
-  else if (b.dataset.msAdd) act(() => post('/api/milestones', { title: $('#msTitle').value, phase: $('#msPhase').value, notes: $('#msNotes').value }), 'Milestone added.', 'milestones');
-  else if (b.dataset.msEdit) { const order = ['planned', 'in-progress', 'done']; const next = order[Math.min(order.indexOf(b.dataset.msStatus) + 1, 2)] || 'planned'; act(() => post('/api/milestones/' + encodeURIComponent(b.dataset.msEdit), { status: next }), 'Milestone updated.', 'milestones'); }
-  else if (b.dataset.annPublish) act(() => post('/api/announcements', { title: $('#annTitle').value, text: $('#annText').value }), 'Announcement published read-only.', 'announcements');
-  else if (b.dataset.userSuspend) act(() => post('/api/users/' + encodeURIComponent(b.dataset.userSuspend) + '/suspend', { suspended: true }), 'User suspended.', 'users');
+  else if (b.dataset.prize) act(() => post('/api/challenge/prizes/' + encodeURIComponent(b.dataset.prize) + '/fulfil', {}), 'Prize marked fulfilled.', 'challenge', b);
+  else if (b.dataset.incAck) act(() => post('/api/board-runs/incidents/' + encodeURIComponent(b.dataset.incAck) + '/acknowledge', {}), 'Incident acknowledged.', 'board', b);
+  else if (b.dataset.payReconcile) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payReconcile) + '/reconcile', {}), 'Payment marked reconciled.', 'payments', b);
+  else if (b.dataset.entRevoke) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entRevoke) + '/revoke', {}), 'Entitlement revoked.', 'entitlements', b);
+  else if (b.dataset.entExtend) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entExtend) + '/extend', { days: 1 }), 'Entitlement extended by 1 day.', 'entitlements', b);
+  else if (b.dataset.payRefund) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payRefund) + '/refund', {}), 'Refund recorded locally. No money moved.', 'payments', b);
+  else if (b.dataset.exclReverse) act(() => post('/api/harm/self-exclusions/' + encodeURIComponent(b.dataset.exclReverse) + '/reverse', {}), 'Self-exclusion reversed.', 'harm', b);
+  else if (b.dataset.msAdd) act(() => post('/api/milestones', { title: $('#msTitle').value, phase: $('#msPhase').value, notes: $('#msNotes').value }), 'Milestone added.', 'milestones', b);
+  else if (b.dataset.msEdit) { const order = ['planned', 'in-progress', 'done']; const next = order[Math.min(order.indexOf(b.dataset.msStatus) + 1, 2)] || 'planned'; act(() => post('/api/milestones/' + encodeURIComponent(b.dataset.msEdit), { status: next }), 'Milestone updated.', 'milestones', b); }
+  else if (b.dataset.annPublish) act(() => post('/api/announcements', { title: $('#annTitle').value, text: $('#annText').value }), 'Announcement published read-only.', 'announcements', b);
+  else if (b.dataset.userSuspend) {
+    const currentlySuspended = b.dataset.suspended === 'true';
+    act(() => post('/api/users/' + encodeURIComponent(b.dataset.userSuspend) + '/suspend', { suspended: !currentlySuspended }),
+      currentlySuspended ? 'User access restored.' : 'User suspended.', 'users', b);
+  }
 });
 $('#stepupBtn').addEventListener('click', async () => {
   try {
