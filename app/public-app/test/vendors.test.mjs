@@ -11,7 +11,12 @@ test('unconfigured vendors are local placeholders, no network', async () => {
   const calls = [];
   const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
   assert.equal((await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' })).mode, 'local-placeholder');
-  assert.equal((await v.ai.chat({ prompt: 'hello' })).mode, 'local-placeholder');
+  const placeholderChat = await v.ai.chat({ prompt: 'hello' });
+  assert.equal(placeholderChat.mode, 'local-placeholder');
+  // Test-change-reason: lane 4499, unconfigured chat must read as
+  // failure, never ok true with no reply (lane 4482 step 3).
+  assert.equal(placeholderChat.ok, false);
+  assert.equal(placeholderChat.reply, null);
   assert.equal((await v.payments.paystackInitialize({ email: 'a@b.ng', amountMinor: 20000, reference: 'r1' })).mode, 'local-placeholder');
   assert.equal(calls.length, 0);
   assert.equal(v.outbox.emails.length, 1);
@@ -174,6 +179,11 @@ test('placeholder only when neither helper nor key configured, and labelled', as
   const v = createVendorClients({ env: {}, fetchImpl: mockFetch([]) });
   const r = await v.ai.chat({ prompt: 'hello' });
   assert.equal(r.mode, 'local-placeholder');
+  // Test-change-reason: lane 4499 placeholder honesty. The note told
+  // the truth while ok true lied to any ok-only caller.
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'vendor_not_configured');
+  assert.equal(r.provider, null);
   assert.equal(r.reply, null);
   assert.match(r.note, /placeholder/i);
 });

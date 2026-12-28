@@ -569,7 +569,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             model: env.DEEPSEEK_MODEL || 'deepseek-chat', fallback: true, reply };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
-        return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });
+        // Placeholder honesty (lane 4499): no model answered, so ok
+        // is false. The shared placeholder helper stamps ok true for
+        // kinds like email and payments, whose own slices own that
+        // question. Chat must never read as success with no reply.
+        return { ok: false, mode: 'local-placeholder', kind: 'ai',
+          provider: null, reply: null, reason: 'vendor_not_configured',
+          note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' };
       },
     },
   };
