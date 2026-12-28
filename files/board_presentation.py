@@ -334,14 +334,47 @@ def started(v, booking_time):
 
 def _row(v):
     """One row normaliser for every presentation entry point,
-    lane 5805 and lane 5821: a non-dict row reads as no
-    selection and fails closed, never raises, at gate,
+    lane 5805, lane 5821 and lane 5835: a non-dict row reads
+    as no selection and fails closed, never raises, at gate,
     reason, label, card, headline, card headline, no bet
     reason, ranking labels, kickoff, bookable, started,
     headline EV, raw edge diagnostic, leg odds age,
-    coverage vector, thin tier and story conflict line
-    alike."""
+    coverage vector, thin tier, story conflict line,
+    simulated row check and exclusion record alike. The
+    same guard reads mapping arguments and mapping values
+    through _mapping, and collection arguments through
+    _rows, so a non-dict mapping or collection fails
+    closed at every public presentation entry point."""
     return v if isinstance(v, dict) else {}
+
+
+def _mapping(v):
+    """Mapping argument guard, lane 5835: a non-dict mapping
+    or mapping value reads as missing, never raises."""
+    return v if isinstance(v, dict) else {}
+
+
+def _rows(v):
+    """Collection argument guard, lane 5835: only a list or
+    tuple carries rows. Anything else reads as no rows."""
+    return v if isinstance(v, (list, tuple)) else []
+
+
+def _map_get(mapping, key):
+    """Mapping lookup that fails closed, lane 5835: an
+    unhashable key reads as missing, never raises."""
+    try:
+        return _mapping(mapping).get(key)
+    except TypeError:
+        return None
+
+
+def _hashable(value):
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
 
 
 def _labels(v):
@@ -678,21 +711,23 @@ def _is_corners(v):
 
 
 def _is_clean_sheet(v):
-    fam = str((v or {}).get("market_family")
-              or (v or {}).get("family") or "").lower()
-    market = str((v or {}).get("market") or "").lower()
+    v = _row(v)
+    fam = str(v.get("market_family")
+              or v.get("family") or "").lower()
+    market = str(v.get("market") or "").lower()
     return fam == "clean_sheet" or "clean sheet" in market \
         or "win to nil" in market
 
 
 def _corners_lambda_sourced(v):
-    rec = (v or {}).get("corners_lambda")
+    v = _row(v)
+    rec = v.get("corners_lambda")
     if isinstance(rec, dict) and rec.get("source") and (
             _num(rec.get("total")) is not None
             or _num(rec.get("home")) is not None):
         return True
-    fam = ((v or {}).get("evaluated_families") or {}).get(
-        "corners") or {}
+    fam = _mapping(
+        _mapping(v.get("evaluated_families")).get("corners"))
     return "Corner lambdas" in str(fam.get("reason") or "")
 
 
@@ -702,14 +737,15 @@ CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
 def _speculative_only(v):
     """Mirror slip_builder.speculative_labels: M1 and weak story
     disagreement keep a leg off clean slips, Lottery only."""
-    gv = (v or {}).get("goal_verifier") or {}
+    v = _row(v)
+    gv = v.get("goal_verifier") or {}
     if isinstance(gv, dict) and str(gv.get("trigger") or "") == "M1":
         return True
-    if (v or {}).get("story_disagrees") is True:
+    if v.get("story_disagrees") is True:
         if (_audit_label(v) or "").upper() in (
                 "WEAKLY_SUPPORTED", "UNVERIFIABLE"):
             return True
-        tier = _num((v or {}).get("story_data_100"))
+        tier = _num(v.get("story_data_100"))
         if tier is not None and tier < 50.0:
             return True
     return False
@@ -725,7 +761,7 @@ def _under_direction(v):
     helper the slip builder also reads. The old local shapes
     stand only as an import fallback, never as the rule.
     """
-    row = v or {}
+    row = _row(v)
     try:
         from market_register import is_under_direction
         return is_under_direction(
@@ -750,7 +786,7 @@ def _clean_pool_probe(v):
         import leg_parity
     except Exception:  # noqa: BLE001 - fail closed, named below
         return ["clean_pool_unavailable"], False
-    probe = dict(v or {})
+    probe = dict(_row(v))
     leg_parity.ensure_lb_fields(probe)
     return (leg_parity.admission_reasons("single_pick", probe),
             leg_parity.shippable_proof_ok(probe))
@@ -1035,7 +1071,11 @@ def headline_ev(v):
 
 
 def value_wording(ev):
-    """Never positive-value wording when headline EV is zero or below."""
+    """Never positive-value wording when headline EV is zero or below.
+
+    A non-numeric value reads as not recorded, lane 5835,
+    never raises and never claims value."""
+    ev = _num(ev)
     if ev is None:
         return "value not recorded at this price"
     if ev > 0:
@@ -1087,9 +1127,10 @@ def leg_odds_age(v, now):
 
 def odds_age_stats(verdicts, now):
     ages = sorted(a for a in (_age_minutes(v, now)
-                              for v in verdicts or []
+                              for v in _rows(verdicts)
                               if isinstance(v, dict)) if a is not None)
-    missing = sum(1 for v in verdicts or [] if isinstance(v, dict)) \
+    missing = sum(1 for v in _rows(verdicts)
+                  if isinstance(v, dict)) \
         - len(ages)
     if not ages:
         return {"n": 0, "missing": missing, "median_minutes": None,
@@ -1183,13 +1224,13 @@ def interim_confidence_line(scored_days=None, sample_size=None):
 def assert_board_counts(rendered, verdicts):
     """Q14: printed counts must equal parsed totals or the build
     fails instead of shipping stale copy."""
-    vs = [v for v in verdicts or [] if isinstance(v, dict)]
+    vs = [v for v in _rows(verdicts) if isinstance(v, dict)]
     actual = {"fixtures": len(vs),
               "selections": sum(1 for v in vs
                                 if v.get("verdict") == "SELECTION"),
               "no_bets": sum(1 for v in vs
                              if v.get("verdict") != "SELECTION")}
-    for key, value in (rendered or {}).items():
+    for key, value in _mapping(rendered).items():
         if key in actual and value != actual[key]:
             raise AssertionError(
                 "board count mismatch: %s printed %r, parsed %r"
@@ -1217,7 +1258,8 @@ def is_placeholder_id(event_id):
 
 
 def is_srl_row(row):
-    row = row or {}
+    # Non-dict row fails closed through _row, lane 5835.
+    row = _row(row)
     league = str(row.get("league") or "")
     home = str(row.get("home") or "")
     away = str(row.get("away") or "")
@@ -1239,9 +1281,12 @@ def _market_bindable(market):
         return False
     outcomes = market.get("outcomes")
     if isinstance(outcomes, dict):
-        inactive = {str(x) for x in
-                    (market.get("inactive_outcomes")
-                     or market.get("outcomes_inactive") or [])}
+        inactive_raw = (market.get("inactive_outcomes")
+                        or market.get("outcomes_inactive") or [])
+        inactive = {str(x) for x in inactive_raw} \
+            if isinstance(inactive_raw,
+                          (list, tuple, set, frozenset, dict)) \
+            else set()
         return any(str(desc) not in inactive
                    and (_odds_num(odds) or 0) > 1
                    for desc, odds in outcomes.items())
@@ -1300,25 +1345,30 @@ def stamp_placeholder(row):
 
 
 def _listed_market_total(row):
+    # Non-dict row fails closed through _row, lane 5835.
+    row = _row(row)
     for key in ("markets", "marketCount_listing", "market_count"):
-        value = _num((row or {}).get(key))
+        value = _num(row.get(key))
         if value is not None:
             return int(value)
-    odds = (row or {}).get("odds")
+    odds = row.get("odds")
     if isinstance(odds, dict):
         value = _num(odds.get("market_count"))
         if value is not None:
             return int(value)
         if isinstance(odds.get("markets"), list):
             return len(odds["markets"])
-    if isinstance((row or {}).get("listing_markets"), list):
+    if isinstance(row.get("listing_markets"), list):
         return len(row["listing_markets"])
     return None
 
 
 def exclusion_record(row, reason_code=None, reason=None):
     """One named exclusion record for a listed fixture."""
-    row = row or {}
+    # Non-dict row fails closed through _row, lane 5835:
+    # the record carries empty identity fields and the
+    # named unexplained reason, never raises.
+    row = _row(row)
     bindable = bindable_market_count(row)
     if reason_code is None:
         if is_srl_row(row):
@@ -1362,7 +1412,7 @@ def split_placeholder_fixtures(rows):
     Every other row is kept untouched.
     """
     kept, excluded = [], []
-    for row in rows or []:
+    for row in _rows(rows):
         if isinstance(row, dict) and is_placeholder_id(
                 row.get("eventId")):
             stamp_placeholder(row)
@@ -1395,13 +1445,13 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     are problems. Returns counts, the full excluded list,
     excluded counts by reason, problems, and ok.
     """
-    listed_rows = list(listed or [])
-    reported_rows = list(reported or [])
+    listed_rows = list(_rows(listed))
+    reported_rows = list(_rows(reported))
     listed_by_id = {}
     problems = []
     for row in listed_rows:
         eid = _row_id(row)
-        if not eid:
+        if not eid or not _hashable(eid):
             problems.append("listed fixture with no eventId: %r"
                             % (row,))
         elif eid in listed_by_id:
@@ -1412,7 +1462,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     reported_ids = []
     for row in reported_rows:
         eid = _row_id(row)
-        if not eid:
+        if not eid or not _hashable(eid):
             problems.append("reported fixture with no eventId")
         elif eid in reported_ids:
             problems.append("duplicate reported eventId %s" % eid)
@@ -1425,8 +1475,9 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
                 "reported fixture %s was never listed" % eid)
     excluded_records = []
     excluded_ids = []
-    for rec in excluded or []:
-        if not isinstance(rec, dict) or not rec.get("eventId"):
+    for rec in _rows(excluded):
+        if not isinstance(rec, dict) or not rec.get("eventId") \
+                or not _hashable(rec.get("eventId")):
             problems.append("exclusion record with no eventId: %r"
                             % (rec,))
             continue
@@ -1512,7 +1563,7 @@ def future_selections(verdicts, now):
     same rule the cards use. Started selections never enter
     the index, however strong they were.
     """
-    rows = [v for v in verdicts or []
+    rows = [v for v in _rows(verdicts)
             if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"
             and bookable(v, now)]
@@ -1523,7 +1574,9 @@ def future_selections(verdicts, now):
 
 def future_selection_index(verdicts, now, anchor_by_id=None):
     """Index rows for the future selections, in kickoff order."""
-    anchors = anchor_by_id or {}
+    # Non-dict mapping fails closed through _mapping,
+    # lane 5835.
+    anchors = _mapping(anchor_by_id)
     return [{
         "eventId": v.get("eventId"),
         "home": v.get("home"), "away": v.get("away"),
@@ -1532,7 +1585,7 @@ def future_selection_index(verdicts, now, anchor_by_id=None):
         "market": v.get("market"), "outcome": v.get("outcome"),
         "specifier": v.get("specifier"),
         "odds": v.get("odds"), "confidence": v.get("confidence"),
-        "anchor": anchors.get(v.get("eventId")),
+        "anchor": _map_get(anchors, v.get("eventId")),
     } for v in future_selections(verdicts, now)]
 
 
@@ -1543,10 +1596,13 @@ def presentation_order(fixtures, verdicts_by_id, now):
     fixtures already started must not bury the fixtures a
     reader can still act on under the started ones.
     """
-    verdicts_by_id = verdicts_by_id or {}
+    # Non-dict mapping and mapping value fail closed
+    # through _mapping, lane 5835.
+    verdicts_by_id = _mapping(verdicts_by_id)
 
     def key(fx):
-        verdict = verdicts_by_id.get(fx.get("eventId")) or {}
+        verdict = _mapping(_map_get(
+            verdicts_by_id, fx.get("eventId")))
         probe = {"kickoff_wat": verdict.get("kickoff_wat")
                  or fx.get("kickoff_wat") or fx.get("ko")}
         if verdict.get("verdict") == "SELECTION" and bookable(
@@ -1559,7 +1615,7 @@ def presentation_order(fixtures, verdicts_by_id, now):
         return (rank, str(probe["kickoff_wat"] or ""),
                 str(fx.get("eventId") or ""))
 
-    return sorted([f for f in fixtures or []
+    return sorted([f for f in _rows(fixtures)
                    if isinstance(f, dict)], key=key)
 
 
@@ -1768,14 +1824,18 @@ def coverage_counts(verdicts, now=None, enrichment=None,
     """Dashboard counts from the same feature table as the cards.
     enrichment and events map eventId to the fixture record, the
     same records the cards read, so counts and cards agree."""
-    vs = [v for v in verdicts or [] if isinstance(v, dict)]
+    vs = [v for v in _rows(verdicts) if isinstance(v, dict)]
+    # Non-dict mappings fail closed through _mapping,
+    # lane 5835.
+    enrichment = _mapping(enrichment)
+    events = _mapping(events)
     tiers = {"full": 0, "partial": 0, "thin": 0}
     present = {}
     for v in vs:
         cov = coverage_vector(
             v, now,
-            enrich=(enrichment or {}).get(v.get("eventId")),
-            event=(events or {}).get(v.get("eventId")))
+            enrich=_map_get(enrichment, v.get("eventId")),
+            event=_map_get(events, v.get("eventId")))
         tiers[cov["tier"]] += 1
         for key, state in cov["vector"].items():
             present[key] = present.get(key, 0) \
@@ -1973,14 +2033,18 @@ def board_data(verdicts, build_time, delivery_time=None,
     Printed values (label, card text, headline EV) are copied from
     the same helpers the card renders.
     """
+    # Non-dict mappings fail closed through _mapping,
+    # lane 5835.
+    enrichment = _mapping(enrichment)
+    events = _mapping(events)
     cards = []
-    for v in verdicts or []:
+    for v in _rows(verdicts):
         if not isinstance(v, dict):
             continue
         cov = coverage_vector(
             v, build_time,
-            enrich=(enrichment or {}).get(v.get("eventId")),
-            event=(events or {}).get(v.get("eventId")))
+            enrich=_map_get(enrichment, v.get("eventId")),
+            event=_map_get(events, v.get("eventId")))
         state = audit_state(v)
         ev = headline_ev(v)
         conf = _num(v.get("confidence"))
@@ -2084,7 +2148,7 @@ def board_data(verdicts, build_time, delivery_time=None,
     assert counts["slip_eligible"] + counts["watchlist"] \
         + counts["no_bets"] + counts["started"] == counts["fixtures"], \
         "dashboard counts do not sum to fixtures: %r" % counts
-    rows = [v for v in verdicts or [] if isinstance(v, dict)]
+    rows = [v for v in _rows(verdicts) if isinstance(v, dict)]
     reconciliation = {
         "fixtures": len(rows),
         "selections": sum(1 for v in rows
@@ -2136,20 +2200,23 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     Excluded rows carry identity and reason; a listed fixture
     with neither verdict nor exclusion is unexplained and fails.
     """
-    listed = [f for f in fixtures or [] if isinstance(f, dict)]
-    verdict_ids = {v.get("eventId") for v in verdicts or []
-                   if isinstance(v, dict)}
+    listed = [f for f in _rows(fixtures)
+              if isinstance(f, dict)]
+    verdict_ids = {v.get("eventId") for v in _rows(verdicts)
+                   if isinstance(v, dict)
+                   and _hashable(v.get("eventId"))}
     rows = []
     if isinstance(excluded, dict):
-        excluded = excluded.get("excluded") or []
-    for row in excluded or []:
+        excluded = excluded.get("excluded")
+    for row in _rows(excluded):
         if isinstance(row, dict) and row.get("eventId"):
             rows.append(row)
     excluded_ids = {r.get("eventId") for r in rows}
     listed_ids = [f.get("eventId") for f in listed]
     unexplained = [f for f in listed
-                   if f.get("eventId") not in verdict_ids
-                   and f.get("eventId") not in excluded_ids]
+                   if not _hashable(f.get("eventId"))
+                   or (f.get("eventId") not in verdict_ids
+                       and f.get("eventId") not in excluded_ids)]
     # Derive named rows for phantom ids even on old run folders
     # with no excluded file, so the surface never hides them.
     derived = []

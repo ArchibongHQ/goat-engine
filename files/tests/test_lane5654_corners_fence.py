@@ -52,8 +52,21 @@ and started through kickoff, headline_ev,
 raw_edge_diagnostic, leg_odds_age through _age_minutes,
 coverage_vector, is_thin_tier and story_conflict_line all
 read the row through the one normaliser, so a list, string,
-integer or boolean row fails closed at every public
-presentation entry point without raising.
+integer or boolean row fails closed at those entry points
+without raising.
+
+Lane 5829 fresh review and lane 5830 security review found
+the same shape still raising at is_srl_row and
+exclusion_record, and at mapping arguments in
+presentation_order, coverage_counts, board_data and
+future_selection_index. Lane 5835 closes it at the shared
+root: those rows read through the one normaliser, every
+mapping argument and mapping value reads through the same
+isinstance guard before .get, and the whole file audit
+closes the same shape at the other public collection
+entry points, so a non-dict row, mapping or collection
+fails closed at every public presentation entry point
+without raising.
 """
 import copy
 import os
@@ -483,6 +496,121 @@ class TestRemainingEntryPointsLane5821(unittest.TestCase):
             self.assertEqual(
                 board_presentation.story_conflict_line(bad),
                 "", bad)
+
+
+class TestRemainingEntryPointsLane5835(unittest.TestCase):
+    def test_non_dict_rows_fail_closed_srl_and_exclusion(self):
+        # Lanes 5829 and 5830: both opened with a truthiness
+        # fallback and then called .get, so a non-dict row
+        # raised instead of failing closed.
+        for bad in (["corner"], "corner", 123, True):
+            self.assertFalse(
+                board_presentation.is_srl_row(bad), bad)
+            record = board_presentation.exclusion_record(bad)
+            self.assertIsNone(record["eventId"], bad)
+            self.assertIsNone(record["market_count"], bad)
+            self.assertEqual(record["bindable_markets"], 0, bad)
+            self.assertEqual(
+                record["reason_code"],
+                "no_verdict_unexplained", bad)
+        self.assertTrue(board_presentation.is_srl_row(
+            {"league": "SRL League", "home": "A", "away": "B"}))
+        honest = board_presentation.exclusion_record(
+            {"eventId": "sr:match:1", "home": "A", "away": "B"})
+        self.assertEqual(honest["eventId"], "sr:match:1")
+
+    def test_non_dict_mappings_fail_closed(self):
+        # Lane 5830: mapping arguments and mapping values
+        # opened with a truthiness fallback and then called
+        # .get, so a list, string, integer or boolean
+        # mapping raised instead of failing closed.
+        fixture = {"eventId": "sr:match:1",
+                   "kickoff_wat": "2026-12-28T16:00:00+01:00"}
+        row = corners_row()
+        for bad in (["corner"], "corner", 123, True):
+            self.assertEqual(
+                board_presentation.presentation_order(
+                    [fixture], bad, NOW), [fixture], bad)
+            self.assertEqual(
+                board_presentation.presentation_order(
+                    [fixture], {"sr:match:1": bad}, NOW),
+                [fixture], bad)
+            counts = board_presentation.coverage_counts(
+                [row], NOW, enrichment=bad, events=bad)
+            self.assertEqual(counts["fixtures"], 1, bad)
+            data = board_presentation.board_data(
+                [row], NOW, enrichment=bad, events=bad)
+            self.assertEqual(len(data["cards"]), 1, bad)
+            index = board_presentation.future_selection_index(
+                [row], NOW, anchor_by_id=bad)
+            self.assertEqual(len(index), 1, bad)
+            self.assertIsNone(index[0]["anchor"], bad)
+
+    def test_unhashable_event_id_mapping_lookups_fail_closed(self):
+        # A list eventId cannot key a mapping lookup. The
+        # lookup reads as missing, never raises.
+        row = corners_row(eventId=["corner"])
+        fixture = {"eventId": ["corner"],
+                   "kickoff_wat": "2026-12-28T16:00:00+01:00"}
+        self.assertEqual(
+            board_presentation.presentation_order(
+                [fixture], {"sr:match:1": {}}, NOW), [fixture])
+        counts = board_presentation.coverage_counts(
+            [row], NOW, enrichment={"sr:match:1": {}},
+            events={"sr:match:1": {}})
+        self.assertEqual(counts["fixtures"], 1)
+        data = board_presentation.board_data(
+            [row], NOW, enrichment={"sr:match:1": {}},
+            events={"sr:match:1": {}})
+        self.assertEqual(len(data["cards"]), 1)
+        index = board_presentation.future_selection_index(
+            [row], NOW, anchor_by_id={"sr:match:1": "anchor"})
+        self.assertIsNone(index[0]["anchor"])
+
+    def test_non_dict_collections_fail_closed_public_entry_points(self):
+        # Whole file audit, lane 5835: the other public
+        # collection entry points iterated the argument
+        # after a truthiness fallback, so an integer or
+        # boolean collection raised instead of reading as
+        # no rows.
+        for bad in (["corner"], "corner", 123, True):
+            self.assertEqual(
+                board_presentation.odds_age_stats(bad, NOW)["n"],
+                0, bad)
+            self.assertEqual(
+                board_presentation.assert_board_counts(
+                    bad, bad)["fixtures"], 0, bad)
+            self.assertEqual(
+                board_presentation.split_placeholder_fixtures(bad),
+                ([], []), bad)
+            record = board_presentation.reconcile_fixture_counts(
+                bad, bad, excluded=bad)
+            self.assertTrue(record["ok"], bad)
+            self.assertEqual(
+                record["counts"],
+                {"listed": 0, "reported": 0, "excluded": 0}, bad)
+            self.assertEqual(
+                board_presentation.future_selections(bad, NOW),
+                [], bad)
+            self.assertEqual(
+                board_presentation.presentation_order(
+                    bad, bad, NOW), [], bad)
+            self.assertEqual(
+                board_presentation.coverage_counts(bad, NOW)
+                ["fixtures"], 0, bad)
+            self.assertEqual(
+                board_presentation.board_data(bad, NOW)["cards"],
+                [], bad)
+            recon = board_presentation.excluded_reconciliation(
+                bad, bad, excluded=bad)
+            self.assertTrue(recon["ok"], bad)
+            self.assertEqual(recon["listed"], 0, bad)
+
+    def test_value_wording_non_numeric_fails_closed(self):
+        for bad in (["corner"], "corner", True):
+            self.assertEqual(
+                board_presentation.value_wording(bad),
+                "value not recorded at this price", bad)
 
 
 if __name__ == "__main__":
