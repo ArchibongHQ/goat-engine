@@ -4,7 +4,7 @@
 // release or escalation, and a sweep failure is named in health.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
@@ -36,7 +36,7 @@ const alertRow = (overrides = {}) => ({
 });
 
 function startApp({ alerts = [], quietQueue = [], restrictions = null,
-  intervalMs = 60000, clock = () => DAY, slack = null } = {}) {
+  intervalMs = 60000, intervalRaw = null, clock = () => DAY, slack = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'notification-sweep-'));
   const accessPath = join(dir, 'access.json');
   writeFileSync(accessPath, JSON.stringify({ version: 1, grants: [],
@@ -51,7 +51,7 @@ function startApp({ alerts = [], quietQueue = [], restrictions = null,
       ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
       GOAT_DAILY_RUNS_DIR: dir,
       ADMIN_ACCESS_PATH: accessPath,
-      ADMIN_NOTIFICATION_SWEEP_MS: String(intervalMs),
+      ADMIN_NOTIFICATION_SWEEP_MS: intervalRaw ?? String(intervalMs),
       notificationTools: { slack: slack || (async (call) => {
         calls.push(call); return { receiptId: 'receipt-slack' }; }) },
     },
@@ -69,6 +69,13 @@ const waitFor = async (check, label) => {
 };
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 80); });
 const stop = (server) => { server.stopNotificationSweep?.(); server.close?.(() => {}); };
+const health = async (server) => {
+  if (!server.listening) {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  }
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/health`);
+  return (await res.json()).notificationSweep;
+};
 
 test('quiet alert releases at start without any console request', async () => {
   const { server, calls, accessPath } = startApp({
@@ -133,4 +140,75 @@ test('sweep failure is named in health, never silent', async () => {
     assert.equal(JSON.stringify(body.notificationSweep).includes('Invalid time'), false,
       'error message text never echoes into health');
   } finally { stop(server); }
+});
+
+test('partial failure still persists the release that already sent', async () => {
+  const { server, calls, accessPath } = startApp({
+    alerts: [
+      alertRow({ quietReleaseAt: new Date(DAY - 60000).toISOString() }),
+      alertRow({ id: 'alert-2', severity: 'not_a_severity',
+        dedupeKey: 'not_a_severity:vendor::Degraded quality',
+        ackDeadlineAt: new Date(DAY - 60000).toISOString() }),
+    ],
+    quietQueue: [{ alertId: 'alert-1',
+      releaseAt: new Date(DAY - 60000).toISOString() }],
+  });
+  try {
+    await waitFor(() => calls.length === 1, 'release before escalation throw');
+    await settle();
+    const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+    assert.deepEqual(saved.notification.quietQueue, [],
+      'released queue entry reaches disk, restart cannot resend');
+    assert.equal(saved.notification.receipts.length, 1);
+    const sweep = await health(server);
+    assert.equal(sweep.state, 'failed');
+    assert.equal(sweep.lastReleased, 1, 'count recorded before the throw');
+  } finally { stop(server); }
+});
+
+test('persist failure keeps failed health and retries without resending', async () => {
+  let clock = DAY;
+  const { server, calls, accessPath } = startApp({
+    alerts: [alertRow({ severity: 'board_blocking',
+      ackDeadlineAt: new Date(DAY + 60000).toISOString() })],
+    intervalMs: 10, clock: () => clock,
+  });
+  try {
+    await settle();
+    assert.equal(calls.length, 0);
+    // Store write now fails: the access file path is a directory,
+    // so the atomic rename onto it cannot land.
+    rmSync(accessPath);
+    mkdirSync(accessPath);
+    clock = DAY + 120000;
+    await waitFor(() => calls.length === 1, 'escalation sends once');
+    await settle();
+    let sweep = await health(server);
+    assert.equal(sweep.state, 'failed', 'empty ticks must not overwrite failed');
+    assert.equal(sweep.lastEscalated, 1, 'count recorded before persist');
+    rmSync(accessPath, { recursive: true });
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      sweep = await health(server);
+      if (sweep.state === 'ok') break;
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    }
+    assert.equal(sweep.state, 'ok', 'later tick retries persist and lands it');
+    assert.equal(sweep.lastEscalated, 1, 'retry tick keeps the landed count');
+    assert.equal(calls.length, 1, 'retry saves state, never resends');
+    const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+    assert.equal(saved.notification.receipts.length, 1);
+    assert.equal(saved.notification.alerts[0].escalations, 1);
+  } finally { stop(server); }
+});
+
+test('blank interval falls back to the default, explicit zero disables', async () => {
+  for (const [raw, expected] of [['', 60000], ['   ', 60000], ['0', 0]]) {
+    const { server } = startApp({ intervalRaw: raw });
+    try {
+      const sweep = await health(server);
+      assert.equal(sweep.intervalMs, expected,
+        `interval ${JSON.stringify(raw)} reads ${expected}`);
+    } finally { stop(server); }
+  }
 });

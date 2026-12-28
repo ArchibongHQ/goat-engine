@@ -1272,11 +1272,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // waits for someone to open the console. The alert routing
   // restriction toggle governs start, timer and request sweeps
   // alike. State persists after any release, escalation or
-  // dead-lettered escalation. A sweep failure is named in health
-  // by error class only, never by message text, and never stops
-  // later ticks.
+  // dead-lettered escalation, including when a later phase throws
+  // or the save itself fails: a dirty flag keeps the failed state
+  // and counts in health and retries the save on later ticks, so
+  // a delivered alert is never sent again after a restart and a
+  // failed save is never overwritten by an empty tick reading ok.
+  // A sweep failure is named in health by error class only, never
+  // by message text, and never stops later ticks.
   const sweepIntervalRaw = env.ADMIN_NOTIFICATION_SWEEP_MS;
+  // A blank value in a deploy file is not a stated zero. Only an
+  // explicit zero disables the timer; blank falls back to default.
   const sweepIntervalParsed = sweepIntervalRaw === undefined
+    || String(sweepIntervalRaw).trim() === ''
     ? 60000 : Number(sweepIntervalRaw);
   const notificationSweepIntervalMs = sweepIntervalParsed === 0 ? 0
     : Number.isFinite(sweepIntervalParsed) && sweepIntervalParsed > 0
@@ -1288,6 +1295,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     lastReleased: 0, lastEscalated: 0, lastError: null,
   };
   let notificationSweepInFlight = false;
+  let notificationSweepDirty = false;
+  let notificationSweepPendingReleased = 0;
+  let notificationSweepPendingEscalated = 0;
   const sweepNotifications = async () => {
     if (!effectiveRestrictions(godModeRestrictions, now().getTime())
       .alert_routing.enabled) {
@@ -1298,21 +1308,64 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       return { released: [], escalated: [], state: 'skipped_in_flight' };
     }
     notificationSweepInFlight = true;
+    const retryingDirty = notificationSweepDirty;
     try {
+      notificationSweepStatus.lastReleased = 0;
+      notificationSweepStatus.lastEscalated = 0;
       const released = await notificationRouter.releaseQuietQueue();
+      // Counts land in health before any save attempt, so a throw
+      // in a later phase cannot erase work that already sent.
+      notificationSweepStatus.lastReleased = released.released.length;
+      if (released.released.length) notificationSweepDirty = true;
       const escalated = await notificationRouter.escalateOverdue();
-      if (released.released.length || escalated.escalated.length
-        || escalated.deadLettered?.length) {
+      notificationSweepStatus.lastEscalated = escalated.escalated.length;
+      if (escalated.escalated.length || escalated.deadLettered?.length) {
+        notificationSweepDirty = true;
+      }
+      if (notificationSweepDirty) {
         persistAccess();
+        notificationSweepDirty = false;
+        if (retryingDirty && !released.released.length
+          && !escalated.escalated.length) {
+          // A retry tick that only landed the earlier save keeps
+          // the counts of the work it saved, not this tick zeroes.
+          notificationSweepStatus.lastReleased =
+            notificationSweepPendingReleased;
+          notificationSweepStatus.lastEscalated =
+            notificationSweepPendingEscalated;
+        }
+        notificationSweepPendingReleased = 0;
+        notificationSweepPendingEscalated = 0;
       }
       notificationSweepStatus.state = 'ok';
       notificationSweepStatus.lastSweepAt = now().toISOString();
-      notificationSweepStatus.lastReleased = released.released.length;
-      notificationSweepStatus.lastEscalated = escalated.escalated.length;
       notificationSweepStatus.lastError = null;
       return { released: released.released,
         escalated: escalated.escalated, state: 'ok' };
     } catch (error) {
+      // A phase may have delivered and mutated state before it
+      // threw, and the save itself may be what threw. Either way
+      // the state is dirty until a save lands: try once here, and
+      // keep the flag so later ticks retry instead of reading ok.
+      notificationSweepDirty = true;
+      // Pending counts accumulate across failed ticks, so an empty
+      // retry tick cannot erase the work still waiting to save.
+      notificationSweepPendingReleased = (retryingDirty
+        ? notificationSweepPendingReleased : 0)
+        + notificationSweepStatus.lastReleased;
+      notificationSweepPendingEscalated = (retryingDirty
+        ? notificationSweepPendingEscalated : 0)
+        + notificationSweepStatus.lastEscalated;
+      notificationSweepStatus.lastReleased =
+        notificationSweepPendingReleased;
+      notificationSweepStatus.lastEscalated =
+        notificationSweepPendingEscalated;
+      try {
+        persistAccess();
+        notificationSweepDirty = false;
+        notificationSweepPendingReleased = 0;
+        notificationSweepPendingEscalated = 0;
+      } catch { /* dirty stays set, later tick retries the save */ }
       notificationSweepStatus.state = 'failed';
       notificationSweepStatus.lastSweepAt = now().toISOString();
       notificationSweepStatus.lastError = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
