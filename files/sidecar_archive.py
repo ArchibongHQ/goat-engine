@@ -52,6 +52,8 @@ import gzip
 import hashlib
 import os
 import re
+import stat
+import tempfile
 from datetime import datetime, timezone
 
 # Retention for GOAT AI sidecars: None = keep indefinitely (D-16).
@@ -89,12 +91,40 @@ def snapshot_filename(stem, run_date, utc_stamp, sha12):
 
 
 def _atomic_write_bytes(path, data):
-    """Write bytes via a temp file + replace, so a crash cannot leave
-    a half-written snapshot behind."""
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    """Write bytes through an exclusive temp inode, then replace.
+
+    A fixed temp name could be planted as a hardlink or symlink and
+    written through, so the temp file is created exclusively in the
+    target folder, flushed and fsynced, given the existing file mode
+    with special bits masked (0o644 for a new file or a symlink
+    target), then moved over the target with os.replace. A failure
+    removes only this temp, keeps the old target, and re-raises, so
+    archive_sidecar keeps returning ok False instead of raising.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".sidecar-", suffix=".tmp")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def archive_sidecar(source_path, run_dir, run_date=None, utc_now=None):
