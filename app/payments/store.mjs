@@ -150,8 +150,12 @@ export function createFileStore(path, { lockTimeoutMs = 5000 } = {}) {
       throw e;
     } finally { closeSync(fd); }
     renameSync(tmp, path);
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    // Directory fsync is unavailable on Windows (EPERM on a read-only
+    // directory handle). POSIX keeps the durability fence.
+    if (process.platform !== 'win32') {
+      const dirFd = openSync(dirname(path), 'r');
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    }
     seenDigest = digestOf(raw);
   }
 
