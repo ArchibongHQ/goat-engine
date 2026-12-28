@@ -21,7 +21,11 @@ dedupe first row wins and count in the duplicates census.
 Pool counts take only legs in the accepted pick shape the
 builder applies, malformed legs named beside the pools, and
 the stamped count covers every exact agreement so it
-reconciles against exact above the category cap.
+reconciles against exact above the category cap. A pick card
+with an incomplete leg identity is malformed, never No bet.
+The Arbiter finals pool takes the same accepted shape, and
+one leg event identity per engine counts once however many
+fixture rows carry it.
 """
 import best40_builder
 
@@ -49,7 +53,12 @@ def _card_leg(card, fixture):
     leg = card.get("leg")
     if not isinstance(leg, dict) or not leg.get("market_name") \
             or not leg.get("outcome") or not fixture.get("event_id"):
-        return None
+        # A pick was recorded but its identity is incomplete.
+        # The marker counts malformed in the pools and is
+        # refused by the builder, so it never reads as the
+        # honest No bet a no pick card records.
+        return {"engine": card.get("engine"),
+                "malformed_pick_card": True}
     out = {
         "engine": card.get("engine"),
         "event_id": str(fixture.get("event_id")),
@@ -153,6 +162,45 @@ def _dedupe(rows):
     return kept, duplicates
 
 
+def _accepted_final(pick):
+    """True where the builder would take this Arbiter final.
+
+    Same shape as the builder Arbiter rule: source reads
+    arbiter_final and the leg, read as an Arbiter signed
+    pick, holds complete identity, no booking fault, real
+    odds above 1 and a real probability between 0 and 1.
+    """
+    return (isinstance(pick, dict)
+            and pick.get("source") == "arbiter_final"
+            and _accepted(dict(pick, engine="arbiter"),
+                          "arbiter"))
+
+
+def _dedupe_leg_events(engine_legs):
+    """One leg event identity per engine, first row wins.
+
+    A later fixture row carrying an accepted leg whose event
+    identity an earlier row already carried for that engine
+    drops the leg to a malformed marker and counts here, so
+    category legs and pools never hold one event twice.
+    """
+    seen = {"goat": set(), "oracle": set()}
+    duplicates = 0
+    for row in engine_legs:
+        for engine in ("goat", "oracle"):
+            leg = row[engine]
+            if not _accepted(leg, engine):
+                continue
+            key = str(leg["event_id"])
+            if key in seen[engine]:
+                row[engine] = {"engine": engine,
+                               "duplicate_leg_event": True}
+                duplicates += 1
+            else:
+                seen[engine].add(key)
+    return duplicates
+
+
 def _identity_set(legs):
     """Leg identity set from leg dicts or identity rows."""
     identities = set()
@@ -211,6 +259,7 @@ def replay_best40(record, comparison_sets=None):
         [row for row in record.get("final_picks") or []
          if isinstance(row, dict)])
     engine_legs = [_fixture_legs(fixture) for fixture in fixtures]
+    duplicate_leg_events = _dedupe_leg_events(engine_legs)
     built = best40_builder.build_best40(engine_legs, finals)
 
     categories = {}
@@ -291,7 +340,8 @@ def replay_best40(record, comparison_sets=None):
         "schema": "best40-replay-v1",
         "fixtures": len(fixtures),
         "duplicates": {"fixtures": duplicate_fixtures,
-                       "finals": duplicate_finals},
+                       "finals": duplicate_finals,
+                       "leg_events": duplicate_leg_events},
         "pools": {
             "goat": sum(1 for row in engine_legs
                         if _accepted(row["goat"], "goat")),
@@ -307,7 +357,11 @@ def replay_best40(record, comparison_sets=None):
                 1 for row in engine_legs
                 if row["oracle"] is not None
                 and not _accepted(row["oracle"], "oracle")),
-            "arbiter_finals": len(finals),
+            "arbiter_finals": sum(
+                1 for pick in finals if _accepted_final(pick)),
+            "arbiter_finals_malformed": sum(
+                1 for pick in finals
+                if not _accepted_final(pick)),
         },
         "agreement": agreement,
         "combined": built["oracle_goat_best_40"]["census"],

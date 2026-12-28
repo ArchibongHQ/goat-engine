@@ -227,7 +227,8 @@ class CensusHonestyFixTest(unittest.TestCase):
         self.assertEqual(
             replay["categories"]["arbiter_best_40"]["legs"], 1)
         self.assertEqual(replay["duplicates"],
-                         {"fixtures": 4, "finals": 4})
+                         {"fixtures": 4, "finals": 4,
+                          "leg_events": 0})
 
     def test_malformed_persisted_legs_count_in_no_pool(self):
         record = {"fixtures": [
@@ -256,6 +257,55 @@ class CensusHonestyFixTest(unittest.TestCase):
         self.assertEqual(replay["agreement"]["exact"], 50)
         self.assertEqual(replay["agreement"]["stamped"], 50)
         self.assertEqual(len(replay["agreement"]["identities"]), 40)
+
+class CensusHonestyFix2Test(unittest.TestCase):
+    """Lane 4793 gaps: card malformed, finals pool, leg event dup."""
+
+    def test_malformed_pick_card_is_not_no_bet(self):
+        bad_oracle = card("oracle", "e5")
+        bad_oracle["leg"] = {"outcome": "Over"}
+        bad_goat = card("goat", "e6")
+        bad_goat["leg"] = {"market_name": "Over 1.5"}
+        record = {"fixtures": [
+            {"event_id": "e5", "goat_card": card("goat", "e5"),
+             "oracle_card": bad_oracle, "record": {}},
+            {"event_id": "e6", "goat_card": bad_goat,
+             "oracle_card": card("oracle", "e6",
+                                 decision="no_bet"),
+             "record": {}},
+        ], "final_picks": []}
+        replay = best40_replay.replay_best40(record)
+        self.assertEqual(replay["pools"]["oracle"], 0)
+        self.assertEqual(replay["pools"]["oracle_no_bet"], 1)
+        self.assertEqual(replay["pools"]["oracle_malformed"], 1)
+        self.assertEqual(replay["pools"]["goat"], 1)
+        self.assertEqual(replay["pools"]["goat_malformed"], 1)
+
+    def test_malformed_finals_count_in_no_pool(self):
+        replay = best40_replay.replay_best40(
+            {"fixtures": [], "final_picks": [
+                {"event_id": "x1"},
+                {"event_id": "x2", "engine": "goat",
+                 "source": "arbiter_final"}]})
+        self.assertEqual(replay["pools"]["arbiter_finals"], 0)
+        self.assertEqual(
+            replay["pools"]["arbiter_finals_malformed"], 2)
+        self.assertEqual(
+            replay["categories"]["arbiter_best_40"]["legs"], 0)
+
+    def test_same_leg_event_under_two_fixtures_counts_once(self):
+        def fixture(row_event):
+            return {"event_id": row_event, "engine_legs": {
+                "goat": persisted_leg("goat", "same"),
+                "oracle": None}}
+        replay = best40_replay.replay_best40(
+            {"fixtures": [fixture("a1"), fixture("a2")],
+             "final_picks": []})
+        self.assertEqual(replay["pools"]["goat"], 1)
+        self.assertEqual(replay["pools"]["goat_malformed"], 1)
+        self.assertEqual(replay["duplicates"]["leg_events"], 1)
+        self.assertEqual(
+            replay["categories"]["goat_best_40"]["legs"], 1)
 
 
 if __name__ == "__main__":
