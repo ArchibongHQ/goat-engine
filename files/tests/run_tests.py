@@ -36,6 +36,13 @@ suite in the same tree) cannot overwrite the first run's
 worker logs and result files (20 Dec 2026 nightly: mode 1
 failure detail was lost when mode 2 reused the fixed paths).
 
+Sparse checkout (28 Dec 2026): a checkout materialising only
+files/ leaves tracked crons and docs absent, so the suite is
+guaranteed red on missing files that read as code failure.
+main() refuses that state before discovery, naming it an
+environment fault with the remedy, a full checkout at the
+exact head. No test is skipped or weakened to go green.
+
 Hermetic flags (14 Dec 2026): the canonical suite configuration is
 the rollout flags UNSET (pipeline cron rule) — flag-OFF tests
 assert legacy behaviour and flag-ON tests pin their flag internally
@@ -325,6 +332,52 @@ def _worker_log_dir(base=None):
     return tempfile.mkdtemp(prefix="run-", dir=base)
 
 
+def _sparse_checkout_error(root=None):
+    """Refuse a sparse checkout before discovery, by name.
+
+    Returns an error string, or None when the run may start.
+    Tests read tracked crons, docs and app files, so a checkout
+    that materialises only files/ is guaranteed red on missing
+    files that read as code failure (28 Dec 2026 board suite:
+    81 of 112 named red rows). That is an environment fault,
+    not a test result. The runner never widens or mutates the
+    operator checkout and never skips those tests to go green;
+    the remedy is a full checkout at the exact head. A tree
+    with no .git is not judged here, other gates own it. A
+    .git tree whose state cannot be read fails closed.
+    """
+    if root is None:
+        root = os.path.dirname(os.path.dirname(HERE))
+    if not os.path.exists(os.path.join(root, ".git")):
+        return None
+    try:
+        listing = subprocess.check_output(
+            ["git", "-C", root, "ls-files", "-t"],
+            text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return ("sparse checkout check failed (%s): cannot prove "
+                "a full checkout, so the suite refuses to run" % exc)
+    areas = {}
+    missing = 0
+    for line in listing.splitlines():
+        # ls-files -t tags skip-worktree entries S: tracked in
+        # the index, absent on disk by sparse pattern.
+        if line.startswith("S "):
+            missing += 1
+            area = line[2:].split("/", 1)[0]
+            areas[area] = areas.get(area, 0) + 1
+    if not missing:
+        return None
+    named = ", ".join(
+        "%s (%d)" % (area, count) for area, count in sorted(
+            areas.items(), key=lambda item: (-item[1], item[0])))
+    return ("sparse checkout environment fault: %d tracked files "
+            "not materialised in %s; run the suite in a full "
+            "checkout at the exact head (git sparse-checkout "
+            "disable, or a full worktree); no test was skipped "
+            "or weakened" % (missing, named))
+
+
 def _check_bindings():
     """Refuse a run bound to the wrong head or starting overloaded.
 
@@ -357,6 +410,10 @@ def _check_bindings():
 
 
 def main():
+    sparse_error = _sparse_checkout_error()
+    if sparse_error:
+        print("FAIL: %s" % sparse_error)
+        return 1
     binding_error = _check_bindings()
     if binding_error:
         print("FAIL: %s" % binding_error)
