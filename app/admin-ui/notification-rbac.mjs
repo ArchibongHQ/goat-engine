@@ -95,15 +95,44 @@ export function registerChannel(registry, { channel, consent,
 const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
+// Stored alert identity and time are corrupt state until they
+// match the shapes this module mints. An honest generated id
+// reads unchanged. Any other id reads a bounded unknown name
+// with a short hash, so records stay distinct and dedupe still
+// works, and the raw text, which can carry a secret or a link,
+// never rides a payload, a dead letter or a sweep result. A
+// parseable time reads normalised, anything else reads unknown.
+const safeAlertId = (id) => (typeof id === 'string'
+  && /^alert-[0-9]{1,15}$/.test(id) ? id
+  : `unknown-${createHash('sha256')
+    .update(typeof id === 'string' ? id : typeof id)
+    .digest('hex').slice(0, 16)}`);
+const alertIdOf = (alert) => {
+  try { return safeAlertId(alert?.id); } catch { return safeAlertId(null); }
+};
+const safeTimestamp = (value) => {
+  try {
+    const ms = typeof value === 'number' ? value
+      : typeof value === 'string' && value.length <= 64
+        ? Date.parse(value) : NaN;
+    return Number.isFinite(ms) && Math.abs(ms) <= 8640000000000000
+      ? new Date(ms).toISOString() : 'unknown';
+  } catch { return 'unknown'; }
+};
+const timestampOf = (alert) => {
+  try { return safeTimestamp(alert?.at); } catch { return 'unknown'; }
+};
 export function lockScreenPayload(alert) {
   // A stored severity outside the list is corrupt state, never
   // payload text. It can carry a secret, a code or a link, and
   // unbounded, so the payload severity reads a fixed word.
-  const safe = { severity: SEVERITIES.includes(alert.severity)
-      ? alert.severity : 'unknown',
-    title: fixedAlertTitle(alert.severity),
+  let severity = null;
+  try { severity = alert?.severity; } catch { severity = null; }
+  const safe = { severity: SEVERITIES.includes(severity)
+      ? severity : 'unknown',
+    title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id, at: alert.at };
+    alertId: alertIdOf(alert), at: timestampOf(alert) };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
   return safe;
 }
@@ -230,7 +259,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       const entry = registry[channel];
       const payload = lockScreenPayload(alert);
       if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
-        const dead = { alertId: alert.id, channel, at: alert.at,
+        const dead = { alertId: alertIdOf(alert), channel, at: timestampOf(alert),
           reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
           payload };
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
@@ -239,14 +268,14 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       try {
         const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
           credentialRef: entry.credentialRef, payload });
-        const receipt = { alertId: alert.id, channel, at: new Date(now()).toISOString(),
+        const receipt = { alertId: alertIdOf(alert), channel, at: new Date(now()).toISOString(),
           receiptId: result?.receiptId || null, state: 'delivered' };
         receipts.push(receipt); sent.push({ channel, state: 'delivered', receiptId: receipt.receiptId });
       } catch {
         // Tool error text never rides the result or the dead
         // letter record. It can carry a secret or a slip code,
         // so the reason reads shape only, like escalation.
-        const dead = { alertId: alert.id, channel, at: alert.at,
+        const dead = { alertId: alertIdOf(alert), channel, at: timestampOf(alert),
           reason: 'tool_failed', payload };
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
       }
@@ -259,8 +288,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         const recipient = user.id || user.userId;
         const payload = { ...lockScreenPayload(alert), section: alert.section };
         if (typeof tools.sound !== 'function') {
-          const dead = { alertId: alert.id, channel: 'sound', recipient,
-            section: alert.section, at: alert.at,
+          const dead = { alertId: alertIdOf(alert), channel: 'sound', recipient,
+            section: alert.section, at: timestampOf(alert),
             reason: 'tool_not_injected', payload };
           deadLetters.push(dead);
           sent.push({ channel: 'sound', recipient, section: alert.section,
@@ -271,15 +300,15 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           const result = await tools.sound({ tool: 'notify_sound',
             scope: 'notify:sound:send', recipient, section: alert.section,
             payload });
-          const receipt = { alertId: alert.id, channel: 'sound', recipient,
+          const receipt = { alertId: alertIdOf(alert), channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
             receiptId: result?.receiptId || null, state: 'delivered' };
           receipts.push(receipt);
           sent.push({ channel: 'sound', recipient, section: alert.section,
             state: 'delivered', receiptId: receipt.receiptId });
         } catch {
-          const dead = { alertId: alert.id, channel: 'sound', recipient,
-            section: alert.section, at: alert.at,
+          const dead = { alertId: alertIdOf(alert), channel: 'sound', recipient,
+            section: alert.section, at: timestampOf(alert),
             reason: 'tool_failed', payload };
           deadLetters.push(dead);
           sent.push({ channel: 'sound', recipient, section: alert.section,
@@ -303,7 +332,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       quietQueue.splice(quietQueue.indexOf(item), 1);
       if (!alert || alert.acknowledgedAt) continue;
       await deliver(alert, at, false);
-      released.push(alert.id);
+      released.push(alertIdOf(alert));
     }
     return { ok: true, released, queued: quietQueue.length };
   }
@@ -323,19 +352,24 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const escalated = []; const deadLettered = []; const held = [];
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
+      const alertId = alertIdOf(alert);
       // A stored row with an unknown severity has no deadline
       // rule. Dead-letter it by name once, with no mutation of
       // the row, and keep sweeping, so one corrupt row never
       // blocks the rest and repeat sweeps never grow the dead
       // letter store at timer rate. The first record stands.
       if (!SEVERITIES.includes(alert.severity)) {
-        if (!deadLetters.some((d) => d && d.alertId === alert.id
-          && d.reason === 'invalid_stored_alert')) {
-          deadLetters.push({ alertId: alert.id, channel: 'slack',
+        if (!deadLetters.some((d) => {
+          try {
+            return d && d.alertId === alertId
+              && d.reason === 'invalid_stored_alert';
+          } catch { return false; }
+        })) {
+          deadLetters.push({ alertId, channel: 'slack',
             at: new Date(at).toISOString(), reason: 'invalid_stored_alert',
             payload: lockScreenPayload(alert) });
         }
-        deadLettered.push(alert.id); continue;
+        deadLettered.push(alertId); continue;
       }
       if (!Number.isFinite(alert.escalations) || alert.escalations < 0) {
         alert.escalations = 0;
@@ -343,7 +377,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       // Quiet hours hold escalation exactly like first delivery for
       // non board blocking severities, sound included.
       if (alert.severity !== 'board_blocking' && inQuietHours(at)) {
-        held.push(alert.id); continue;
+        held.push(alertId); continue;
       }
       alert.escalations += 1;
       alert.ackDeadlineAt = new Date(at + ACK_DEADLINE_MINUTES[alert.severity] * 60000).toISOString();
@@ -352,7 +386,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
         const entry = registry[channel];
         if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
-          deadLetters.push({ alertId: alert.id, channel,
+          deadLetters.push({ alertId, channel,
             at: new Date(at).toISOString(), escalation: alert.escalations,
             reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
             payload: lockScreenPayload(alert) }); dead = true; continue;
@@ -361,10 +395,10 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
             credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
             escalation: alert.escalations });
-          receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
+          receipts.push({ alertId, channel, at: new Date(now()).toISOString(),
             receiptId: result?.receiptId || null, state: 'escalated' });
           delivered = true;
-        } catch { deadLetters.push({ alertId: alert.id, channel,
+        } catch { deadLetters.push({ alertId, channel,
           at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
           payload: lockScreenPayload(alert) }); dead = true; }
       }
@@ -372,7 +406,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         alert.soundUsers || [], at)) {
         const recipient = user.id || user.userId;
         if (typeof tools.sound !== 'function') {
-          deadLetters.push({ alertId: alert.id, channel: 'sound', recipient,
+          deadLetters.push({ alertId, channel: 'sound', recipient,
             section: alert.section, at: new Date(at).toISOString(),
             escalation: alert.escalations, reason: 'tool_not_injected',
             payload: lockScreenPayload(alert) }); dead = true; continue;
@@ -383,17 +417,17 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             section: alert.section,
             payload: { ...lockScreenPayload(alert), section: alert.section },
             escalation: alert.escalations });
-          receipts.push({ alertId: alert.id, channel: 'sound', recipient,
+          receipts.push({ alertId, channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),
             receiptId: result?.receiptId || null, state: 'escalated' });
           delivered = true;
-        } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
+        } catch { deadLetters.push({ alertId, channel: 'sound',
           recipient, section: alert.section,
           at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
           payload: lockScreenPayload(alert) }); dead = true; }
       }
-      if (delivered) escalated.push(alert.id);
-      if (dead) deadLettered.push(alert.id);
+      if (delivered) escalated.push(alertId);
+      if (dead) deadLettered.push(alertId);
     }
     return { ok: true, delivered: escalated.length > 0, escalated, deadLettered, held };
   }
@@ -481,16 +515,34 @@ export function checkPermission({ role, grants = [], section, action,
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
   // Stored grants come back from disk. A non-array list reads
-  // as no grants, and grant rows that are not plain objects
-  // are dropped before any field is read, never a crash.
-  const grantRows = (Array.isArray(grants) ? grants : [])
-    .filter((g) => g && typeof g === 'object' && !Array.isArray(g)
-      && g.permission === permission
-      && !g.revokedAt
-      && (!g.expiresAt || Date.parse(g.expiresAt) > now));
-  const suspended = grantRows.filter((g) => g.suspendedAt
-    || (g.recertifyBy && Date.parse(g.recertifyBy) <= now
-      && !(g.recertifiedAt && Date.parse(g.recertifiedAt) > now - 30 * 86400000)));
+  // as no grants. Each row is read once inside its own guard,
+  // so a row that is not a plain object, or whose field read
+  // throws, drops by shape and never crashes the check, and
+  // later rows and alerts still run.
+  const grantRows = [];
+  const rows = Array.isArray(grants) ? grants : [];
+  const timeValue = (value) => {
+    try { return Date.parse(value); } catch { return NaN; }
+  };
+  let rowCount = 0;
+  try { rowCount = rows.length; } catch { rowCount = 0; }
+  for (let index = 0; index < rowCount; index += 1) {
+    try {
+      const g = rows[index];
+      if (!g || typeof g !== 'object' || Array.isArray(g)) continue;
+      const row = { permission: g.permission, revokedAt: g.revokedAt,
+        expiresAt: g.expiresAt, suspendedAt: g.suspendedAt,
+        recertifyBy: g.recertifyBy, recertifiedAt: g.recertifiedAt };
+      if (row.permission !== permission || row.revokedAt
+        || (row.expiresAt && !(timeValue(row.expiresAt) > now))) continue;
+      row.suspended = Boolean(row.suspendedAt
+        || (row.recertifyBy && timeValue(row.recertifyBy) <= now
+          && !(row.recertifiedAt
+            && timeValue(row.recertifiedAt) > now - 30 * 86400000)));
+      grantRows.push(row);
+    } catch { continue; }
+  }
+  const suspended = grantRows.filter((g) => g.suspended);
   const liveGrants = grantRows.filter((g) => !suspended.includes(g));
   if (!rolePerms.includes(permission) && !liveGrants.length
     && suspended.length) {

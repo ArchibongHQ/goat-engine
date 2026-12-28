@@ -427,3 +427,71 @@ test('hostile grant entries never crash sound eligibility', async () => {
   assert.equal(result.ok, true);
   assert.deepEqual(result.escalated, ['alert-9', 'alert-10']);
 });
+
+test('payload alert id and time never echo raw stored text', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const evil = `SECRETVALUE\nhttps://evil.example/${'x'.repeat(100000)}`;
+  for (const severity of ['bogus', 'board_blocking']) {
+    const payload = lockScreenPayload({ id: evil, severity, at: evil });
+    assert.equal(JSON.stringify(payload).includes('SECRETVALUE'), false);
+    assert.equal(JSON.stringify(payload).includes('evil.example'), false);
+    assert.ok(JSON.stringify(payload).length < 1000);
+    assert.match(payload.alertId, /^unknown-[0-9a-f]{16}$/);
+    assert.equal(payload.at, 'unknown');
+  }
+  const honest = lockScreenPayload({ id: 'alert-9',
+    severity: 'board_blocking', at: '2026-12-21T11:00:00+01:00' });
+  assert.equal(honest.alertId, 'alert-9');
+  assert.equal(honest.at, '2026-12-21T10:00:00.000Z');
+  const stored = (id, severity, storedAt) => ({ id, severity, source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: storedAt });
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async (call) => { calls.push(call);
+      return { receiptId: 'r1' }; } }, now: () => at,
+    initialState: { alerts: [stored(evil, 'bogus', evil),
+      stored(`${evil}-2`, 'board_blocking', evil)] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.deadLettered.length, 1);
+  assert.match(result.deadLettered[0], /^unknown-[0-9a-f]{16}$/);
+  assert.equal(result.escalated.length, 1);
+  assert.match(result.escalated[0], /^unknown-[0-9a-f]{16}$/);
+  assert.notEqual(result.deadLettered[0], result.escalated[0]);
+  const dead = router.state().deadLetters.at(-1);
+  assert.equal(dead.alertId, result.deadLettered[0]);
+  assert.equal(JSON.stringify(dead).includes('SECRETVALUE'), false);
+  assert.ok(JSON.stringify(dead).length < 1000);
+  assert.equal(JSON.stringify(calls).includes('SECRETVALUE'), false);
+  assert.ok(JSON.stringify(calls).length < 1000);
+  const again = await router.escalateOverdue();
+  assert.deepEqual(again.deadLettered, result.deadLettered);
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 1);
+});
+
+test('throwing getter grant row drops by shape and valid alert escalates', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const getter = {};
+  Object.defineProperty(getter, 'permission', {
+    get() { throw new Error('boom SECRETVALUE'); } });
+  assert.equal(checkPermission({ role: 'viewer', grants: [getter],
+    section: 'users', action: 'view', now: at }).ok, false);
+  assert.equal(checkPermission({ role: 'viewer',
+    grants: [getter, { permission: 'users:view' }],
+    section: 'users', action: 'view', now: at }).ok, true);
+  const stored = (id, soundUsers) => ({ id, severity: 'board_blocking',
+    source: 'x', section: 'users', soundUsers, acknowledgedAt: null,
+    ackDeadlineAt: new Date(at - 1000).toISOString(), escalations: 0,
+    at: new Date(at).toISOString() });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }),
+      sound: async () => ({ receiptId: 's1' }) }, now: () => at,
+    initialState: { alerts: [
+      stored('alert-9', [{ id: 'u1', role: 'viewer', grants: [getter] }]),
+      stored('alert-10', [{ id: 'u2', role: 'owner' }])] } });
+  const result = await router.escalateOverdue();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.escalated, ['alert-9', 'alert-10']);
+});
