@@ -1570,3 +1570,107 @@ test('fix10 sparse head dense tail fills from early past-scan rows', () => {
     [{ id: 'viewer-user', role: 'viewer', grants: refusedGrants }],
     nowMs).length, 0);
 });
+
+test('fix11 sparse nested scan budget and refused present limit', () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Sparse nested grants collections: hole scanning is bounded
+  // by a named small multiple of the limit, so one and many
+  // such collections cost work near the limit scale per scan,
+  // never the claimed length, and the honest grant at the end
+  // is still found by enumeration.
+  let traps = 0;
+  const sparseGrants = () => new Proxy([], {
+    has: (target, key) => { traps += 1;
+      return key === '1999999' || key === 'length'; },
+    getOwnPropertyDescriptor: (target, key) => { traps += 1;
+      if (key === '1999999') return { enumerable: true,
+        configurable: true, writable: true,
+        value: { permission: 'payments:view' } };
+      if (key === 'length') return { value: 2000000,
+        writable: true, enumerable: false, configurable: false };
+      return undefined; },
+    get: (target, key) => {
+      if (key === 'length') return 2000000;
+      if (key === '1999999') return { permission: 'payments:view' };
+      return Reflect.get(target, key); },
+    ownKeys: () => ['1999999', 'length'] });
+  const oneStarted = Date.now();
+  assert.equal(soundEligibleUsers('payments',
+    [{ id: 'viewer-0', role: 'viewer', grants: sparseGrants() }],
+    nowMs).length, 1);
+  assert.equal(traps < 100000, true, `traps=${traps}`);
+  assert.equal(Date.now() - oneStarted < 1000, true,
+    `elapsed=${Date.now() - oneStarted}`);
+  traps = 0;
+  const many = Array.from({ length: 5 }, (unused, index) => ({
+    id: `viewer-${index}`, role: 'viewer', grants: sparseGrants() }));
+  const manyStarted = Date.now();
+  assert.equal(soundEligibleUsers('payments', many, nowMs).length, 5);
+  assert.equal(traps < 500000, true, `traps=${traps}`);
+  assert.equal(Date.now() - manyStarted < 1000, true,
+    `elapsed=${Date.now() - manyStarted}`);
+  // One refused element before a dense tail: the refused row
+  // counts toward the present row limit and does not end the
+  // scan, so the tail fills from early rows with no full
+  // enumeration of the tail.
+  const refusedTail = []; refusedTail.length = 2000000;
+  Object.defineProperty(refusedTail, '0', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  for (let i = 8000; i < 2000000; i++) {
+    refusedTail[i] = { id: 'owner-user', role: 'owner' };
+  }
+  const refusedTailStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', refusedTail, nowMs).length,
+    999);
+  assert.equal(Date.now() - refusedTailStarted < 1000, true,
+    `elapsed=${Date.now() - refusedTailStarted}`);
+  // A dense all refused collection stops at the present row
+  // limit, in the window scan and the enumeration alike.
+  let refusedTraps = 0;
+  const allRefused = new Proxy([], {
+    has: () => { refusedTraps += 1; return true; },
+    getOwnPropertyDescriptor: (target, key) => {
+      refusedTraps += 1;
+      if (key === 'length') return { value: 2000000,
+        writable: true, enumerable: false, configurable: false };
+      return { enumerable: true, configurable: true }; },
+    get: (target, key) => {
+      if (key === 'length') return 2000000;
+      throw new Error('boom'); },
+    ownKeys: () => ['length'] });
+  const allRefusedStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', allRefused, nowMs).length, 0);
+  assert.equal(refusedTraps < 10000, true, `traps=${refusedTraps}`);
+  assert.equal(Date.now() - allRefusedStarted < 1000, true,
+    `elapsed=${Date.now() - allRefusedStarted}`);
+  // The sparse single row at a huge claimed length, the
+  // non-enumerable row, and a refused sparse element keep
+  // their earlier readings, unchanged.
+  const sparse = []; sparse.length = 100000000;
+  sparse[99999999] = { id: 'owner-user', role: 'owner' };
+  const sparseStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', sparse, nowMs).length, 1);
+  assert.equal(Date.now() - sparseStarted < 1000, true,
+    `elapsed=${Date.now() - sparseStarted}`);
+  const hidden = []; hidden.length = 100000000;
+  Object.defineProperty(hidden, '99999999', { enumerable: false,
+    value: { id: 'owner-user', role: 'owner' } });
+  assert.equal(soundEligibleUsers('board', hidden, nowMs).length, 1);
+  const refusedGrants = []; refusedGrants.length = 50000000;
+  Object.defineProperty(refusedGrants, '49999999',
+    { enumerable: true, get() { throw new Error('boom'); } });
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'viewer-user', role: 'viewer', grants: refusedGrants }],
+    nowMs).length, 0);
+  // Dense head and honest small shapes stay unchanged.
+  const dense = Array.from({ length: 2000000 },
+    () => ({ id: 'owner-user', role: 'owner' }));
+  const denseStarted = Date.now();
+  assert.equal(soundEligibleUsers('board', dense, nowMs).length, 1000);
+  assert.equal(Date.now() - denseStarted < 1000, true,
+    `elapsed=${Date.now() - denseStarted}`);
+  const honest = soundEligibleUsers('payments',
+    [{ id: 'a', role: 'owner' }, { id: 'b', role: 'viewer' }], nowMs);
+  assert.equal(honest.length, 1);
+  assert.equal(honest[0].id, 'a');
+});
