@@ -92,7 +92,6 @@ FROZEN_COUNTS = {
     "rebook_commit.py": 1,
     "recut_early_board.py": 1,
     "refetch_s4.py": 1,
-    "regenerate_board.py": 7,
     "release_gates.py": 1,
     "repair_s4.py": 2,
     "rss_news.py": 1,
