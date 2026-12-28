@@ -325,7 +325,9 @@ const recordedLinks = (row) => {
 const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
 // Lane 4824: guarded array snapshot by index, never iterator
 // or slice, so proxy traps fail closed to the rows read so far.
-const snapshotRows = (value, max = 2000) => {
+// Lane 4835: exported so board-feed served paths share the
+// same snapshot instead of raw map, slice, or iteration.
+export const snapshotRows = (value, max = 2000) => {
   const out = [];
   try {
     if (!Array.isArray(value)) return out;
@@ -705,7 +707,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   const slipById = new Map();
   const present = new Map();
   const unknown = [];
-  for (const slip of codesJson.slips ?? []) {
+  for (const slip of snapshotRows(readField(codesJson, 'slips'), 512)) {
     if (isOracleNonsenior(slip)) { unknown.push(slip); continue; }
     const def = resolveDef(slip);
     if (!def) { unknown.push(slip); continue; }
@@ -758,8 +760,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       .map(([category, name]) => ({ category, name })), 'shadow'),
     retiredStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'retired')
       .map(([category, name]) => ({ category, name })), 'retired'),
-    selections: (Array.isArray(selections) ? selections : [])
-      .slice(0, 2000).map(cleanSelection).filter(Boolean),
+    selections: snapshotRows(selections, 2000)
+      .map(cleanSelection).filter(Boolean),
     feelingLucky: cleanFeelingLucky(feelingLucky),
     earlyReport: cleanEarlyReport(earlyReport
       ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
@@ -778,22 +780,23 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 // in explicitly, Overnight code Odogwu only.
 const SHADOW_IDS = new Set(SHADOW_DEFS.map(([id]) => id));
 export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null } = {}) {
-  const rowsOf = (value) => (Array.isArray(value) ? value : []);
+  const rowsOf = (value) => snapshotRows(value, 512);
   const live = new Map();
-  for (const row of [...rowsOf(board?.categories), ...rowsOf(board?.slips)]) {
+  for (const row of [...rowsOf(readField(board, 'categories')),
+    ...rowsOf(readField(board, 'slips'))]) {
     const category = readField(row, 'category');
     if (typeof category === 'string' && !live.has(category)) live.set(category, row);
   }
   const named = (value) => new Map(rowsOf(value)
     .map((row) => [readField(row, 'category'), row])
     .filter(([category]) => typeof category === 'string'));
-  const unknown = named(board?.unknownRows);
-  const shadow = named(board?.shadowStripped);
-  const retired = named(board?.retiredStripped);
-  const trialRow = readField(board?.freeTrialSlip, 'category') === 'three_odds'
-    ? board.freeTrialSlip : live.get('three_odds');
-  const earlyRow = readField(board?.earlyOvernight, 'category') === 'overnight'
-    ? board.earlyOvernight : live.get('overnight');
+  const unknown = named(readField(board, 'unknownRows'));
+  const shadow = named(readField(board, 'shadowStripped'));
+  const retired = named(readField(board, 'retiredStripped'));
+  const trialRow = readField(readField(board, 'freeTrialSlip'), 'category') === 'three_odds'
+    ? readField(board, 'freeTrialSlip') : live.get('three_odds');
+  const earlyRow = readField(readField(board, 'earlyOvernight'), 'category') === 'overnight'
+    ? readField(board, 'earlyOvernight') : live.get('overnight');
   return BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
@@ -985,7 +988,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         ? `${boundLabel(c.label, 'Booked.')} Synthetic fixture code, not bookable.`
         : boundLabel(c.label, 'Booked.'),
     })),
-    selections: (Array.isArray(board.selections) ? board.selections : [])
+    selections: snapshotRows(readField(board, 'selections'), 2000)
       .map(publicSelection).filter(Boolean),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;

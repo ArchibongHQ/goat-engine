@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -458,8 +458,8 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
     tier, date: board.date, access: preview ? 'preview' : 'full',
     sections: REPORT_SECTIONS[tier] ?? REPORT_SECTIONS['free-trial'],
     counts: board.counts, coverage: cleanCoverage(board.coverage,
-      (Array.isArray(board.fixtures) ? board.fixtures : [])
-        .slice(0, 2000).map(cleanFixture).filter(Boolean)),
+      snapshotRows(field(board, 'fixtures'), 2000)
+        .map(cleanFixture).filter(Boolean)),
     // Promise 14: all 13 categories listed. Preview rows are locked
     // names only, with no code, legs or odds to leak.
     board51,
@@ -533,8 +533,8 @@ function cleanFixture(f) {
     marketShrunkPct: num(field(f, 'marketShrunkPct')),
     lbEv: num(field(f, 'lbEv')),
     thinData: field(f, 'thinData') === true,
-    labels: (Array.isArray(field(f, 'labels')) ? field(f, 'labels') : [])
-      .slice(0, 20).map((v) => boundFeedText(v, 120)).filter(Boolean),
+    labels: snapshotRows(field(f, 'labels'), 20)
+      .map((v) => boundFeedText(v, 120)).filter(Boolean),
     rationale: boundFeedText(field(f, 'rationale'), 1000),
     runnerUp: boundFeedText(field(f, 'runnerUp'), 1000),
     explanation: explanation && typeof explanation === 'object' ? {
@@ -543,9 +543,8 @@ function cleanFixture(f) {
       story: boundFeedText(field(explanation, 'story'), 1000),
       alternative: boundFeedText(field(explanation, 'alternative'), 1000),
       odds: num(field(explanation, 'odds')),
-      missing: (Array.isArray(field(explanation, 'missing'))
-        ? field(explanation, 'missing') : [])
-        .slice(0, 20).map((v) => boundFeedText(v, 60)).filter(Boolean),
+      missing: snapshotRows(field(explanation, 'missing'), 20)
+        .map((v) => boundFeedText(v, 60)).filter(Boolean),
       note: boundFeedText(field(explanation, 'note')),
     } : null,
   };
@@ -553,8 +552,8 @@ function cleanFixture(f) {
 function cleanCoverage(coverage, fixtures) {
   if (!coverage || typeof coverage !== 'object') return boardCoverage(fixtures);
   const counts = field(coverage, 'counts');
-  const ids = (value) => (Array.isArray(value) ? value : [])
-    .slice(0, 100).map(boundFeedId).filter(Boolean);
+  const ids = (value) => snapshotRows(value, 100)
+    .map(boundFeedId).filter(Boolean);
   return {
     status: ['complete', 'incomplete', 'universe-not-supplied']
       .includes(field(coverage, 'status'))
@@ -571,8 +570,8 @@ function cleanCoverage(coverage, fixtures) {
     missingEventIds: ids(field(coverage, 'missingEventIds')),
     extraEventIds: ids(field(coverage, 'extraEventIds')),
     duplicateEventIds: ids(field(coverage, 'duplicateEventIds')),
-    problems: (Array.isArray(field(coverage, 'problems'))
-      ? field(coverage, 'problems') : []).slice(0, 100).map((problem) => ({
+    problems: snapshotRows(field(coverage, 'problems'), 100)
+      .map((problem) => ({
       eventId: boundFeedId(field(problem, 'eventId')),
       issue: boundFeedText(field(problem, 'issue'), 80),
     })),
@@ -659,10 +658,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     return cleanServedRow(slip,
       { category: def?.[0] ?? null, name: def?.[1] ?? null });
   };
-  const boardSlips = (Array.isArray(field(safe, 'slips'))
-    ? field(safe, 'slips') : []).map(cleanSlip);
-  const boardFixtures = (Array.isArray(field(safe, 'fixtures'))
-    ? field(safe, 'fixtures') : []).slice(0, 2000)
+  const boardSlips = snapshotRows(field(safe, 'slips'), 512)
+    .map(cleanSlip);
+  const boardFixtures = snapshotRows(field(safe, 'fixtures'), 2000)
     .map(cleanFixture).filter(Boolean);
   const counts = field(safe, 'counts')
     && typeof field(safe, 'counts') === 'object'
