@@ -2079,6 +2079,59 @@ class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
             clean(collections.UserString("ab")), "ab")
 
 
+    def test_confusable_string_labels_read_as_known(self):
+        # Lanes 5921 and 5922, capped by the coordinator
+        # ruling of 28 December 2026: a recorded string
+        # label is a real JSON shape, so a confusable
+        # string spelling of a known label reads as
+        # that label. Generator, iterable and other
+        # non JSON source shapes are named limits in
+        # the production comments, not expanded here.
+        for label in ("evidence_audit_stal\u0565",
+                      "\u13acvidence_audit_stale",
+                      "evidenc\u0565_audit_stale",
+                      "evidence_audit_stal\u0565"
+                      + "\uff3f" * 2000,
+                      "\u13acvidence_audit_stale"
+                      + "\u0301" * 2000):
+            recorded = json.loads(json.dumps([label]))
+            self.assertTrue(
+                board_presentation.audit_stale(
+                    corners_row(gate_labels=recorded)),
+                repr(label[:30]))
+        self.assertTrue(board_presentation.audit_stale(
+            corners_row(
+                gate_labels="evidence_audit_stal\u0565")))
+        self.assertTrue(board_presentation.audit_stale(
+            corners_row(gate_labels={
+                "label": "\u13acvidence_audit_stale"})))
+        for verdict in ("NOT_SUPPORT\u0565D",
+                        "NOT_SUPPORT\u13acD",
+                        ["junk", "NOT_SUPPORT\u0565D"]):
+            recorded = json.loads(json.dumps(verdict))
+            self.assertEqual(
+                board_presentation.accepted_audit_label(
+                    corners_row(
+                        evidence_verdict=recorded,
+                        goal_verifier=None)),
+                "NOT_SUPPORTED", repr(verdict)[:40])
+        # Honest recorded string labels stay exact: an
+        # ascii letter that differs, and foreign words
+        # whose ascii letters match no known label.
+        self.assertFalse(board_presentation.audit_stale(
+            corners_row(
+                gate_labels=["evidence_audit_stalx"])))
+        self.assertIn(
+            "caf\u00e9_label",
+            board_presentation._labels(corners_row(
+                gate_labels=["caf\u00e9_label"])))
+        self.assertIn(
+            "mystery_label",
+            board_presentation._labels(corners_row(
+                gate_labels=["mystery_label"])))
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
 
 if __name__ == "__main__":
     unittest.main()

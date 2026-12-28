@@ -972,6 +972,67 @@ def _fold_label_text(text):
     return _NON_ASCII_LABEL.sub("_", folded)
 
 
+_NON_ASCII_LETTER = re.compile(
+    r"(?![\x00-\x7f])[^\W\d_]")
+_SKELETON_SEPARATORS = re.compile(r"[^A-Za-z\x00]+")
+
+
+def _confusable_known_label(text, known):
+    """Known label a confusable string spelling
+    stands for, or None, lane 5923: a recorded
+    string label is a real JSON shape, so a non
+    ascii letter that folding cannot read as an
+    ascii letter, an Armenian or Cherokee
+    lookalike beside the Cyrillic and Greek
+    spellings the table folds, stands as a
+    wildcard against the known label skeletons
+    instead of enumerating every confusable
+    letter. The strongest known label wins when
+    a skeleton could stand for more than one.
+    Honest unknown labels whose ascii letters
+    differ from every known label keep their
+    recorded reading, because the wildcard only
+    ever fills a letter position the ascii
+    letters already frame."""
+    skeleton = unicodedata.normalize("NFKC", text)
+    skeleton = _strip_invisible_label(skeleton)
+    skeleton = skeleton.translate(
+        _HOMOGLYPH_LABEL_TABLE)
+    skeleton = unicodedata.normalize("NFKD", skeleton)
+    skeleton = _COMBINING_LABEL_MARKS.sub("", skeleton)
+    skeleton = _NON_ASCII_LETTER.sub("\x00", skeleton)
+    skeleton = _NON_ASCII_LABEL.sub("_", skeleton)
+    skeleton = _SKELETON_SEPARATORS.sub(
+        "_", skeleton).strip("_").lower()
+    if "\x00" not in skeleton:
+        return None
+    if "NOT_SUPPORTED" in known:
+        order = ("NOT_SUPPORTED", "UNVERIFIABLE",
+                 "WEAKLY_SUPPORTED", "SUPPORTED")
+    elif "evidence_audit_stale" in known:
+        order = ("evidence_audit_stale",
+                 "raw_edge_quarantine",
+                 "below_confidence_floor",
+                 "raw_edge_nonpositive",
+                 "negative_value_edge", "negative_ev",
+                 "story_unaligned",
+                 "audit_weakly_supported",
+                 "data_thin", "thin_data",
+                 "story_aligned")
+    else:
+        order = tuple(sorted(known))
+    for label in order:
+        if label not in known:
+            continue
+        folded = label.lower()
+        if len(folded) != len(skeleton):
+            continue
+        if all(mark == "\x00" or mark == letter
+               for mark, letter in zip(skeleton, folded)):
+            return label
+    return None
+
+
 def _plain_label_cannot_canonicalise(text, known):
     """Plain label fast reading, lane 5908 and lane
     5915: a plain lower case ascii label that is not
@@ -1008,9 +1069,14 @@ def _canonical_label(text, known):
     length bound only a value that is a known label
     plus ignorable, combining or separator padding
     can match, judged by folding passes in C and a
-    core length guard."""
+    core length guard. A confusable string spelling
+    whose non ascii letters the table does not fold
+    reads through the skeleton wildcard, lane 5923,
+    so an Armenian or Cherokee lookalike spelling
+    of a known label reads as that label."""
     if text in known:
         return text
+    original = text
     if len(text) > 1024:
         # Huge label, lane 5908 and lane 5915: folding
         # megabytes per label in Python made a flood
@@ -1024,25 +1090,44 @@ def _canonical_label(text, known):
         core = _strip_invisible_label(core)
         core = _LABEL_SEPARATORS.sub("_", core).strip("_")
         if len(core) > 1024:
-            return None
+            if original.isascii():
+                return None
+            return _confusable_known_label(
+                original, known)
         text = core
     if text.isascii():
         if _plain_label_cannot_canonicalise(text, known):
-            return None
+            # A huge confusable string folds to a
+            # plain core here, lane 5923, so the fast
+            # path miss still judges the original
+            # spelling before reading as unknown.
+            if original.isascii():
+                return None
+            return _confusable_known_label(
+                original, known)
         cleaned = _LABEL_SEPARATORS.sub(
             "_", _strip_invisible_label(text)).strip("_")
         for candidate in (cleaned, cleaned.lower(),
                           cleaned.upper()):
             if candidate in known:
                 return candidate
-        return None
+        if original.isascii():
+            return None
+        return _confusable_known_label(
+            original, known)
     cleaned = _LABEL_SEPARATORS.sub(
         "_", _fold_label_text(text)).strip("_")
     for candidate in (cleaned, cleaned.lower(),
                       cleaned.upper()):
         if candidate in known:
             return candidate
-    return None
+    # Confusable string spelling, lane 5923: the
+    # exact fold missed, so a non ascii letter the
+    # table does not fold may still stand for a
+    # known label letter. Judge the original text,
+    # because the huge label core above has already
+    # folded that letter to a separator.
+    return _confusable_known_label(original, known)
 
 
 # Every label a consumer of _labels judges by name:
@@ -1105,6 +1190,19 @@ def _label_text(value):
 # kept, and a consumed source evicted from the
 # bounded cache fails closed by tombstone instead
 # of reading as empty.
+# Named limits, coordinator ruling 28 December
+# 2026, lane 5923: blockers cap at shapes a real
+# recorded board, dashboard payload or report can
+# carry, JSON serialisable strings, numbers, bool,
+# null, arrays and plain objects. An iterator or
+# custom iterable source past the materialisation
+# bound below is read to the bound only, a stateful
+# custom iterable is read fresh on each reading,
+# and a consumed iterator that cannot be weak
+# referenced loses its tombstone on cache eviction.
+# None of those shapes can ride a recorded JSON
+# payload, so they stand as named limits here and
+# are not expanded further.
 _LABEL_SOURCE_BOUND = 100000
 _LABEL_ITERATOR_CACHE = {}
 _LABEL_ITERATOR_CONSUMED = set()
@@ -1115,7 +1213,11 @@ def _materialise_iterator(source):
     and cached, lane 5915. Returns the items and a
     fail closed flag set only when a consumed source
     was evicted from the cache, so its fence label
-    can no longer be proved either way."""
+    can no longer be proved either way. A source
+    past the bound is read to the bound only, a
+    named limit under the lane 5923 ruling, because
+    an iterator cannot ride a recorded JSON
+    payload."""
     key = id(source)
     entry = _LABEL_ITERATOR_CACHE.get(key)
     if entry is not None and entry[0] is source:
