@@ -4,8 +4,10 @@
 // holds a ready database client and reaches no db module directly
 // (PR 429 policy boundary, blocker 2). Keys arrive through env /
 // Secure Vault at deploy, never in code, chat or logs. Unconfigured
-// records a local placeholder and makes no network call. Tests inject
-// fetchImpl, so no test touches the network.
+// fails closed: the labelled local placeholder shape is returned only
+// when NEON_LOCAL_PLACEHOLDER=1 is set explicitly, so an absent
+// database can never read as success outside local development.
+// Tests inject fetchImpl, so no test touches the network.
 import { buildRlsTransaction } from './rls.mjs';
 
 export function createNeonDatabaseClient({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
@@ -24,10 +26,24 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
     }
   };
   const placeholder = (detail) => ({ ok: true, mode: 'local-placeholder', kind: 'neon', ...detail });
-  // Malformed config fails closed with zero network; the connection
-  // string itself is never echoed back.
-  const host = () => {
-    try { return new URL(env.DATABASE_URL).host || null; } catch { return null; }
+  const localPlaceholder = () => env.NEON_LOCAL_PLACEHOLDER === '1';
+  const missing = () => ({ ok: false, mode: 'vendor-error', vendor: 'database',
+    reason: 'missing_configuration', rows: [] });
+  // SQL over HTTP host rule (lane 4437, proven 18 December 2026): the
+  // request goes to the api cell host, for example pooled host
+  // ep-example-pooler.c-9.eu-central-1.aws.neon.tech posts to
+  // api.c-9.eu-central-1.aws.neon.tech, never to the pooled database
+  // host inside DATABASE_URL. A host that is not a Neon endpoint host
+  // is malformed config and fails closed with zero network; the
+  // connection string itself is never echoed back.
+  const sqlHost = () => {
+    let u;
+    try { u = new URL(env.DATABASE_URL); } catch { return null; }
+    if (!/^postgres(ql)?:$/.test(u.protocol)) return null;
+    const labels = u.hostname.split('.');
+    if (labels.length < 5 || !labels[0].startsWith('ep-')) return null;
+    if (labels.slice(-3).join('.') !== 'aws.neon.tech') return null;
+    return ['api', ...labels.slice(1)].join('.');
   };
   const malformed = () => ({ ok: false, mode: 'vendor-error', vendor: 'database',
     reason: 'malformed_configuration', rows: [] });
@@ -38,8 +54,8 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
     // pooled Neon connection cannot leak one user into the next.
     async neonRlsQuery({ userId, role, statements } = {}) {
       const batch = buildRlsTransaction({ userId, role, statements });
-      if (!env.DATABASE_URL) return placeholder({ rows: [], statements: batch });
-      const h = host(); if (!h) return malformed();
+      if (!env.DATABASE_URL) return localPlaceholder() ? placeholder({ rows: [], statements: batch }) : missing();
+      const h = sqlHost(); if (!h) return malformed();
       const { data, error } = await call(`https://${h}/sql`, {
         headers: { 'Neon-Connection-String': env.DATABASE_URL },
         body: { queries: batch.map((st) => ({ query: st.sql, params: st.params })) },
@@ -48,8 +64,8 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
       return { ok: true, mode: 'vendor', rows: data.rows || [], results: data.results || [] };
     },
     async neonQuery(query, params = []) {
-      if (!env.DATABASE_URL) return placeholder({ rows: [] });
-      const h = host(); if (!h) return malformed();
+      if (!env.DATABASE_URL) return localPlaceholder() ? placeholder({ rows: [] }) : missing();
+      const h = sqlHost(); if (!h) return malformed();
       const { data, error } = await call(`https://${h}/sql`, {
         headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
       });
