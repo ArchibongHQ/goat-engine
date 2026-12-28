@@ -165,11 +165,20 @@ function safeItems(arr) {
 // code; a repeated at sign in userinfo strips
 // with the credential and host. Every percent encoded ASCII
 // whitespace and control code, 00 to 20 plus 7f, reads as a
-// suffix separator after a host shape, trailing dots and an
-// encoded dot in the host included, repeated encoding
-// included and whatever non-space suffix follows, a digit,
-// underscore or hyphen included, so a suffix-required host
-// cannot hide its suffix behind whitespace or control codes.
+// suffix separator after a host shape, trailing dots, an
+// encoded dot in the host, a credential single label host
+// with trailing dots, and a punctuation or symbol separator
+// run after the host shape and its trailing dots included,
+// repeated encoding included and whatever follows, a
+// non-space suffix, plain whitespace or the end of the text,
+// a digit, underscore or hyphen suffix start included, so a
+// suffix-required host cannot hide its suffix behind
+// whitespace or control codes or a separator run before
+// them. A bare single label with only trailing dots and no
+// credential or final label stays by name as a stated
+// limit, because plain single label text with trailing dots
+// is honest abbreviation text and the plain form is not
+// read as a host on its own either.
 // That digit reading is for the encoded separator only: a
 // plain separator followed by a digit stays under its named
 // limit above, because honest odds text carries plain
@@ -211,7 +220,7 @@ function echoLeg(leg) {
         const ch = String.fromCharCode(parseInt(code, 16));
         return /[0-9a-z!"#$&'()*+,.\/:;<=>?@\[\\\]^_`{|}~-]/i.test(ch) ? ch : m;
       })
-      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*)%(?:25)*(?:[01][0-9a-f]|20|7f)(?=[^\s])/giu, '/')
+      .replace(/(?<=(?:(?:[\p{L}\p{M}\p{Nd}'+\-_~%]+\.+)+[\p{L}\p{M}\p{Nd}_-]+|@+[\p{L}\p{M}\p{Nd}'+\-_~%]+|\p{Nd}{6,}|0x[0-9a-f\p{Nd}]+|\[[^\s\]]+\])\.*[\p{P}\p{S}]*)%(?:25)*(?:[01][0-9a-f]|20|7f)/giu, '/')
       .replace(/[\u00b7\u02d9\u0387\u0589\u0700\u0701\u0702\u104a\u104b\u1361\u1362\u16eb\u16ec\u16ed\u1803\u1808\u1809\u2022\u2024\u2027\u2800\u2e31\u3001\u3002\u30fb\ufe52\uff0e\uff61\uff64\ufffc]/g, '.')
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
       .replace(ECHO_FORMAT_RE, '')
