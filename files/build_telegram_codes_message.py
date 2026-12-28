@@ -169,16 +169,19 @@ _DEFAULT_IGNORABLE_RANGES = (
 # domains, so a label dot label token whose final label is
 # alphabetic and at least two characters reads as a host
 # (lane 5087), with or without a port, path, query, or
-# fragment, protocol-relative, or after a user at sign. A
-# decimal such as 3.0, a period and space, and a thousands
-# comma carry no such token, so honest dotted names stay.
+# fragment, protocol-relative, or after a user at sign, and
+# wherever the token starts, so one prefix character cannot
+# hide the host from this check while a client linkifier
+# still finds it (lane 5122). A decimal such as 3.0, a
+# period and space, and a thousands comma carry no such
+# token, so honest dotted names stay.
 _RECORDED_URL_RE = re.compile(
     r"(?i)(?:\b[a-z][a-z0-9+.-]*://"
     r"|\b(?:https?|ftp|file|javascript|data|mailto|tel|tg|"
     r"whatsapp):|\bwww\."
-    r"|(?<![\w.-])(?:[^\W_](?:[\w-]*[^\W_])?\.)+"
+    r"|(?:[^\W_](?:[\w-]*[^\W_])?\.)+"
     r"[^\W\d_]{2,}(?![\w-])"
-    r"|(?<![\w.-])\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")
+    r"|\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")
 
 
 def _is_clean_recorded_text(value):

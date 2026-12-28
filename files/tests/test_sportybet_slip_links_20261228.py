@@ -705,12 +705,42 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertNotIn("evil.example.com", text)
         self.assertIn("shareCode=AAA111", text)
 
+    def test_telegram_prefixed_bare_domain_never_echoed(self):
+        # Lane 5122 blocker: one prefix character evaded the
+        # bare host refusal, so the host still rode verbatim
+        # for a client linkifier to find inside the token.
+        payloads = [
+            "_evil.example.com",
+            "-evil.example.com",
+            ".evil.example.com",
+            "_127.0.0.1/evil",
+            "-127.0.0.1/evil",
+            ".127.0.0.1/evil",
+        ]
+        for payload in payloads:
+            text = self._telegram_text(
+                {"Steady 5": "AAA111"},
+                [self._tg_slip("Steady 5", "steady_5"),
+                 self._tg_slip("Alias Slip", "alias_cat")],
+                codes_slips=[
+                    {"category": "steady_5", "code": "AAA111",
+                     "display_name": "Steady 5", "legs": 2},
+                    {"category": "alias_cat", "code": "AAA111",
+                     "code_claim": False,
+                     "display_name": payload,
+                     "alias_disclosure": payload}])
+            self.assertNotIn(payload, text)
+            self.assertNotIn("evil", text)
+            self.assertNotIn("127.0.0.1", text)
+            self.assertIn("shareCode=AAA111", text)
+
     def test_telegram_honest_dotted_alias_unchanged(self):
         # Lane 5087: honest dotted names stay kept. A decimal,
         # a period and space, and a thousands comma are not a
         # bare host shape.
         for name in ("3.0 Odds Enhanced", "Over 1.5 goals ladder",
-                     "St. Johnstone", "1,000 odds target"):
+                     "St. Johnstone", "1,000 odds target",
+                     "e.g. Steady 5", "U.S.A. 10"):
             text = self._telegram_text(
                 {"Steady 5": "AAA111"},
                 [self._tg_slip("Steady 5", "steady_5")],
