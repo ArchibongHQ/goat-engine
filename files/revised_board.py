@@ -46,7 +46,11 @@ def parse_old_codes(specs):
         # (lane 4805): a control character such as a newline
         # could inject a planted instruction line into the
         # do-not-place safety text, so refuse it at parse.
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        # C1 controls and the unicode line and paragraph
+        # separators count too (lane 4827): some renderers
+        # honour them as a new line inside the safety text.
+        if any(ord(ch) < 32 or 127 <= ord(ch) <= 159
+               or ord(ch) in (0x2028, 0x2029) for ch in name):
             raise ValueError(
                 "--old-code name must not hold control characters")
         if "feeling lucky" in name.lower():
@@ -87,12 +91,26 @@ def assert_disjoint(pairs, new_codes):
     a new code in another case or inside a joined value. A
     plain string new_codes is one code value (lane 4805),
     never a list of characters to walk past the guard.
+    A non-string entry such as bytes or a nested list
+    refuses by name (lane 4827) instead of walking past
+    the guard unseen. None and empty entries stay lawful,
+    as existing callers pass them for codeless slips.
     """
+    if isinstance(new_codes, (bytes, bytearray)):
+        raise ValueError(
+            "new board codes must be strings, got "
+            f"{type(new_codes).__name__} - refusing to label")
     if isinstance(new_codes, str):
         new_codes = [new_codes]
     new = set()
     for c in new_codes or []:
-        if isinstance(c, str) and c.strip():
+        if c is None or (isinstance(c, str) and not c.strip()):
+            continue
+        if not isinstance(c, str):
+            raise ValueError(
+                "new board codes must be strings, got "
+                f"{type(c).__name__} - refusing to label")
+        if c.strip():
             new.update(part.strip().upper()
                        for part in c.split(",") if part.strip())
     clash = [code for _name, code in pairs if code.upper() in new]
