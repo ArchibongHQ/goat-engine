@@ -97,22 +97,62 @@ def _parse_expiry(value):
     return _parse_wat(text)
 
 
+def _reference_time(value):
+    """Resolve the reference time expiry is judged against, or None.
+
+    Inputs: None for the current Nigerian time, a Nigerian time stamp
+    string, a date, or a datetime. A naive datetime is read as
+    Nigerian time. Output: an aware datetime in Nigerian time, or
+    None when the value cannot be read, so the caller fails closed.
+    """
+    if value is None:
+        return datetime.now(_LAGOS)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=_LAGOS)
+        return value.astimezone(_LAGOS)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=_LAGOS)
+    parsed = _parse_expiry(value)
+    if parsed is None:
+        return None
+    if isinstance(parsed, datetime):
+        return parsed
+    return datetime(parsed.year, parsed.month, parsed.day, tzinfo=_LAGOS)
+
+
+def _expiry_deadline(parsed):
+    """Return the last moment a parsed expiry still counts as valid.
+
+    A date-only expiry stays valid through that whole Nigerian day.
+    A time stamp expiry is valid up to that exact moment.
+    """
+    if isinstance(parsed, datetime):
+        return parsed
+    return datetime(parsed.year, parsed.month, parsed.day,
+                    23, 59, 59, 999999, tzinfo=_LAGOS)
+
+
 def _count(value):
     """Return True when value is a non-negative, non-boolean number."""
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and value == value and value >= 0)
 
 
-def validate_row(row, frozen_generation=None):
+def validate_row(row, frozen_generation=None, now=None):
     """Validate one evidence row.
 
-    Inputs: a row dictionary and, when known, the frozen generation
-    identity every board-related row must match.
+    Inputs: a row dictionary, when known the frozen generation
+    identity every board-related row must match, and the reference
+    time expiry is judged against. The reference time defaults to
+    the current Nigerian time.
     Output: refusal strings naming each defect. Empty means shape
     valid only. A closed verdict needs non-blank proof fields, a
     recognised closing evidence kind, and an evaluator different from
     producer after case and whitespace are ignored. A waived verdict
     needs Peter exact words naming the identity as a whole token.
+    A closed or waived row whose expiry has passed at the reference
+    time is refused, because stale proof cannot keep a row closed.
     """
     refusals = []
     if not isinstance(row, dict):
@@ -157,11 +197,23 @@ def validate_row(row, frozen_generation=None):
             isinstance(artefact_hash, str) and _SHA256.match(artefact_hash)):
         refusals.append(f"{identity}:artefact_hash_bad_format")
     proof_time = row.get("proof_time_wat")
-    if not _blank(proof_time) and _parse_wat(proof_time) is None:
+    parsed_proof = None if _blank(proof_time) else _parse_wat(proof_time)
+    if not _blank(proof_time) and parsed_proof is None:
         refusals.append(f"{identity}:proof_time_unparsed")
     expiry = row.get("expiry")
-    if not _blank(expiry) and _parse_expiry(expiry) is None:
+    parsed_expiry = None if _blank(expiry) else _parse_expiry(expiry)
+    if not _blank(expiry) and parsed_expiry is None:
         refusals.append(f"{identity}:expiry_unparsed")
+    if parsed_expiry is not None:
+        deadline = _expiry_deadline(parsed_expiry)
+        if parsed_proof is not None and deadline < parsed_proof:
+            refusals.append(f"{identity}:expiry_before_proof_time")
+        if verdict in ("closed", "waived"):
+            reference = _reference_time(now)
+            if reference is None:
+                refusals.append(f"{identity}:reference_time_unparsed")
+            elif reference > deadline:
+                refusals.append(f"{identity}:evidence_expired")
     if verdict == "waived":
         words = row.get("waiver_exact_words") or ""
         pattern = ("(?<![" + _TOKEN_EDGE + "])" + re.escape(str(identity))
@@ -174,11 +226,13 @@ def validate_row(row, frozen_generation=None):
     return refusals
 
 
-def validate_ledger(rows, expected_identities, frozen_generation=None):
+def validate_ledger(rows, expected_identities, frozen_generation=None,
+                    now=None):
     """Validate a whole ledger against the expected finding list.
 
-    Inputs: row dictionaries, the expected identities in order, and
-    the frozen generation identity when known.
+    Inputs: row dictionaries, the expected identities in order, the
+    frozen generation identity when known, and the reference time
+    expiry is judged against.
     Output: refusal strings. Duplicate, missing, or unexpected rows
     fail whole. Wave counts must sum to 65 board-blocking plus 68
     launch-only equals 133 when the full register is supplied.
@@ -186,7 +240,7 @@ def validate_ledger(rows, expected_identities, frozen_generation=None):
     refusals = []
     seen = []
     for row in rows:
-        refusals.extend(validate_row(row, frozen_generation))
+        refusals.extend(validate_row(row, frozen_generation, now=now))
         seen.append(row.get("identity") if isinstance(row, dict) else None)
     for identity in expected_identities:
         if seen.count(identity) == 0:
@@ -211,15 +265,19 @@ def validate_ledger(rows, expected_identities, frozen_generation=None):
     return refusals
 
 
-def subset_open_count(rows):
-    """Count board-blocking rows not closed or waived.
+def subset_open_count(rows, now=None):
+    """Count board-blocking rows not validly closed or waived.
 
-    Input: row dictionaries. Output: the open count. The proof spin
-    bar is this count at zero with Peter confirmation of the 65.
+    Inputs: row dictionaries and the reference time expiry is judged
+    against. Output: the open count. A closed or waived row counts
+    as not open only when it validates at the reference time, so an
+    expired or otherwise invalid row counts open again. The proof
+    spin bar is this count at zero with Peter confirmation of the 65.
     """
     return sum(
         1 for row in rows
         if isinstance(row, dict) and type(row.get("wave")) is int
         and row.get("wave") in WAVE_SIZES
-        and row.get("verdict") not in ("closed", "waived")
+        and (row.get("verdict") not in ("closed", "waived")
+             or validate_row(row, now=now))
     )
