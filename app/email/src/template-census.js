@@ -25,15 +25,14 @@ export const WIRED_TEMPLATES = Object.freeze([
   'self_exclusion_confirmed',
   'export_ready',
   'account_deleted',
+  'legal_notice',
 ]);
 
 // Templates with no caller anywhere in app production code. Each entry
 // names the registry event that must one day send it. Wiring one means
 // deleting its entry here and adding it to WIRED_TEMPLATES in the same
 // change; adding a new unwired template fails the census test.
-export const UNWIRED_TEMPLATES = Object.freeze({
-  legal_notice: 'legal document version published',
-});
+export const UNWIRED_TEMPLATES = Object.freeze({});
 
 // templateCensus: counts and name lists derived from the registry itself.
 // Inputs: none. Output: frozen record with total, wired and unwired counts

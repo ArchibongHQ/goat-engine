@@ -362,6 +362,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     try { await vendors.email.send({ to: email, ...renderTemplate('account_deleted'), idempotencyKey: `account_deleted:${user.id}:${deletionDate}` }); }
     catch (e) { await vendors.errors.capture(e, { route: 'account-deleted-email' }); }
   };
+  // Account email legal sender, lane 4666: one sender for the
+  // registry legal_notice template. No publish route exists; the
+  // published version is the LEGAL_VERSION constant, so a new
+  // version reaches an account as a stored accepted version older
+  // than the published one. Fires on successful sign-in only.
+  // Never accepted and current version send nothing. The account
+  // email comes from the stored row, never the request; Clerk
+  // rows carry no email today and send nothing until one is
+  // stored, a named limit. A publish-time notice to accounts
+  // that never sign in is a Peter and counsel decision. Stable
+  // key from document plus version plus account id, the registry
+  // basis. Failure is captured and never blocks sign-in. The
+  // send result is never read as receipt.
+  const sendLegalNoticeEmail = async (user) => {
+    if (!user?.id || !user.legalVersion || user.legalVersion === LEGAL_VERSION) return;
+    const row = db.data.users.find((u) => u.id === user.id);
+    if (!row?.email) return;
+    try { await vendors.email.send({ to: row.email, ...renderTemplate('legal_notice', { documentName: 'legal pages', version: LEGAL_VERSION }), idempotencyKey: `legal_notice:legal-pages:${LEGAL_VERSION}:${user.id}` }); }
+    catch (e) { await vendors.errors.capture(e, { route: 'legal-notice-email' }); }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -886,7 +906,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
-        const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
+        const r = auth.login(body);
+        if (r.ok) await sendLegalNoticeEmail(r.user);
+        return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
       // Clerk session route: the web app sends the Clerk session JWT
       // as Bearer after Google, Apple, Facebook, X, phone or username
@@ -914,6 +936,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // user gets nothing, and the stable account id retry key
         // means a replayed first sign-in never sends a second copy.
         if (r.provisioned) await sendWelcomeEmail(r.user);
+        if (!r.provisioned) await sendLegalNoticeEmail(r.user);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
         // A deleted identity that rejoins starts no second trial.

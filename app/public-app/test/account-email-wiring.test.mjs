@@ -440,3 +440,40 @@ test('deleted mail confirms deletion only, no code, failure captured', () => {
   assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'account-deleted-email' \}\); \}/);
   assert(!/queued|delivered/.test(body));
 });
+
+// Legal sender, lane 4666: legal_notice fires on successful sign-in
+// when the stored accepted version is older than the published
+// LEGAL_VERSION. Never accepted and current version send nothing.
+test('registry names the legal caller event and retry basis', () => {
+  const info = templateInfo('legal_notice');
+  assert.equal(info.event, 'legal document version published');
+  assert.equal(info.idempotencyBasis, 'document name plus version plus account id');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires legal_notice with document version account key', () => {
+  assert.equal(server.match(/renderTemplate\('legal_notice'/g).length, 1);
+  assert.match(server, /idempotencyKey: `legal_notice:legal-pages:\$\{LEGAL_VERSION\}:\$\{user\.id\}`/);
+});
+
+test('legal sender only for an older accepted version, stored email', () => {
+  const sender = server.slice(server.indexOf('sendLegalNoticeEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!user\?\.id \|\| !user\.legalVersion \|\| user\.legalVersion === LEGAL_VERSION\) return;/);
+  assert.match(body, /const row = db\.data\.users\.find\(\(u\) => u\.id === user\.id\);/);
+  assert.match(body, /if \(!row\?\.email\) return;/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'legal-notice-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('legal mail fires after successful sign-in only, no code', () => {
+  const login = server.slice(server.indexOf("'/api/auth/login'"));
+  const loginBody = login.slice(0, login.indexOf("'/api/auth/clerk-config'"));
+  assert.match(loginBody, /if \(r\.ok\) await sendLegalNoticeEmail\(r\.user\);/);
+  const clerk = server.slice(server.indexOf("'/api/auth/clerk-session'"));
+  const clerkBody = clerk.slice(0, clerk.indexOf("'/api/auth/logout'"));
+  assert.match(clerkBody, /if \(!r\.provisioned\) await sendLegalNoticeEmail\(r\.user\);/);
+  const { subject, text } = renderTemplate('legal_notice', { documentName: 'legal pages', version: '2026-12-draft' });
+  assert.match(text, /legal pages changed \(version 2026-12-draft\)/);
+  assert(!/booking code is|your code is/i.test(subject + text));
+});
