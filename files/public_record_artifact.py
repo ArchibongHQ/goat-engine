@@ -18,14 +18,19 @@ publishable false and names each reason. Building is not publishing:
 published is always false, there is no publish path in this module,
 the CLI refuses a publish flag, and write() refuses the public site
 folders. A human publish step, with the claims ledger check, is a
-separate decision.
+separate decision. Each artifact file is written through an exclusive
+temp inode in the output folder and moved onto its target with
+os.replace, so a name planted at the old fixed temp path is never
+written through.
 """
 import glob
 import hashlib
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -267,10 +272,30 @@ def write(runs_dir, out_dir):
                         json.dumps(artifact, indent=2) + "\n"),
                        ("public-record-%s.md" % stamp, render_markdown(artifact))):
         path = os.path.join(out_dir, name)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(text)
-        os.replace(tmp, path)
+        folder = os.path.dirname(os.path.abspath(path))
+        try:
+            mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+            if os.path.islink(path):
+                mode = 0o644
+        except OSError:
+            mode = 0o644
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(
+                dir=folder, prefix=".public-record-", suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except BaseException:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            raise
         paths.append(path)
     return artifact, paths
 

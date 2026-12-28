@@ -35,7 +35,6 @@ _UNIQUE = ("mkstemp", "getpid", "token_hex", "uuid", "secrets.",
            "urandom", "NamedTemporaryFile", "mkdtemp", "%s", "%d")
 
 FROZEN_COUNTS = {
-    "public_record_artifact.py": 1,
     "rebook_commit.py": 1,
     "recut_early_board.py": 1,
     "refetch_s4.py": 1,
