@@ -148,7 +148,25 @@ export const clarityTag = ({ consent, projectId }) => consent && projectId
   ? { script: `https://www.clarity.ms/tag/${projectId}`, masking: "strict", consentGated: true }
   : { script: null, consentGated: true, label: "No Clarity before consent; project id placeholder." };
 export const metabaseViews = () => ["checkout_to_activation", "conversion_latency", "cost_per_paid_user"].map((name) => ({ name, sql: `select * from metrics.${name}`, asCode: true }));
-export const edgeChecklist = (cfg) => ["dnssec", "caa", "tls12plus", "hstsStaged", "waf", "turnstile", "originLockedToTunnel"].map((k) => ({ item: k, ok: !!cfg[k], placeholder: !cfg[k] }));
+// Edge state is ok only with dated readback evidence. A caller boolean
+// alone is self attestation and reads placeholder, never ok (lane 4487).
+export function edgeChecklist(cfg = {}, evidence = {}) {
+  const supplied = evidence && typeof evidence === "object" ? evidence : {};
+  return ["dnssec", "caa", "tls12plus", "hstsStaged", "waf", "turnstile", "originLockedToTunnel"].map((k) => {
+    const raw = supplied[k] ?? cfg.evidence?.[k];
+    const date = typeof raw?.date === "string" ? raw.date.trim() : "";
+    const source = typeof raw?.source === "string" ? raw.source.trim().slice(0, 200) : "";
+    const at = date ? Date.parse(date) : NaN;
+    let reason = null;
+    if (!cfg[k]) reason = "not_configured";
+    else if (!raw) reason = "evidence_missing";
+    else if (!source) reason = "evidence_source_missing";
+    else if (!Number.isFinite(at)) reason = "evidence_date_invalid";
+    else if (at > Date.now()) reason = "evidence_date_in_future";
+    const ok = reason === null;
+    return { item: k, ok, placeholder: !ok, evidence: ok ? { date, source } : null, reason };
+  });
+}
 
 // --- Beta gates, local rehearsal ----------------------------------------------
 export function betaCohort(max = 50) {

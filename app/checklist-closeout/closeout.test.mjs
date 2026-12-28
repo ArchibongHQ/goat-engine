@@ -78,6 +78,29 @@ test("vendor placeholders consent-gated, edge checklist honest", () => {
   assert.equal(c.metabaseViews().length, 3);
   assert.equal(c.edgeChecklist({}).every((i) => i.placeholder), true);
 });
+test("edge checklist ok needs dated readback evidence, boolean alone placeholder", () => {
+  const allTrue = { dnssec: true, caa: true, tls12plus: true, hstsStaged: true, waf: true, turnstile: true, originLockedToTunnel: true };
+  // Failing-first shape: self attested booleans never read ok.
+  const bare = c.edgeChecklist(allTrue);
+  assert.equal(bare.length, 7);
+  assert.equal(bare.every((i) => i.placeholder && !i.ok && i.reason === "evidence_missing" && i.evidence === null), true);
+  const evidence = Object.fromEntries(Object.keys(allTrue).map((k) => [k, { date: "2026-12-27", source: "dated connector readback", extra: "dropped" }]));
+  const proven = c.edgeChecklist(allTrue, evidence);
+  assert.equal(proven.every((i) => i.ok && !i.placeholder && i.reason === null), true);
+  assert.deepEqual(proven[0].evidence, { date: "2026-12-27", source: "dated connector readback" });
+  const shapes = [
+    [{ date: "2026-12-27" }, "evidence_source_missing"],
+    [{ source: "readback" }, "evidence_date_invalid"],
+    [{ date: "not-a-date", source: "readback" }, "evidence_date_invalid"],
+    [{ date: "2999-01-01", source: "readback" }, "evidence_date_in_future"],
+  ];
+  for (const [ev, reason] of shapes) {
+    const row = c.edgeChecklist({ dnssec: true }, { dnssec: ev })[0];
+    assert.equal(row.ok, false); assert.equal(row.placeholder, true); assert.equal(row.reason, reason);
+  }
+  const off = c.edgeChecklist({ dnssec: false }, { dnssec: { date: "2026-12-27", source: "readback" } })[0];
+  assert.equal(off.ok, false); assert.equal(off.reason, "not_configured");
+});
 test("beta rehearsal helpers", () => {
   const cohort = c.betaCohort(1); cohort.add({ id: 1, price: 599 });
   assert.throws(() => cohort.add({ id: 2, price: 599 }));
