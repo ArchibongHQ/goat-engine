@@ -349,5 +349,79 @@ class TestEspnConsumptionFix3Lane4874(unittest.TestCase):
         self.assertEqual(result["counts"]["affected"], 0)
 
 
+class TestEspnConsumptionFix4Lane4889(unittest.TestCase):
+    """Lane 4883 blockers, each failing first on lane 4874."""
+
+    def test_container_refusal_named_once_up_front(self):
+        result = census.census_espn([], [verdict()])
+        self.assertEqual(result["eligible"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_VERDICTS_CONTAINER], 1)
+        result = census.census_espn([], {}, [verdict()])
+        self.assertEqual(
+            result["reasons"][census.REASON_ABLATION_CONTAINER], 1)
+        absent = event(restored_endpoint_context={
+            census.FAMILY: {"status": "missing", "value": None}})
+        result = census.census_espn([absent], [verdict()])
+        self.assertEqual(
+            result["reasons"][census.REASON_NO_RECORD], 1)
+        self.assertEqual(
+            result["reasons"][census.REASON_VERDICTS_CONTAINER], 1)
+        print_only = verdict(restored_endpoint_context={})
+        result = census.census_espn(
+            [event()], {EVENT_ID: print_only},
+            [verdict(probability=0.6)])
+        self.assertEqual(
+            result["reasons"][census.REASON_PRINT_ONLY], 1)
+        self.assertEqual(
+            result["reasons"][census.REASON_ABLATION_CONTAINER], 1)
+        other = event(eventId="sr:match:99999999")
+        result = census.census_espn([event(), other], [verdict()])
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_VERDICTS_CONTAINER], 1)
+        self.assertNotIn(census.REASON_PRINT_ONLY,
+                         result["reasons"])
+
+    def test_duplicate_normalised_keys_prefer_matching_record(self):
+        wrong = verdict(eventId="sr:match:99999999")
+        for verdicts in ({" " + EVENT_ID: wrong,
+                          EVENT_ID + " ": verdict()},
+                         {EVENT_ID: wrong,
+                          " " + EVENT_ID + " ": verdict()},
+                         {EVENT_ID: None,
+                          " " + EVENT_ID + " ": verdict()}):
+            result = census.census_espn([event()], verdicts)
+            self.assertEqual(result["counts"]["joined"], 1)
+            self.assertEqual(result["counts"]["consumed"], 1)
+            self.assertNotIn(census.REASON_WRONG_JOIN,
+                             result["reasons"])
+            self.assertNotIn(census.REASON_PRINT_ONLY,
+                             result["reasons"])
+        result = census.census_espn(
+            [event()], {EVENT_ID: verdict()},
+            {" " + EVENT_ID: wrong,
+             EVENT_ID + " ": verdict(probability=0.6)})
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertEqual(result["counts"]["affected"], 1)
+        self.assertNotIn(census.REASON_ABLATION_MALFORMED,
+                         result["reasons"])
+        result = census.census_espn(
+            [event()], {EVENT_ID: wrong})
+        self.assertEqual(result["counts"]["joined"], 0)
+        self.assertEqual(
+            result["reasons"][census.REASON_WRONG_JOIN], 1)
+
+    def test_record_beyond_former_key_cap_joins(self):
+        verdicts = {"sr:match:%08d" % i: None
+                    for i in range(10001)}
+        verdicts[" " + EVENT_ID + " "] = verdict()
+        result = census.census_espn([event()], verdicts)
+        self.assertEqual(result["counts"]["joined"], 1)
+        self.assertEqual(result["counts"]["consumed"], 1)
+        self.assertNotIn(census.REASON_PRINT_ONLY,
+                         result["reasons"])
+
+
 if __name__ == "__main__":
     unittest.main()

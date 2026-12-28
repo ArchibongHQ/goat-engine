@@ -16,12 +16,18 @@ the ESPN context row itself under restored_endpoint_context, status
 present, with source and full timestamp retrieved time identical
 to the event row, and a bounded structured value type strictly
 equal to the event block value for the same eventId. Identity is
-normalised before dedupe and before verdict and ablation key
-lookup, truthy simulated shapes refuse and claim their identity
-so no second row with that identity counts, empty top level
-container values read absent, and a malformed events, verdicts,
-or ablation container is a named refusal, never a silent zero
-under a false reason.
+normalised before dedupe and in one index built once over the
+whole verdicts mapping and once over the whole ablation mapping,
+with no key cap, so a correct record is never hidden beyond a
+scan bound. Every record under a duplicate normalised key is
+considered and the record whose inside identity matches wins
+over a wrong identity or null record. Truthy simulated shapes
+refuse and claim their identity so no second row with that
+identity counts, empty top level container values read absent,
+and a malformed events, verdicts, or ablation container is a
+named refusal noted once up front, even when no fixture reaches
+that stage, never a silent zero under a false reason and never
+counted again per fixture.
 
 Outputs: counts arrived, present, joined, consumed, and affected
 over the eligible fixture denominator, plus one named reason per
@@ -247,27 +253,40 @@ def _mapping_or_empty(value):
     return value if isinstance(value, dict) else {}
 
 
-def _lookup(mapping, event_id, raw_event_id):
-    """Find a record by normalised identity key, or None.
+def _normalised_index(mapping):
+    """Index records by normalised identity key over the whole map.
 
-    Direct and raw keys win first. A key that differs only by
-    surrounding whitespace still joins, because identity inside
-    the record is checked against the same normalised value.
-    Hostile iteration fails closed to no record.
+    A key that differs only by surrounding whitespace still joins.
+    Every record under a duplicate normalised key is considered:
+    a record whose inside identity matches the key wins over a
+    wrong identity or null record, and the first matching record
+    wins, so a correct record is never hidden by an earlier
+    duplicate or beyond a key scan cap. A lone wrong identity
+    record stays indexed, so it still reads identity mismatch.
+    Hostile iteration fails closed to an empty index.
     """
-    record = _safe_get(mapping, event_id)
-    if record is None and raw_event_id != event_id:
-        record = _safe_get(mapping, raw_event_id)
-    if record is not None:
-        return record
+    index = {}
+    ranks = {}
     try:
-        keys = list(mapping)[:10000]
+        keys = list(mapping)
     except Exception:
-        return None
+        return {}
     for key in keys:
-        if _normalised_id(key) == event_id:
-            return _safe_get(mapping, key)
-    return None
+        event_id = _normalised_id(key)
+        if event_id is None:
+            continue
+        record = _safe_get(mapping, key)
+        if isinstance(record, dict) and _normalised_id(
+                _safe_get(record, "eventId")) == event_id:
+            rank = 2
+        elif record is not None:
+            rank = 1
+        else:
+            rank = 0
+        if rank > ranks.get(event_id, -1):
+            index[event_id] = record
+            ranks[event_id] = rank
+    return index
 
 
 def census_espn(events, verdicts_by_event_id=None,
@@ -285,8 +304,10 @@ def census_espn(events, verdicts_by_event_id=None,
         and not isinstance(verdicts_by_event_id, dict)
     ablation_refused = ablation_by_event_id is not None \
         and not isinstance(ablation_by_event_id, dict)
-    verdicts_by_event_id = _mapping_or_empty(verdicts_by_event_id)
-    ablation_by_event_id = _mapping_or_empty(ablation_by_event_id)
+    verdicts_index = _normalised_index(
+        _mapping_or_empty(verdicts_by_event_id))
+    ablation_index = _normalised_index(
+        _mapping_or_empty(ablation_by_event_id))
     container_refused = not isinstance(events, (list, tuple))
     if container_refused:
         events = []
@@ -302,6 +323,10 @@ def census_espn(events, verdicts_by_event_id=None,
 
     if container_refused:
         note(REASON_EVENTS_CONTAINER)
+    if verdicts_refused:
+        note(REASON_VERDICTS_CONTAINER)
+    if ablation_refused:
+        note(REASON_ABLATION_CONTAINER)
 
     simulated_ids = set()
     for event in events:
@@ -343,11 +368,10 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_NULL_VALUE)
             continue
         counts["present"] += 1
-        verdict = _lookup(verdicts_by_event_id, event_id,
-                          raw_event_id)
+        verdict = verdicts_index.get(event_id)
         if verdict is None:
-            note(REASON_VERDICTS_CONTAINER if verdicts_refused
-                 else REASON_PRINT_ONLY)
+            if not verdicts_refused:
+                note(REASON_PRINT_ONLY)
             continue
         if not isinstance(verdict, dict) \
                 or _normalised_id(_safe_get(verdict, "eventId")) \
@@ -359,11 +383,10 @@ def census_espn(events, verdicts_by_event_id=None,
             note(REASON_PRINT_ONLY)
             continue
         counts["consumed"] += 1
-        ablation = _lookup(ablation_by_event_id, event_id,
-                           raw_event_id)
+        ablation = ablation_index.get(event_id)
         if ablation is None:
-            note(REASON_ABLATION_CONTAINER if ablation_refused
-                 else REASON_ABLATION_NOT_RUN)
+            if not ablation_refused:
+                note(REASON_ABLATION_NOT_RUN)
             continue
         ablation_pick = _pick_identity(ablation)
         verdict_pick = _pick_identity(verdict)
