@@ -73,7 +73,9 @@ class HybridFixTest(unittest.TestCase):
         out = best40_builder.build_best40(rows, [])
         row = out["goat_best_40"]
         self.assertEqual(len(row["legs"]), 1)
-        self.assertEqual(row["census"]["duplicate_leg_events"], 1)
+        # GOAT repeat is the fixture identity itself, so the
+        # fixture dedupe counts it before the pool.
+        self.assertEqual(row["census"]["duplicate_fixtures"], 1)
 
     def test_agreement_event_mismatch_reason(self):
         rows = [{"goat": leg("e1"), "oracle": oleg("e2")}]
