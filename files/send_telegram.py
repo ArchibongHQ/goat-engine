@@ -481,15 +481,31 @@ def split_text(text, limit=MAX_TEXT):
     return chunks
 
 
+def _private_chat_id(chat_id, source):
+    """Board codes go to a private chat only. Telegram private chat
+    ids are positive; group ids are negative and supergroup or
+    channel ids carry the -100 prefix. Anything else refuses by
+    name before a ledger write or network call can happen."""
+    if isinstance(chat_id, bool) or not isinstance(chat_id, int) \
+            or chat_id <= 0:
+        raise TelegramError(
+            "telegram_chat_not_private: %s chat id %r is not a private "
+            "chat. Board delivery refuses group, supergroup and "
+            "channel chats; run get-chat-id after Peter presses Start "
+            "on the bot." % (source, chat_id))
+    return chat_id
+
+
 def load_chat_id(flag):
     """Chat id from --chat-id, else the file get-chat-id wrote, else
     TELEGRAM_CHAT_ID from the .env. Never invented: without any of
-    those, the command fails with instructions."""
+    those, the command fails with instructions. Every source passes
+    the private chat guard, so no sender can reach a group."""
     if flag:
         if not flag.lstrip("-").isdigit():
             raise TelegramError(
                 "--chat-id must be a number (the id get-chat-id printed)")
-        return int(flag)
+        return _private_chat_id(int(flag), "--chat-id")
     if os.path.exists(CHAT_FILE):
         try:
             with open(CHAT_FILE, encoding="utf-8") as f:
@@ -499,11 +515,11 @@ def load_chat_id(flag):
                 "saved chat file %s is unreadable: %s; run get-chat-id "
                 "again" % (CHAT_FILE, exc))
         chat_id = data.get("chat_id")
-        if isinstance(chat_id, int):
-            return chat_id
+        if isinstance(chat_id, int) and not isinstance(chat_id, bool):
+            return _private_chat_id(chat_id, "saved chat file")
     env_chat = goat_env.get("TELEGRAM_CHAT_ID")
     if env_chat and env_chat.lstrip("-").isdigit():
-        return int(env_chat)
+        return _private_chat_id(int(env_chat), "TELEGRAM_CHAT_ID")
     raise TelegramError(
         "no chat id known. Pass --chat-id, or run get-chat-id after Peter "
         "presses Start on the bot.")
