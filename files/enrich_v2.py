@@ -3529,14 +3529,17 @@ cov_families["statscoverage_present"] = {
 cov_families["news"] = {
     "count": cnt(lambda e: (enr(e, "news", "status") == "has_news")),
     "of_180": N, "pct_of_180": pct_of(cnt(lambda e: (enr(e, "news", "status") == "has_news")), N)}
+# Thirteen restored families stand in the registry since the three
+# discarded families were removed, so sixteen entries can never
+# arrive and this count read zero forever. Count the full block.
 cov_families["restored_endpoint_context"] = {
     "count": cnt(lambda e: isinstance(
         enr(e, "restored_endpoint_context"), dict)
-        and len(enr(e, "restored_endpoint_context")) >= 16),
+        and len(enr(e, "restored_endpoint_context")) >= 13),
     "of_180": N,
     "pct_of_180": pct_of(cnt(lambda e: isinstance(
         enr(e, "restored_endpoint_context"), dict)
-        and len(enr(e, "restored_endpoint_context")) >= 16), N)}
+        and len(enr(e, "restored_endpoint_context")) >= 13), N)}
 cov_families["rest_days"] = {
     "count_both_teams": cnt(lambda e: (enr(e, "enrichment", "match_performance", "home", "rest_days", "value") is not None
                                        and enr(e, "enrichment", "match_performance", "away", "rest_days", "value") is not None)),
