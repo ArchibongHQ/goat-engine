@@ -49,7 +49,7 @@ Run: python3 enrich_v2.py
 """
 import json, os, re, time, unicodedata
 from datetime import datetime, timezone
-from collections import Counter, defaultdict
+from collections import Counter
 import requests
 import board_generation
 
@@ -485,8 +485,13 @@ def parse_stats_doc(data):
     for v in values.values():
         if isinstance(v, dict) and v.get("name") and v.get("name") not in by_name:
             by_name[v["name"]] = v.get("value") or {}
-    out = {"home": {}, "away": {}, "season_id": (data.get("match") or {}).get("_seasonid"),
-           "match_id": (data.get("match") or {}).get("_id")}
+    _match = data.get("match") or {}
+    out = {"home": {}, "away": {}, "season_id": _match.get("_seasonid"),
+           "match_id": _match.get("_id"),
+           # Kickoff epoch seconds, carried so the league-mean prior can
+           # apply a per-fixture cutoff (lane 4459 item 5). Absent stays
+           # None and the prior builder excludes and counts the row.
+           "uts": (_match.get("time") or {}).get("uts")}
     for fam, nm in STAT_NAMES.items():
         val = by_name.get(nm) or {}
         for side in ("home", "away"):
@@ -624,27 +629,18 @@ for mid in sorted(set(parsed_stats) & set(parsed_timeline)):
 print(f"  cross-check: {crosscheck['matches_compared']} matches with both stats+timeline; "
       f"suspect exclusions: {dict(crosscheck['suspect_excluded'])}", flush=True)
 
-# league (season) means from the fetched match_statistics population, per season
-season_sums = defaultdict(lambda: defaultdict(lambda: [0.0, 0]))
-for mid, st in parsed_stats.items():
-    sid = st.get("season_id")
-    if sid is None:
-        continue
-    for side in ("home", "away"):
-        for fam in STAT_NAMES:
-            v = st[side].get(fam)
-            if isinstance(v, (int, float)):
-                season_sums[sid][fam][0] += v
-                season_sums[sid][fam][1] += 1
-season_mean = {}
-for sid, fams in season_sums.items():
-    season_mean[sid] = {f: (s[0] / s[1] if s[1] else None) for f, s in fams.items()}
-global_mean = {}
-for fam in STAT_NAMES:
-    tot = sum(season_sums[s][fam][0] for s in season_sums)
-    cnt = sum(season_sums[s][fam][1] for s in season_sums)
-    global_mean[fam] = tot / cnt if cnt else None
-print(f"  league-mean priors computed for {len(season_mean)} seasons", flush=True)
+# League-mean prior rows from the fetched match_statistics population.
+# Lane 4459 item 5: no run-wide pool. team_rates builds the prior per
+# fixture through prior_cutoff.build_prior, which applies a strict
+# kickoff cutoff, suspect-zero exclusion, and labelled fallbacks, and
+# prints the denominator. A match played after fixture A kickoff,
+# fetched for later fixture B, can no longer enter fixture A prior.
+from prior_cutoff import build_prior as _build_prior  # noqa: E402
+prior_rows = [{"match_id": mid, "season_id": st.get("season_id"),
+               "uts": st.get("uts"), "home": st.get("home") or {},
+               "away": st.get("away") or {}}
+              for mid, st in parsed_stats.items()]
+print(f"  league-mean prior rows prepared: {len(prior_rows)} matches", flush=True)
 
 # ---------------------------------------------------------------- aggregate per-team last-5 rates
 def shrink(raw_avg, n, prior, target_n=5):
@@ -694,9 +690,17 @@ def team_rates(ev, side):
         per_match.append(row)
     usable = [r for r in per_match if r["usable"]]
     n = len(usable)
-    # league prior: the fixture's season id
+    # League prior for this fixture only: season pool of matches that
+    # kicked off strictly before this fixture, suspect exclusions
+    # applied, denominator and fallback label printed on every row.
     sid = (ev.get("stats") or {}).get("ids", {}).get("season_id")
-    priors = season_mean.get(sid, {}) if isinstance(sid, int) else {}
+    _ko_uts = parse_ko(ev["kickoff_wat"]).timestamp()
+    priors = _build_prior(
+        prior_rows, sid if isinstance(sid, int) else None, _ko_uts,
+        ("corners", "shots_on_target", "shots_off_target", "shots_blocked",
+         "goal_attempts", "fouls", "offsides", "yellow_cards", "red_cards",
+         "possession", "free_kicks"),
+        suspect=suspect, own_match_ids=last5)
     out = {"team": ev["home"] if side == "home" else ev["away"],
            "uid": uid, "matches_considered": len(last5), "matches_with_data": n,
            "match_ids": last5, "per_match": per_match, "status": None}
@@ -711,14 +715,20 @@ def team_rates(ev, side):
         ags = [r[fam + "_against"] for r in usable if r.get(fam + "_against") is not None]
         raw_for = sum(fors) / len(fors) if fors else None
         raw_ags = sum(ags) / len(ags) if ags else None
-        prior = priors.get(fam, global_mean.get(fam))
+        _prior_rec = priors.get(fam) or {}
+        prior = _prior_rec.get("value")
         out[fam] = {"for_avg_raw": round(raw_for, 2) if raw_for is not None else None,
                     "for_avg": shrink(raw_for, len(fors), prior),
                     "for_n": len(fors),
                     "against_avg_raw": round(raw_ags, 2) if raw_ags is not None else None,
                     "against_avg": shrink(raw_ags, len(ags), prior),
                     "against_n": len(ags),
-                    "league_mean_prior": round(prior, 2) if prior is not None else None}
+                    "league_mean_prior": round(prior, 2) if prior is not None else None,
+                    "prior_denominator": _prior_rec.get("denominator", 0),
+                    "prior_source": _prior_rec.get("source", "prior_missing"),
+                    "prior_cutoff_uts": _prior_rec.get("cutoff_uts"),
+                    "prior_suspect_excluded": _prior_rec.get("suspect_excluded", 0),
+                    "prior_own_window_overlap": _prior_rec.get("own_window_overlap", 0)}
     # combined expected corners + total-corners hit rates
     totals = [r["total_corners"] for r in usable if r.get("total_corners") is not None]
     if totals:
