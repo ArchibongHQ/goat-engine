@@ -1533,6 +1533,132 @@ class TestNestedWideStampCostPrintLane5879(unittest.TestCase):
             board_presentation.clean_dashes(document),
             "a-b " * 2000)
 
+    def test_container_leaf_text_total_refused(self):
+        # Lanes 5886 and 5887: many leaves just under the
+        # single leaf bound sat inside the node bound
+        # while total printed text ran to tens of
+        # millions of characters.
+        import time
+        aggregate = ["x" * 9999 for _ in range(2000)]
+        start = time.time()
+        self.assertEqual(
+            board_presentation.clean_dashes(aggregate), "")
+        self.assertEqual(
+            board_presentation._safe_repr(aggregate),
+            "not recorded")
+        self.assertLess(len(
+            board_presentation.slip_display_name(
+                name=aggregate)), 5000)
+        self.assertLess(time.time() - start, 1.0)
+        aggregate_bytes = [b"\x00" * 9999
+                           for _ in range(500)]
+        self.assertEqual(
+            board_presentation._safe_repr(aggregate_bytes),
+            "not recorded")
+        nested = {"a": ["y" * 4000, "z" * 4000,
+                        "w" * 4000]}
+        self.assertEqual(
+            board_presentation.clean_dashes(nested), "")
+        # Honest small container readings stay exact, and
+        # a whole string document still transforms whole.
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                {"a": [1, "b"]}), "{'a': [1, 'b']}")
+        self.assertEqual(
+            board_presentation.clean_dashes(
+                ["a" * 100, "b" * 100]),
+            str(["a" * 100, "b" * 100]))
+        document = "a\u2014b " * 2000
+        self.assertEqual(
+            board_presentation.clean_dashes(document),
+            "a-b " * 2000)
+
+    def test_padded_audit_label_reads_normalised(self):
+        # Lane 5887: padding before the cap hid a known
+        # label, so the card lost its printed ranking
+        # evidence and board data stamped blank spaces.
+        pad = " " * 600
+        for verdict in (" NOT_SUPPORTED ",
+                        pad + "NOT_SUPPORTED",
+                        "NOT_SUPPORTED" + pad,
+                        "\t not_supported \n"):
+            row = corners_row(evidence_verdict=verdict,
+                              goal_verifier=None)
+            self.assertEqual(
+                board_presentation.accepted_audit_label(row),
+                "NOT_SUPPORTED", verdict[:20])
+            board = board_presentation.board_data([row], NOW)
+            self.assertEqual(
+                board["cards"][0]["audit_label"],
+                "NOT_SUPPORTED")
+        row = corners_row(arbiter_final=False, arbiter=None,
+                          evidence_verdict=pad + "UNVERIFIABLE",
+                          goal_verifier=None)
+        self.assertEqual(
+            board_presentation.accepted_audit_label(row),
+            "UNVERIFIABLE")
+        self.assertFalse(
+            board_presentation.gate_pass(row, NOW))
+        # Bound audit verdict and audit label list shapes
+        # normalise the same way.
+        bound = corners_row(goal_verifier={
+            "action": "KEEP", "trigger": "NONE",
+            "evidence_audit": {
+                "verdict": pad + "NOT_SUPPORTED",
+                "evidence_key": {
+                    "eventId": "sr:match:5654",
+                    "market": "Total Corners",
+                    "outcome": "Over 8.5",
+                    "specifier": "total=8.5",
+                    "odds": 1.58}}})
+        self.assertEqual(
+            board_presentation.accepted_audit_label(bound),
+            "NOT_SUPPORTED")
+        # Honest labels stay exact beside the padding.
+        self.assertEqual(
+            board_presentation.accepted_audit_label(
+                corners_row()), "UNVERIFIABLE")
+        self.assertTrue(board_presentation.gate_pass(
+            corners_row(), NOW))
+
+    def test_reconcile_membership_linear_duplicates_kept(self):
+        # Lane 5886: duplicate checks read list
+        # membership inside the row loop, so cost grew
+        # with the square of the row count.
+        import time
+        ids = [{"eventId": "sr:match:%d" % i}
+               for i in range(12000)]
+        start = time.time()
+        out = board_presentation.reconcile_fixture_counts(
+            ids, list(ids), [])
+        self.assertTrue(out["ok"])
+        self.assertLess(time.time() - start, 1.0)
+        excluded = [{"eventId": "sr:match:%d" % i,
+                     "reason_code": "named"}
+                    for i in range(12000)]
+        start = time.time()
+        out = board_presentation.reconcile_fixture_counts(
+            ids, [], excluded)
+        self.assertTrue(out["ok"])
+        self.assertLess(time.time() - start, 1.0)
+        # Duplicate detection and problem order stay
+        # exactly as recorded beside the set reading.
+        listed = [{"eventId": "a"}, {"eventId": "b"},
+                  {"eventId": "c"}]
+        out = board_presentation.reconcile_fixture_counts(
+            listed,
+            [{"eventId": "a"}, {"eventId": "a"},
+             {"eventId": "b"}, {"eventId": "b"}],
+            [{"eventId": "c", "reason_code": "named"},
+             {"eventId": "c", "reason_code": "named"}])
+        self.assertFalse(out["ok"])
+        self.assertEqual(
+            [p for p in out["problems"]
+             if p.startswith("duplicate")],
+            ["duplicate reported eventId a",
+             "duplicate reported eventId b",
+             "duplicate exclusion for c"])
+
 
 if __name__ == "__main__":
     unittest.main()

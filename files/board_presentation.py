@@ -23,17 +23,21 @@ _TEXT_NODE_BOUND = 10000
 
 
 def _container_text_bounded(value):
-    """Total container size reading, lane 5879: width
-    nested one level down defeats an outer width guard,
-    so total nodes are judged iteratively before str
-    or repr allocates the container whole. Width is
-    judged against the remaining node budget before
-    children are pushed, a shared reference counts at
-    every expansion because repr expands it too, and
-    an oversized string or bytes leaf refuses, so a
-    nested wide, cyclic or shared flood reads as past
-    the bound without allocating its repr."""
+    """Total container size reading, lane 5879 and
+    lane 5888: width nested one level down defeats an
+    outer width guard, and many leaves just under the
+    single leaf bound defeat a node count, so total
+    nodes and total leaf text are judged iteratively
+    before str or repr allocates the container whole.
+    Width is judged against the remaining node budget
+    before children are pushed, a shared reference
+    counts at every expansion because repr expands it
+    too, and string and bytes leaves draw down one
+    shared leaf text budget, so a nested wide, cyclic,
+    shared or aggregate leaf flood reads as past the
+    bound without allocating its repr."""
     budget = _TEXT_NODE_BOUND
+    leaf_budget = _TEXT_NODE_BOUND
     stack = [value]
     while stack:
         item = stack.pop()
@@ -41,7 +45,8 @@ def _container_text_bounded(value):
         if budget < 0:
             return False
         if isinstance(item, (str, bytes)):
-            if len(item) > _TEXT_NODE_BOUND:
+            leaf_budget -= len(item)
+            if leaf_budget < 0:
                 return False
             continue
         if isinstance(item, dict):
@@ -58,13 +63,14 @@ def _container_text_bounded(value):
 
 def _text(value, cap=None):
     """Safe text reading, lane 5841, lane 5861, lane
-    5870 and lane 5879: a huge integer, or a container
-    holding one, refuses text conversion past the
-    digit limit, a container nested deep enough
-    refuses conversion by recursion, and a container
-    past the total node bound would allocate its whole
-    repr before any cap could judge it, so each reads
-    as no text, never raises. A lone surrogate reads
+    5870, lane 5879 and lane 5888: a huge integer, or
+    a container holding one, refuses text conversion
+    past the digit limit, a container nested deep
+    enough refuses conversion by recursion, and a
+    container past the total node or total leaf text
+    bound would allocate its whole repr before any
+    cap could judge it, so each reads as no text,
+    never raises. A lone surrogate reads
     as the replacement character, so printed text
     stays encodable on the next utf-8 write. Honest
     values read exactly as str() read them, capped
@@ -751,11 +757,20 @@ def _labels(v):
             # Real string items strip like the string form,
             # lane 5779: a padded list stale label must not
             # evade the fence its string form triggers.
-            out.extend(x.strip()[:_STAMP_TEXT_CAP]
-                       if isinstance(x, str)
-                       else _text(x, _STAMP_TEXT_CAP)
-                       for x in val)
-            out = [x for x in out if x]
+            # Label scan bounded, lane 5888: honest
+            # label lists are short, and a flood list
+            # must not make every gate, ranking and
+            # stale reading walk a million junk labels.
+            # The first bound of labels reads exactly
+            # as before.
+            for index, x in enumerate(val):
+                if index >= _TEXT_NODE_BOUND:
+                    break
+                text = x.strip()[:_STAMP_TEXT_CAP] \
+                    if isinstance(x, str) \
+                    else _text(x, _STAMP_TEXT_CAP)
+                if text:
+                    out.append(text)
     return out
 
 
@@ -843,6 +858,21 @@ def _audit_bound(audit, v):
             and _num(key.get("odds")) == _num(v.get("odds")))
 
 
+def _audit_label_text(value):
+    """Audit label reading, lane 5888: padding is
+    stripped before the cap and before every known
+    label comparison, so a padded NOT_SUPPORTED or
+    UNVERIFIABLE stamp reads as that label in direct
+    stamps, bound audit verdicts and audit label
+    lists alike, never as blank spaces that evade the
+    fence or the printed ranking evidence. Honest
+    labels read exactly, upper case as before."""
+    if isinstance(value, str):
+        return _text(value.strip(),
+                     _STAMP_TEXT_CAP).upper()
+    return _text(value, _STAMP_TEXT_CAP).strip().upper()
+
+
 def audit_state(v):
     """The one audit truth for a shipped pick.
 
@@ -866,7 +896,7 @@ def audit_state(v):
                 "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
         if v.get(key):
-            direct.append(_text(v[key], _STAMP_TEXT_CAP).upper())
+            direct.append(_audit_label_text(v[key]))
     gv = v.get("goal_verifier") or {}
     # Every recorded audit location counts (20 Dec drift port):
     # top level, goal_verifier and engine_selfcheck, both audit
@@ -880,9 +910,9 @@ def audit_state(v):
                        if isinstance(holder.get(name), dict)
                        and holder.get(name)]
     bound = next((a for a in audits if _audit_bound(a, v)), None)
-    audit_labels = [_text(a.get("verdict_before_downgrade")
-                        or a.get("verdict") or "",
-                        _STAMP_TEXT_CAP).upper()
+    audit_labels = [_audit_label_text(
+                        a.get("verdict_before_downgrade")
+                        or a.get("verdict") or "")
                     for a in audits]
     if "NOT_SUPPORTED" in direct or "NOT_SUPPORTED" in audit_labels:
         # A NOT_SUPPORTED stamp in any recorded location is
@@ -903,8 +933,7 @@ def audit_state(v):
                     "bound": True, "audit": bound}
         label = bound.get("verdict_before_downgrade") \
             or bound.get("verdict")
-        return {"label": _text(label, _STAMP_TEXT_CAP).upper()
-                if label else None,
+        return {"label": _audit_label_text(label) or None,
                 "stale": False, "bound": True, "audit": bound}
     if audits:
         preferred = gv.get("swap_target_audit") \
@@ -913,9 +942,9 @@ def audit_state(v):
                   if isinstance(gv, dict) else None)
         audit = preferred if isinstance(preferred, dict) \
             and preferred else audits[0]
-        original = _text(audit.get("verdict_before_downgrade")
-                       or audit.get("verdict") or "",
-                       _STAMP_TEXT_CAP).upper()
+        original = _audit_label_text(
+            audit.get("verdict_before_downgrade")
+            or audit.get("verdict") or "")
         stamped = any(_audit_key(a) is not None for a in audits)
         if "UNVERIFIABLE" in direct and not stamped:
             return {"label": "UNVERIFIABLE", "stale": False,
@@ -948,10 +977,12 @@ def audit_state(v):
 
 
 def accepted_audit_label(v):
-    """Accepted audit label, capped at the audit state
-    root, lane 5879: known labels are short, and an
-    oversized recorded label never prints or stamps
-    whole through watchlist or board data."""
+    """Accepted audit label, capped and padding
+    stripped at the audit state root, lane 5879 and
+    lane 5888: known labels are short, an oversized
+    recorded label never prints or stamps whole
+    through watchlist or board data, and a padded
+    known label still reads as that label."""
     return audit_state(v)["label"]
 
 
@@ -1003,9 +1034,9 @@ def audit_stale(v):
         # label or a second unstamped audit must not mask a
         # stamped mismatch audit_state calls stale.
         return any(
-            _text(a.get("verdict_before_downgrade")
-                or a.get("verdict") or "",
-                _STAMP_TEXT_CAP).upper()
+            _audit_label_text(
+                a.get("verdict_before_downgrade")
+                or a.get("verdict") or "")
             != "NOT_SUPPORTED" for a in stamped)
     return False
 
@@ -1964,16 +1995,22 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         else:
             listed_by_id[eid] = row if isinstance(row, dict) else {
                 "eventId": eid}
+    # Set membership beside the ordered lists, lane
+    # 5888: duplicate checks inside the row loop read
+    # the set, so reconciliation cost stays linear in
+    # the row count, while the ordered lists keep
+    # duplicate detection and problem order exact.
     reported_ids = []
+    reported_set = set()
     for row in reported_rows:
         eid = _row_id(row)
         if not eid or not _hashable(eid):
             problems.append("reported fixture with no eventId")
-        elif eid in reported_ids:
+        elif eid in reported_set:
             problems.append("duplicate reported eventId %s" % _text(eid, _STAMP_TEXT_CAP))
         else:
             reported_ids.append(eid)
-    reported_set = set(reported_ids)
+            reported_set.add(eid)
     for eid in reported_ids:
         if eid not in listed_by_id:
             problems.append(
@@ -1983,6 +2020,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     # in a problem line.
     excluded_records = []
     excluded_ids = []
+    excluded_set = set()
     for rec in _rows(excluded):
         if not isinstance(rec, dict) or not rec.get("eventId") \
                 or not _hashable(rec.get("eventId")):
@@ -1990,7 +2028,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
                             % _safe_repr(rec))
             continue
         eid = rec["eventId"]
-        if eid in excluded_ids:
+        if eid in excluded_set:
             problems.append("duplicate exclusion for %s" % _text(eid, _STAMP_TEXT_CAP))
             continue
         if eid in reported_set:
@@ -2020,7 +2058,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             continue
         excluded_records.append(rec)
         excluded_ids.append(eid)
-    excluded_set = set(excluded_ids)
+        excluded_set.add(eid)
     unexplained = []
     for eid, row in listed_by_id.items():
         if eid in reported_set or eid in excluded_set:
@@ -2402,9 +2440,14 @@ def story_conflict_line(v):
         or "engine ranking chose the printed leg"
     audit = _text(_audit_label(v), _STAMP_TEXT_CAP) \
         or "not recorded"
-    verifier = _text(v.get("verifier_label")
-                     or v.get("audit_label"),
-                     _STAMP_TEXT_CAP) or "not recorded"
+    # Verifier label padding stripped before the cap,
+    # lane 5888, the same reading as the audit label.
+    verifier_raw = v.get("verifier_label") \
+        or v.get("audit_label")
+    verifier = _text(
+        verifier_raw.strip()
+        if isinstance(verifier_raw, str) else verifier_raw,
+        _STAMP_TEXT_CAP) or "not recorded"
     parts = ["Story conflict (story_unaligned): ranking penalty, "
              "cleaner legs rank first. Rule that chose the printed leg: "
              "%s. Evidence audit: %s. Verifier label: %s."
