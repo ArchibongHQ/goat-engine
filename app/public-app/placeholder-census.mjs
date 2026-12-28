@@ -31,7 +31,11 @@
 // scan also follows a relative import inside the scan root, named,
 // default, namespace or re-exported, so moving the placeholder base
 // or the completing helper into another file cannot hide a site
-// either.
+// either. A dynamic scan also follows a relative dynamic import
+// inside the scan root, destructured, as a namespace, through a
+// promise variable, inside a then callback or as a parenthesized
+// awaited member, so loading the placeholder half dynamically
+// cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of parameter or
 // call-result values, a computed key built from a call, a parameter,
@@ -41,7 +45,8 @@
 // alias passed through a function call or returned from one, a
 // deletion that removes placeholder evidence from a shape another
 // scan already counted, an import that escapes the scan root, a
-// dynamic import, and a CommonJS require are not seen, and a brace
+// computed dynamic import path, and a CommonJS require are not
+// seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -688,6 +693,20 @@ function parseNameList(list) {
       && /^[A-Za-z_$][\w$]*$|^default$/.test(to));
 }
 
+// Destructured names off an imported module, each entry the export
+// name and the local name, renamed entries with a colon included.
+// A nested destructure or a rest entry binds no plain name here.
+function parseDestructureList(list) {
+  return list.split(',').map((part) => part.trim()).filter(Boolean)
+    .map((part) => {
+      const renamed = part.match(/^([A-Za-z_$][\w$]*|default)\s*:\s*([A-Za-z_$][\w$]*)(?:\s*=.*)?$/);
+      if (renamed) return { from: renamed[1], to: renamed[2] };
+      const plain = part.match(/^([A-Za-z_$][\w$]*|default)(?:\s*=.*)?$/);
+      return plain ? { from: plain[1], to: plain[1] } : null;
+    })
+    .filter(Boolean);
+}
+
 // Exported object evidence and helper writes of one file, by export
 // name. A re-export follows to the defining file, with the seen set
 // stopping a cycle. Evidence folds spread bases from the same file,
@@ -716,6 +735,17 @@ function exportedBindings(path, rootDir, seen = new Set()) {
   const localHelpers = new Map();
   for (const helper of helperDefinitions(text, blocks)) {
     localHelpers.set(helper.name, helper);
+  }
+  // A base or helper this file itself imports, statically or
+  // dynamically, and then re-exports under a plain name carries its
+  // evidence through the middle file. The seen set already holds
+  // this path, so an import cycle back here binds nothing.
+  const importedHere = importedBindings(text, path, rootDir, seen);
+  for (const [name, evidence] of importedHere.definitions) {
+    if (!local.has(name)) local.set(name, evidence);
+  }
+  for (const helper of importedHere.helpers) {
+    if (!localHelpers.has(helper.name)) localHelpers.set(helper.name, helper);
   }
   const bind = (exportName, localName) => {
     const evidence = evidenceOf(localName);
@@ -789,13 +819,26 @@ function exportedBindings(path, rootDir, seen = new Set()) {
 
 // Object evidence and helper writes one file imports, under the
 // local names the import binds. Named, default and namespace
-// imports all bind, renamed imports under their local name. An
+// imports all bind, renamed imports under their local name, and a
+// relative dynamic import binds the same way destructured, as a
+// namespace, through a promise variable or in a then callback. An
 // imported helper is marked as existing before this file runs, so
 // every call in the file counts the same way a hoisted declaration
 // does, and its body offsets in the defining file never leak in.
-function importedBindings(text, path, rootDir) {
+function importedBindings(text, path, rootDir, seen = new Set()) {
   const definitions = new Map();
   const helpers = [];
+  const namespaces = new Map();
+  const farFor = (spec) => {
+    const target = resolveImport(spec, path, rootDir);
+    return target ? exportedBindings(target, rootDir, new Set(seen)) : null;
+  };
+  const bindNamespace = (far, localName) => {
+    namespaces.set(localName, far);
+    for (const name of new Set([...far.definitions.keys(), ...far.helpers.keys()])) {
+      bind(far, name, `${localName}.${name}`);
+    }
+  };
   const bind = (far, exportName, localName) => {
     if (far.definitions.has(exportName)) {
       definitions.set(localName, far.definitions.get(exportName));
@@ -824,9 +867,8 @@ function importedBindings(text, path, rootDir) {
   const pattern = /\bimport\s+(?:([^'";]+?)\s+from\s+)?['"]([^'"]+)['"]/g;
   for (const match of text.matchAll(pattern)) {
     if (!match[1]) continue;
-    const target = resolveImport(match[2], path, rootDir);
-    if (!target) continue;
-    const far = exportedBindings(target, rootDir);
+    const far = farFor(match[2]);
+    if (!far) continue;
     let clause = match[1].trim();
     const named = clause.match(/\{([^}]*)\}/);
     if (named) {
@@ -835,15 +877,84 @@ function importedBindings(text, path, rootDir) {
     }
     const namespace = clause.match(/\*\s+as\s+([A-Za-z_$][\w$]*)/);
     if (namespace) {
-      for (const name of new Set([...far.definitions.keys(), ...far.helpers.keys()])) {
-        bind(far, name, `${namespace[1]}.${name}`);
-      }
+      bindNamespace(far, namespace[1]);
       clause = clause.replace(namespace[0], '').replace(/,\s*$/, '').trim();
     }
     const fallback = clause.match(/^([A-Za-z_$][\w$]*)$/);
     if (fallback) bind(far, 'default', fallback[1]);
   }
-  return { definitions, helpers };
+  // Dynamic imports of a plain relative string literal bind the
+  // same evidence as static imports. A computed path, a missing
+  // file and a path escaping the root bind nothing, so the scan
+  // never crashes on a dynamic import it cannot follow. Comments
+  // are already blanked, so a dynamic import named in prose binds
+  // nothing either.
+  const promises = new Map();
+  const promisePattern = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*import\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const match of text.matchAll(promisePattern)) {
+    const far = farFor(match[2]);
+    if (far) promises.set(match[1], far);
+  }
+  const awaited = String.raw`await\s+(?:import\s*\(\s*['"]([^'"]+)['"]\s*\)|([A-Za-z_$][\w$]*))`;
+  const destructurePattern = new RegExp(
+    String.raw`\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${awaited}`, 'g');
+  for (const match of text.matchAll(destructurePattern)) {
+    const far = match[2] ? farFor(match[2]) : promises.get(match[3]);
+    if (!far) continue;
+    for (const { from, to } of parseDestructureList(match[1])) bind(far, from, to);
+  }
+  const namespacePattern = new RegExp(
+    String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${awaited}`, 'g');
+  for (const match of text.matchAll(namespacePattern)) {
+    const far = match[2] ? farFor(match[2]) : promises.get(match[3]);
+    if (far) bindNamespace(far, match[1]);
+  }
+  // Completing inside a then callback binds the callback parameter
+  // as the module namespace, or its destructured names directly.
+  const thenPattern = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*\{([^}]*)\}\s*\)|\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*)\s*=>)/g;
+  for (const match of text.matchAll(thenPattern)) {
+    const far = farFor(match[1]);
+    if (!far) continue;
+    if (match[2]) {
+      for (const { from, to } of parseDestructureList(match[2])) bind(far, from, to);
+    } else {
+      bindNamespace(far, match[3] ?? match[4]);
+    }
+  }
+  // A destructure or member alias off a bound namespace carries the
+  // exported evidence under the plain local name.
+  for (const [localName, far] of namespaces) {
+    const escaped = localName.replace(/\./g, '\\.');
+    const fromNamespace = new RegExp(
+      String.raw`\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${escaped}\b`, 'g');
+    for (const match of text.matchAll(fromNamespace)) {
+      for (const { from, to } of parseDestructureList(match[1])) bind(far, from, to);
+    }
+    const memberAlias = new RegExp(
+      String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${escaped}\.([A-Za-z_$][\w$]*)\b`, 'g');
+    for (const match of text.matchAll(memberAlias)) bind(far, match[2], match[1]);
+  }
+  // A parenthesized awaited member reads through a synthetic
+  // namespace name in the rewritten text the spread and mutation
+  // scans see, so spreading or calling it counts the same way.
+  let rewritten = text;
+  let counter = 0;
+  rewritten = rewritten.replace(
+    /\(\s*await\s+import\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\)/g,
+    (whole, spec) => {
+      const far = farFor(spec);
+      if (!far) return whole;
+      let localName = `__dynamicImport${counter}`;
+      counter += 1;
+      while (text.includes(localName)) {
+        localName = `__dynamicImport${counter}`;
+        counter += 1;
+      }
+      bindNamespace(far, localName);
+      return localName;
+    },
+  );
+  return { definitions, helpers, text: rewritten };
 }
 
 function walk(dir, root, counts) {
@@ -880,8 +991,8 @@ function walk(dir, root, counts) {
       }
       const imported = importedBindings(text, path, root);
       sites += countMultilineSites(text);
-      sites += countSpreadSites(text, imported.definitions);
-      sites += countMutationSites(text, imported);
+      sites += countSpreadSites(imported.text, imported.definitions);
+      sites += countMutationSites(imported.text, imported);
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
   }
