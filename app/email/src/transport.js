@@ -11,7 +11,30 @@
 // retry never sends a second copy. Queued means the provider took
 // the message, never that the user received it. Wired is not
 // delivered: domain sender proof stays a Peter gate.
-const ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// Strict address shape, one shared check for sender, recipient and
+// the deploy plug: one at sign, a local part with no leading,
+// trailing or doubled dot, and a domain of at least two labels, each
+// 1 to 63 letters, digits or hyphens, never starting or ending with
+// a hyphen, final label letters only and at least two long. Empty
+// labels, bracket IP literals and all numeric endings refuse, so a
+// malformed domain fails closed here, not at the provider.
+export function isValidAddress(value) {
+  const address = String(value ?? '').trim();
+  const parts = address.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || /\s/.test(local)
+    || local.startsWith('.') || local.endsWith('.') || local.includes('..'))
+    return false;
+  if (!domain || domain.length > 253) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (!/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label))
+      return false;
+  }
+  return /^[a-zA-Z]{2,}$/.test(labels[labels.length - 1]);
+}
 
 // Sender may carry a display name: Defter <hello@domain>. Validate
 // the address inside the brackets, or the bare address itself.
@@ -22,7 +45,8 @@ function senderAddress(from) {
 
 // Reserved placeholder domains never prove a real sender: the
 // example domains and the reserved endings .example, .invalid,
-// .test, .local and .localhost, plus bare localhost. One rule here,
+// .test, .local, .localhost, .internal, .onion and .alt, plus bare
+// localhost. One rule here,
 // imported by the deploy plug, so the two checks cannot drift.
 export function isPlaceholderSender(from) {
   const domain = senderAddress(from).split('@').pop().toLowerCase()
@@ -30,16 +54,16 @@ export function isPlaceholderSender(from) {
   return domain === 'localhost' || domain === 'example.com'
     || domain === 'example.net' || domain === 'example.org'
     || domain.endsWith('.example.com') || domain.endsWith('.example.net')
-    || domain.endsWith('.example.org') || /\.(example|invalid|test|local|localhost)$/.test(domain);
+    || domain.endsWith('.example.org') || /\.(example|invalid|test|local|localhost|internal|onion|alt)$/.test(domain);
 }
 
 export function createAccountEmailTransport({ env = {}, fetchImpl = globalThis.fetch } = {}) {
   return async function sendAccountEmail({ to, subject, text, idempotencyKey } = {}) {
-    if (!ADDRESS.test(to ?? '') || !subject || !text || !idempotencyKey)
+    if (!isValidAddress(to ?? '') || !subject || !text || !idempotencyKey)
       return { status: 'invalid' };
     const key = String(env.RESEND_API_KEY ?? '').trim();
     const from = String(env.RESEND_FROM ?? '').trim();
-    if (!key || !ADDRESS.test(senderAddress(from)) || isPlaceholderSender(from))
+    if (!key || !isValidAddress(senderAddress(from)) || isPlaceholderSender(from))
       return { status: 'unavailable',
         reason: 'sender domain proof blocked until the domain is bought and verified' };
     const res = await fetchImpl('https://api.resend.com/emails', {

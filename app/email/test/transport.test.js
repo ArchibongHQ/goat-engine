@@ -71,3 +71,40 @@ test('provider refusal throws named error, no body or key echoed', async () => {
     return true;
   });
 });
+
+test('malformed sender domains fail closed, no fetch, never queued', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; throw new Error('must not fetch'); };
+  for (const from of ['a@example..com', 'a@.real.ng', 'a@real..ng', 'a@real.ng.',
+    'a@-real.ng', 'a@real-.ng', 'a@real.n', 'a@real.123', 'a@[127.0.0.1]',
+    'a@127.0.0.1', '.a@real.ng', 'a.@real.ng', 'a..b@real.ng', 'a@real_ng.com',
+    'a@oddxg.internal', 'a@oddxg.onion', 'a@oddxg.alt', 'Defter <a@.real.ng>']) {
+    const send = createAccountEmailTransport({
+      env: { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: from }, fetchImpl });
+    assert.equal((await send(MSG)).status, 'unavailable', from);
+  }
+  assert.equal(calls, 0);
+});
+
+test('malformed recipient domains are invalid, no fetch', async () => {
+  let calls = 0;
+  const send = createAccountEmailTransport({ env: ENV,
+    fetchImpl: async () => { calls += 1; } });
+  for (const to of ['a@example..com', 'a@.real.ng', 'a@[127.0.0.1]']) {
+    assert.equal((await send({ ...MSG, to })).status, 'invalid', to);
+  }
+  assert.equal(calls, 0);
+});
+
+test('real lookalike sender domains still queue once', async () => {
+  for (const from of ['hello@oddxg.ng', 'hello@mail.verified-domain.co',
+    'hello@examples.com', 'hello@internal-mail.com', 'Defter <hello@oddxg.com.ng>']) {
+    let calls = 0;
+    const send = createAccountEmailTransport({
+      env: { RESEND_API_KEY: 're_test_fixture', RESEND_FROM: from },
+      fetchImpl: async () => { calls += 1;
+        return { ok: true, status: 200, json: async () => ({ id: 'msg_2' }) }; } });
+    assert.equal((await send(MSG)).status, 'queued', from);
+    assert.equal(calls, 1, from);
+  }
+});
