@@ -164,3 +164,80 @@ test('singles basket numbered rows stay separate named rows', () => {
   ]);
   assert.ok(!JSON.stringify(out).includes('SB1'));
 });
+
+// Lane 4707: lane 4703 fresh review round 2 blockers. Code and
+// link leakage through kept fields, hostile getters, Oracle
+// NONSENIOR routing, length before norm, distinct unknown ids.
+import { mergeUnknownRows } from '../board-product/src/index.js';
+
+test('code shaped tokens anywhere in kept fields are not echoed', () => {
+  const bad = ['ABC-1234', 'ABC_1234', 'A123456', 'ABC1234',
+    'Code ABC1234 here', 'ABC 1234', '1234ABC', 'A1B2C3',
+    'https://www.sportybet.com/ng/?shareCode=ABC1234',
+    'sportybet shareCode ABC1234', 'www.example.com/x',
+    'onclick=evil()', 'javascript:evil()'];
+  for (const value of bad) {
+    const rows = mergeUnknownRows([], [
+      { category: value, name: value, code: 'LEAK1' }]);
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes(value), value);
+    assert.ok(!text.includes('ABC1234'), value);
+    assert.ok(rows.every((r) => r.code === null), value);
+  }
+});
+
+test('honest unknown names and ids still named', () => {
+  const rows = mergeUnknownRows([], [
+    { category: 'mystery_slip', name: 'Mystery Slip' },
+    { category: 'top_20_fans', name: 'Top 20 Fans' },
+    { category: 'xg_fans_10', name: 'xG Fans 10' },
+  ]);
+  assert.deepEqual(rows.map((r) => r.name),
+    ['Mystery Slip', 'Top 20 Fans', 'xG Fans 10']);
+});
+
+test('hostile getters name a placeholder, never throw', () => {
+  const evil = {};
+  Object.defineProperty(evil, 'category', { get() { throw new Error('boom'); } });
+  Object.defineProperty(evil, 'name', { get() { throw new Error('boom'); } });
+  const rows = mergeUnknownRows([evil], [{ category: 'fine_row', name: 'Fine Row' }]);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.code === null));
+  assert.equal(rows[1].name, 'Fine Row');
+});
+
+test('exact NONSENIOR routes to Oracle native row, lowercase stays shadow', () => {
+  const out = sanitizeBoardPayload({
+    date: '2026-12-28',
+    categories: [
+      { category: 'NONSENIOR', name: "Women's, youth & reserve", code: 'NS1', legs: 5, status: 'booked' },
+      { category: 'nonsenior', name: 'NONSENIOR', code: 'NS2', legs: 5, status: 'booked' },
+    ],
+  });
+  assert.deepEqual(out.unknownRows.map((r) => [r.category, r.layer, r.name]),
+    [['NONSENIOR', 'oracle-native', "Women's, youth & reserve"]]);
+  assert.deepEqual(out.shadowStripped.map((r) => r.category), ['nonsenior']);
+  assert.ok(!JSON.stringify(out).includes('NS1'));
+  const board = boardFromCodes({
+    date: '2026-12-28', synthetic: true,
+    codes: { NONSENIOR: 'NS3' },
+    slips: [{ category: 'NONSENIOR', display_name: "Women's, youth & reserve", code: 'NS3', legs: 5 }],
+  });
+  assert.deepEqual(board.unknownRows.map((r) => [r.category, r.layer]),
+    [['NONSENIOR', 'oracle-native']]);
+  assert.deepEqual(board.shadowStripped, []);
+  assert.ok(!JSON.stringify(board).includes('NS3'));
+});
+
+test('huge values bounded before norm, distinct unknown ids stay distinct', () => {
+  const huge = 'z'.repeat(200000);
+  const rows = mergeUnknownRows([], [
+    { category: huge, name: huge },
+    { category: 'my-slip', name: 'My Slip' },
+    { category: 'my_slip', name: 'My Slip' },
+    { category: 'myslip', name: 'My Slip' },
+  ]);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((r) => r.name.length <= 80
+    && (r.category === null || r.category.length <= 64)));
+});
