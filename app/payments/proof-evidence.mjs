@@ -34,7 +34,21 @@
 // read here. Recorded times come from the observations, and no
 // verify success is invented: observed fields pass through untouched
 // for the builder to judge, unknown fields included.
+//
+// Lane 4772 queue entry stacked on lane 4757: the producer had no
+// operator entry, so the only command line path was the caller
+// accepting a hand written evidence file, reconciliation included.
+// The main below is that entry: observed file plus payments store
+// file in, derived reconciliation, record out. The store is read
+// only on this path; a missing store file is empty state and reads
+// not proven, a corrupt store refuses by name.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { writePaystackProofRecord } from './proof-caller.mjs';
+import { createPayments } from './payments.mjs';
+import { createFileStore } from './store.mjs';
+
+const MAX_OBSERVED_BYTES = 256 * 1024;
 
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -117,4 +131,78 @@ export function recordPaystackProof(input = {}) {
   const built = evidenceFromPayments({ payments, observed });
   if (!built.ok) return { ok: false, exitCode: 2, errors: built.errors };
   return writePaystackProofRecord({ evidence: built.evidence, outputPath });
+}
+
+// Command line entry. Prints one verdict line with the verdict and
+// its reasons only, never the reference or any observed value.
+// Exit codes match the caller: 0 written proven, 4 written not
+// proven, 2 evidence refused, 3 record exists, 1 usage or file error.
+export function main(argv, io = {}) {
+  const stdout = io.stdout || ((line) => console.log(line));
+  const stderr = io.stderr || ((line) => console.error(line));
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    if (!['--observed', '--store', '--out'].includes(argv[i])
+      || argv[i + 1] === undefined || flags[argv[i]] !== undefined) {
+      stderr('usage: proof-evidence --observed <path> --store <path> --out <path>');
+      return 1;
+    }
+    flags[argv[i]] = argv[i + 1];
+  }
+  if (!flags['--observed'] || !flags['--store'] || !flags['--out']) {
+    stderr('usage: proof-evidence --observed <path> --store <path> --out <path>');
+    return 1;
+  }
+
+  let raw;
+  try {
+    const stat = fs.statSync(flags['--observed']);
+    if (stat.size > MAX_OBSERVED_BYTES) {
+      stderr('evidence_refused: observed_too_large');
+      return 2;
+    }
+    raw = fs.readFileSync(flags['--observed'], 'utf8');
+  } catch {
+    stderr('observed_unreadable');
+    return 1;
+  }
+  let observed;
+  try {
+    observed = JSON.parse(raw);
+  } catch {
+    stderr('evidence_refused: observed_not_json');
+    return 2;
+  }
+
+  // Read only payments over the store file: no environment, no
+  // provider, placeholder secrets that sign nothing on this path.
+  // Boot reload fails closed on corrupt state; refuse by name and
+  // echo no store detail.
+  let payments;
+  try {
+    payments = createPayments({
+      env: {},
+      webhookSecret: 'proof-read-only',
+      confirmSecret: 'proof-read-only',
+      store: createFileStore(flags['--store']),
+    });
+  } catch {
+    stderr('evidence_refused: payments_store_unreadable');
+    return 2;
+  }
+
+  const result = recordPaystackProof({
+    payments, observed, outputPath: flags['--out'],
+  });
+  if (!result.ok) {
+    stderr(`proof_record_refused: ${result.errors.join(',')}`);
+    return result.exitCode;
+  }
+  const reasons = result.record.verdictReasons.join(',') || 'none';
+  stdout(`proof_record_written verdict=${result.record.verdict} reasons=${reasons}`);
+  return result.exitCode;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2));
 }
