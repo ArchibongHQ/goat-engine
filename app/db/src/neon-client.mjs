@@ -4,7 +4,9 @@
 // holds a ready database client and reaches no db module directly
 // (PR 429 policy boundary, blocker 2). Keys arrive through env /
 // Secure Vault at deploy, never in code, chat or logs. Unconfigured
-// records a local placeholder and makes no network call. Tests inject
+// fails closed by name and makes no network call; an explicit local
+// placeholder flag outside production keeps a labelled shape that is
+// still ok false, never a successful empty query. Tests inject
 // fetchImpl, so no test touches the network.
 import { buildRlsTransaction } from './rls.mjs';
 
@@ -23,7 +25,14 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
       return { error: { ok: false, mode: 'vendor-error', vendor: 'database', reason: 'vendor_unavailable', status: null, rows: [] } };
     }
   };
-  const placeholder = (detail) => ({ ok: true, mode: 'local-placeholder', kind: 'neon', ...detail });
+  // Placeholder honesty: no database is never a successful query.
+  // Absent config fails closed as missing_configuration. The explicit
+  // NEON_LOCAL_PLACEHOLDER=1 flag keeps a labelled local shape with
+  // ok false, and production naming wins over the flag.
+  const production = env.NODE_ENV === 'production' || env.GOAT_ENV === 'production';
+  const placeholder = (detail) => (!production && env.NEON_LOCAL_PLACEHOLDER === '1'
+    ? { ok: false, mode: 'local-placeholder', kind: 'neon', reason: 'local_placeholder', ...detail }
+    : { ok: false, mode: 'vendor-error', vendor: 'database', reason: 'missing_configuration', ...detail });
   // Malformed config fails closed with zero network; the connection
   // string itself is never echoed back.
   const host = () => {

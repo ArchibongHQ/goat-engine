@@ -12,11 +12,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 // Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
-// 4558 removed the 12 vendors.mjs sites, leaving 11. Each honesty
+// 4558 removed the 12 vendors.mjs sites and lane 4575 removed the 3
+// neon-client sites, leaving 8. Each honesty
 // slice that lands removes its sites here in the same change.
 export const PLACEHOLDER_CENSUS = Object.freeze({
   'beta-gaps/gaps.mjs': 1,
-  'db/src/neon-client.mjs': 3,
   'infra-orchestration/core.mjs': 1,
   'liveproof-admin/server.mjs': 1,
   'payments/payments.mjs': 3,
