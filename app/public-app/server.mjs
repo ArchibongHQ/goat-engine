@@ -692,9 +692,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const token = bearer(req);
         if (!token) return json(res, 401, { ok: false, error: 'clerk_session_rejected', reason: 'missing_token' });
         const verified = await vendors.auth.clerkVerifyJwt(token);
-        if (!verified.ok) return json(res,
-          verified.reason === 'clerk_not_configured' ? 503 : 401,
-          { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
+        if (!verified.ok) {
+          // An admin refused for a missing second factor is the
+          // signal of a stolen first factor, so each refusal leaves
+          // one audit record. Reason name only: no token, claim
+          // value, subject or session identifier is ever written.
+          if (verified.reason === 'mfa_required')
+            db.audit('auth.clerk_mfa_refused',
+              { reason: 'mfa_required' }, now().getTime());
+          return json(res,
+            verified.reason === 'clerk_not_configured' ? 503 : 401,
+            { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
+        }
         const r = auth.provisionClerk(verified.principal, body);
         if (!r.ok) return json(res, 422, r);
         // Free Trial starts once, on first Clerk sign-in. A returning
