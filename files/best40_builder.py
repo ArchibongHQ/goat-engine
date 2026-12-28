@@ -66,6 +66,15 @@ slip_score and tags. Core slips, finals, verdicts and the
 persisted engine leg record keep every field. Only Best
 40 builder output legs change, and scoring reads claimed
 probability from the board record final, never a slip leg.
+Allowlist security fix, lane 4936: kept text fields refuse
+control, format and default ignorable characters at the
+shared cleaning root, so a bidi override, zero width shape
+or newline in identity, market_id, kickoff or story family
+never echoes into a category row, and every kept numeric
+field carries a named sane range, so odds, edge, rank
+numbers and lower bound ev cannot echo huge or overflow
+combined odds to infinity. Honest accented and decomposed
+text stays lawful.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -84,6 +93,7 @@ invented. Oracle No bet contributes no Oracle leg and no
 agreement leg.
 """
 import math
+import unicodedata
 
 CAP = 40
 HALF = 20
@@ -136,6 +146,58 @@ def _num(value):
 # Longest lawful identity part, same bound replay applies.
 MAX_IDENTITY_TEXT = 256
 
+# Named sane numeric ranges, lane 4936. The odds cap keeps
+# forty capped legs combined finite, 1e6 to the 40 is 1e240.
+# Edge and lower bound ev are expected value fractions, so
+# the same cap bounds them. Delta p is a probability
+# difference. Story strength ranks by percentile inside its
+# family, so a wide named bound keeps honest scores and
+# refuses echo shapes. Data tiers are small rank classes.
+MAX_ODDS = 1_000_000.0
+NUMERIC_RANGES = {
+    "edge": (-1.0, MAX_ODDS),
+    "lower_bound_ev": (-1.0, MAX_ODDS),
+    "story_strength": (-1_000_000.0, 1_000_000.0),
+    "p_stats": (0.0, 1.0),
+    "delta_p": (-1.0, 1.0),
+}
+MAX_DATA_TIER = 1000
+
+# Default ignorable shapes outside the refused unicode
+# categories, lane 4936: combining grapheme joiner, Hangul
+# fillers, Khmer inherent, Mongolian variation selectors,
+# braille blank, Hangul filler letters, variation
+# selectors and the variation selector supplement. Honest
+# combining accents are not in this set and stay lawful.
+_IGNORABLE_RANGES = (
+    (0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+    (0xE0100, 0xE01EF),
+)
+_REFUSED_CATEGORIES = frozenset(
+    ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
+
+
+def _clean_text(value):
+    """True where plain text carries no spoofing shape.
+
+    Control, format, surrogate, private use, unassigned and
+    unicode line or paragraph separator characters refuse,
+    with the default ignorable set above. Markup text stays
+    data for consumers to escape, as earlier lanes named.
+    """
+    if type(value) is not str:
+        return False
+    for char in value:
+        if unicodedata.category(char) in _REFUSED_CATEGORIES:
+            return False
+        code = ord(char)
+        if any(low <= code <= high
+               for low, high in _IGNORABLE_RANGES):
+            return False
+    return True
+
 
 def _event_key(event):
     """Bounded text key for an event identity, or None.
@@ -149,7 +211,8 @@ def _event_key(event):
     text and every other shape read None, malformed.
     """
     if type(event) is str:
-        if event and len(event) <= MAX_IDENTITY_TEXT:
+        if event and len(event) <= MAX_IDENTITY_TEXT \
+                and _clean_text(event):
             return event
         return None
     if type(event) is not int:
@@ -337,11 +400,14 @@ def _clean_leg(leg, engine, census):
     if event_key is None \
             or type(market) is not str or not market \
             or len(market) > MAX_IDENTITY_TEXT \
+            or not _clean_text(market) \
             or type(outcome) is not str or not outcome \
             or len(outcome) > MAX_IDENTITY_TEXT \
+            or not _clean_text(outcome) \
             or not (specifier is None
                     or type(specifier) is str) \
-            or len(specifier or "") > MAX_IDENTITY_TEXT:
+            or len(specifier or "") > MAX_IDENTITY_TEXT \
+            or not _clean_text(specifier or ""):
         census["malformed"] += 1
         return None
     if _fault_named(leg.get("booking_identity_fault")):
@@ -359,11 +425,13 @@ def _clean_leg(leg, engine, census):
         if market_id is not None and (
                 type(market_id) is not str
                 or not market_id.strip()
-                or len(market_id) > MAX_IDENTITY_TEXT):
+                or len(market_id) > MAX_IDENTITY_TEXT
+                or not _clean_text(market_id)):
             census["identity_fault"] += 1
             return None
     odds, p = _num(leg.get("odds")), _num(leg.get("probability"))
-    if odds is None or odds <= 1.0 or p is None \
+    if odds is None or odds <= 1.0 or odds > MAX_ODDS \
+            or p is None \
             or not 0.0 < p < 1.0:
         census["malformed"] += 1
         return None
@@ -397,7 +465,13 @@ def _clean_leg(leg, engine, census):
     for name in numeric:
         if name in leg:
             number = _num(leg[name])
-            if number is not None:
+            low, high = NUMERIC_RANGES[name]
+            # Probability shaped fields sit strictly inside
+            # their range, the rank gate rule for p_stats.
+            inside = number is not None and (
+                low < number < high if name == "p_stats"
+                else low <= number <= high)
+            if inside:
                 out[name] = number
     # Data tier, story family and kickoff travel only in
     # their clean shape, lane 4876. An unclean value drops
@@ -409,21 +483,22 @@ def _clean_leg(leg, engine, census):
     if engine == "oracle" and "data_tier" in leg:
         tier = leg["data_tier"]
         if (type(tier) is int
-                and 0 <= tier < 10 ** MAX_IDENTITY_TEXT) \
+                and 0 <= tier <= MAX_DATA_TIER) \
                 or (type(tier) is float
                     and math.isfinite(tier)
                     and tier.is_integer()
-                    and 0 <= tier < 10 ** MAX_IDENTITY_TEXT):
+                    and 0 <= tier <= MAX_DATA_TIER):
             out["data_tier"] = tier
     if engine == "oracle" and "story_family" in leg:
         family = leg["story_family"]
         if type(family) is str and family.strip() \
-                and len(family) <= MAX_IDENTITY_TEXT:
+                and len(family) <= MAX_IDENTITY_TEXT \
+                and _clean_text(family):
             out["story_family"] = family
     if "kickoff" in leg:
         kickoff = leg["kickoff"]
         if type(kickoff) is str and kickoff \
-                and len(kickoff) <= 64:
+                and len(kickoff) <= 64 and _clean_text(kickoff):
             out["kickoff"] = kickoff
     # Rankable travels only as a plain boolean and
     # chosen_engine only as exact goat or oracle text, lane
@@ -515,7 +590,7 @@ def _ranked_oracle(legs, census):
         if type(tier) is float and tier.is_integer():
             tier = int(tier)
         if type(tier) is not int \
-                or tier < 0 or tier >= 10 ** MAX_IDENTITY_TEXT:
+                or tier < 0 or tier > MAX_DATA_TIER:
             # Magnitude bound before any text conversion or
             # output echo, same bound as identity parts.
             invalid.append("data_tier")
@@ -526,7 +601,8 @@ def _ranked_oracle(legs, census):
         p_stats = _num(leg.get("p_stats"))
         if p_stats is None or not 0.0 < p_stats < 1.0:
             invalid.append("p_stats")
-        if _num(leg.get("delta_p")) is None:
+        delta = _num(leg.get("delta_p"))
+        if delta is None or not -1.0 <= delta <= 1.0:
             invalid.append("delta_p")
         if leg.get("rankable") is False and not invalid:
             invalid.append("rankable_flag")
