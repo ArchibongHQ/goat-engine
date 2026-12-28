@@ -179,8 +179,8 @@ def load_state(run_dir):
         return {}
 
 
-def _write_json_exclusive(path, payload):
-    """Save JSON through a fresh exclusive temp inode plus replace.
+def _write_text_exclusive(path, text):
+    """Save text through a fresh exclusive temp inode plus replace.
 
     A fixed temp name can be planted as a hardlink or symlink and
     opened for writing would truncate the outside file. mkstemp makes
@@ -196,7 +196,7 @@ def _write_json_exclusive(path, payload):
         suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, sort_keys=True)
+            fh.write(text)
         if os.path.islink(path) or not os.path.exists(path):
             # A symlink target must not pass the outside file mode to
             # the new file. os.stat follows the link, so guard first.
@@ -204,7 +204,7 @@ def _write_json_exclusive(path, payload):
         else:
             # Permission bits only: S_IMODE also keeps setuid,
             # setgid and sticky, which a planted regular target
-            # must not pass to the new JSON file.
+            # must not pass to the new file.
             mode = stat.S_IMODE(os.stat(path).st_mode) & 0o777
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -215,6 +215,17 @@ def _write_json_exclusive(path, payload):
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+def _write_json_exclusive(path, payload):
+    """Save JSON through the exclusive text writer.
+
+    Serialising first means an unserialisable payload raises before
+    any temp exists, so the old target stands and nothing is left
+    behind.
+    """
+    _write_text_exclusive(
+        path, json.dumps(payload, indent=2, sort_keys=True))
 
 
 def save_state(run_dir, state):
@@ -233,9 +244,50 @@ def write_alert(run_dir, alerts_dir, record):
 
 
 def append_daily_log(log_path, line):
+    """Append one line to the daily log without following a link.
+
+    The normal case appends in place: the target is opened with
+    no-follow, so a planted symlink raises instead of receiving the
+    line, and content and mode stay as they were. A symlink,
+    hardlink or special mode bits fall back to the exclusive
+    writer, which swaps the name itself, keeps the outside file,
+    and masks setuid, setgid and sticky. A symlink log starts
+    fresh with this line, because its old content belongs to the
+    outside file. A hardlink log keeps its old content, read from
+    the regular file before the name is swapped.
+    """
     os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+    # No-follow refuses a planted symlink. Non-block keeps a
+    # planted fifo from hanging the tick before the regular file
+    # check below can refuse it.
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(log_path, flags, 0o644)
+    except OSError:
+        if not os.path.islink(log_path):
+            raise
+        _write_text_exclusive(log_path, line + "\n")
+        return
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("daily log is not a regular file: %s"
+                          % log_path)
+        if info.st_nlink > 1 or stat.S_IMODE(info.st_mode) & 0o7000:
+            with open(log_path, encoding="utf-8") as fh:
+                old = fh.read()
+            os.close(fd)
+            fd = None
+            _write_text_exclusive(log_path, old + line + "\n")
+            return
+        data = (line + "\n").encode("utf-8")
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 
@@ -478,8 +530,10 @@ def _telegram_alert_sender(run_dir, run_date):
     """Alert on the existing Telegram delivery channel."""
     def send(text):
         alert_path = os.path.join(run_dir, "watchdog_alert_text.txt")
-        with open(alert_path, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        # Exclusive temp plus replace: a planted symlink or
+        # hardlink at the alert text name must not let the alert
+        # truncate the outside file.
+        _write_text_exclusive(alert_path, text)
         here = os.path.dirname(os.path.abspath(__file__))
         proc = subprocess.run(
             [sys.executable, os.path.join(here, "send_telegram.py"),

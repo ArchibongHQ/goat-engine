@@ -190,3 +190,140 @@ class PipelineWatchdogTempWritersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchdogAlertTextAndLogTest(unittest.TestCase):
+    """Lane 4739: alert text write and daily log append.
+
+    Lane 4705 named these two direct writers outside the census.
+    A planted symlink or hardlink at either target must never let
+    the watchdog truncate or append into the outside file.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.run_dir = os.path.join(self.dir, "run")
+        os.makedirs(self.run_dir)
+        self.outside = os.path.join(self.dir, "outside.txt")
+        with open(self.outside, "w", encoding="utf-8") as fh:
+            fh.write("keep me")
+        self.sent = {}
+
+        def fake_run(cmd, **kwargs):
+            path = cmd[cmd.index("--file") + 1]
+            with open(path, encoding="utf-8") as fh:
+                self.sent["text"] = fh.read()
+            self.sent["path"] = path
+            return types.SimpleNamespace(
+                returncode=0, stdout="message_id: 42", stderr="")
+
+        self._real_run = watchdog.subprocess.run
+        watchdog.subprocess.run = fake_run
+
+    def tearDown(self):
+        watchdog.subprocess.run = self._real_run
+
+    def _outside_kept(self):
+        with open(self.outside, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "keep me")
+
+    def _send_alert(self):
+        send = watchdog._telegram_alert_sender(self.run_dir, "2026-12-28")
+        self.assertEqual(send("alert body"), "42")
+        alert_path = os.path.join(self.run_dir, "watchdog_alert_text.txt")
+        self.assertEqual(self.sent["path"], alert_path)
+        self.assertEqual(self.sent["text"], "alert body")
+        return alert_path
+
+    def test_alert_text_symlink_target_not_followed(self):
+        alert_path = os.path.join(self.run_dir, "watchdog_alert_text.txt")
+        try:
+            os.symlink(self.outside, alert_path)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest("symlink unavailable: %s" % exc)
+        self._send_alert()
+        self._outside_kept()
+        self.assertFalse(os.path.islink(alert_path))
+
+    def test_alert_text_hardlink_target_not_written_through(self):
+        alert_path = os.path.join(self.run_dir, "watchdog_alert_text.txt")
+        os.link(self.outside, alert_path)
+        self._send_alert()
+        self._outside_kept()
+        with open(alert_path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "alert body")
+
+    def test_alert_text_special_mode_bits_not_preserved(self):
+        if os.name == "nt":
+            self.skipTest("special mode bits are POSIX only")
+        alert_path = os.path.join(self.run_dir, "watchdog_alert_text.txt")
+        with open(alert_path, "w", encoding="utf-8") as fh:
+            fh.write("planted")
+        os.chmod(alert_path, 0o4755)
+        if stat.S_IMODE(os.stat(alert_path).st_mode) != 0o4755:
+            self.skipTest("host drops special bits on chmod")
+        self._send_alert()
+        self.assertEqual(
+            stat.S_IMODE(os.stat(alert_path).st_mode), 0o755)
+
+    def test_daily_log_symlink_target_not_followed(self):
+        log_path = os.path.join(self.dir, "daily.md")
+        try:
+            os.symlink(self.outside, log_path)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest("symlink unavailable: %s" % exc)
+        watchdog.append_daily_log(log_path, "- alert line")
+        self._outside_kept()
+        self.assertFalse(os.path.islink(log_path))
+        with open(log_path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "- alert line\n")
+
+    def test_daily_log_hardlink_target_not_written_through(self):
+        log_path = os.path.join(self.dir, "daily.md")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write("old line\n")
+        os.link(log_path, self.outside + ".link")
+        watchdog.append_daily_log(log_path, "- alert line")
+        with open(self.outside + ".link", encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "old line\n")
+        with open(log_path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "old line\n- alert line\n")
+
+    def test_daily_log_normal_append_keeps_content_and_mode(self):
+        log_path = os.path.join(self.dir, "daily.md")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write("old line\n")
+        os.chmod(log_path, 0o600)
+        watchdog.append_daily_log(log_path, "- alert line")
+        watchdog.append_daily_log(log_path, "- second line")
+        with open(log_path, encoding="utf-8") as fh:
+            self.assertEqual(
+                fh.read(), "old line\n- alert line\n- second line\n")
+        if os.name != "nt":
+            self.assertEqual(
+                stat.S_IMODE(os.stat(log_path).st_mode), 0o600)
+
+    def test_daily_log_new_file_and_missing_folder(self):
+        log_path = os.path.join(self.dir, "sub", "daily.md")
+        watchdog.append_daily_log(log_path, "- alert line")
+        with open(log_path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "- alert line\n")
+
+    def test_daily_log_special_mode_bits_not_kept(self):
+        if os.name == "nt":
+            self.skipTest("special mode bits are POSIX only")
+        log_path = os.path.join(self.dir, "daily.md")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write("old line\n")
+        os.chmod(log_path, 0o4755)
+        if stat.S_IMODE(os.stat(log_path).st_mode) != 0o4755:
+            self.skipTest("host drops special bits on chmod")
+        watchdog.append_daily_log(log_path, "- alert line")
+        self.assertEqual(
+            stat.S_IMODE(os.stat(log_path).st_mode), 0o755)
+        with open(log_path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "old line\n- alert line\n")
+
+    def test_no_direct_target_writer_remains(self):
+        self.assertNotIn('open(alert_path, "w"', SOURCE)
+        self.assertNotIn('open(log_path, "a"', SOURCE)
