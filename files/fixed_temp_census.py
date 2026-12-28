@@ -34,7 +34,6 @@ FROZEN_COUNTS = {
     "acceptance.py": 1,
     "acquire.py": 1,
     "aimode_xg.py": 1,
-    "analyse_batch2.py": 2,
     "analyse_batch3.py": 2,
     "arbiter_live.py": 1,
     "arbiter_producer.py": 1,

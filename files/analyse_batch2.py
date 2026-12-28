@@ -1,6 +1,6 @@
 """Batch 2 analysis for GOAT AI 5 Dec 2026 (119 fixtures, 12:50-14:00 WAT). Writes batch_2.json.
 """
-import json, math, os, re, sys
+import json, math, os, re, stat, sys, tempfile
 # NE13: staged goat_scoring.py lives next to this driver; prefer it, fall
 # back to the live pipeline dir (NE1 lands goat_scoring.py there).
 sys.path.insert(0, "/home/hatch/workspace/goals/daily-oracle-report-pipeline/files")
@@ -1487,6 +1487,40 @@ def _snapshot_candidates(model, cands):
         return None
 
 
+def _atomic_write_json(path, obj):
+    """Write obj as JSON indent 1 through an exclusive temp.
+
+    Inputs: target path and a JSON serialisable object. Outputs:
+    none, the target holds exactly the bytes the old fixed temp
+    writer produced, including no trailing newline. Failure
+    behaviour: a planted hardlink or symlink at the old fixed temp
+    name or at the target is never written through, the old target
+    survives any failure, the temp this run created is removed, and
+    the error re-raises. Existing regular target permission bits
+    are kept, a new file gets 0o644.
+    """
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+        regular = stat.S_ISREG(st.st_mode)
+        mode = st.st_mode & 0o777 if regular else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".analyse-batch2-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=1)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _write_candidates(batch_no, all_cands):
     """Guarded atomic write of batch_N_candidates.json — a dump
     failure must never fail the batch (the verdicts are already
@@ -1494,10 +1528,7 @@ def _write_candidates(batch_no, all_cands):
     try:
         path = os.path.join(BASE, "analysis_results",
                             "batch_%d_candidates.json" % batch_no)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(all_cands, f, indent=1)
-        os.replace(tmp, path)
+        _atomic_write_json(path, all_cands)
         print("candidates: %d fixtures -> %s" % (len(all_cands), path))
     except Exception as e:  # noqa: BLE001
         print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
@@ -1748,10 +1779,7 @@ for eid in IDS:
 
 os.makedirs(os.path.join(BASE, "analysis_results"), exist_ok=True)
 out = {"batch": 2, "verdicts": verdicts}
-tmp = os.path.join(BASE, "analysis_results/batch_2.json.tmp")
-with open(tmp, "w") as f:
-    json.dump(out, f, indent=1)
-os.replace(tmp, os.path.join(BASE, "analysis_results/batch_2.json"))
+_atomic_write_json(os.path.join(BASE, "analysis_results/batch_2.json"), out)
 _write_candidates(2, ALL_CANDS)
 print("WROTE", len(verdicts), "verdicts;",
       sum(1 for v in verdicts if v["verdict"] == "SELECTION"), "SELECTION /",
