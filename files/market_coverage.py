@@ -6,9 +6,11 @@ median of ~89 markets while whole families score zero on every fixture
 0/172, corners 23/172). A family that cannot be priced must say
 "not priced" -- never zero-score silence.
 
-This module is the published structure: for each of the 23 families
-in FAMILY_MARKETS (the 22 verdict evaluated_families keys plus
-double_chance_total, priced into result_and_totals), per fixture and
+This module is the published structure: for each of the 24 families
+in FAMILY_MARKETS (the verdict evaluated_families keys plus
+double_chance_total, priced into result_and_totals, and win_to_nil,
+split out of clean_sheet so its funnel proves on its own), per
+fixture and
 per board, the candidate-coverage funnel
 
     offered -> priced -> candidate -> selectable
@@ -130,16 +132,19 @@ FAMILY_MARKETS = {
     "draw_or_btts": ["Draw Or GG/NG"],
     "double_chance_total": ["Double Chance & Total"],
     "clean_sheet": ["Home Team Clean Sheet", "Away Team Clean Sheet",
-                    "Home Team Win To Nil", "Away Team Win To Nil",
                     "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
                     "Away Or Any Clean Sheet", "1st Half - Home Clean Sheet",
                     "1st Half - Away Clean Sheet",
                     "2nd Half - Home Clean Sheet",
-                    "2nd Half - Away Clean Sheet",
-                    "HT Home to Win to Nil Yes/No",
-                    "HT Away to Win to Nil Yes/No",
-                    "2nd Half Home to Win to Nil Y/N",
-                    "2nd Half Away to Win to Nil Y/N"],
+                    "2nd Half - Away Clean Sheet"],
+    # Own row since lane 4420: the register always classified these
+    # win_to_nil, selectable; folded into clean_sheet the funnel
+    # could not prove the family on its own.
+    "win_to_nil": ["Home Team Win To Nil", "Away Team Win To Nil",
+                   "HT Home to Win to Nil Yes/No",
+                   "HT Away to Win to Nil Yes/No",
+                   "2nd Half Home to Win to Nil Y/N",
+                   "2nd Half Away to Win to Nil Y/N"],
     "cards_shots_fouls_offsides": ["Cards Over/Under",
                                    "Total Cards Over/Under",
                                    "Shots Over/Under", "Fouls Over/Under",
@@ -165,6 +170,7 @@ FAMILY_STAGE = {
     "asian_totals": "partial",   # distinct market rarely offered
     "shots_on_target": "partial",
     "clean_sheet": "partial",    # Yes side only priced (No never built)
+    "win_to_nil": "partial",     # Yes side only priced (No never built)
     "anytime_goalscorer": "not priced",   # no player-level model
     "cards_shots_fouls_offsides": "not priced",  # cut family (F-226)
 }
@@ -173,8 +179,8 @@ FAMILY_STAGE = {
 # never derived from the family's first market name, which misfiles
 # mixed families: cards_shots_fouls_offsides contains Shots names
 # (shadow in the register) but is the cut record_only family (F-226);
-# clean_sheet contains win-to-nil names and both are selectable
-# (Peter 16 Dec 2026);
+# clean_sheet and win_to_nil are separate rows, both selectable
+# (Peter 16 Dec 2026, split lane 4420);
 # double_chance_total classifies into result_and_totals (selectable);
 # asian_handicap shares the book name "Handicap" with handicap_3way.
 FAMILY_REGISTER_STAGE = {
@@ -190,6 +196,7 @@ FAMILY_REGISTER_STAGE = {
     "double_chance_total": "selectable",
     "corners": "shadow",        # extended types record-only (F-328)
     "clean_sheet": "selectable",  # grid-priced, on 16 Dec 2026
+    "win_to_nil": "selectable",   # grid joint, on 16 Dec 2026
     "shots_on_target": "shadow",  # partial basis, proof pending
     "anytime_goalscorer": "record_only",      # explicit non-goal
     "cards_shots_fouls_offsides": "record_only",  # cut family (F-226)

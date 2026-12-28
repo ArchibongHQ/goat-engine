@@ -52,20 +52,27 @@ class TestRegisterSelectable(unittest.TestCase):
         self.assertNotIn("clean_sheet", mc.SHADOW_FAMILIES)
 
     def test_coverage_names_all_priced_shapes(self):
+        # Test-change-reason: lane 4420 split win_to_nil out of the
+        # clean_sheet coverage row into its own row. Every priced
+        # shape is still asserted, under the family that owns it;
+        # no name was dropped from coverage.
         names = set(mc.FAMILY_MARKETS["clean_sheet"])
         for n in ("Home Team Clean Sheet", "Away Team Clean Sheet",
-                  "Home Team Win To Nil", "Away Team Win To Nil",
                   "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
                   "Away Or Any Clean Sheet",
                   "1st Half - Home Clean Sheet",
                   "1st Half - Away Clean Sheet",
                   "2nd Half - Home Clean Sheet",
-                  "2nd Half - Away Clean Sheet",
+                  "2nd Half - Away Clean Sheet"):
+            self.assertIn(n, names)
+        win_to_nil = set(mc.FAMILY_MARKETS["win_to_nil"])
+        for n in ("Home Team Win To Nil", "Away Team Win To Nil",
                   "HT Home to Win to Nil Yes/No",
                   "HT Away to Win to Nil Yes/No",
                   "2nd Half Home to Win to Nil Y/N",
                   "2nd Half Away to Win to Nil Y/N"):
-            self.assertIn(n, names)
+            self.assertIn(n, win_to_nil)
+            self.assertNotIn(n, names)
 
 
 class TestStoryAlignment(unittest.TestCase):
