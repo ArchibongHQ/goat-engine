@@ -19,19 +19,26 @@ import re
 from datetime import datetime, timedelta, timezone
 
 
-def _text(value):
-    """Safe text reading, lane 5841: a huge integer, or a
-    container holding one, refuses text conversion past
-    the digit limit, so it reads as no text, never raises.
-    Honest values read exactly as str() read them."""
+def _text(value, cap=None):
+    """Safe text reading, lane 5841 and lane 5861: a huge
+    integer, or a container holding one, refuses text
+    conversion past the digit limit, so it reads as no
+    text, never raises. A lone surrogate reads as the
+    replacement character, so printed text stays
+    encodable on the next utf-8 write. Honest values
+    read exactly as str() read them, capped only where
+    the caller names a bound."""
     if value is None:
         return ""
     if isinstance(value, str):
-        return value
-    try:
-        return str(value)
-    except (TypeError, ValueError, OverflowError):
-        return ""
+        text = value
+    else:
+        try:
+            text = str(value)
+        except (TypeError, ValueError, OverflowError):
+            return ""
+    text = text.encode("utf-8", "replace").decode("utf-8")
+    return text[:cap] if cap is not None else text
 
 
 def _safe_repr(value):
@@ -39,7 +46,7 @@ def _safe_repr(value):
     a huge integer refuses repr past the digit limit, so
     it reads as not recorded, never raises."""
     try:
-        return repr(value)
+        return _text(repr(value), _STAMP_TEXT_CAP)
     except (TypeError, ValueError, OverflowError):
         return "not recorded"
 
@@ -74,20 +81,87 @@ def _count(value):
     return None
 
 
+_STAMP_TEXT_CAP = 512
+
+
 def _stamp_scalar(value):
-    """Bounded scalar stamp, lane 5848: an honest identity
-    or label scalar stamps exactly as recorded, while a
-    huge integer, a non-finite number or a container reads
-    as not recorded, so the stamped surface stays
-    serialisable and never raises on the next json write.
+    """Bounded scalar stamp, lane 5848 and lane 5861: an
+    honest identity or label scalar stamps exactly as
+    recorded, while a huge integer, a non-finite number
+    or a container reads as not recorded, and a string
+    stamps through the bounded text guard, lone
+    surrogates replaced and length capped, so the
+    stamped surface stays serialisable and never raises
+    on the next json write.
     """
-    if value is None or isinstance(value, (str, bool)):
+    if isinstance(value, str):
+        return _text(value, _STAMP_TEXT_CAP)
+    if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
         return value if abs(value) <= 10 ** 12 else None
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     return None
+
+
+def _stamp_record(value):
+    """Bounded record stamp, lane 5861: a caller record
+    stamps through one iterative bounded walk, identity
+    and label scalars through _stamp_scalar, honest
+    nested fields preserved inside depth and node
+    bounds, a cycle, deep nesting or a node flood
+    reading as not recorded at that leaf, so a
+    reconciliation surface stays serialisable and never
+    raises on the next json write. A shared reference
+    stamps once through the memo."""
+    holder = {}
+    memo = {}
+    ancestors = set()
+    nodes = 0
+    stack = [(False, value, 0, holder, "root")]
+    while stack:
+        is_exit, item, depth, parent, key = stack.pop()
+        if is_exit:
+            ancestors.discard(id(item))
+            continue
+        nodes += 1
+        if nodes > 10000 or depth > 32:
+            parent[key] = None
+            continue
+        if isinstance(item, (dict, list, tuple, set,
+                             frozenset)):
+            if id(item) in ancestors:
+                parent[key] = None
+                continue
+            if id(item) in memo:
+                parent[key] = memo[id(item)]
+                continue
+            copied = {} if isinstance(item, dict) else \
+                [None] * len(item)
+            memo[id(item)] = copied
+            parent[key] = copied
+            ancestors.add(id(item))
+            stack.append((True, item, depth, parent, key))
+            if isinstance(item, dict):
+                entries = []
+                for item_key, item_value in item.items():
+                    stamp_key = _stamp_scalar(item_key)
+                    if not isinstance(stamp_key, str) \
+                            or not stamp_key:
+                        stamp_key = "not_recorded"
+                    entries.append((stamp_key, item_value))
+                for stamp_key, item_value in reversed(entries):
+                    stack.append((False, item_value, depth + 1,
+                                  copied, stamp_key))
+            else:
+                values = list(item)
+                for index in range(len(values) - 1, -1, -1):
+                    stack.append((False, values[index],
+                                  depth + 1, copied, index))
+            continue
+        parent[key] = _stamp_scalar(item)
+    return holder.get("root")
 
 
 try:
@@ -102,9 +176,10 @@ def _market_name(market, specifier=""):
     5841: a huge market or specifier value reads as no
     name, never raises inside the register helper."""
     try:
-        return _text(_display_market_name(market, specifier))
+        return _text(_display_market_name(market, specifier),
+                     _STAMP_TEXT_CAP)
     except Exception:  # noqa: BLE001 - raw name fallback
-        return _text(market)
+        return _text(market, _STAMP_TEXT_CAP)
 
 try:
     from zoneinfo import ZoneInfo
@@ -401,15 +476,18 @@ def _num(value):
 
 
 def _lb_pts(lb):
-    """Cautious value points for the clean band, lane 5848:
-    lb_ev of exactly 0.0 is zero points inside the band,
-    never a missing reading, so the guarded value tests
-    for None instead of truthiness. An overflowed product
-    reads as below the band, never raises."""
-    if lb is None:
+    """Cautious value points for the clean band, lane 5848
+    and lane 5861: lb_ev of exactly 0.0 is zero points
+    inside the band, never a missing reading, so the
+    guarded value tests for None instead of truthiness.
+    An overflowed product clamps by sign, positive inside
+    the band and negative outside, never raises."""
+    if _num(lb) is None:
         return None
     pts = _num(lb * 100.0)
-    return pts if pts is not None else -1e308
+    if pts is not None:
+        return pts
+    return 1e308 if lb > 0 else -1e308
 
 
 def parse_time(value):
@@ -472,10 +550,16 @@ def _row(v):
     printing, numeric fields read through _num before
     the clean pool probe with a probe failure reading as
     clean_pool_unavailable, identity stamps read through
-    _stamp_scalar, and superscript digit strings read through
-    the guarded count conversion, lane 5848, so a huge
-    integer, a hostile digit string or an overflowed
-    result fails closed the same way."""
+    _stamp_scalar, superscript digit strings read through
+    the guarded count conversion, lane 5848, the clean
+    pool probe walks iteratively inside depth and node
+    bounds with cycle detection and a shared reference
+    memo, stamped strings cap through the bounded text
+    guard, and both reconciliation surfaces stamp
+    through the bounded record guard, lane 5861, so a
+    huge integer, a hostile digit string, an overflowed
+    result, a deep or cyclic row or a hostile identity
+    string fails closed the same way."""
     return v if isinstance(v, dict) else {}
 
 
@@ -909,52 +993,87 @@ def _under_direction(v):
             and outcome == "no"
 
 
-def _probe_copy(value):
-    """Probe copy with numeric fields sanitised, lane 5848:
-    a huge integer or non-finite number anywhere in the
-    row, nested included, reads as not recorded before
-    leg_parity converts it, so the probe never raises
-    OverflowError on a hostile confidence, odds or lb_ev
-    value. Honest values copy exactly, and the verdict
-    itself is never stamped."""
-    if isinstance(value, dict):
-        return {key: _probe_copy(item)
-                for key, item in value.items()}
-    if isinstance(value, list):
-        return [_probe_copy(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_probe_copy(item) for item in value)
-    if isinstance(value, (int, float)) \
-            and not isinstance(value, bool) \
-            and _num(value) is None:
-        return None
-    return value
-
-
 _PROBE_NUMERIC_KEYS = frozenset({
     "confidence", "odds", "lb_ev", "lb_chance", "c_hat",
     "ev_value", "implied_prob", "p_win_pct", "p_lose_pct",
     "p_push_pct", "audited_odds", "bound_odds",
     "ranking_penalty_pts"})
 
+# Probe walk bounds, lane 5861: an honest verdict row
+# nests a handful of levels and carries far fewer nodes,
+# so depth past 64 or nodes past 100,000 is corrupt
+# proof, never a row the probe must copy whole.
+_PROBE_MAX_DEPTH = 64
+_PROBE_MAX_NODES = 100000
 
-def _hostile_probe_numeric(value):
-    """True when an admission numeric field, nested
-    included, carries a huge integer or non-finite
-    number, lane 5848. Honest numbers and missing fields
-    read clean."""
-    if isinstance(value, dict):
-        return any(
-            (key in _PROBE_NUMERIC_KEYS
-             and isinstance(item, (int, float))
-             and not isinstance(item, bool)
-             and _num(item) is None)
-            or _hostile_probe_numeric(item)
-            for key, item in value.items())
-    if isinstance(value, (list, tuple)):
-        return any(_hostile_probe_numeric(item)
-                   for item in value)
-    return False
+
+def _bounded_probe(row):
+    """(probe_copy, hostile, breach) from one iterative
+    bounded walk, lane 5861: numeric fields sanitised on
+    the copy, a huge or non-finite admission number
+    nested included reads hostile, and deep nesting, a
+    cycle or a node flood reads as a bound breach. A
+    shared reference is copied and scanned once through
+    the memo, so a graph that doubles at each level
+    stays linear. Honest values copy exactly, tuples
+    keep their type, and the verdict itself is never
+    stamped."""
+    holder = {}
+    memo = {}
+    ancestors = set()
+    nodes = 0
+    hostile = False
+    # Enter events carry (value, depth, parent, key); exit
+    # events close the ancestor set and convert a tuple
+    # placeholder back to a tuple in its parent.
+    stack = [(False, row, 0, holder, "root")]
+    while stack:
+        is_exit, value, depth, parent, key = stack.pop()
+        if is_exit:
+            ancestors.discard(id(value))
+            if isinstance(value, tuple):
+                converted = tuple(parent[key])
+                memo[id(value)] = converted
+                parent[key] = converted
+            continue
+        nodes += 1
+        if nodes > _PROBE_MAX_NODES or depth > _PROBE_MAX_DEPTH:
+            return None, hostile, True
+        if isinstance(value, (dict, list, tuple)):
+            if id(value) in ancestors:
+                return None, hostile, True
+            if id(value) in memo:
+                parent[key] = memo[id(value)]
+                continue
+            copied = {} if isinstance(value, dict) else \
+                [None] * len(value)
+            memo[id(value)] = copied
+            parent[key] = copied
+            ancestors.add(id(value))
+            stack.append((True, value, depth, parent, key))
+            if isinstance(value, dict):
+                items = list(value.items())
+                for item_key, item in items:
+                    if item_key in _PROBE_NUMERIC_KEYS \
+                            and isinstance(item, (int, float)) \
+                            and not isinstance(item, bool) \
+                            and _num(item) is None:
+                        hostile = True
+                for item_key, item in reversed(items):
+                    stack.append((False, item, depth + 1,
+                                  copied, item_key))
+            else:
+                for index in range(len(value) - 1, -1, -1):
+                    stack.append((False, value[index],
+                                  depth + 1, copied, index))
+            continue
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool) \
+                and _num(value) is None:
+            parent[key] = None
+        else:
+            parent[key] = value
+    return holder.get("root"), hostile, False
 
 
 def _clean_pool_probe(v):
@@ -962,19 +1081,21 @@ def _clean_pool_probe(v):
     admission the slip builder clean pool uses, judged on a copy
     so presentation never stamps the verdict. Import failure
     fails closed: no proof, no slip-eligible label. A probe
-    failure reads the same way, lane 5848."""
+    failure, a hostile admission number or a probe bound
+    breach reads the same way, lane 5848 and lane 5861."""
     try:
         import leg_parity
     except Exception:  # noqa: BLE001 - fail closed, named below
         return ["clean_pool_unavailable"], False
-    if _hostile_probe_numeric(_row(v)):
+    probe, hostile, breach = _bounded_probe(_row(v))
+    if hostile or breach:
         # A huge or non-finite admission number is corrupt
-        # proof, lane 5848: sanitising it away would let
-        # the leg ship on the remaining fields while the
-        # card prints the number as not available, so the
-        # probe reads unavailable and not shippable.
+        # proof, lane 5848, and a deep, cyclic or flooded
+        # row is corrupt proof, lane 5861: sanitising
+        # either away would let the leg ship on the
+        # remaining fields, so the probe reads unavailable
+        # and not shippable.
         return ["clean_pool_unavailable"], False
-    probe = _probe_copy(_row(v))
     try:
         leg_parity.ensure_lb_fields(probe)
         return (leg_parity.admission_reasons("single_pick", probe),
@@ -1762,7 +1883,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         # Unhashable reason code reads as the named reason
         # fallback, lane 5838: it passed the named reason
         # check above, so it must not raise as a dict key.
-        code = rec.get("reason_code")
+        code = _stamp_scalar(rec.get("reason_code"))
         if not isinstance(code, str) or not code:
             code = "named_reason"
         by_reason[code] = by_reason.get(code, 0) + 1
@@ -1775,11 +1896,17 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             "%d + excluded %d" % (counts["listed"],
                                   counts["reported"],
                                   counts["excluded"]))
+    # Both surfaces stamp through the bounded record
+    # guard, lane 5861, so a huge integer identity in a
+    # caller exclusion record or unexplained id reads as
+    # not recorded and the surface stays serialisable.
     return {"ok": not problems, "counts": counts,
-            "excluded": excluded_records,
+            "excluded": [_stamp_record(rec)
+                         for rec in excluded_records],
             "excluded_by_reason": by_reason,
             "problems": problems,
-            "unexplained_ids": unexplained}
+            "unexplained_ids": [_stamp_scalar(eid)
+                                for eid in unexplained]}
 
 
 def future_selections(verdicts, now):
@@ -2237,12 +2364,12 @@ def card_text(v, booking_time=None):
             "Cautious value margin %s."
             % (label, _market_name(v.get("market"),
                                            v.get("specifier")),
-               " (%s)" % _text(v["specifier"])
+               " (%s)" % _text(v["specifier"], _STAMP_TEXT_CAP)
                if v.get("specifier")
                and not ("X.5" in _text(v.get("market") or "")
                         and "total=" in _text(v.get("specifier")))
                else "",
-               _text(v.get("outcome") or ""),
+               _text(v.get("outcome") or "", _STAMP_TEXT_CAP),
                ("%.2f" % v["odds"]) if _num(v.get("odds"))
                else "Not publicly available",
                _num(v.get("confidence"))
@@ -2272,12 +2399,12 @@ def card_headline(v, booking_time=None):
     return ("%s%s: %s at %s odds. Estimated chance %s."
             % (_market_name(v.get("market"),
                                     v.get("specifier")) or "Pick",
-               " (%s)" % _text(v["specifier"])
+               " (%s)" % _text(v["specifier"], _STAMP_TEXT_CAP)
                if v.get("specifier")
                and not ("X.5" in _text(v.get("market") or "")
                         and "total=" in _text(v.get("specifier")))
                else "",
-               _text(v.get("outcome") or ""),
+               _text(v.get("outcome") or "", _STAMP_TEXT_CAP),
                ("%.2f" % odds) if odds else "Not publicly available",
                ("%.1f%%" % chance) if chance is not None
                else "Not publicly available"))
@@ -2517,10 +2644,15 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     # every set membership, lane 5838.
     reported = len([i for i in listed_ids
                     if _hashable(i) and i in verdict_ids])
+    # Caller excluded rows and unexplained fixture rows
+    # stamp through the bounded record guard, lane 5861,
+    # so a huge integer identity reads as not recorded
+    # and the surface stays serialisable.
     return {"listed": len(listed_ids),
             "reported": reported,
-            "excluded": rows,
+            "excluded": [_stamp_record(row) for row in rows],
             "excluded_count": len(rows),
-            "unexplained": unexplained,
+            "unexplained": [_stamp_record(row)
+                            for row in unexplained],
             "ok": not unexplained
             and len(listed_ids) == reported + len(rows)}

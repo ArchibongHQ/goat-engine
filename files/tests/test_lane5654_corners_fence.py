@@ -106,6 +106,25 @@ truthiness, and non-dict rows dropped in the split so
 the shape fails closed, so a huge integer, a hostile
 digit string or an overflowed result fails closed at
 every public presentation entry point without raising.
+
+Lane 5854 fresh review and lane 5855 security review
+found wider shapes in the classes lane 5848 opened: the
+probe copy recursion raised on deep nesting, a self
+cycle and a shared reference graph, the clean band
+helper lost the sign on overflow, stamped strings
+passed whole with lone surrogates and no length cap,
+and both reconciliation surfaces returned caller rows
+untouched. Lane 5861 closes them at the shared roots,
+one iterative bounded probe walk with depth and node
+caps, cycle detection and a shared reference memo
+reading any bound breach as clean_pool_unavailable,
+the clean band clamping by sign, stamped strings
+through a bounded text guard, and both reconciliation
+surfaces through one bounded record guard, so a huge
+integer, a hostile digit string, an overflowed result,
+a deep or cyclic row or a hostile identity string
+fails closed at every public presentation entry point
+without raising.
 """
 import copy
 import json
@@ -1059,6 +1078,143 @@ class TestProbeCountStampLane5848(unittest.TestCase):
                 [honest, "corner", 123, None])
         self.assertEqual(kept, [honest])
         self.assertEqual(excluded, [])
+
+class TestProbeRecursionStampLane5861(unittest.TestCase):
+    HUGE = 10 ** 10000
+
+    def test_deep_cycle_shared_probe_fails_closed(self):
+        # Lanes 5854 and 5855: the probe copy recursion
+        # raised RecursionError on deep nesting and a self
+        # cycle, and a shared reference graph doubled at
+        # each level. Bound breach reads unavailable.
+        deep_dict = cur = {}
+        for _ in range(5000):
+            cur["n"] = {}
+            cur = cur["n"]
+        deep_list = cur = []
+        for _ in range(5000):
+            nxt = []
+            cur.append(nxt)
+            cur = nxt
+        cycle = {}
+        cycle["self"] = cycle
+        shared = {"x": 1}
+        for _ in range(40):
+            shared = {"a": shared, "b": shared}
+        wide = [{"n": i} for i in range(200000)]
+        for extra in (deep_dict, deep_list, cycle, wide):
+            row = corners_row(extra=extra)
+            self.assertFalse(
+                board_presentation.gate_pass(row, NOW))
+            self.assertNotEqual(
+                board_presentation.pick_label(row, NOW),
+                "Slip-eligible")
+            self.assertTrue(
+                board_presentation.watchlist_reason(row, NOW))
+            self.assertNotIn(
+                "Slip-eligible",
+                board_presentation.card_text(row, NOW))
+            data = board_presentation.board_data([row], NOW)
+            self.assertFalse(data["cards"][0]["slip_eligible"])
+            json.dumps(data)
+        # A shared reference graph inside the bounds is
+        # copied and scanned once through the memo, so
+        # the honest signed final still ships.
+        row = corners_row(extra=shared)
+        self.assertTrue(board_presentation.gate_pass(row, NOW))
+        self.assertEqual(
+            board_presentation.pick_label(row, NOW),
+            "Slip-eligible")
+        honest = corners_row(extra={"audit": {"depth": [1, 2]}})
+        self.assertTrue(board_presentation.gate_pass(honest, NOW))
+
+    def test_clean_band_overflow_keeps_sign(self):
+        # Lane 5854: an overflowed lb_ev product read as
+        # minus 1e308 points whatever the sign.
+        def headline_row(lb):
+            return corners_row(
+                market="Over 2.5 Goals", market_family="goals",
+                outcome="Over 2.5", specifier="total=2.5",
+                evidence_verdict="SUPPORTED", gate_labels=[],
+                slip_eligible=True, ev_value=-1.0, lb_ev=lb,
+                goal_verifier={
+                    "action": "KEEP", "trigger": "NONE",
+                    "evidence_audit": {"verdict": "SUPPORTED"}})
+        self.assertTrue(board_presentation.headline_pass(
+            headline_row(1e307), NOW))
+        self.assertFalse(board_presentation.headline_pass(
+            headline_row(-1e307), NOW))
+        self.assertTrue(board_presentation.headline_pass(
+            headline_row(0.0), NOW))
+        self.assertTrue(board_presentation.headline_pass(
+            headline_row(-0.1), NOW))
+        self.assertFalse(board_presentation.headline_pass(
+            headline_row(-0.30), NOW))
+
+    def test_stamped_strings_bounded_and_serialisable(self):
+        # Lane 5854: a lone surrogate identity broke the
+        # next json utf-8 write and an oversized identity
+        # stamped whole.
+        for home in ("\ud800x", "x" * 200000):
+            data = board_presentation.board_data(
+                [corners_row(home=home)], NOW)
+            encoded = json.dumps(
+                data, ensure_ascii=False).encode("utf-8")
+            self.assertLess(len(encoded), 100000)
+            self.assertLessEqual(
+                len(data["cards"][0]["home"]), 512)
+            record = board_presentation.exclusion_record(
+                {"eventId": "sr:match:1", "home": home})
+            json.dumps(
+                record, ensure_ascii=False).encode("utf-8")
+            self.assertLessEqual(len(record["home"]), 512)
+        honest = board_presentation.board_data(
+            [corners_row()], NOW)
+        self.assertEqual(honest["cards"][0]["home"], "Home")
+        record = board_presentation.exclusion_record(
+            {"eventId": "sr:match:1", "home": "Home"})
+        self.assertEqual(record["home"], "Home")
+
+    def test_reconciliation_surfaces_stamp_identity(self):
+        # Lane 5855: both reconciliation surfaces returned
+        # caller rows untouched, so a huge integer
+        # identity left either surface unserialisable.
+        huge = self.HUGE
+        fixtures = [{"eventId": "sr:match:1", "home": huge},
+                    {"eventId": huge, "home": "Away"}]
+        excluded = [{"eventId": "sr:match:1", "home": huge,
+                     "reason_code": "named",
+                     "nested": {"home": huge, "ok": "yes"}}]
+        recon = board_presentation.excluded_reconciliation(
+            fixtures, [], excluded)
+        json.dumps(recon, ensure_ascii=False).encode("utf-8")
+        self.assertIsNone(recon["excluded"][0]["home"])
+        self.assertIsNone(
+            recon["excluded"][0]["nested"]["home"])
+        self.assertEqual(
+            recon["excluded"][0]["nested"]["ok"], "yes")
+        self.assertIsNone(recon["unexplained"][0]["eventId"])
+        self.assertEqual(recon["unexplained"][0]["home"], "Away")
+        honest = board_presentation.excluded_reconciliation(
+            [{"eventId": "sr:match:1", "home": "Home"}],
+            [{"eventId": "sr:match:1"}],
+            [{"eventId": "sr:match:2", "home": "Away",
+              "reason_code": "named"}])
+        json.dumps(honest)
+        record = board_presentation.reconcile_fixture_counts(
+            [{"eventId": "sr:match:1", "home": "Home"},
+             {"eventId": huge, "home": "Away"}],
+            [],
+            [{"eventId": "sr:match:1", "home": huge,
+              "reason_code": "named"}])
+        json.dumps(record, ensure_ascii=False).encode("utf-8")
+        self.assertIsNone(record["excluded"][0]["home"])
+        self.assertEqual(record["unexplained_ids"], [None])
+        honest = board_presentation.reconcile_fixture_counts(
+            [{"eventId": "sr:match:1", "home": "Home"}],
+            [{"eventId": "sr:match:1"}], [])
+        self.assertTrue(honest["ok"])
+        self.assertEqual(honest["unexplained_ids"], [])
 
 
 if __name__ == "__main__":
