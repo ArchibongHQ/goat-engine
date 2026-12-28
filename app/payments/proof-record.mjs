@@ -23,6 +23,16 @@
 // Paid also needs dated step evidence and counts that agree with
 // each other. Error names redact secret shaped keys, and cyclic
 // direct input refuses by name instead of throwing.
+//
+// Lane 4663, from the lane 4658 security review: evidence that
+// contradicts a paid proof (failed ping, not ready readiness,
+// replay double grant, accepted forgery, failed or future dated
+// step, reconciliation rows left unaccounted) reads not proven
+// with the reason named. Kept text fields are token shaped only,
+// so a customer name or address cannot ride in through a free
+// text field. Dotted and format character secret shapes refuse,
+// deep nesting refuses by name instead of throwing, and the
+// error list is capped.
 
 const TOP_FIELDS = new Set([
   'recordedAt', 'keyMode', 'keyRegisteredAt', 'ping', 'readiness',
@@ -51,7 +61,7 @@ const NESTED_FIELDS = {
 // whole record; the value itself is never copied into the error.
 const SECRET_SHAPES = [
   /\b[sp]k_(live|test)_[A-Za-z0-9]{8,}/, // provider secret or public key
-  /\b[sp]k[\s-]+(live|test)[\s-]+[A-Za-z0-9]{8,}/i, // split key spelling
+  /\b[sp]k[._\-\s]+(live|test)[._\-\s]+[A-Za-z0-9]{8,}/i, // split or dotted key
   /\bBearer\s+[A-Za-z0-9._-]{12,}/i, // bearer token
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, // email address
   /(?:\d[ .-]?){12,}\d/, // card or account digit run, dotted too
@@ -62,6 +72,10 @@ const MAX_TEXT = 200;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isText = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_TEXT;
+// Kept text is token shaped only, no spaces, so a customer name or
+// address cannot ride into the record through a free text field.
+const isToken = (v) => isText(v) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
+const isEnvName = (v) => isText(v) && /^[A-Z][A-Z0-9_]*$/.test(v);
 // The builder reads no clock by design, so future dates are caught
 // by a deterministic sanity bound instead of a now comparison.
 const isDateText = (v) => {
@@ -79,9 +93,16 @@ const safeName = (key) => (key.length <= 40
 // Walk every key and string in the input once. Forbidden names and
 // secret shaped values collect named errors; values never echo, and
 // a cycle refuses by name instead of recursing forever.
-function scan(value, path, errors, seen = new WeakSet()) {
+const MAX_DEPTH = 32;
+function scan(value, path, errors, seen = new WeakSet(), depth = 0) {
+  if (depth > MAX_DEPTH) {
+    errors.push(`input_too_deep:${path}`);
+    return;
+  }
   if (typeof value === 'string') {
-    if (SECRET_SHAPES.some((shape) => shape.test(value))) {
+    // A format character inside a key must not hide its shape.
+    const plain = value.replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+    if (SECRET_SHAPES.some((shape) => shape.test(value) || shape.test(plain))) {
       errors.push(`secret_shaped_value_refused:${path}`);
     }
     return;
@@ -94,7 +115,7 @@ function scan(value, path, errors, seen = new WeakSet()) {
     seen.add(value);
   }
   if (Array.isArray(value)) {
-    value.forEach((item, index) => scan(item, `${path}[${index}]`, errors, seen));
+    value.forEach((item, index) => scan(item, `${path}[${index}]`, errors, seen, depth + 1));
     return;
   }
   if (isObject(value)) {
@@ -103,7 +124,7 @@ function scan(value, path, errors, seen = new WeakSet()) {
       if (FORBIDDEN_NAME.test(flat)) {
         errors.push(`forbidden_field_refused:${safeName(key)}`);
       }
-      scan(child, path ? `${path}.${safeName(key)}` : safeName(key), errors, seen);
+      scan(child, path ? `${path}.${safeName(key)}` : safeName(key), errors, seen, depth + 1);
     }
   }
 }
@@ -150,17 +171,17 @@ export function buildPaystackProofRecord(input) {
   }
   if (input.readiness !== undefined) {
     const readiness = input.readiness;
-    if (!isObject(readiness) || !isText(readiness.state)
+    if (!isObject(readiness) || !isToken(readiness.state)
       || !Array.isArray(readiness.missingNames)
-      || !readiness.missingNames.every(isText)) errors.push('readiness_invalid');
+      || !readiness.missingNames.every(isEnvName)) errors.push('readiness_invalid');
   }
-  if (!isText(input.reference)) errors.push('reference_invalid');
-  if (input.tier !== undefined && !isText(input.tier)) errors.push('tier_invalid');
+  if (!isToken(input.reference)) errors.push('reference_invalid');
+  if (input.tier !== undefined && !isToken(input.tier)) errors.push('tier_invalid');
   if (!Number.isInteger(input.amountKobo) || input.amountKobo <= 0) {
     errors.push('amount_kobo_invalid');
   }
   if (input.currency !== 'NGN') errors.push('currency_invalid');
-  if (input.verifyStatus !== undefined && !isText(input.verifyStatus)) {
+  if (input.verifyStatus !== undefined && !isToken(input.verifyStatus)) {
     errors.push('verify_status_invalid');
   }
   if (input.entitlementGrantCount !== undefined && !isCount(input.entitlementGrantCount)) {
@@ -169,12 +190,12 @@ export function buildPaystackProofRecord(input) {
   if (input.webhookEvents !== undefined) {
     const events = input.webhookEvents;
     if (!Array.isArray(events) || !events.every((event) => isObject(event)
-      && isText(event.type) && isCount(event.grantCount))) {
+      && isToken(event.type) && isCount(event.grantCount))) {
       errors.push('webhook_events_invalid');
     }
   }
   for (const field of ['replayResult', 'forgeryResult', 'refundResult', 'disputeResult']) {
-    if (input[field] !== undefined && !isText(input[field])) errors.push(`${field}_invalid`);
+    if (input[field] !== undefined && !isToken(input[field])) errors.push(`${field}_invalid`);
   }
   if (input.reconciliation !== undefined) {
     const rec = input.reconciliation;
@@ -183,7 +204,7 @@ export function buildPaystackProofRecord(input) {
   }
   if (input.mail !== undefined) {
     if (!Array.isArray(input.mail) || !input.mail.every((item) => isObject(item)
-      && isText(item.template) && isText(item.retryKey))) errors.push('mail_invalid');
+      && isToken(item.template) && isToken(item.retryKey))) errors.push('mail_invalid');
   }
   const steps = input.steps === undefined ? [] : input.steps;
   if (!Array.isArray(steps)) {
@@ -193,7 +214,7 @@ export function buildPaystackProofRecord(input) {
     for (const step of steps) {
       if (!isObject(step) || !Number.isInteger(step.step)
         || step.step < 1 || step.step > 10
-        || !isDateText(step.at) || !isText(step.result)) {
+        || !isDateText(step.at) || !isToken(step.result)) {
         errors.push('step_invalid');
       } else if (seen.has(step.step)) {
         errors.push(`step_duplicate:${step.step}`);
@@ -202,7 +223,12 @@ export function buildPaystackProofRecord(input) {
       }
     }
   }
-  if (errors.length > 0) return { ok: false, errors };
+  if (errors.length > 0) {
+    // An error flood is its own denial shape; cap and name it.
+    const capped = errors.length > 100
+      ? [...errors.slice(0, 100), 'errors_truncated'] : errors;
+    return { ok: false, errors: capped };
+  }
 
   // The verdict is computed here, never supplied by the caller, so an
   // initialized checkout cannot be recorded as a paid proof.
@@ -223,7 +249,8 @@ export function buildPaystackProofRecord(input) {
   if (input.reconciliation !== undefined) {
     const rec = input.reconciliation;
     if (rec.checked < 1 || rec.joined > rec.checked || rec.orphans > rec.checked
-      || rec.unexplained > rec.checked || rec.joined + rec.orphans > rec.checked) {
+      || rec.unexplained > rec.checked || rec.joined + rec.orphans > rec.checked
+      || rec.joined + rec.orphans + rec.unexplained !== rec.checked) {
       verdictReasons.push('reconciliation_inconsistent');
     }
   }
@@ -232,6 +259,36 @@ export function buildPaystackProofRecord(input) {
     if (granted !== input.entitlementGrantCount) {
       verdictReasons.push('webhook_grant_count_inconsistent');
     }
+  }
+  // Evidence present in the record must not contradict the verdict:
+  // a failed ping, a not ready readiness, a replay that granted
+  // twice, an accepted forgery, or a failed or future dated step
+  // each read not proven with the reason named. Absent optional
+  // legs keep the lane 4598 paid definition.
+  if (input.ping !== undefined
+    && (!input.ping.ok || input.ping.status < 200 || input.ping.status >= 300
+      || input.ping.count < 1)) verdictReasons.push('ping_not_ok');
+  if (input.readiness !== undefined
+    && (input.readiness.missingNames.length > 0
+      || ['not_ready', 'unconfigured', 'not_configured', 'missing']
+        .includes(input.readiness.state))) {
+    verdictReasons.push('readiness_not_ready');
+  }
+  const replaySafe = ['granted_nothing_twice', 'no_double_grant', 'refused',
+    'rejected', 'deduped', 'ok', 'passed'];
+  if (input.replayResult !== undefined && !replaySafe.includes(input.replayResult)) {
+    verdictReasons.push('replay_not_safe');
+  }
+  const forgerySafe = ['refused', 'rejected', 'blocked', 'ok', 'passed'];
+  if (input.forgeryResult !== undefined && !forgerySafe.includes(input.forgeryResult)) {
+    verdictReasons.push('forgery_not_refused');
+  }
+  if (steps.some((step) => /fail|error|reject|denied|refused/i.test(step.result))) {
+    verdictReasons.push('steps_failed');
+  }
+  if (steps.some((step) => Date.parse(step.at)
+    > Date.parse(input.recordedAt) + 7 * 24 * 60 * 60 * 1000)) {
+    verdictReasons.push('step_after_recorded');
   }
 
   // Rebuild nested objects from allowlisted fields only, so nothing
