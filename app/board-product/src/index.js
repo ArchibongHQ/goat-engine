@@ -330,12 +330,20 @@ export function linkStatusFor(rawCode, recorded, prior = null) {
   // in another, and a present non-string recorded link is a
   // mismatch by shape, never canonical by silence. Recorded
   // values are compared only, never echoed.
-  const sources = Array.isArray(recorded) ? recorded : [recorded];
+  // Lane 4904: Array.isArray throws on a revoked proxy, so the
+  // shape read is guarded. A throwing shape names mismatch,
+  // never a crash out of a served row.
+  let sources;
+  try {
+    sources = Array.isArray(recorded) ? recorded : [recorded];
+  } catch { return 'rebuilt_mismatch'; }
   const canonical = sportyBetLoadUrl(code);
-  for (const value of sources) {
-    if (value === null || value === undefined || value === '') continue;
-    if (value !== canonical) return 'rebuilt_mismatch';
-  }
+  try {
+    for (const value of sources) {
+      if (value === null || value === undefined || value === '') continue;
+      if (value !== canonical) return 'rebuilt_mismatch';
+    }
+  } catch { return 'rebuilt_mismatch'; }
   if (prior === 'rebuilt_mismatch') return 'rebuilt_mismatch';
   return 'canonical';
 }
@@ -348,7 +356,15 @@ export function linkStatusFor(rawCode, recorded, prior = null) {
 export const recordedLinkSources = (row) => {
   const out = [readField(row, 'loadUrl'), readField(row, 'load_url')];
   const extra = readField(row, 'recordedLinks');
-  if (Array.isArray(extra)) {
+  // Lane 4904: Array.isArray throws on a revoked proxy. A
+  // throwing shape read names mismatch through the sentinel.
+  let extraIsArray = false;
+  let extraShapeThrew = false;
+  try { extraIsArray = Array.isArray(extra); } catch {
+    extraShapeThrew = true;
+    out.push({});
+  }
+  if (extraIsArray) {
     // Lane 4848: every source present is checked. The snapshot
     // bound only guards hostile size: sources past it name
     // rebuilt_mismatch through a sentinel.
@@ -375,7 +391,8 @@ export const recordedLinkSources = (row) => {
       if (i < 2000) out.push(value);
     }
     if (pastBound) out.push({});
-  } else if (extra !== null && extra !== undefined && extra !== '') {
+  } else if (!extraShapeThrew
+    && extra !== null && extra !== undefined && extra !== '') {
     out.push(extra);
   }
   return out;
