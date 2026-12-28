@@ -7,11 +7,12 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { PAYSTACK_SLOTS, paystackReadiness } from '../payments/payments.mjs';
 
 export const VENDOR_SLOTS = Object.freeze({
   auth: ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET'],
   database: ['DATABASE_URL', 'DATABASE_URL_DIRECT'],
-  payments: ['PAYSTACK_SECRET_KEY', 'PAYSTACK_HELPER_PATH', 'NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY'],
+  payments: [...PAYSTACK_SLOTS],
   bachs: ['BACHS_API_KEY', 'BACHS_API_URL', 'BACHS_WEBHOOK_SECRET'],
   email: ['RESEND_API_KEY', 'RESEND_FROM'],
   cache: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
@@ -31,17 +32,29 @@ const VENDOR_REQUIRED = Object.freeze({
   storage: VENDOR_SLOTS.storage, analytics: VENDOR_SLOTS.analytics, ai: ['GEMINI_HELPER_PATH'],
 });
 
-const vendorConfigured = (group, env) => group === 'payments'
-  ? Boolean(env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH)
-  : group === 'ai'
-    ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
-    : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
+const vendorConfigured = (group, env) => group === 'ai'
+  ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
+  : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
 
 // Reports only whether each vendor slot is configured. Values never
 // leave. A partly filled group is named vendor-misconfigured, never
 // a silent local placeholder, so a half-wired vendor fails closed.
+// Payments reads the one paystackReadiness definition from the
+// payments module, so status, validation and checkout cannot drift
+// apart again. Its entry carries the readiness record; other groups
+// keep their existing shape.
 export function vendorStatus(env = process.env) {
   return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => {
+    if (group === 'payments') {
+      const readiness = paystackReadiness(env);
+      return [group, {
+        configured: readiness.configured, partial: readiness.partial,
+        missing: readiness.missing, slots: names, readiness,
+        mode: readiness.state === 'configured' ? 'vendor'
+          : readiness.state === 'local-placeholder' ? 'local-placeholder'
+            : 'vendor-misconfigured',
+      }];
+    }
     const configured = vendorConfigured(group, env);
     const present = names.filter((n) => Boolean(env[n]));
     const partial = !configured && present.length > 0;
@@ -66,10 +79,19 @@ export function validateVendorEnv(env = process.env) {
   const add = (vendor, code, missing) =>
     issues.push(missing ? { vendor, code, missing } : { vendor, code });
   for (const [group, st] of Object.entries(status)) {
+    if (group === 'payments') continue; // readiness reasons below
     if (st.partial) add(group, 'partial_configuration', st.missing);
     else if (production && !st.configured && group !== 'bachs')
       add(group, 'vendor_not_configured', st.missing);
   }
+  // Payments issues are the readiness reasons, same codes as before
+  // this slice. vendor_not_configured joins only when production has
+  // nothing usable and no named reason already explains it.
+  const pay = status.payments.readiness;
+  for (const code of pay.reasons)
+    add('payments', code, code === 'partial_configuration' ? pay.missing : undefined);
+  if (production && !pay.configured && pay.reasons.length === 0)
+    add('payments', 'vendor_not_configured', pay.missing);
   const httpsUrl = (vendor, name) => {
     if (!env[name]) return;
     try { if (new URL(env[name]).protocol !== 'https:') add(vendor, 'malformed_configuration'); }
@@ -109,17 +131,16 @@ export function validateVendorEnv(env = process.env) {
   if (env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
       && !/^pk_(test|live)_/.test(env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY))
     add('auth', 'malformed_configuration');
-  if (env.PAYSTACK_SECRET_KEY?.startsWith('sk_live_'))
-    add('payments', 'live_money_gated');
-  else if (env.PAYSTACK_SECRET_KEY && !env.PAYSTACK_SECRET_KEY.startsWith('sk_test_'))
-    add('payments', 'malformed_configuration');
   for (const [vendor, name] of [['ai', 'GEMINI_CHAT_MODEL'], ['ai', 'GEMINI_LIVE_SCORES_MODEL'], ['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
     if (env[name] && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(env[name]))
       add(vendor, 'malformed_configuration');
   }
   if (production && !env.GEMINI_API_KEY) add('ai', 'gemini_primary_missing');
-  if (production && (env.GEMINI_HELPER_PATH || env.PAYSTACK_HELPER_PATH))
-    add(env.GEMINI_HELPER_PATH ? 'ai' : 'payments', 'helper_route_not_production');
+  // The payments helper issue comes from readiness above. This line
+  // is the ai helper only, so both helpers in production now name
+  // both issues instead of the ai one hiding the payments one.
+  if (production && env.GEMINI_HELPER_PATH)
+    add('ai', 'helper_route_not_production');
   // One issue per vendor and code, however many names were malformed.
   const seen = new Set();
   const deduped = issues.filter((i) => {

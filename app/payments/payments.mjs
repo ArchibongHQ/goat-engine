@@ -37,6 +37,50 @@ export function fxGuard({ rate, referenceRate } = {}) {
   return { ok: true, movePct, priceReviewDue: movePct >= 10 };
 }
 
+// One Paystack readiness definition (lane 4470). Before this, vendor
+// status, env validation and checkout each defined configured their
+// own way, so status could read vendor while validation refused the
+// same env, and a malformed secret reached a real Paystack fetch.
+// This function governs configured, misconfigured and live-gated
+// states; the others read it. Names and codes only, values never
+// leave. Configured means a usable route exists. State means the env
+// is clean: a helper route in production is misconfigured even beside
+// a test secret, because validation refuses that env today and
+// readiness must not read clean while validation refuses. A live key
+// stays gated here; removing that fence is an owner decision, never
+// a silent edit.
+export const PAYSTACK_SLOTS = Object.freeze(
+  ['PAYSTACK_SECRET_KEY', 'PAYSTACK_HELPER_PATH', 'NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY']);
+export function paystackReadiness(env = {}) {
+  // Mirrors isProductionEnv in local-services; importing it here
+  // would cycle, since local-services reads this definition.
+  const production = env.NODE_ENV === 'production' || env.GOAT_ENV === 'production';
+  const secret = env.PAYSTACK_SECRET_KEY || '';
+  const keyMode = !secret ? 'absent'
+    : secret.startsWith('sk_live_') ? 'live'
+      : secret.startsWith('sk_test_') ? 'test' : 'malformed';
+  const helperPresent = Boolean(env.PAYSTACK_HELPER_PATH);
+  const reasons = [];
+  if (keyMode === 'live') reasons.push('live_money_gated');
+  if (keyMode === 'malformed') reasons.push('malformed_configuration');
+  if (production && helperPresent) reasons.push('helper_route_not_production');
+  const routes = { secretKey: keyMode === 'test', helper: helperPresent && !production };
+  const configured = routes.secretKey || routes.helper;
+  const partial = !configured && !secret && !helperPresent
+    && Boolean(env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY);
+  if (partial) reasons.push('partial_configuration');
+  const state = keyMode === 'live' ? 'live-gated'
+    : reasons.length ? 'misconfigured'
+      : configured ? 'configured' : 'local-placeholder';
+  return {
+    state, configured, partial,
+    missing: configured ? [] : ['PAYSTACK_SECRET_KEY'],
+    slots: [...PAYSTACK_SLOTS],
+    route: routes.secretKey ? 'secret-key' : routes.helper ? 'helper' : null,
+    routes, keyMode, production, reasons,
+  };
+}
+
 const sha256 = (v) => createHash('sha256').update(v).digest('hex');
 // Canonical JSON so confirm-card payloads hash the same whatever key
 // order the caller built them in.
@@ -313,7 +357,11 @@ export function createPayments({
   async function providerInitialize(provider, checkout, email) {
     if (provider === 'paystack') {
       const key = env.PAYSTACK_SECRET_KEY || '';
-      if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
+      const readiness = paystackReadiness(env);
+      if (readiness.keyMode === 'live') return { ok: false, reason: 'live_money_gated' };
+      // A malformed secret refuses here, before any network call,
+      // instead of fetching Paystack with a bad key.
+      if (readiness.keyMode === 'malformed') return { ok: false, reason: 'malformed_configuration' };
       if (!key) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
       let res;
       try {
@@ -361,9 +409,9 @@ export function createPayments({
     // instead of falling through to the mock success below, which
     // would grant an underpaid crypto checkout in full.
     if (provider === 'bachs') return { status: 'unknown', reason: 'bachs_verify_not_configured' };
-    if (provider === 'paystack' && (env.PAYSTACK_SECRET_KEY || '').startsWith('sk_live_')) {
-      return { status: 'unknown', reason: 'live_money_gated' };
-    }
+    const keyMode = provider === 'paystack' ? paystackReadiness(env).keyMode : null;
+    if (keyMode === 'live') return { status: 'unknown', reason: 'live_money_gated' };
+    if (keyMode === 'malformed') return { status: 'unknown', reason: 'malformed_configuration' };
     if (provider === 'paystack' && env.PAYSTACK_SECRET_KEY) {
       let res;
       try {
