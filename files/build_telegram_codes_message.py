@@ -163,12 +163,22 @@ _DEFAULT_IGNORABLE_RANGES = (
     (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
     (0xE0000, 0xE0FFF))
 # A recorded name or disclosure never needs a URL: a scheme,
-# a www host, or markup brackets in recorded text only serve
-# to plant a tappable link or fake markup beside the real one.
+# a www host, a bare host, or markup brackets in recorded
+# text only serve to plant a tappable link or fake markup
+# beside the real one. Telegram clients auto-link bare
+# domains, so a label dot label token whose final label is
+# alphabetic and at least two characters reads as a host
+# (lane 5087), with or without a port, path, query, or
+# fragment, protocol-relative, or after a user at sign. A
+# decimal such as 3.0, a period and space, and a thousands
+# comma carry no such token, so honest dotted names stay.
 _RECORDED_URL_RE = re.compile(
     r"(?i)(?:\b[a-z][a-z0-9+.-]*://"
     r"|\b(?:https?|ftp|file|javascript|data|mailto|tel|tg|"
-    r"whatsapp):|\bwww\.)")
+    r"whatsapp):|\bwww\."
+    r"|(?<![\w.-])(?:[^\W_](?:[\w-]*[^\W_])?\.)+"
+    r"[^\W\d_]{2,}(?![\w-])"
+    r"|(?<![\w.-])\d{1,3}(?:\.\d{1,3}){3}(?![\w.-]))")
 
 
 def _is_clean_recorded_text(value):
