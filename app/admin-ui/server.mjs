@@ -254,6 +254,7 @@ const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
 export { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS, SUPPORT_MACROS } from '../support/src/articles.mjs';
 import { renderTemplate } from '../email/src/email.js';
+import { createAdminEmailSeams } from './email-deploy-plug.mjs';
 export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
@@ -4570,7 +4571,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8789);
-  createApp().listen(port, '127.0.0.1', () => {
+  // Deploy plug, lane 4683: account email seams from env, null
+  // and gated until the sender domain is bought and verified.
+  createApp(createAdminEmailSeams({ env: process.env })).listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);
     console.log('Local placeholder accounts: viewer, support, operator, admin, owner. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH or the state-dir hash file; with neither, the first-run setup panel is served.');
   });
