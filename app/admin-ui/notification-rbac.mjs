@@ -78,17 +78,24 @@ export function registerChannel(registry, { channel, consent,
   if (channel !== 'slack') {
     return { ok: false, error: 'channel_inactive_slack_only' };
   }
-  if (!consent) return { ok: false, error: 'consent_required' };
-  if (!destinationLabel) return { ok: false, error: 'destination_required' };
-  if (credentialRef && !String(credentialRef).startsWith('vault:')) {
+  // Registration echo is cleaned through the one bounded helper,
+  // so consent, destination label and actor can never carry
+  // control, format or bidi text into the registry. A credential
+  // reference is a plain vault token only, never caller prose.
+  const cleanConsent = boundedCleanText(consent, 128);
+  const cleanDestination = boundedCleanText(destinationLabel, 80);
+  if (!cleanConsent) return { ok: false, error: 'consent_required' };
+  if (!cleanDestination) return { ok: false, error: 'destination_required' };
+  if (credentialRef && (typeof credentialRef !== 'string'
+    || !/^vault:[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(credentialRef))) {
     return { ok: false, error: 'credential_must_be_vault_reference' };
   }
   const next = { ...registry, [channel]: { ...registry[channel],
-    consent, destinationLabel: String(destinationLabel).slice(0, 80),
+    consent: cleanConsent, destinationLabel: cleanDestination,
     destinationVerified: destinationVerified === true,
     credentialRef: credentialRef || null,
     state: destinationVerified === true && credentialRef ? 'wired' : 'registered',
-    registeredBy: actor || null } };
+    registeredBy: boundedCleanText(actor, 128) } };
   return { ok: true, registry: next };
 }
 
@@ -96,9 +103,16 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
+  // The payload is the stripping boundary, so the alert id is
+  // the plain bounded token shape and the time is the exact ISO
+  // shape the router writes. Anything else reads as null, never
+  // caller text riding to a lock screen or a tool.
+  const safe = { severity: SEVERITIES.includes(alert?.severity)
+      ? alert.severity : null,
+    title: fixedAlertTitle(alert?.severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id, at: alert.at };
+    alertId: validAlertId(alert?.id) ? alert.id : null,
+    at: lockIsoAt(alert?.at) };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
   return safe;
 }
@@ -197,7 +211,13 @@ const copyRow = (row) => safeCopy(row) || {};
 // reader, so a throwing receiptId getter can never rewrite a
 // delivered call as a dead letter and invite a second send.
 const guardedReceiptId = (result) => {
-  try { return plainScalar(result?.receiptId); } catch { return null; }
+  try {
+    const value = plainScalar(result?.receiptId);
+    // A receipt identity that cleaning would change is dropped
+    // by name as null, never echoed in a changed shape.
+    return typeof value === 'string'
+      && boundedCleanText(value, 256) !== value ? null : value;
+  } catch { return null; }
 };
 // The injected clock is read through one guarded reader, so a
 // clock that throws or returns a finite time outside the real
@@ -220,13 +240,21 @@ const guardedClockMs = (now, fallbackMs) => {
   } catch { return fallbackMs; }
 };
 // Echoed identity and error text is bounded and cleaned
-// through one helper, so control, format and bidi characters
+// through one helper, so control, separator, format, bidi,
+// default ignorable, variation selector and tag characters
 // can never ride a recipient, a dead letter reason, a returned
 // reason or an actor name into a rendered or terminal read
-// report and spoof it. Honest text passes unchanged.
-const ECHO_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g;
+// report and spoof it. The class is the full default ignorable
+// set with both separators. A variation selector is stripped
+// with the class, so an emoji carrying one reads in its plain
+// presentation in echoed text, echo shaping only. Honest
+// accented and emoji text otherwise passes unchanged. Caller
+// text is bounded before cleaning, so a huge message costs
+// work proportional to the bound, never to its whole length.
+const ECHO_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 const boundedCleanText = (value, max) => (typeof value === 'string'
-  ? value.replace(ECHO_UNSAFE, '').slice(0, max) : null);
+  ? value.slice(0, Math.max(max * 4, 256))
+    .replace(ECHO_UNSAFE, '').slice(0, max) : null);
 // Sound recipient identity is bounded plain text only. An
 // object id, an overlong id, or an id carrying control, format
 // or bidi characters hears no sound, never rides to the sound
@@ -251,25 +279,40 @@ const plainScalar = (value) => (typeof value === 'string'
   : typeof value === 'number' && Number.isFinite(value) ? value : null);
 const safeErrorText = (error) => {
   try {
-    return boundedCleanText(String(error?.message || error), 80)
-      ?? 'unknown_error';
+    const message = error?.message;
+    return boundedCleanText(typeof message === 'string'
+      ? message : String(error), 80) ?? 'unknown_error';
   } catch { return 'unknown_error'; }
 };
 // One guarded row list reader for caller collections. Length
 // and each element are read through a guarded reader, so a
 // proxy whose length get throws reads as empty and an element
 // getter that throws drops only that element, never the honest
-// rows beside it. The limit slices before any per row copying.
-const guardedRowList = (value, limit = Infinity) => {
+// rows beside it. The limit slices before any per row copying,
+// so a sparse or hostile claimed length costs work proportional
+// to present rows and the named limit, never to the claimed
+// length. Eligibility reads the first 1000 present caller rows,
+// the same named limit route already applies to its soundUsers
+// copy.
+const guardedRowList = (value, limit = 1000) => {
   let length;
   try {
     if (!Array.isArray(value)) return [];
     length = value.length;
   } catch { return []; }
   if (!Number.isSafeInteger(length) || length < 0) return [];
+  // Present numeric indices only, so holes in a sparse claimed
+  // length are never materialised and an honest row at the end
+  // is still found. The limit slices present rows before any
+  // per row copying or checking.
+  let keys;
+  try { keys = Object.keys(value); } catch { return []; }
   const rows = [];
-  const count = Math.min(length, limit);
-  for (let index = 0; index < count; index += 1) {
+  for (const key of keys) {
+    if (rows.length >= limit) break;
+    if (!/^\d+$/.test(key)) continue;
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index >= length) continue;
     let row;
     try { row = value[index]; } catch { continue; }
     rows.push(row);
@@ -297,6 +340,11 @@ const storedRows = (state, key) => {
 // A suppressed record keeps its first seen time only in the exact
 // shape the router itself writes, so stored text can never ride
 // back out of the state as a time.
+// A lock screen time keeps the ISO shape with or without
+// milliseconds, validated as a real date, else null.
+const lockIsoAt = (value) => (typeof value === 'string'
+  && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(value)
+  && Number.isFinite(Date.parse(value)) ? value : null);
 const storedIsoAt = (value) => (typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
   && Number.isFinite(Date.parse(value))
@@ -360,6 +408,50 @@ const knownSection = (section) => {
 // A row whose severity or release time cannot be read as the
 // plain value the router writes drops, and honest rows beside
 // it survive unchanged in every field that matters.
+// Stored sound users are rebuilt from known eligibility fields
+// only, so a stored identity or arbitrary field can never echo
+// in state. Identity fields keep only the bounded clean shape
+// the recipient check accepts, role keeps only a known role,
+// grants keep only known permissions with plain date shapes,
+// and sound sections keep only known section names.
+const storedSoundUser = (user) => {
+  if (!plainRow(user)) return null;
+  const identity = (key) => {
+    const value = safeGet(user, key);
+    return typeof value === 'string' && value.length > 0
+      && value.length <= 256
+      && boundedCleanText(value, 256) === value ? value : null;
+  };
+  const role = safeGet(user, 'role');
+  const grants = guardedRowList(safeGet(user, 'grants'), 100)
+    .filter(plainRow)
+    .map((grant) => {
+      const permission = safeGet(grant, 'permission');
+      if (!PERMISSION_CATALOGUE.includes(permission)
+        && !SPECIAL_PERMISSIONS.includes(permission)) return null;
+      const row = { permission };
+      for (const key of ['revokedAt', 'expiresAt', 'suspendedAt',
+        'recertifyBy', 'recertifiedAt']) {
+        const value = safeGet(grant, key);
+        // A date field present in any other shape drops the
+        // grant, never reads as no expiry or not revoked.
+        if (value !== undefined && value !== null
+          && !storedIsoAt(value)) return null;
+        row[key] = storedIsoAt(value);
+      }
+      return row;
+    }).filter(Boolean);
+  const soundSections = safeGet(user, 'soundSections');
+  return { id: identity('id'), userId: identity('userId'),
+    role: typeof role === 'string'
+      && Object.hasOwn(ROLE_PERMISSIONS, role) ? role : null,
+    grants,
+    soundEnabled: safeGet(user, 'soundEnabled') === false ? false : true,
+    soundSections: Array.isArray(soundSections)
+      ? guardedRowList(soundSections, 100)
+        .map(canonicalSection).filter((name) => SECTIONS.includes(name))
+      : null };
+};
 const boundedCount = (value, fallback) => (Number.isSafeInteger(value)
   && value >= fallback ? Math.min(value, 1000000000) : fallback);
 const CLOCK_SKEW_MS = 300000;
@@ -403,8 +495,7 @@ const storedAlert = (row, referenceMs) => {
     source: safeSource(typeof row.source === 'string' ? row.source : null),
     title: fixedAlertTitle(row.severity), detail: null,
     at, createdMs,
-    dedupeKey: typeof row.dedupeKey === 'string'
-      ? row.dedupeKey.slice(0, 128) : null,
+    dedupeKey: validIncidentId(row.dedupeKey) ? row.dedupeKey : null,
     occurrences: boundedCount(row.occurrences, 1),
     section: knownSection(row.section),
     incidentId: validIncidentId(row.incidentId) ? row.incidentId : null,
@@ -412,8 +503,8 @@ const storedAlert = (row, referenceMs) => {
       ? row.stateChange : null,
     firstSeenAt: saneIso(row.firstSeenAt),
     lastSeenAt: saneIso(row.lastSeenAt),
-    soundUsers: Array.isArray(row.soundUsers)
-      ? row.soundUsers.filter(plainRow).slice(0, 1000) : [],
+    soundUsers: guardedRowList(row.soundUsers, 1000)
+      .map(storedSoundUser).filter(Boolean),
     acknowledgedAt: saneIso(row.acknowledgedAt),
     acknowledgedBy: boundedCleanText(row.acknowledgedBy, 128),
     ackDeadlineAt,
@@ -451,11 +542,22 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
       if (!soundEnabled.ok || soundEnabled.value === false) return false;
       const soundSections = readField(user, 'soundSections');
       if (!soundSections.ok) return false;
-      if (Array.isArray(soundSections.value) && !soundSections.value
-        .map(canonicalSection).includes(canonical)) return false;
+      if (Array.isArray(soundSections.value)
+        && !guardedRowList(soundSections.value, 100)
+          .map(canonicalSection).includes(canonical)) return false;
       const role = readField(user, 'role');
       const grants = readField(user, 'grants');
       if (!role.ok || !grants.ok) return false;
+      // A grants collection that cannot be read whole drops
+      // the user, never reads as no grants beside a role pass.
+      if (grants.value !== undefined && grants.value !== null) {
+        if (!Array.isArray(grants.value)) return false;
+        try {
+          for (const key of Object.keys(grants.value).slice(0, 1000)) {
+            if (/^\d+$/.test(key)) void grants.value[key];
+          }
+        } catch { return false; }
+      }
       return checkPermission({ role: role.value,
         grants: grants.value || [],
         section: canonical, action: 'view', now }).ok;
@@ -617,7 +719,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       firstSeenAt: new Date(at).toISOString(),
       lastSeenAt: new Date(at).toISOString(),
       soundUsers: guardedRowList(soundUsers, 1000)
-        .map((user) => safeCopy(user)).filter(Boolean),
+        .map(storedSoundUser).filter(Boolean),
       acknowledgedAt: null, acknowledgedBy: null,
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
       escalations: 0 };
@@ -880,12 +982,19 @@ export function checkPermission({ role, grants = [], section, action,
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
-  const grantRows = grants.filter((g) => g.permission === permission
-    && !g.revokedAt
-    && (!g.expiresAt || Date.parse(g.expiresAt) > now));
-  const suspended = grantRows.filter((g) => g.suspendedAt
-    || (g.recertifyBy && Date.parse(g.recertifyBy) <= now
-      && !(g.recertifiedAt && Date.parse(g.recertifiedAt) > now - 30 * 86400000)));
+  // Grants are a caller collection, read through the guarded
+  // row list reader with guarded field reads, so an element or
+  // field getter that throws drops only that grant.
+  const grantRows = guardedRowList(grants, 1000).filter(plainRow)
+    .filter((g) => safeGet(g, 'permission') === permission
+      && !safeGet(g, 'revokedAt')
+      && (!safeGet(g, 'expiresAt')
+        || Date.parse(safeGet(g, 'expiresAt')) > now));
+  const suspended = grantRows.filter((g) => safeGet(g, 'suspendedAt')
+    || (safeGet(g, 'recertifyBy')
+      && Date.parse(safeGet(g, 'recertifyBy')) <= now
+      && !(safeGet(g, 'recertifiedAt')
+        && Date.parse(safeGet(g, 'recertifiedAt')) > now - 30 * 86400000)));
   const liveGrants = grantRows.filter((g) => !suspended.includes(g));
   if (!rolePerms.includes(permission) && !liveGrants.length
     && suspended.length) {

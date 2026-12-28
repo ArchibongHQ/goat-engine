@@ -1048,3 +1048,138 @@ test('echoed identity and error text is cleaned, honest text unchanged', async (
   const honestAck = router.acknowledge(routed.alert.id, 'ops lead');
   assert.equal(honestAck.alert.acknowledgedBy, 'ops lead');
 });
+
+test('fix7 clean class covers separators and default ignorables', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|\u{e0001}|\u{e0020}-\u{e007f}|\u{e0100}-\u{e01ef}/u;
+  for (const ch of ['\u2028', '\u2029', '\u034f', '\ufe0f', '\u115f',
+    '\u2800', '\u{e0041}', '\u2065', '\u{e0061}']) {
+    assert.equal(soundEligibleUsers('board',
+      [{ id: `user${ch}name`, role: 'owner' }], nowMs).length, 0);
+  }
+  // Honest accented and emoji text unchanged.
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'renée-\u{1f514}', role: 'owner' }], nowMs).length, 1);
+  const failing = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => {
+      throw new Error('down\u2028stream\u034f\ufe0f'); } },
+    now: () => nowMs });
+  const failed = await failing.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(UNSAFE.test(JSON.stringify(failed.deadLetterReasons)), false);
+  assert.equal(UNSAFE.test(JSON.stringify(failing.state())), false);
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  const ack = router.acknowledge(routed.alert.id, 'ops\u2028lead\ufe0f');
+  assert.equal(UNSAFE.test(ack.alert.acknowledgedBy), false);
+  assert.equal(router.acknowledge(routed.alert.id,
+    'renée \u{1f514}').alert.acknowledgedBy, 'renée \u{1f514}');
+});
+
+test('fix7 echoed identity surfaces carry no control or bidi text', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const UNSAFE = /[\u001b\u202e\u2028]/u;
+  // Tool receipt identity.
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'rcpt\u001b[31m\u202eevil' }) },
+    now: () => nowMs });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(routed.delivered, true);
+  assert.equal(UNSAFE.test(JSON.stringify(routed.receipts)), false);
+  assert.equal(UNSAFE.test(JSON.stringify(router.state())), false);
+  // Stored dedupe key and stored sound user identity.
+  const stored = { id: 'alert-9', severity: 'board_blocking',
+    source: 'board', section: 'board', incidentId: 'inc-1',
+    stateChange: 'opened', dedupeKey: 'key\u001b[31m\u202eevil',
+    acknowledgedAt: null, createdMs: nowMs - 3600000, occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z',
+    soundUsers: [{ id: 'user\u001b[31m\u202eevil', role: 'owner',
+      note: 'x\u001b[31m\u202eevil' }],
+    escalations: 0, ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  const storedRouter = createNotificationRouter({
+    registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs, initialState: { alerts: [stored] } });
+  assert.equal(UNSAFE.test(JSON.stringify(storedRouter.state())), false);
+  // Honest stored sound user survives with eligibility fields.
+  const honestStored = createNotificationRouter({
+    registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs,
+    initialState: { alerts: [{ ...stored, dedupeKey: 'opening-key',
+      soundUsers: [{ id: 'owner-user', role: 'owner' }] }] } });
+  assert.equal(honestStored.state().alerts[0].dedupeKey, 'opening-key');
+  assert.equal(honestStored.state().alerts[0].soundUsers[0].id,
+    'owner-user');
+  // Direct lock screen payload.
+  const payload = lockScreenPayload({ id: 'alert\u001b[31m\u202eevil',
+    severity: 'board_blocking', at: 'now\u2028evil' });
+  assert.equal(UNSAFE.test(JSON.stringify(payload)), false);
+  const honestPayload = lockScreenPayload({ id: 'alert-1',
+    severity: 'board_blocking', at: '2026-12-21T10:00:00.000Z' });
+  assert.equal(honestPayload.alertId, 'alert-1');
+  assert.equal(honestPayload.at, '2026-12-21T10:00:00.000Z');
+  // Channel registration echo.
+  const reg = registerChannel(defaultToolRegistry(), { channel: 'slack',
+    consent: 'yes\u202eevil', destinationLabel: 'dest\u001b[31m\u202eevil',
+    destinationVerified: true, credentialRef: 'vault:notify/slack',
+    actor: 'ops\u001b[31m\u202elead' });
+  assert.equal(reg.ok, true);
+  assert.equal(UNSAFE.test(JSON.stringify(reg.registry)), false);
+  const honestReg = registerChannel(defaultToolRegistry(),
+    { channel: 'slack', consent: 'owner',
+      destinationLabel: 'slack destination', destinationVerified: true,
+      credentialRef: 'vault:notify/slack', actor: 'local-admin' });
+  assert.equal(honestReg.registry.slack.destinationLabel,
+    'slack destination');
+  assert.equal(honestReg.registry.slack.registeredBy, 'local-admin');
+});
+
+test('fix7 caller collection and text work bounded before the bound', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Sparse eligibility collection: holes never materialise and
+  // the honest row at the end is still found.
+  const sparse = []; sparse.length = 20000000;
+  sparse[19999999] = { id: 'owner-user', role: 'owner' };
+  const started = Date.now();
+  const eligible = soundEligibleUsers('board', sparse, nowMs);
+  assert.equal(Date.now() - started < 1000, true);
+  assert.equal(eligible.length, 1);
+  assert.equal(soundEligibleUsers('board',
+    [{ id: 'owner-user', role: 'owner' }], nowMs).length, 1);
+  // Direct permission grants element getter drops only that grant.
+  const grants = [{ permission: 'payments:view' }];
+  Object.defineProperty(grants, '0', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  const denied = checkPermission({ role: 'viewer', grants,
+    section: 'payments', action: 'view', now: nowMs });
+  assert.equal(denied.ok, false);
+  const granted = checkPermission({ role: 'viewer',
+    grants: [{ permission: 'payments:view' }],
+    section: 'payments', action: 'view', now: nowMs });
+  assert.equal(granted.ok, true);
+  // Huge error and actor text bounded before cleaning.
+  const huge = 'x'.repeat(20000000);
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => { throw new Error(huge); } },
+    now: () => nowMs });
+  const errorStarted = Date.now();
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.equal(Date.now() - errorStarted < 1000, true);
+  assert.equal(routed.deadLetterReasons[0].length <= 95, true);
+  const ackRouter = createNotificationRouter({
+    registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs });
+  const ackRouted = await ackRouter.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  const ackStarted = Date.now();
+  const ack = ackRouter.acknowledge(ackRouted.alert.id, huge);
+  assert.equal(Date.now() - ackStarted < 1000, true);
+  assert.equal(ack.alert.acknowledgedBy.length <= 128, true);
+});
