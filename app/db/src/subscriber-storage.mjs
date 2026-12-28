@@ -85,7 +85,21 @@ export const SUBSCRIBER_COLLECTIONS = Object.freeze({
   }),
   adminRecords: Object.freeze({ source: 'admin', shape: 'singleton' }),
   adminControls: Object.freeze({ source: 'admin', shape: 'singleton' }),
+  // Remaining administrator stores. Each keeps the exact whole store
+  // document the administrator already used on disk, as one singleton
+  // row, so no new table or migration is needed. The collection name
+  // fits the existing subscriber_records length check.
+  adminAccess: Object.freeze({ source: 'admin', shape: 'singleton' }),
+  adminAgentRepair: Object.freeze({ source: 'admin', shape: 'singleton' }),
+  adminIncidentQueue: Object.freeze({ source: 'admin', shape: 'singleton' }),
+  adminAutonomousOps: Object.freeze({ source: 'admin', shape: 'singleton' }),
+  adminPaperclipMappings: Object.freeze({ source: 'admin', shape: 'singleton' }),
 });
+
+const ADMIN_SINGLETONS = Object.freeze([
+  'adminRecords', 'adminControls', 'adminAccess', 'adminAgentRepair',
+  'adminIncidentQueue', 'adminAutonomousOps', 'adminPaperclipMappings',
+]);
 
 const PAYMENTS_FIELDS = Object.freeze({
   paymentsCheckouts: 'checkouts',
@@ -218,10 +232,10 @@ export function snapshotCollections({
       throw fail('subscriber_storage_bad_snapshot', 'adminState must be an object or null');
     }
     collections.adminAudit = recordsFor('adminAudit', adminState.adminAudit ?? []);
-    collections.adminRecords = recordsFor('adminRecords',
-      adminState.adminRecords == null ? [] : [adminState.adminRecords]);
-    collections.adminControls = recordsFor('adminControls',
-      adminState.adminControls == null ? [] : [adminState.adminControls]);
+    for (const name of ADMIN_SINGLETONS) {
+      collections[name] = recordsFor(name,
+        adminState[name] == null ? [] : [adminState[name]]);
+    }
   }
   validateCollections(collections);
   return collections;
@@ -238,7 +252,11 @@ export function stateFromCollections(collections = {}) {
   validateCollections(collections);
   const localDb = {};
   let paymentsState = null;
-  const adminState = { adminAudit: [], adminRecords: null, adminControls: null };
+  const adminState = {
+    adminAudit: [], adminRecords: null, adminControls: null,
+    adminAccess: null, adminAgentRepair: null, adminIncidentQueue: null,
+    adminAutonomousOps: null, adminPaperclipMappings: null,
+  };
   for (const [name, records] of Object.entries(collections)) {
     const spec = SUBSCRIBER_COLLECTIONS[name];
     const rows = [...records]
@@ -275,6 +293,25 @@ export function validateCollections(collections) {
     if (!spec) throw fail('subscriber_storage_unknown_collection', name);
     if (!Array.isArray(records)) {
       throw fail('subscriber_storage_bad_snapshot', `${name} records must be an array`);
+    }
+    if (spec.shape === 'singleton') {
+      // A singleton collection holds exactly the one store document
+      // in a value envelope, or nothing. Anything else is poisoned
+      // state. Reading the first row or a missing envelope as empty
+      // would silently delete stored administrator state on the
+      // next commit, so validation refuses it by name.
+      if (records.length > 1) {
+        throw fail('subscriber_storage_bad_snapshot',
+          `${name} singleton holds ${records.length} rows`);
+      }
+      const only = records[0];
+      if (only && (only.recordId !== 'singleton' || only.ordinal !== 0
+        || !isObject(only.doc)
+        || Object.keys(only.doc).length !== 1
+        || !isObject(only.doc.value))) {
+        throw fail('subscriber_storage_bad_snapshot',
+          `${name} singleton document shape is invalid`);
+      }
     }
     const ids = new Set();
     for (const record of records) {

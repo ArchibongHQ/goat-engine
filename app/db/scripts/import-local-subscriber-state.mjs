@@ -7,7 +7,17 @@
 //     --local-db /path/local-db.json --payments /path/payments.json
 //   node app/db/scripts/import-local-subscriber-state.mjs \
 //     --local-db /path/local-db.json --payments /path/payments.json \
+//     --admin-access /path/access.json \
+//     --admin-agent-repair /path/agent-repair.json \
+//     --admin-incident-queue /path/incident-queue.json \
+//     --admin-autonomous-ops /path/autonomous-operations.json \
+//     --admin-paperclip-mappings /path/paperclip-mappings.json \
+//     --admin-records /path/records.json \
+//     --admin-controls /path/controls.json \
 //     --apply --confirm-empty-neon
+// Administrator flags are optional. Name every administrator store
+// file that holds real state, because an unnamed store starts empty
+// in the snapshot. The dry run counts prove each named store landed.
 import { readFileSync } from 'node:fs';
 import { createNeonDatabaseClient } from '../src/neon-client.mjs';
 import { createNeonSubscriberStorage } from '../src/subscriber-storage.mjs';
@@ -34,6 +44,33 @@ if (!process.env.DATABASE_URL || !process.env.GOAT_DB_SERVICE_USER_ID) {
   process.exit(2);
 }
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const ADMIN_FILES = {
+  adminAccess: '--admin-access',
+  adminAgentRepair: '--admin-agent-repair',
+  adminIncidentQueue: '--admin-incident-queue',
+  adminAutonomousOps: '--admin-autonomous-ops',
+  adminPaperclipMappings: '--admin-paperclip-mappings',
+  adminRecords: '--admin-records',
+  adminControls: '--admin-controls',
+};
+let adminState = null;
+for (const [field, flag] of Object.entries(ADMIN_FILES)) {
+  const path = valueOf(flag);
+  if (!path) continue;
+  const document = readJson(path);
+  if (!document || typeof document !== 'object'
+    || Array.isArray(document)) {
+    console.error(`subscriber_import_admin_document_invalid: ${flag} must hold one JSON object`);
+    process.exit(2);
+  }
+  adminState ||= {
+    adminAudit: [], adminRecords: null, adminControls: null,
+    adminAccess: null, adminAgentRepair: null,
+    adminIncidentQueue: null, adminAutonomousOps: null,
+    adminPaperclipMappings: null,
+  };
+  adminState[field] = document;
+}
 const storage = createNeonSubscriberStorage({
   client: createNeonDatabaseClient({ env: process.env }),
   serviceUserId: process.env.GOAT_DB_SERVICE_USER_ID,
@@ -42,6 +79,7 @@ const result = await importLocalSubscriberState({
   storage,
   localDb: readJson(localDbPath),
   paymentsState: paymentsPath ? readJson(paymentsPath) : null,
+  adminState,
   apply,
 });
 console.log(JSON.stringify({

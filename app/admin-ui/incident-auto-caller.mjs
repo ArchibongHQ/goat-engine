@@ -174,22 +174,46 @@ export function detectIncidents(snapshot = {}) {
 // corrupt in health. It never resets to an empty queue, because
 // an empty queue would hide a break already detected.
 export function createIncidentQueueStore({ path = null,
-  now = () => Date.now() } = {}) {
-  const loaded = loadControlsFile(path);
-  let status = loaded.status;
+  now = () => Date.now(), initialState = null, onChange = null,
+  snapshotStatus = null } = {}) {
+  // Snapshot backing works as in the agent repair store: load once
+  // through the seam, mark dirty on mutation, corrupt blocks all.
+  const snapshotBacked = typeof onChange === 'function';
+  const loaded = snapshotBacked ? { status: 'empty', data: null }
+    : loadControlsFile(path);
+  let status = snapshotBacked ? (snapshotStatus || 'snapshot')
+    : loaded.status;
   let data = { version: 1, seq: 0, queue: [] };
   const valid = (value) => value && value.version === 1
-    && Number.isInteger(value.seq) && value.seq >= 0
+    && Number.isSafeInteger(value.seq) && value.seq >= 0
+    && value.seq < Number.MAX_SAFE_INTEGER
     && Array.isArray(value.queue)
     && value.queue.every((item) => item && typeof item.id === 'string'
-      && typeof item.idempotencyKey === 'string');
-  if (loaded.data) {
-    if (valid(loaded.data)) data = structuredClone(loaded.data);
+      && item.id && typeof item.idempotencyKey === 'string'
+      && item.idempotencyKey)
+    && new Set(value.queue.map((item) => item.id)).size
+      === value.queue.length
+    && new Set(value.queue.map((item) => item.idempotencyKey)).size
+      === value.queue.length
+    && value.seq >= value.queue.reduce((max, item) => Math.max(max,
+      item.id.startsWith('incident-')
+        ? (Number.isSafeInteger(
+          Number(item.id.slice('incident-'.length)))
+          ? Number(item.id.slice('incident-'.length)) : Infinity)
+        : 0), 0);
+  const initial = snapshotBacked ? initialState : loaded.data;
+  if (initial) {
+    if (valid(initial)) data = structuredClone(initial);
     else status = 'corrupt';
   }
   const persist = () => {
-    if (!path) return;
     if (status === 'corrupt') throw new Error('incident queue store is corrupt');
+    if (snapshotBacked) {
+      onChange(structuredClone({ ...data,
+        updatedAt: new Date(now()).toISOString() }));
+      return;
+    }
+    if (!path) return;
     saveControlsFile(path, { ...data,
       updatedAt: new Date(now()).toISOString() });
   };
@@ -203,12 +227,18 @@ export function createIncidentQueueStore({ path = null,
   const stamp = () => new Date(now()).toISOString();
   return {
     get status() { return status; },
+    snapshot() { return structuredClone(data); },
     queue() { return structuredClone(data.queue); },
     enqueue(input = {}) {
       return mutate(() => {
         const existing = data.queue.find(
           (item) => item.idempotencyKey === input.idempotencyKey);
         if (existing) return { item: existing, duplicate: true };
+        // One step of headroom: minting at the bound would commit
+        // a sequence the loader itself reads as corrupt on restart.
+        if (data.seq >= Number.MAX_SAFE_INTEGER - 1) {
+          throw new Error('incident queue sequence exhausted');
+        }
         const at = stamp();
         const item = {
           id: `incident-${++data.seq}`,
@@ -269,6 +299,7 @@ export function createIncidentQueueStore({ path = null,
 export function createIncidentDispatcher({
   store, auditStore = null, notify = null, herdrClient = null,
   paperclipHandover = null, mode = 'standalone', cwd = null,
+  claimBarrier = null,
   now = () => Date.now(),
 } = {}) {
   if (!store) throw new Error('incident dispatcher needs a queue store');
@@ -283,6 +314,24 @@ export function createIncidentDispatcher({
     detail: { queueId: item?.id || null, trigger: item?.trigger || null,
       severity: item?.severity || null, mode: currentMode, ...detail },
   });
+  // Durable claim barrier. The dispatched transition must commit
+  // before Herdr or the Paperclip handover is called, or a crash
+  // resurrects the incident as queued and dispatch repeats. A
+  // failed commit refuses the external call and requeues honestly.
+  const claimDurably = async (item) => {
+    if (typeof claimBarrier !== 'function') return true;
+    try {
+      await claimBarrier(item);
+      return true;
+    } catch {
+      store.update(item.id, { state: 'queued', lease: null,
+        seamState: 'claim_commit_failed',
+        dispatchError: 'incident_claim_commit_failed',
+        nextRetryAt: iso(now() + DISPATCH_RETRY_MS) });
+      audit('incident.claim_commit_failed', item, {});
+      return false;
+    }
+  };
   // Slack truth from the router record. Delivered means a receipt
   // exists. A dead letter, a quiet-hours hold, a disabled route, and
   // an unwired channel each read by their own name, never delivered.
@@ -375,6 +424,9 @@ export function createIncidentDispatcher({
       lease.holder = 'paperclip-ceo';
       store.update(item.id, { state: 'dispatched', lease,
         seamState: 'handover_in_flight' });
+      if (!await claimDurably(item)) {
+        return store.queue().find((row) => row.id === item.id);
+      }
       audit('incident.handover_started', item, { leaseId: lease.id });
       let ack = null;
       try {
@@ -411,6 +463,9 @@ export function createIncidentDispatcher({
     lease.holder = 'standalone-herdr';
     store.update(item.id, { state: 'dispatched', lease,
       seamState: 'standalone' });
+    if (!await claimDurably(item)) {
+      return store.queue().find((row) => row.id === item.id);
+    }
     const result = await dispatchRepairViaHerdr(
       { trigger: item.trigger, target: item.target, task: item.task,
         touches: item.touches, action: item.action,
@@ -486,33 +541,26 @@ export function createIncidentDispatcher({
     return { ok: true, item: updated, dispatch };
   }
 
-  // Restart recovery. Acknowledged work reads unknown because the
-  // executor may still hold it. Dispatched but unacknowledged
-  // work returns to the queue under a fresh lease, so recovery
-  // can never dispatch the same task twice at once.
-  async function recover() {
+  // Restart recovery. Acknowledged and dispatched work both read
+  // unknown because the executor may already hold it: the claim
+  // commits before the external call, but acknowledgement is
+  // recorded only after that call returns, so a crash in between
+  // leaves dispatched work with no acknowledgement time that may
+  // already be executing. Requeueing it would dispatch the same
+  // external work twice. Unknown work is never redispatched and
+  // does not block new queued work behind it.
+  async function recover({ dispatchWork = true } = {}) {
     const requeued = [];
     const unknown = [];
     for (const item of store.queue()) {
-      if (item.state === 'acknowledged') {
-        store.update(item.id, { state: 'unknown',
-          seamState: 'unknown_after_restart' });
-        audit('incident.recovered_unknown', item, {});
-        unknown.push(item.id);
-      } else if (item.state === 'dispatched'
-        && !item.lease?.acknowledgedAt) {
-        store.update(item.id, { state: 'queued', lease: null,
-          nextRetryAt: null, seamState: 'recovered_unacknowledged' });
-        audit('incident.recovered_requeued', item, {});
-        requeued.push(item.id);
-      } else if (item.state === 'dispatched') {
+      if (['acknowledged', 'dispatched'].includes(item.state)) {
         store.update(item.id, { state: 'unknown',
           seamState: 'unknown_after_restart' });
         audit('incident.recovered_unknown', item, {});
         unknown.push(item.id);
       }
     }
-    const dispatch = await dispatchQueued();
+    const dispatch = dispatchWork ? await dispatchQueued() : null;
     return { requeued, unknown, dispatch, queue: store.queue() };
   }
 
@@ -548,9 +596,12 @@ export function createIncidentDispatcher({
             seamState: 'unknown_after_failback' });
           audit('incident.failback_unknown', item, { silentMs });
         } else if (item.state === 'dispatched') {
-          store.update(item.id, { state: 'queued', lease: null,
-            nextRetryAt: null, seamState: 'failed_back_unacknowledged' });
-          audit('incident.failed_back', item, { silentMs });
+          // The handover may already have been accepted before
+          // acknowledgement was recorded, so failback reads
+          // unknown instead of dispatching the same work again.
+          store.update(item.id, { state: 'unknown',
+            seamState: 'unknown_after_failback' });
+          audit('incident.failback_unknown', item, { silentMs });
         } else if (item.state === 'queued') {
           store.update(item.id, { seamState: 'standalone',
             nextRetryAt: null });
@@ -588,8 +639,8 @@ export function createIncidentDispatcher({
   }
 
   // Peter can force either mode. Forcing standalone follows the same
-  // failback law: acknowledged in-flight work reads unknown and is
-  // never yanked back, unacknowledged work requeues under standalone,
+  // failback law: in-flight work reads unknown and is never
+  // yanked back or dispatched twice,
   // and the dispatcher keeps queueing throughout.
   async function forceMode(next, { actor = 'peter' } = {}) {
     const target = next === 'connected' || next === 'paperclip_connected'
@@ -608,9 +659,9 @@ export function createIncidentDispatcher({
           audit('incident.forced_failback_unknown', item, { actor });
         } else if (item.state === 'dispatched'
           && item.lease?.holder === 'paperclip-ceo') {
-          store.update(item.id, { state: 'queued', lease: null,
-            nextRetryAt: null, seamState: 'forced_back_unacknowledged' });
-          audit('incident.forced_back', item, { actor });
+          store.update(item.id, { state: 'unknown',
+            seamState: 'unknown_after_forced_failback' });
+          audit('incident.forced_failback_unknown', item, { actor });
         } else if (item.state === 'queued') {
           store.update(item.id, { seamState: 'standalone',
             nextRetryAt: null });
