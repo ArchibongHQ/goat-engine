@@ -668,3 +668,40 @@ test('check leg echo strips backslash suffix and double trailing dot hosts, hone
   assert.equal(r.check.extra[0].fixtureId, 'Version 1.2.3 - A.B. Copenhagen');
   assert.equal(r.check.extra[0].market, 'Over 1.5');
 });
+
+test('check leg echo strips fullwidth and residue host forms, honest text unchanged', async () => {
+  const hostiles = [
+    'ｅｖｉｌ.com/evil', '１２７.０.０.１/evil', '２１３０７０６４３３/evil',
+    'ｅｖｉｌ.ａ/evil', 'ｅｖｉｌ．ｃｏｍ/evil',
+    'evil.com\\evil', 'evil.com../evil', 'evil.com..\\evil',
+    '[::1]\\evil', '[::1]../evil', 'user@evil\\evil', 'user@evil../evil',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r.check.extra);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('ｅｖｉｌ'), text);
+    assert.ok(!text.includes('１２７'), text);
+    assert.ok(!text.includes('２１３０７０６４３３'), text);
+    assert.ok(!text.includes('user@'), text);
+  }
+  const honest = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'St. Johnstone', Opp2: 'U.S. Soccer', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport: honest, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - U.S. Soccer');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});
