@@ -291,14 +291,30 @@ export function linkStatusFor(rawCode, recorded, prior = null) {
   }
   const code = validBookingCode(rawCode);
   if (!code) return 'code_refused';
-  if (typeof recorded === 'string' && recorded
-    && recorded !== sportyBetLoadUrl(code)) return 'rebuilt_mismatch';
+  // Lane 4826: every recorded source present is checked, so a
+  // canonical spelling in one field cannot mask a forged link
+  // in another, and a present non-string recorded link is a
+  // mismatch by shape, never canonical by silence. Recorded
+  // values are compared only, never echoed.
+  const sources = Array.isArray(recorded) ? recorded : [recorded];
+  const canonical = sportyBetLoadUrl(code);
+  for (const value of sources) {
+    if (value === null || value === undefined || value === '') continue;
+    if (value !== canonical) return 'rebuilt_mismatch';
+  }
   if (prior === 'rebuilt_mismatch') return 'rebuilt_mismatch';
   return 'canonical';
 }
-const recordedLink = (row) => {
-  const direct = readField(row, 'loadUrl') ?? readField(row, 'load_url');
-  return typeof direct === 'string' && direct ? direct : null;
+// All recorded link spellings on a row, both field names, plus
+// any extra sources a caller collected into recordedLinks.
+// Bounded and fail closed: a hostile container reads as absent.
+const recordedLinks = (row) => {
+  const out = [readField(row, 'loadUrl'), readField(row, 'load_url')];
+  const extra = readField(row, 'recordedLinks');
+  if (Array.isArray(extra)) {
+    try { out.push(...extra.slice(0, 8)); } catch { /* absent */ }
+  }
+  return out;
 };
 // Reason labels are bounded the same way, with room for a full
 // plain sentence. A label carrying markup or a code shaped token
@@ -355,7 +371,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const code = validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
-  const linkStatus = linkStatusFor(rawCode, recordedLink(row),
+  const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
     readField(row, 'linkStatus'));
   const cat = category ?? safeCategory(readField(row, 'category'));
   const boundedName = safeName(readField(row, 'display_name'))
@@ -393,7 +409,7 @@ export function cleanFeelingLucky(row) {
   const loadUrl = sportyBetLoadUrl(code);
   return {
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
-    linkStatus: linkStatusFor(rawCode, recordedLink(row),
+    linkStatus: linkStatusFor(rawCode, recordedLinks(row),
       readField(row, 'linkStatus')),
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
@@ -712,10 +728,12 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ?? readField(slip, 'code') ?? codeById.get(category) ?? null;
     return cleanServedRow({
       category, name: snap.display_name ?? snap.name, code: rawCode,
-      loadUrl: recordedLink(slip)
-        ?? recordedLink({ loadUrl: readField(
-          readField(codesJson, 'loadUrls') ?? readField(codesJson, 'load_urls'),
-          category) }),
+      loadUrl: readField(slip, 'loadUrl'),
+      load_url: readField(slip, 'load_url'),
+      recordedLinks: [
+        readField(readField(codesJson, 'loadUrls'), category),
+        readField(readField(codesJson, 'load_urls'), category),
+      ],
       linkStatus: readField(slip, 'linkStatus'),
       legs: readField(slip, 'legs'),
       combinedOdds: readField(slip, 'combined_odds')
@@ -814,7 +832,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           ?? readField(source, 'combined_odds');
         return { ...base, status: 'booked', code,
           bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
-          linkStatus: linkStatusFor(code, recordedLink(source),
+          linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
           combinedOdds: Number.isFinite(odds) ? odds : null,
           label: boundLabel(readField(source, 'label'),
@@ -823,7 +841,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       }
       const status = readField(source, 'status');
       return { ...base,
-        linkStatus: linkStatusFor(code, recordedLink(source),
+        linkStatus: linkStatusFor(code, recordedLinks(source),
           readField(source, 'linkStatus')),
         status: ['empty', 'short', 'alias'].includes(status) ? status : 'empty',
         label: code ? INVALID_CODE_LABEL
@@ -938,7 +956,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         name: safeDisplayName(revealed.name, '3 odds'),
         code: validBookingCode(revealed.code), bookmaker: 'SportyBet',
         loadUrl: sportyBetLoadUrl(revealed.code),
-        linkStatus: linkStatusFor(revealed.code, recordedLink(revealed),
+        linkStatus: linkStatusFor(revealed.code, recordedLinks(revealed),
           readField(revealed, 'linkStatus')),
         legs: boundLegs(revealed.legs),
         synthetic: board.synthetic === true,
@@ -958,7 +976,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         BOARD_51_DEFS.find((d) => d.category === c.category)?.name ?? c.category),
       code: validBookingCode(c.code), bookmaker: 'SportyBet',
       loadUrl: sportyBetLoadUrl(c.code),
-      linkStatus: linkStatusFor(c.code, recordedLink(c),
+      linkStatus: linkStatusFor(c.code, recordedLinks(c),
         readField(c, 'linkStatus')),
       legs: boundLegs(c.legs),
       lottery: c.category === 'lottery_ticket',

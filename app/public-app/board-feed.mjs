@@ -256,14 +256,16 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     const slip = slipById.get(category) || {};
     const code = validBookingCode(field(slip, 'code'))
       ?? validBookingCode(codeById.get(category));
-    const recorded = field(slip, 'loadUrl') ?? field(slip, 'load_url')
-      ?? field(field(codes, 'loadUrls'), category)
-      ?? field(field(codes, 'load_urls'), category) ?? null;
+    // Lane 4826: every recorded source is checked, so a
+    // canonical slip link cannot mask a forged codes map link.
+    const recorded = [field(slip, 'loadUrl'), field(slip, 'load_url'),
+      field(field(codes, 'loadUrls'), category),
+      field(field(codes, 'load_urls'), category)];
     return cleanServedRow({
       category,
       name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
       code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
-      loadUrl: typeof recorded === 'string' ? recorded : null,
+      recordedLinks: recorded,
       linkStatus: field(slip, 'linkStatus'),
       legs: field(slip, 'legs'),
       combinedOdds: field(slip, 'combined_odds')
@@ -467,7 +469,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
           linkStatus: linkStatusFor(freeTrialSlip?.code,
-            field(freeTrialSlip, 'loadUrl') ?? field(freeTrialSlip, 'load_url'),
+            [field(freeTrialSlip, 'loadUrl'), field(freeTrialSlip, 'load_url')],
             field(freeTrialSlip, 'linkStatus')),
           legs: validBookingCode(freeTrialSlip?.code) ? boundLegs(freeTrialSlip?.legs) : 0,
           combinedOdds: validBookingCode(freeTrialSlip?.code)
@@ -483,7 +485,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
             linkStatus: linkStatusFor(x.code,
-              field(x, 'loadUrl') ?? field(x, 'load_url'),
+              [field(x, 'loadUrl'), field(x, 'load_url')],
               field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
