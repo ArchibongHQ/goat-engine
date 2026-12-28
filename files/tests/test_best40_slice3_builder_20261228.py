@@ -218,13 +218,14 @@ class HonestyTest(unittest.TestCase):
 
 
 class WiringTest(unittest.TestCase):
-    def test_arbiter_slips_builds_legs_bookable_false(self):
+    def test_arbiter_slips_builds_legs_bookable(self):
         rows = [fixture(goat=goat_leg(1), oracle=oracle_leg(1))]
         slips = {s["key"]: s for s in arbiter_slips.build_slips(
             [final(1)], engine_legs=rows)}
         row = slips["oracle_best_40"]
         self.assertEqual(len(row["legs"]), 1)
-        self.assertFalse(row["bookable"])
+        # Slice 4 booking: a Best 40 row with legs is bookable.
+        self.assertTrue(row["bookable"])
         self.assertEqual(row["legs"][0]["engine"], "oracle")
 
     def test_arbiter_slips_without_engine_legs_empty_named(self):

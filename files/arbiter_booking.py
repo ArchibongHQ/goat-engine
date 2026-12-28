@@ -1,6 +1,9 @@
 """Arbiter booking guard, live.
 
-Arbiter books final picks only. Engine picks print unbooked.
+Arbiter books final picks, plus the five Best 40 categories
+Peter named on 28 Dec 2026, whose engine legs book only inside
+their own category pool. Every other engine pick prints
+unbooked and refuses here.
 Every leg rebinds and reprices at booking. Drift is recorded
 and flagged, never a drop (Peter, 24 Dec 2026).
 The loser leg is never substituted. Withheld or stale boards
@@ -11,7 +14,33 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+import booking_links
 from arbiter_slips import leg_identity, load_config, split_for_booking
+
+# Best 40 booking exception, slice 4, Peter 28 Dec 2026. The
+# engine a leg may carry inside each Best 40 category. Arbiter
+# Best 40 takes signed Arbiter finals only, never an unsigned
+# engine leg. A leg outside this table refuses the board.
+BEST40_LEG_ENGINES = {
+    "oracle_best_40": frozenset(["oracle"]),
+    "goat_best_40": frozenset(["goat"]),
+    "oracle_goat_best_40": frozenset(["oracle", "goat"]),
+    "agreement_best_40": frozenset(["agreement"]),
+    "arbiter_best_40": frozenset(["arbiter"]),
+}
+
+
+def _leg_bookable(slip, leg):
+    """True when this leg may book inside this slip.
+
+    Arbiter finals book anywhere. A Best 40 engine leg books
+    only in its own category with its pool engine named."""
+    if slip.get("key") == "arbiter_best_40":
+        return leg.get("source") == "arbiter_final"
+    if leg.get("source") == "arbiter_final":
+        return True
+    allowed = BEST40_LEG_ENGINES.get(slip.get("key"))
+    return bool(allowed) and leg.get("engine") in allowed
 
 
 def _parse_time(value):
@@ -64,7 +93,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
     for slip in bookable:
         for leg in slip["legs"]:
-            if leg.get("source") != "arbiter_final":
+            if not _leg_bookable(slip, leg):
                 return _refuse("engine_pick_not_bookable_zero_codes")
             if "stake" in leg or "stake" in slip:
                 return _refuse("stakes_not_allowed_zero_codes")
@@ -78,6 +107,11 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 "minted": False, "dropped": [], "manifest": manifest}
 
     codes, dropped = [], []
+    # Identical leg sets alias to one code, Peter 28 Dec 2026:
+    # the first category in board order mints, every later
+    # category with the same bound leg identity set is named
+    # on that code record as an alias, never minted again.
+    minted_by_identity = {}
     for slip in bookable:
         bound = []
         for leg in slip["legs"]:
@@ -109,20 +143,43 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             bound.append(bound_leg)
         if not bound:
             continue
+        identity_set = tuple(sorted(leg_identity(l) for l in bound))
+        if slip["key"] != "singles_basket" \
+                and identity_set in minted_by_identity:
+            minted_by_identity[identity_set].setdefault(
+                "alias_categories", []).append(slip["key"])
+            continue
         if slip["key"] == "singles_basket":
             chunks = [[leg] for leg in bound]
         else:
             chunks = split_for_booking(bound, cfg)
         for chunk in chunks:
-            codes.append({
+            code = mint_code(chunk)
+            # A minted code is already live; a link build
+            # failure must never crash and lose its record.
+            # The failure is named on the record by shape.
+            try:
+                link = booking_links.load_url(code)
+                link_error = None
+            except ValueError as exc:
+                link, link_error = None, str(exc)
+            record = {
                 "slip_key": slip["slip_key"],
                 "display": slip["display"],
-                "code": mint_code(chunk),
+                "code": code,
+                # SportyBet load link beside every booked code,
+                # Peter 28 Dec 2026, built and validated by
+                # booking_links, never invented codeless.
+                "sportybet_link": link,
+                "sportybet_link_error": link_error,
                 "legs": [leg_identity(l) for l in chunk],
                 "bound_odds": [l["odds"] for l in chunk],
                 "ships_short": len(bound) < len(slip["legs"]),
                 "load_only_no_stake": True,
-            })
+            }
+            codes.append(record)
+            if slip["key"] != "singles_basket":
+                minted_by_identity.setdefault(identity_set, record)
     manifest["codes"] = codes
     return {"status": "booked", "codes": codes, "minted": bool(codes),
             "dropped": dropped, "manifest": manifest}

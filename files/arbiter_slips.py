@@ -9,8 +9,9 @@ Arbiter final picks are the booked pool for the existing
 categories. The Best 40 engine pool categories are the owner
 named exception, defined here with their pool and ranking named;
 their builder landed in slice 3 and builds them from the
-persisted engine legs, never from Arbiter finals. Booking is
-slice 4, so Best 40 rows stay bookable false until then. One name, one definition, one pool. Layout version is
+persisted engine legs, never from Arbiter finals. Booking
+landed in slice 4: a Best 40 row with legs is bookable, an
+empty row carries the reason named and no code. One name, one definition, one pool. Layout version is
 part of every slip key. Live by owner order 20 Dec 2026.
 """
 import json
@@ -46,14 +47,14 @@ _DEFS = [
     ("nonsenior", "NONSENIOR", "optional", 40, 40, "booked", "nonsenior"),
     ("overnight", "Overnight", "optional", 40, 40, "early", "overnight"),
     ("xg_10", "xG 10", "optional", 10, 10, "booked", "xg"),
-    # Best 40 five, Peter 28 Dec 2026. Status defined: built
-    # by the slice 3 builder from engine legs, bookable false
-    # until slice 4 booking, never filled from Arbiter finals.
-    ("oracle_best_40", "Oracle only Best 40", "optional", 40, 40, "defined", "best40"),
-    ("goat_best_40", "GOAT only Best 40", "optional", 40, 40, "defined", "best40"),
-    ("oracle_goat_best_40", "Oracle and GOAT Best 40", "optional", 40, 40, "defined", "best40"),
-    ("agreement_best_40", "Oracle and GOAT Agreement 40", "optional", 40, 40, "defined", "best40"),
-    ("arbiter_best_40", "Arbiter Best 40", "optional", 40, 40, "defined", "best40"),
+    # Best 40 five, Peter 28 Dec 2026. Status booked: built
+    # by the slice 3 builder from engine legs and booked in
+    # slice 4, never filled from Arbiter finals.
+    ("oracle_best_40", "Oracle only Best 40", "optional", 40, 40, "booked", "best40"),
+    ("goat_best_40", "GOAT only Best 40", "optional", 40, 40, "booked", "best40"),
+    ("oracle_goat_best_40", "Oracle and GOAT Best 40", "optional", 40, 40, "booked", "best40"),
+    ("agreement_best_40", "Oracle and GOAT Agreement 40", "optional", 40, 40, "booked", "best40"),
+    ("arbiter_best_40", "Arbiter Best 40", "optional", 40, 40, "booked", "best40"),
     ("feeling_lucky", "Feeling Lucky", "special", 10, 10, "whatsapp_only", None),
 ]
 
@@ -283,12 +284,12 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
         best40_rows = best40_builder.build_best40(
             engine_legs, final_picks)
     for definition in sorted(definitions(cfg), key=allocation_rank):
-        if definition["status"] == "defined":
-            # Best 40 builder, slice 3, Peter 28 Dec 2026.
-            # Legs build from the persisted engine pools with
-            # the settled ranking, refill and exact agreement.
-            # Booking is slice 4, so the row stays bookable
-            # false with no code and no link. No engine legs
+        if definition["pool_tag"] == "best40":
+            # Best 40 builder slice 3, booking slice 4, Peter
+            # 28 Dec 2026. Legs build from the persisted engine
+            # pools with the settled ranking, refill and exact
+            # agreement. A row with legs is bookable; an empty
+            # row is not, and carries no code and no link. No engine legs
             # supplied records empty with the reason named,
             # never filled from Arbiter finals, never padded.
             # Optional class, so this never withholds.
@@ -311,7 +312,9 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
                 "display": definition["display"],
                 "group": definition["group"],
                 "status": definition["status"],
-                "bookable": False,
+                "bookable": bool(legs),
+                "leg_identity_set": sorted(
+                    list(leg_identity(leg)) for leg in legs),
                 "legs": legs,
                 "qualified": row["qualified"],
                 "census": row["census"],
