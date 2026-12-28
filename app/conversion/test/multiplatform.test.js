@@ -188,3 +188,78 @@ test('duplicate reload leg is not exact in either adapter', async () => {
   assert.equal(r2.status, 'failed');
   assert.equal(r2.code, null);
 });
+
+test('malformed reloadLeg refuses whole before any request in either adapter', async () => {
+  for (const badReload of [
+    { fixtureId: 'Coventry City - Chelsea' },
+    { fixtureId: 'Coventry City - Chelsea', specifier: 'type:3;param:0' },
+    { fixtureId: 'Coventry City - Chelsea', market: 'W2', specifier: 'type:3;param:0' },
+    null,
+  ]) {
+    let called = 0;
+    const transport = { async request() { called++; } };
+    const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => ({ ...resolved, reloadLeg: badReload }) }).create([leg]);
+    assert.equal(r1.status, 'refused', JSON.stringify(badReload));
+    assert.equal(r1.code, null);
+    const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: badReload };
+    const r2 = await createBetikaAdapter({ transport, resolveLeg: async () => sel }).create([leg]);
+    assert.equal(r2.status, 'refused', JSON.stringify(badReload));
+    assert.equal(r2.code, null);
+    assert.equal(called, 0);
+  }
+  // Duplicate identity across two legs, both adapters, zero requests.
+  let called = 0;
+  const transport = { async request() { called++; } };
+  const same = { fixtureId: 'Coventry City - Chelsea', market: 'W2', specifier: 'type:3;param:0', outcome: 'W2' };
+  const legSameFixture = { fixtureId: 'Coventry City - Chelsea', market: '1X2', specifier: '', outcome: 'W1' };
+  const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => ({ ...resolved, reloadLeg: same }) }).create([leg, legSameFixture]);
+  assert.equal(r1.status, 'refused');
+  assert.ok(r1.flags.includes('leg-reload-identity-invalid'));
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: same };
+  const r2 = await createBetikaAdapter({ transport, resolveLeg: async () => sel }).create([leg, legSameFixture]);
+  assert.equal(r2.status, 'refused');
+  assert.ok(r2.flags.includes('leg-reload-identity-invalid'));
+  assert.equal(called, 0);
+});
+
+test('null reload rows fail withheld, never throw, in either adapter', async () => {
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [null] } };
+  } };
+  const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r1.status, 'failed');
+  assert.equal(r1.code, null);
+  assert.ok(r1.flags.includes('code-withheld'));
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const bt = { async request(req) {
+    if (req.path.includes('encode')) return { code: 'KMLSec' };
+    return { data: [null] };
+  } };
+  const r2 = await createBetikaAdapter({ transport: bt, resolveLeg: async () => sel }).create([leg]);
+  assert.equal(r2.status, 'failed');
+  assert.equal(r2.code, null);
+  assert.ok(r2.flags.includes('code-withheld'));
+});
+
+test('SaveCoupon and GetCoupon Success must be exactly true', async () => {
+  const ev = { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 };
+  for (const success of ['false', 'true', 1, 'yes']) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: success };
+      return { Success: true, Value: { Events: [ev] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', String(success));
+    assert.equal(r.code, null);
+    assert.equal(r.link, null);
+  }
+  // GetCoupon Success truthy string must not verify a reload either.
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: 'false', Value: { Events: [ev] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+});

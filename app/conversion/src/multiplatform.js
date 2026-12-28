@@ -87,6 +87,21 @@ function exactReload(expectedLegs, reloadedLegs) {
   return { ...check, complete: check.complete && countsMatch, proven: check.proven && countsMatch };
 }
 
+// Expected reload identity is validated whole before any request.
+// An incomplete or duplicated reloadLeg would otherwise throw from
+// the reload check after a code is minted, leaving a caller retry
+// free to mint a second code with no refused shape returned.
+// validateLegs throws on a missing field or a duplicate identity;
+// the adapters turn that into a named whole-slip refusal.
+function reloadIdentityValid(resolved) {
+  try {
+    validateLegs(resolved.map((r) => r.reloadLeg));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function refuseCredentials(obj, what) {
   if (obj && ('credentials' in obj || 'password' in obj || 'session' in obj || 'stake' in obj)) {
     throw new Error(`${what} must never carry credentials or a stake`);
@@ -137,12 +152,20 @@ export function onexbetReloadSpecifier(type, param) {
 // Missing Type or Param parses as identity-missing and fails the
 // reload check closed instead of passing on labels alone.
 export function parseGetCoupon(json) {
-  if (!json?.Success || !Array.isArray(json?.Value?.Events)) return [];
+  // Success must be exactly true. A truthy string or number is a
+  // malformed claim, never a verified reload.
+  if (json?.Success !== true || !Array.isArray(json?.Value?.Events)) return [];
   return json.Value.Events.map((e) => {
+    // A null or malformed row parses identity-missing, so the
+    // reload check fails withheld instead of throwing after a
+    // code was minted.
+    if (!e || typeof e !== 'object') {
+      return { fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' };
+    }
     let specifier = 'identity-missing';
     try { specifier = onexbetReloadSpecifier(e.Type, e.Param); } catch { /* fail closed below */ }
     return {
-      fixtureId: `${e.Opp1} - ${e.Opp2}`,
+      fixtureId: `${e.Opp1 ?? ''} - ${e.Opp2 ?? ''}`,
       market: String(e.MarketName ?? ''),
       specifier,
       outcome: String(e.MarketName ?? ''),
@@ -185,13 +208,18 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
         }
         resolved.push(r);
       }
+      if (!reloadIdentityValid(resolved)) {
+        return { status: 'refused', code: null, link: null, flags: ['leg-reload-identity-invalid', 'refuse-whole'] };
+      }
       const saved = await transport.request({
         method: 'POST', path: '/service-api/LiveBet/Open/SaveCoupon', headers,
         body: buildSaveCouponPayload(cfg.partner, resolved),
       });
       const code = validCode(saved?.Value);
-      if (!saved?.Success || !code) {
-        const shape = saved?.Success ? 'code-shape-invalid' : errorFlag(saved?.ErrorCode);
+      // Success must be exactly true; a truthy string such as
+      // 'false' is a malformed failure claim and hands over no code.
+      if (saved?.Success !== true || !code) {
+        const shape = saved?.Success === true ? 'code-shape-invalid' : errorFlag(saved?.ErrorCode);
         return { status: 'failed', code: null, link: null, flags: ['save-failed', shape, 'code-withheld'] };
       }
       const loaded = await transport.request({
@@ -230,8 +258,11 @@ export function buildBetikaEncodePayload(resolvedLegs) {
 // the reload check fail and withholds the code.
 export function parseBetikaDecode(json) {
   if (!Array.isArray(json?.data)) return [];
-  return json.data.filter((d) => String(d.valid) === '1').map((d) => ({
-    fixtureId: `${d.home_team} - ${d.away_team}`,
+  // A null or malformed row is dropped like an invalid leg, so
+  // the reload check fails withheld instead of throwing after a
+  // code was minted.
+  return json.data.filter((d) => d && typeof d === 'object' && String(d.valid) === '1').map((d) => ({
+    fixtureId: `${d.home_team ?? ''} - ${d.away_team ?? ''}`,
     market: String(d.sub_type_id ?? ''),
     specifier: String(d.special_bet_value ?? ''),
     outcome: String(d.odd_key ?? ''),
@@ -258,6 +289,9 @@ export function createBetikaAdapter({ transport, resolveLeg } = {}) {
           return { status: 'refused', code: null, link: null, flags: ['leg-fixture-mismatch', 'refuse-whole'] };
         }
         resolved.push(r);
+      }
+      if (!reloadIdentityValid(resolved)) {
+        return { status: 'refused', code: null, link: null, flags: ['leg-reload-identity-invalid', 'refuse-whole'] };
       }
       const encoded = await transport.request({
         method: 'POST', path: '/v2/share/encode',
