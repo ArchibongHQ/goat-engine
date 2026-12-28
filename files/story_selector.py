@@ -6463,6 +6463,12 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                     blend_arms=_one_engine().blend_arms))
     except Exception as _decision_error:
         verdict["decision_source_error"] = str(_decision_error)
+    # Endpoint family consumption evidence: stamp the restored context
+    # block the selector actually read into the verdict, so the family
+    # census can tell arrival from use instead of trusting attachment.
+    _restored_context = feats.get("restored_endpoint_context")
+    if isinstance(_restored_context, dict):
+        verdict["restored_endpoint_context"] = _restored_context
     # Step 8: combined score + selection (C9: arbitration is the tie-break
     # within 5 points). Eligibility (rules 17-19) was applied above; the
     # score never sees an Under leg.
