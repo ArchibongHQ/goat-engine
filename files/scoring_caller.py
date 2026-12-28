@@ -15,8 +15,10 @@ two picks. Nothing here selects a pick or sizes anything.
 import argparse
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -163,12 +165,39 @@ def check_data_ledger(rows):
 
 
 def _atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, indent=2, sort_keys=True)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    """Atomically write obj as JSON to path.
+
+    The write goes through an exclusive temp inode in the target
+    folder, moved onto the target with os.replace, so a name planted
+    at the old fixed temp path is never written through. Inputs: the
+    target path and a JSON serialisable object. Output: none.
+    Failure: any write or replace error propagates, the old target
+    is kept, and only this call's own temp file is removed.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".scoring-caller-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
 
 
 def default_runner(argv):
