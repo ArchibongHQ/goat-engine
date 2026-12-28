@@ -226,6 +226,32 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     try { await vendors.email.send({ to: user.email, ...renderTemplate('pass_activated', { plan: entitlement.tier, endsOn }), idempotencyKey: `pass_activated:${entitlement.reference}` }); }
     catch (e) { await vendors.errors.capture(e, { route: 'pass-activated-email' }); }
   };
+  // Account email referral sender, lane 4586: one sender for a
+  // successful referral claim, which grants days to both the friend
+  // and the referrer. Sends the registry referral_credit template to
+  // each side only on an ok claim, so a failed claim (already
+  // claimed, unknown code, self claim, cap, daily limit) sends
+  // nothing. Stable retry keys from the grant identity lane 4533
+  // named: a claim succeeds once per friend, so friend plus code and
+  // referrer plus friend name the grant and a retry never sends a
+  // second copy. Account emails come from the signed-in user and the
+  // stored referral and user rows, never the request body. One side
+  // failing never blocks the other side or the claim reply. The send
+  // result is never read as receipt.
+  const sendReferralCreditEmail = async (user, claimedCode, result) => {
+    if (!result?.ok || !user?.id) return;
+    const code = String(claimedCode || '').trim().toUpperCase();
+    if (user.email) {
+      try { await vendors.email.send({ to: user.email, ...renderTemplate('referral_credit', { days: result.getDays }), idempotencyKey: `referral_credit:${user.id}:${code}` }); }
+      catch (e) { await vendors.errors.capture(e, { route: 'referral-credit-friend-email' }); }
+    }
+    const owner = db.data.referrals.find((x) => x.code === code);
+    const referrer = owner ? db.data.users.find((u) => u.id === owner.userId) : null;
+    if (referrer?.email) {
+      try { await vendors.email.send({ to: referrer.email, ...renderTemplate('referral_credit', { days: result.giveDays }), idempotencyKey: `referral_credit:${referrer.id}:${user.id}` }); }
+      catch (e) { await vendors.errors.capture(e, { route: 'referral-credit-referrer-email' }); }
+    }
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -1403,6 +1429,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/referral/claim' && req.method === 'POST') {
           const r = product.claimReferral(user.id, body.code);
+          await sendReferralCreditEmail(user, body.code, r);
           return json(res, r.ok ? 200 : 422, r);
         }
         if (path === '/api/billing/cancel' && req.method === 'POST') {

@@ -128,3 +128,43 @@ test('payment mail carries no code and names the plan', () => {
   assert.match(activated.text, /2027-01-27/);
   assert(!/booking code is|your code is/i.test(receipt.subject + receipt.text + activated.subject + activated.text));
 });
+
+// Referral sender, lane 4586: referral_credit fires only on a
+// successful claim, to both the friend and the referrer, through one
+// sender. Failed claims grant nothing and send nothing.
+test('registry names the referral caller event and retry basis', () => {
+  const info = templateInfo('referral_credit');
+  assert.equal(info.event, 'referral credit granted');
+  assert.equal(info.idempotencyBasis, 'referral grant id');
+  assert.equal(info.carriesCode, false);
+});
+
+test('one sender wires referral_credit with grant identity keys', () => {
+  assert.equal(server.match(/renderTemplate\('referral_credit'/g).length, 2);
+  assert.match(server, /idempotencyKey: `referral_credit:\$\{user\.id\}:\$\{code\}`/);
+  assert.match(server, /idempotencyKey: `referral_credit:\$\{referrer\.id\}:\$\{user\.id\}`/);
+});
+
+test('sender fires only on a successful claim to stored account emails', () => {
+  const sender = server.slice(server.indexOf('sendReferralCreditEmail'));
+  const body = sender.slice(0, sender.indexOf('\n  };'));
+  assert.match(body, /if \(!result\?\.ok \|\| !user\?\.id\) return;/);
+  assert.match(body, /db\.data\.referrals\.find\(\(x\) => x\.code === code\)/);
+  assert.match(body, /db\.data\.users\.find\(\(u\) => u\.id === owner\.userId\)/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'referral-credit-friend-email' \}\); \}/);
+  assert.match(body, /catch \(e\) \{ await vendors\.errors\.capture\(e, \{ route: 'referral-credit-referrer-email' \}\); \}/);
+  assert(!/queued|delivered/.test(body));
+});
+
+test('claim route sends through the one referral sender', () => {
+  const claim = server.slice(server.indexOf("'/api/referral/claim'"));
+  assert.match(claim.slice(0, claim.indexOf("'/api/billing/cancel'")),
+    /const r = product\.claimReferral\(user\.id, body\.code\);[\s\S]*?await sendReferralCreditEmail\(user, body\.code, r\)/);
+});
+
+test('referral mail carries days, no code, never cash', () => {
+  const mail = renderTemplate('referral_credit', { days: 3 });
+  assert.match(mail.text, /3 referral days/);
+  assert.match(mail.text, /never cash/);
+  assert(!/booking code is|your code is/i.test(mail.subject + mail.text));
+});
