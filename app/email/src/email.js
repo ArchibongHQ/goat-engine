@@ -74,6 +74,35 @@ export const TEMPLATES = Object.freeze({
   }),
 });
 
+// Template registry: one record per template naming the caller event that
+// may send it, the variables it needs, and the stable idempotency basis a
+// retry must reuse. Wiring slices read this record instead of inventing a
+// caller or a fresh random key per attempt. No entry carries a pick or a
+// booking code, and trial_started never carries the trial code itself.
+const reg = (name, purpose, event, requiredVars, optionalVars, idempotencyBasis) =>
+  Object.freeze({ name, purpose, event, requiredVars, optionalVars, idempotencyBasis, carriesCode: false });
+export const TEMPLATE_REGISTRY = Object.freeze({
+  support_ack: reg('support_ack', 'Confirm a support message was received and name the response window', 'support message created', ['tier'], ['threadRef'], 'support thread reference'),
+  support_reply: reg('support_reply', 'Tell the user a support reply is waiting in the app', 'support reply posted', [], ['threadRef'], 'support thread reference plus reply id'),
+  welcome: reg('welcome', 'Confirm the account is ready after signup', 'account created', [], [], 'account id'),
+  trial_started: reg('trial_started', 'Confirm the Free Trial started and the code shows on the dashboard, never by email', 'trial started', [], [], 'account id plus trial start date'),
+  pass_activated: reg('pass_activated', 'Confirm a paid pass is active and when it ends', 'pass activated', [], ['plan', 'endsOn'], 'pass id'),
+  pass_expiring: reg('pass_expiring', 'Warn a pass ends soon, nothing renews on its own', 'pass expiry warning due', [], ['plan', 'endsOn'], 'pass id plus expiry date'),
+  pass_expired: reg('pass_expired', 'Confirm a pass ended and access stopped', 'pass expired', [], ['plan'], 'pass id plus expiry date'),
+  payment_receipt: reg('payment_receipt', 'Receipt for a paid pass', 'payment settled', [], ['plan', 'amountLabel'], 'receipt number'),
+  referral_credit: reg('referral_credit', 'Confirm referral days were added, access time only, never cash', 'referral credit granted', [], ['days'], 'referral grant id'),
+  self_exclusion_confirmed: reg('self_exclusion_confirmed', 'Confirm self-exclusion is set and cannot be lifted early', 'self-exclusion set', [], ['until'], 'account id plus exclusion start date'),
+  export_ready: reg('export_ready', 'Tell the user a data export is ready inside the app, never attached', 'data export ready', [], [], 'export id'),
+  account_deleted: reg('account_deleted', 'Confirm the account and personal data were deleted', 'account deleted', [], [], 'account id plus deletion date'),
+  legal_notice: reg('legal_notice', 'Tell the user a legal document changed and where to read it', 'legal document version published', [], ['documentName', 'version'], 'document name plus version plus account id'),
+});
+
+export function templateInfo(name) {
+  const info = TEMPLATE_REGISTRY[name];
+  if (!info) throw new Error('unknown template');
+  return info;
+}
+
 export function renderTemplate(name, vars = {}) {
   const make = TEMPLATES[name];
   if (!make) throw new Error('unknown template');
