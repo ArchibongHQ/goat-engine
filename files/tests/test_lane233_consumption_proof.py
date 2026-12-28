@@ -172,7 +172,7 @@ class ConsumptionProofTest(unittest.TestCase):
                   "decided_by": "Peter Archibong",
                   "date": "2026-12-25",
                   "scope": "generation %s ships with this gap disclosed" % GEN,
-                  "expiry": "2026-12-26"}
+                  "expiry": "2027-06-30"}
         result = check(ledger([row(
             status="present", claimed_done=False, counts=counts,
             ruling=ruling,
