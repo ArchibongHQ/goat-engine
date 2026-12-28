@@ -10208,7 +10208,7 @@ def _best40_rows_from_verdicts(verdicts):
 def _best40_generic_leg(leg, by_event):
     """One Best 40 leg in the generic builder leg shape.
 
-    Engine origin stamps on the leg and prints from slice 4.
+    Engine origin stamps on the leg and prints on the report card.
     Identity, odds and probability carry exactly as persisted.
     """
     v = by_event.get(str(leg["event_id"])) or {}
@@ -10785,7 +10785,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             # Engine legs ride the Arbiter stamp slice 1
             # persists on each verdict. The settled ranking,
             # refill and exact agreement build the row; booking
-            # and SportyBet links are slice 4, so no code here.
+            # and SportyBet links landed in slice 4 downstream.
             # No stamp records empty with the reason named,
             # never filled from the eligible pool, never padded.
             # Optional class: never withholds the board.
