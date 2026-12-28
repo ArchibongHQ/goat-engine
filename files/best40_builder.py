@@ -23,7 +23,12 @@ exact identity only, ranked by the weaker engine probability.
 Hybrid fix, lane 4816: dedupe is cycle safe and prefers a
 usable duplicate over a malformed copy, one leg event per
 engine pool with repeats counted, and agreement near reasons
-name an event mismatch first.
+name an event mismatch first. Hybrid fix 2, lane 4831:
+canonical form is depth bounded with a safe repr fallback, so
+deep or hostile extra fields never raise, and identity parts
+must be bounded text in leg cleaning, so a non text market,
+outcome or specifier counts malformed and never coerces into
+an exact agreement.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -84,11 +89,12 @@ def _num(value):
 
 
 def _identity(leg):
-    # Text form for every part, so a hostile non text market or
-    # outcome sorts safely instead of crashing the ranking.
-    return (str(leg.get("event_id")), str(leg.get("market") or ""),
-            str(leg.get("specifier") or ""),
-            str(leg.get("outcome") or ""))
+    # Cleaned legs only: leg cleaning requires bounded text
+    # identity parts, so text form here never coerces a non
+    # text part into an exact agreement.
+    return (str(leg.get("event_id")), leg.get("market") or "",
+            leg.get("specifier") or "",
+            leg.get("outcome") or "")
 
 
 def _edge(leg):
@@ -111,40 +117,66 @@ def _fixture_event(row):
     """Event identity of a fixture row from its engine legs."""
     for engine in ("goat", "oracle"):
         leg = row.get(engine)
-        if isinstance(leg, dict) and leg.get("event_id"):
-            return str(leg["event_id"])
+        if isinstance(leg, dict):
+            event = leg.get("event_id")
+            if isinstance(event, bool):
+                continue
+            if isinstance(event, (str, int)) and str(event):
+                return str(event)
     return None
 
 
-def _canonical(value, seen=()):
+_CANONICAL_DEPTH = 32
+
+
+def _safe_repr(value):
+    """Repr text, or the type name when repr itself raises."""
+    try:
+        return repr(value)
+    except Exception:
+        return "<unrepresentable>"
+
+
+def _canonical(value, seen=(), depth=0):
     """Cycle safe canonical text form, never raises on shape.
 
     Dict keys sort by type name and text form, so mixed type
     keys never compare against each other. A value already on
     the current path renders as a cycle marker instead of
-    recursing forever. Used only to choose between duplicates
+    recursing forever. Nesting past the depth bound renders
+    as a deep marker, and a value whose repr raises renders
+    by type name, so hostile extra fields never raise out of
+    the builder. Used only to choose between duplicates
     deterministically, never printed to a reader.
     """
-    if isinstance(value, dict):
-        if id(value) in seen:
-            return "{cycle}"
-        seen = seen + (id(value),)
-        items = sorted(
-            ((_canonical(key, seen), _canonical(item, seen))
-             for key, item in value.items()),
-            key=lambda pair: pair[0])
-        return "{" + ",".join(
-            key + ":" + item for key, item in items) + "}"
-    if isinstance(value, (list, tuple)):
-        if id(value) in seen:
-            return "[cycle]"
-        seen = seen + (id(value),)
-        return "[" + ",".join(
-            _canonical(item, seen) for item in value) + "]"
-    if isinstance(value, (set, frozenset)):
-        return "{" + ",".join(sorted(
-            _canonical(item, seen) for item in value)) + "}"
-    return type(value).__name__ + ":" + repr(value)
+    if depth > _CANONICAL_DEPTH:
+        return "{deep}"
+    try:
+        if isinstance(value, dict):
+            if id(value) in seen:
+                return "{cycle}"
+            seen = seen + (id(value),)
+            items = sorted(
+                ((_canonical(key, seen, depth + 1),
+                  _canonical(item, seen, depth + 1))
+                 for key, item in list(value.items())),
+                key=lambda pair: pair[0])
+            return "{" + ",".join(
+                key + ":" + item for key, item in items) + "}"
+        if isinstance(value, (list, tuple)):
+            if id(value) in seen:
+                return "[cycle]"
+            seen = seen + (id(value),)
+            return "[" + ",".join(
+                _canonical(item, seen, depth + 1)
+                for item in value) + "]"
+        if isinstance(value, (set, frozenset)):
+            return "{" + ",".join(sorted(
+                _canonical(item, seen, depth + 1)
+                for item in value)) + "}"
+    except Exception:
+        return type(value).__name__ + ":<unreadable>"
+    return type(value).__name__ + ":" + _safe_repr(value)
 
 
 def _dedupe_rows(rows, event_of, score_of=None):
@@ -188,8 +220,23 @@ def _clean_leg(leg, engine, census):
     if leg.get("engine") != engine:
         census["unknown_origin"] += 1
         return None
-    if not leg.get("event_id") or not leg.get("market") \
-            or not leg.get("outcome"):
+    # Exact identity means exact text identity. A non text
+    # market, outcome or specifier counts malformed here and
+    # never coerces into an exact agreement downstream. Each
+    # part is bounded so identity output stays bounded.
+    event = leg.get("event_id")
+    market, outcome = leg.get("market"), leg.get("outcome")
+    specifier = leg.get("specifier")
+    if isinstance(event, bool) \
+            or not isinstance(event, (str, int)) \
+            or not str(event) or len(str(event)) > 256 \
+            or not isinstance(market, str) or not market \
+            or len(market) > 256 \
+            or not isinstance(outcome, str) or not outcome \
+            or len(outcome) > 256 \
+            or not (specifier is None
+                    or isinstance(specifier, str)) \
+            or len(specifier or "") > 256:
         census["malformed"] += 1
         return None
     if leg.get("booking_identity_fault"):
@@ -200,7 +247,13 @@ def _clean_leg(leg, engine, census):
             or not 0.0 < p < 1.0:
         census["malformed"] += 1
         return None
-    out = copy.deepcopy(leg)
+    try:
+        out = copy.deepcopy(leg)
+    except Exception:
+        # A hostile or deeply nested extra field must not
+        # raise out of the builder. A shallow copy keeps the
+        # cleaned top level fields exact.
+        out = dict(leg)
     out["event_id"] = str(leg["event_id"])
     out["specifier"] = leg.get("specifier") or ""
     out["odds"], out["probability"] = odds, p
