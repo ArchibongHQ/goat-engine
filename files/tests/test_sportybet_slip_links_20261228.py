@@ -15,6 +15,7 @@ sys.path.insert(0, FILES)
 
 import build_report  # noqa: E402
 import build_telegram_codes_message as tg  # noqa: E402
+import revised_board  # noqa: E402
 
 NAMES_51 = [
     "Stats Best 40", "Stats Best 40 Top 5", "Stats Best 40 Top 10",
@@ -283,6 +284,36 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertEqual(text.count("SportyBet code: AAA111"), 1)
         self.assertNotIn("aaa111", text)
         self.assertNotIn("Bold 10 -", text)
+
+    def test_telegram_partial_overlap_filters_emitted_code(self):
+        # Lane 4773 blocker 1: a category sharing one emitted
+        # code in another case plus one new code rendered the
+        # emitted code twice, three links for two codes.
+        text = self._telegram_text(
+            {"Steady 5": "AAA111", "Bold 10": "aaa111, BBB222"},
+            [self._tg_slip("Steady 5", "steady_5"),
+             self._tg_slip("Bold 10", "bold_10")])
+        self.assertEqual(text.count("shareCode=AAA111"), 1)
+        self.assertEqual(text.count("shareCode=BBB222"), 1)
+        self.assertNotIn("aaa111", text)
+        self.assertIn("Bold 10 target", text)
+        self.assertIn("2 booked slips with 2 codes", text)
+
+    def test_revised_disjoint_case_variant_refuses(self):
+        # Lane 4773 blocker 2: a cancelled code in one case and
+        # the same code as a new code in another case is the
+        # same code, never a disjoint pair.
+        pairs = revised_board.parse_old_codes(["Steady 5=AAA111"])
+        with self.assertRaises(ValueError):
+            revised_board.assert_disjoint(pairs, ["aaa111"])
+        with self.assertRaises(ValueError):
+            revised_board.assert_disjoint(pairs, ["aaa111, BBB222"])
+        revised_board.assert_disjoint(pairs, ["BBB222", None, ""])
+
+    def test_revised_parse_old_codes_case_duplicate_refuses(self):
+        with self.assertRaises(ValueError):
+            revised_board.parse_old_codes(
+                ["Steady 5=AAA111", "Bold 10=aaa111"])
 
     def test_telegram_booking_file_code_case_variant_matches(self):
         # Lower finding lane 4751: booking file code in another
