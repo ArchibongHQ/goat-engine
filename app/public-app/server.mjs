@@ -189,6 +189,38 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  // Lane 4566 slice A: Telegram does not deliver a JSON reply field
+  // to the chat, so a handled webhook reply is sent to the update
+  // chat through the bot send path. Sent means Telegram answered ok
+  // with a positive message_id receipt. Every other outcome is sent
+  // false with a named reason, never read as sent. The token comes
+  // from env only, injected through Secure Vault at deploy, and is
+  // never echoed in a response.
+  const sendTelegramReply = async (chatId, text) => {
+    const token = env.TELEGRAM_BOT_TOKEN || '';
+    if (!token) return { sent: false, reason: 'telegram_sender_not_configured' };
+    if (!Number.isInteger(chatId) || chatId === 0) return { sent: false, reason: 'telegram_chat_id_missing' };
+    if (typeof text !== 'string' || !text) return { sent: false, reason: 'telegram_reply_empty' };
+    let res;
+    try {
+      res = await (fetchImpl || fetch)(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text }),
+      });
+    } catch {
+      return { sent: false, reason: 'telegram_send_network_error' };
+    }
+    const body = await res.json().catch(() => null);
+    const messageId = body?.result?.message_id;
+    if (!res.ok || body?.ok !== true) {
+      return { sent: false, reason: `telegram_send_refused_http_${res.status || 'unknown'}` };
+    }
+    if (!Number.isInteger(messageId) || messageId <= 0) {
+      return { sent: false, reason: 'telegram_send_receipt_missing' };
+    }
+    return { sent: true, messageId, chatId };
+  };
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -924,6 +956,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = await chatTelegram.handleWebhookUpdate(body);
+        // Duplicate and rejected updates send nothing. A handled
+        // reply goes to the same chat, receipt or named failure
+        // rides beside the reply text.
+        if (r.action === 'handled') {
+          r.replyDelivery = await sendTelegramReply(r.chatId, r.reply);
+        }
         return json(res, r.status, r);
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
