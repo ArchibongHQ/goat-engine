@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819, 4844, 4861 and 4869 fixes: resolver.
+"""Lane 4788 plus lane 4819, 4844, 4861, 4869 and 4888 fixes.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -484,6 +484,66 @@ class Lane4869FixFourTests(unittest.TestCase):
         rows = native_booking.resolve_native_booking(
             [entry("STATS_SHOTS", [honest])], {})
         self.assertEqual(rows[0]["state"], "ready_to_book")
+
+
+class Lane4888FixFiveTests(unittest.TestCase):
+    """Lane 4884 probe shapes: journal category, key splice."""
+
+    def test_journal_hostile_category_holds_never_crash(self):
+        class Boom:
+            def __eq__(self, other):
+                raise RuntimeError("boom")
+            def __bool__(self):
+                return True
+            def __hash__(self):
+                raise RuntimeError("boomhash")
+        shots = entry("STATS_SHOTS", [leg()])
+        record = native_booking.journal_record_for(shots, "ABC123")
+        for bad_category in (Boom(), ["STATS_SHOTS"], 7):
+            bad = dict(record, category=bad_category)
+            rows = native_booking.resolve_native_booking(
+                [shots], {"slips": {"STATS_SHOTS": bad}})
+            self.assertEqual(rows[0]["state"], "held")
+            self.assertIsNone(rows[0]["code"])
+            self.assertIsNone(rows[0]["sportybet_link"])
+
+    def test_key_fallback_never_splices_identity_sources(self):
+        cases = [
+            {"eventId": "E1", "odds": 1.9, "market": "Corners",
+             "key": "Shots|total=9.5|Over"},
+            {"eventId": "E1", "odds": 1.9, "outcome": "Under",
+             "key": "Shots|total=9.5|Over"},
+            {"eventId": "E1", "odds": 1.9, "specifier": "total=1.5",
+             "key": "Shots|total=9.5|Over"},
+        ]
+        for odd in cases:
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "held", odd)
+            self.assertIsNone(rows[0]["code"])
+            self.assertEqual(rows[0]["leg_identities"], [])
+            with self.assertRaises(ValueError):
+                native_booking.journal_record_for(
+                    entry("STATS_SHOTS", [odd]), "ABC123")
+
+    def test_key_fallback_agreeing_parts_still_fill(self):
+        agreeing = [
+            {"eventId": "E1", "odds": 1.9,
+             "market": "Shots on Target",
+             "key": "Shots on Target|total=4.5|Over"},
+            {"eventId": "E1", "odds": 1.9, "outcome": "Over",
+             "specifier": "total=4.5",
+             "key": "Shots on Target|total=4.5|Over"},
+            {"eventId": "E1", "odds": 1.9,
+             "key": "Shots on Target|total=4.5|Over"},
+        ]
+        for odd in agreeing:
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [odd])], {})
+            self.assertEqual(rows[0]["state"], "ready_to_book", odd)
+            self.assertEqual(
+                rows[0]["leg_identities"],
+                [["E1", "Shots on Target", "total=4.5", "Over"]])
 
 
 if __name__ == "__main__":

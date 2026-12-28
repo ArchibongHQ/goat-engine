@@ -39,10 +39,13 @@ Rules enforced here, in one place:
   value. Exact plain type is checked before any equality, length
   or truthiness test, so a hostile value cannot raise through
   the guard itself, and the key fallback obeys the same identity
-  bound as book_as. A ready row never mints beside a held
-  identical row
-  whose journal record is corrupt, carries no code, or matches
-  the leg set hash while its counts or category mismatch.
+  bound as book_as. The key fallback fills a wholly missing
+  identity or agrees with every part already present, never
+  splicing parts from two identities, and a hostile journal
+  record category holds by name. A ready row never mints beside
+  a held identical row whose journal record is corrupt, carries
+  no code, or matches the leg set hash while its counts or
+  category mismatch.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -157,14 +160,42 @@ def journal_leg(leg):
         # The key fallback is the same identity as book_as, so
         # every part obeys the same bound. An unbounded part
         # holds by name instead of reaching the journal hash.
+        # The key fills a wholly missing identity or agrees with
+        # every part already present. A disagreeing present part
+        # holds by name: parts from two identities never splice
+        # into an identity no source stated.
         if len(leg["key"]) > 3 * 256 + 2:
             raise ValueError(
                 "native leg key is not plain bounded text")
         parts = leg["key"].split("|")
         if len(parts) == 3:
-            market = market or _identity_text(parts[0], "market")
-            specifier = parts[1] if specifier is None else specifier
-            outcome = outcome or _identity_text(parts[2], "outcome")
+            key_market = _identity_text(parts[0], "market")
+            key_specifier = _identity_text(parts[1], "specifier")
+            key_outcome = _identity_text(parts[2], "outcome")
+            if specifier is not None and (
+                    type(specifier) not in (str, int, float)
+                    or (type(specifier) is str
+                        and len(specifier) > 256)
+                    or (type(specifier) is int
+                        and abs(specifier) > 10 ** 18)
+                    or (type(specifier) is float
+                        and not math.isfinite(specifier))):
+                raise ValueError(
+                    "native leg specifier is not a plain value")
+            present_specifier = "" if specifier is None else (
+                _text(specifier) if type(specifier) is str
+                else str(specifier))
+            if (market and market != key_market) or (
+                    outcome and outcome != key_outcome) or (
+                    present_specifier
+                    and present_specifier != key_specifier):
+                raise ValueError(
+                    "native leg key identity disagrees with the "
+                    "identity parts already present")
+            market = market or key_market
+            if not present_specifier:
+                specifier = key_specifier
+            outcome = outcome or key_outcome
     if specifier is not None and (
             type(specifier) not in (str, int, float)
             or (type(specifier) is str
@@ -498,7 +529,13 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 "journal entry carries no code; identity unproven, "
                 "never re-minted beside it", legs=legs))
             continue
-        if checked.get("category") not in (None, kind) \
+        # Exact plain type before any equality test: a hostile
+        # record category holds by name, never raises through a
+        # membership test validation never checked.
+        record_category = checked.get("category")
+        if (record_category is not None and (
+                type(record_category) is not str
+                or record_category != kind)) \
                 or checked.get("leg_set_hash") != leg_set \
                 or checked.get("booked") != len(legs) \
                 or checked.get("requested") not in (None, len(legs)):
