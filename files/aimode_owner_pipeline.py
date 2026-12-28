@@ -22,6 +22,8 @@ shape works in the daily pipeline now and in a launched service
 worker later. No agent product or model name is baked in.
 """
 
+import hashlib
+
 from aimode_acquisition_owner import AcquisitionJob
 from aimode_cloud_dispatch import dispatch_cloud_shards
 
@@ -71,6 +73,7 @@ def tasks_from_tiers(pack):
     fixture needs its own consumed record before analysis.
     """
     tasks = []
+    seen = set()
     for tier in _tiers_from_pack(pack):
         if not isinstance(tier, dict):
             raise ValueError("pack tier must be a dict, got %r"
@@ -98,16 +101,96 @@ def tasks_from_tiers(pack):
                     % (tier_name, index))
             field = entry.get("field") or TIER_FIELDS.get(
                 tier_name, tier_name or "unknown")
+            # Stable identity: tier, fixture, side, field and the
+            # exact query digest, never the entry index. Reorder or
+            # fixture expansion between early and main passes keeps
+            # the same question under the same task, and a different
+            # question can never inherit a consumed identity.
+            digest = hashlib.sha256(
+                str(entry["query"]).encode("utf-8")).hexdigest()[:12]
+            task_id = "%s:%s:%s:%s:%s" % (
+                tier_name or field, event_id,
+                entry.get("side") or "-", field, digest)
+            if task_id in seen:
+                # Duplicate exact entry: one task per fixture
+                # question is the unit analysis consumes.
+                continue
+            seen.add(task_id)
             tasks.append({
-                "task_id": "%s:%s:%s:%s" % (
-                    tier_name or field, event_id,
-                    entry.get("side") or "-", index),
+                "task_id": task_id,
                 "event_id": event_id,
                 "field": str(field),
                 "side": entry.get("side"),
                 "query": str(entry["query"]),
             })
     return tasks
+
+
+def expand_job(job, pack):
+    """Merge a later pack into the saved job, fixture expansion safe.
+
+    New fixture tasks enter pending. Existing tasks keep state,
+    attempts and reason, so consumed work is never redone and never
+    transferred to a different question. Tasks absent from the new
+    pack are retained and named, never deleted silently, and still
+    gate analysis. Pack excluded_fixtures become named
+    unavailable_named tasks when the event has no task yet, so an
+    exclusion is census visible instead of a silent drop. Returns
+    added, retained and excluded event ids for the census.
+    """
+    incoming = tasks_from_tiers(pack)
+    incoming_ids = {t["task_id"] for t in incoming}
+    added = []
+    for task in incoming:
+        if task["task_id"] in job.tasks:
+            continue
+        job.tasks[task["task_id"]] = {
+            "task_id": task["task_id"], "event_id": task["event_id"],
+            "field": task["field"], "side": task.get("side"),
+            "query": task["query"], "state": "pending",
+            "attempts": 0, "last_owner": None, "reason": None,
+        }
+        added.append(task["event_id"])
+    retained = sorted({t["event_id"] for t in job.tasks.values()
+                       if t["task_id"] not in incoming_ids
+                       and t["state"] != "unavailable_named"})
+    excluded = []
+    raw_excluded = pack.get("excluded_fixtures") if isinstance(
+        pack, dict) else None
+    if raw_excluded is not None:
+        if not isinstance(raw_excluded, list):
+            raise ValueError(
+                "pack excluded_fixtures must be a list, got %r"
+                % (type(raw_excluded).__name__,))
+        known_events = {t["event_id"] for t in job.tasks.values()}
+        for index, item in enumerate(raw_excluded):
+            if isinstance(item, dict):
+                event_id = str(item.get("eventId")
+                               or item.get("event_id") or "")
+                reason = str(item.get("reason")
+                             or "pack_excluded_fixture")
+            else:
+                event_id, reason = str(item or ""), "pack_excluded_fixture"
+            if not event_id:
+                raise ValueError(
+                    "pack excluded_fixtures entry %d has no eventId"
+                    % index)
+            if event_id in known_events:
+                continue
+            task_id = "excluded:%s" % event_id
+            job.tasks[task_id] = {
+                "task_id": task_id, "event_id": event_id,
+                "field": "excluded", "side": None,
+                "query": "excluded fixture %s" % event_id,
+                "state": "unavailable_named", "attempts": 0,
+                "last_owner": None, "reason": reason,
+            }
+            known_events.add(event_id)
+            excluded.append(event_id)
+    return {"added_event_ids": sorted(set(added)),
+            "retained_event_ids": retained,
+            "excluded_event_ids": sorted(set(excluded)),
+            "added_tasks": len(added)}
 
 
 def _batch_tiers(batch):
@@ -138,6 +221,10 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                              batch_size=batch_size,
                              pace_seconds=pace_seconds,
                              lease_seconds=lease_seconds)
+    else:
+        # Early to main expansion cannot be skipped by handing in
+        # the saved job: new fixtures enter pending before claiming.
+        expand_job(job, tiers)
     claim = job.claim(agent_id, now)
     if not claim["claimed"]:
         return {"claimed": False, "owner": claim["owner"],
