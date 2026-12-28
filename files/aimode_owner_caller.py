@@ -152,7 +152,12 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                              lease_seconds=lease_seconds,
                              max_batches=max_batches, job=job,
                              max_attempts=None,
-                             missing_reason="evidence_not_yet_gathered")
+                             missing_reason="evidence_not_yet_gathered",
+                             # Evidence was gathered by the shard
+                             # driving agent. Ingest spends no new
+                             # cloud queries, so it never inflates
+                             # the efficiency measure.
+                             count_queries=False)
     if not result["claimed"]:
         return {"exit_code": 3, "claimed": False,
                 "owner": result["owner"],
@@ -285,6 +290,13 @@ def _print_result(result):
             "%s=%d" % (stage, funnel.get(stage, 0))
             for stage in ("answered", "accepted", "joined",
                           "consumed", "affected"))))
+    efficiency = census.get("efficiency") or {}
+    print("efficiency: queries_sent_total=%d consumed_tasks=%d "
+          "queries_per_consumed_task=%r basis=%s" % (
+              efficiency.get("queries_sent_total", 0),
+              efficiency.get("consumed_tasks", 0),
+              efficiency.get("queries_per_consumed_task"),
+              efficiency.get("basis")))
     gate = result["gate"]
     if gate["state"] == "ready":
         print("analysis gate ready: every owner task terminal")

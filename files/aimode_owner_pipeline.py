@@ -215,7 +215,8 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                     runner, now=None, pace_seconds=60, batch_size=6,
                     lease_seconds=300, max_batches=None, job=None,
                     max_attempts=3, sleeper=None,
-                    missing_reason="shard_dropped_or_empty"):
+                    missing_reason="shard_dropped_or_empty",
+                    count_queries=True):
     """Claim the daily job and drive paced batches through shards.
 
     A live lease held by another agent returns claimed false with the
@@ -239,7 +240,10 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
     named and never terminalises, for callers ingesting evidence
     already gathered where absence proves nothing about availability. Each exact query is sent
     once per call however many tasks share it, and every sharing
-    task records the same verbatim answer.
+    task records the same verbatim answer. Unique queries sent
+    count into the saved job efficiency totals unless
+    count_queries is False, for evidence ingest that spends no
+    new cloud queries.
     """
     if max_attempts is not None and max_attempts < 1:
         raise ValueError("max_attempts must be at least 1 or None")
@@ -331,6 +335,18 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
         result = {"answers": {}, "blocked_shards": 0}
         if unique:
             queries_sent += len(unique)
+            if count_queries:
+                # Spend is recorded before dispatch: a blocked or
+                # dropped query still cost the cloud query. Field
+                # attribution follows the unique task sent, so a
+                # query shared across fields counts once overall
+                # under that one field, a named limit.
+                field_counts = {}
+                for task in unique:
+                    field_counts[task["field"]] = (
+                        field_counts.get(task["field"], 0) + 1)
+                job.note_queries_sent(agent_id, field_counts,
+                                      read_clock(), batches=1)
             result = dispatch_cloud_shards(
                 _batch_tiers(unique), runner,
                 shard_size=len(unique))
@@ -409,6 +425,11 @@ def save_job(job):
         "next_allowed_at": job.next_allowed_at,
         "stop_reason": job.stop_reason,
         "lease_epoch": getattr(job, "lease_epoch", 0),
+        "efficiency": {
+            "queries_sent_total": job.queries_sent_total,
+            "batches_total": job.batches_total,
+            "queries_sent_by_field": dict(job.queries_sent_by_field),
+        },
         "tasks": [dict(task) for task in job.tasks.values()],
     }
 
@@ -439,6 +460,34 @@ def load_job(record):
     job.next_allowed_at = record.get("next_allowed_at")
     job.stop_reason = record.get("stop_reason")
     job.lease_epoch = record.get("lease_epoch", 0)
+    # Older saved records have no efficiency counters. Zero is the
+    # recorded truth from this head, never backfilled from attempts,
+    # which also count evidence ingest runs that spent nothing.
+    efficiency = record.get("efficiency") or {}
+    if not isinstance(efficiency, dict):
+        raise ValueError("saved efficiency record is not a dict")
+    for name in ("queries_sent_total", "batches_total"):
+        value = efficiency.get(name, 0)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or value < 0:
+            raise ValueError(
+                "saved efficiency %s out of range: %r" % (name, value))
+        setattr(job, name, value)
+    by_field = efficiency.get("queries_sent_by_field") or {}
+    if not isinstance(by_field, dict):
+        raise ValueError("saved efficiency by field is not a dict")
+    for field, value in by_field.items():
+        if not isinstance(field, str) or not field \
+                or isinstance(value, bool) \
+                or not isinstance(value, int) or value < 0:
+            raise ValueError(
+                "saved efficiency field %r out of range: %r"
+                % (field, value))
+    if sum(by_field.values()) != job.queries_sent_total:
+        raise ValueError(
+            "saved efficiency total %r disagrees with by field %r"
+            % (job.queries_sent_total, by_field))
+    job.queries_sent_by_field = dict(by_field)
     return job
 
 
