@@ -15,12 +15,20 @@ through a pull request. The repo checkout must be clean for manifest
 files and not behind origin/main, or the sync refuses by name.
 After copying, every hash is verified and the immutable release is
 recorded, so preflight check (h) compares against this exact tree.
+
+Every copy here, backup and test sync included, goes through
+the guarded copy in sync_run_folder: a hardlink or symlink
+source refuses by name, and the destination is an exclusive
+temp file renamed over the name inside a parent folder opened
+without following symlinks. A link planted at a backup or
+test destination name is replaced itself, never truncated
+through, and the backup folder is created exclusively so a
+planted folder at the predictable stamp name is skipped, not
+written into.
 """
 import argparse
-import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -29,14 +37,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import sync_run_folder  # noqa: E402
-
-
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _manifest_names(repo_dir):
@@ -100,33 +100,65 @@ def sync_tests(repo_dir, live_dir):
     live_tests = os.path.join(live_dir, "tests")
     if not os.path.isdir(repo_tests):
         return copied, removed
-    os.makedirs(live_tests, exist_ok=True)
+    # A planted symlink at live/tests would send the stale
+    # removal and every copy below outside the live folder.
+    # Refuse by name; the guarded copy walks components below
+    # live_dir without following symlinks as the second line.
+    if os.path.islink(live_tests):
+        raise OSError(
+            "live tests folder is a symlink, refusing test sync: "
+            + live_tests)
     repo_names = set()
     for name in sorted(os.listdir(repo_tests)):
         src = os.path.join(repo_tests, name)
-        if os.path.isfile(src) and name.endswith(".py"):
+        if os.path.lexists(src) and name.endswith(".py") \
+                and not os.path.isdir(src):
+            # Same name guard as the manifest: a test name is a
+            # plain file name, never a path out of the folder.
+            sync_run_folder.validate_manifest_names([name])
             repo_names.add(name)
-            dst = os.path.join(live_tests, name)
-            if not os.path.isfile(dst) or _sha256(src) != _sha256(dst):
-                shutil.copy2(src, dst)
+            # Hash through the guarded open. A linked source
+            # refuses here by name; a linked or missing live
+            # copy simply needs the copy, whose rename swaps
+            # the entry and leaves any outside target untouched.
+            src_digest = sync_run_folder.hash_guarded(
+                repo_dir, "tests/" + name)
+            try:
+                dst_digest = sync_run_folder.hash_guarded(
+                    live_dir, "tests/" + name)
+            except OSError:
+                dst_digest = None
+            if dst_digest != src_digest:
+                sync_run_folder.copy_guarded(
+                    repo_dir, "tests/" + name, live_dir)
                 copied.append("tests/" + name)
-    for name in sorted(os.listdir(live_tests)):
-        if name.endswith(".py") and name not in repo_names:
-            os.unlink(os.path.join(live_tests, name))
-            removed.append("tests/" + name)
+    if os.path.isdir(live_tests):
+        for name in sorted(os.listdir(live_tests)):
+            if name.endswith(".py") and name not in repo_names:
+                # Unlink removes the entry itself, never the
+                # target of a link, so stale removal is safe.
+                os.unlink(os.path.join(live_tests, name))
+                removed.append("tests/" + name)
     repo_fixtures = os.path.join(repo_tests, "fixtures")
     if os.path.isdir(repo_fixtures):
         for base, _dirs, names in os.walk(repo_fixtures):
             for name in sorted(names):
                 src = os.path.join(base, name)
-                rel = os.path.relpath(src, repo_dir)
-                dst = os.path.join(live_dir, rel)
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                if not os.path.isfile(dst) or _sha256(src) != _sha256(dst):
-                    shutil.copy2(src, dst)
+                rel = os.path.relpath(src, repo_dir).replace(
+                    os.sep, "/")
+                sync_run_folder.validate_manifest_names([rel])
+                src_digest = sync_run_folder.hash_guarded(
+                    repo_dir, rel)
+                try:
+                    dst_digest = sync_run_folder.hash_guarded(
+                        live_dir, rel)
+                except OSError:
+                    dst_digest = None
+                if dst_digest != src_digest:
+                    sync_run_folder.copy_guarded(
+                        repo_dir, rel, live_dir)
                     copied.append(rel)
     return copied, removed
-
 
 def sync_live(repo_dir, live_dir, check_repo_state=True):
     """Copy manifest set repo to live. Returns (ok, failures, report)."""
@@ -158,24 +190,50 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
     drifted = []
     for name in names:
         live_path = os.path.join(live_dir, name)
-        if os.path.isfile(live_path) and _sha256(live_path) != _sha256(
-                os.path.join(repo_dir, name)):
+        if not os.path.lexists(live_path):
+            continue
+        try:
+            repo_digest = sync_run_folder.hash_guarded(repo_dir, name)
+        except OSError as exc:
+            return False, ["cannot read repo source: %s" % exc], report
+        try:
+            live_digest = sync_run_folder.hash_guarded(live_dir, name)
+        except OSError:
+            # A linked live file cannot be hashed through the
+            # guard, so it counts as drifted and the backup
+            # copy below refuses it by name before any replace.
+            live_digest = None
+        if live_digest != repo_digest:
             drifted.append(name)
     if drifted:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        backup_dir = os.path.join(
-            os.path.dirname(live_dir),
-            "live-drift-backup-" + stamp)
-        suffix = 1
-        while os.path.exists(backup_dir):
-            suffix += 1
-            backup_dir = os.path.join(
+        # Create the backup folder exclusively. A folder or
+        # link already sitting at the predictable stamp name
+        # is skipped for the next suffix, never written into,
+        # so a planted symlink there cannot redirect the
+        # backup outside.
+        backup_dir = None
+        for suffix in range(1, 1000):
+            candidate = os.path.join(
                 os.path.dirname(live_dir),
-                "live-drift-backup-%s-%d" % (stamp, suffix))
-        for name in drifted:
-            dst = os.path.join(backup_dir, name)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(os.path.join(live_dir, name), dst)
+                "live-drift-backup-" + stamp
+                + ("" if suffix == 1 else "-%d" % suffix))
+            try:
+                os.mkdir(candidate)
+                backup_dir = candidate
+                break
+            except FileExistsError:
+                continue
+        if backup_dir is None:
+            return False, ["cannot create a fresh backup folder "
+                           "beside " + live_dir], report
+        try:
+            for name in drifted:
+                sync_run_folder.copy_guarded(
+                    live_dir, name, backup_dir)
+        except (OSError, ValueError) as exc:
+            return False, ["cannot back up drifted live file: %s"
+                           % exc], report
         report["backup_dir"] = backup_dir
         report["backed_up"] = drifted
 
@@ -188,7 +246,10 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
     report["copied"] = copied
     if not ok:
         return False, failures, report
-    tests_copied, tests_removed = sync_tests(repo_dir, live_dir)
+    try:
+        tests_copied, tests_removed = sync_tests(repo_dir, live_dir)
+    except (OSError, ValueError) as exc:
+        return False, ["test sync refused: %s" % exc], report
     report["tests_copied"] = tests_copied
     report["tests_removed"] = tests_removed
 

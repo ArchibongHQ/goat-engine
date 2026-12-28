@@ -42,15 +42,28 @@ path component may be a symlink. A name that escapes either
 folder by spelling or by symlink refuses by name before any
 write, so a corrupted manifest cannot read or overwrite files
 outside the two folders it was handed.
+
+The guard runs once, so the copy itself is guarded too. A
+source file is opened without following a final symlink and
+refused when its link count is above one, because a hardlink
+inside the folder would otherwise read an outside file into
+the copy wearing a gate module name. Destination parents are
+walked one component at a time without following symlinks,
+the temp file is created exclusively in that folder, and the
+rename swaps the directory entry, so a link planted at the
+destination name is replaced itself and the outside file it
+pointed at is never truncated. Hash reads use the same
+guarded open, so check-only mode cannot bless an outside
+inode that happens to carry matching bytes.
 """
 import argparse
 import hashlib
 import json
 import os
 import re
-import shutil
+import secrets
+import stat as stat_mod
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MANIFEST = os.path.join(HERE, "gate_modules_manifest.json")
@@ -134,6 +147,187 @@ def path_failures(names, live_dir, run_dir):
     return failures
 
 
+# Guarded copy primitives, shared with sync_live_from_repo so
+# the backup copy and the test sync cannot drift back to a
+# plain open of the destination name. The root folder itself
+# is the caller's choice and may be a symlink; every component
+# below it is opened without following a symlink where the
+# platform supports dir_fd, so a component swapped after the
+# path_failures guard still refuses at copy time.
+_DIR_FD = hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+
+
+def _open_parent(root, name, create=False):
+    """Open the parent folder of name below root, guarded.
+
+    Returns (dir_fd, basename). With dir_fd support each
+    component is opened O_DIRECTORY and O_NOFOLLOW relative
+    to the previous one, and create makes missing components
+    with mkdir relative to the same descriptor, so no swapped
+    symlink component is ever followed. Without dir_fd the
+    components are checked with lstat and the parent path is
+    returned instead of a descriptor; that fallback leaves a
+    narrow swap window and is named as such in lane 4467.
+    """
+    parts = name.split("/")
+    parent_parts, base = parts[:-1], parts[-1]
+    if not _DIR_FD:
+        probe = root
+        for part in parent_parts:
+            probe = os.path.join(probe, part)
+            if os.path.islink(probe):
+                raise OSError(
+                    f"destination parent symlink refuses sync: {name}")
+            if create:
+                os.makedirs(probe, exist_ok=True)
+        return (os.path.join(root, *parent_parts)
+                if parent_parts else root), base
+    if create:
+        os.makedirs(root, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parent_parts:
+            if create:
+                try:
+                    os.mkdir(part, 0o777, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nxt = os.open(part,
+                          os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                          dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, base
+
+
+def _close_parent(parent):
+    if _DIR_FD and isinstance(parent, int):
+        os.close(parent)
+
+
+def open_guarded_source(root, name):
+    """Open name below root for reading, refusing links.
+
+    The final component is opened without following a symlink
+    and the opened file must be a regular file with link
+    count one. A hardlink to an outside file and a symlink
+    swapped in after the guard both refuse by name, and the
+    descriptor returned is the inode that was checked, so
+    the caller hashes and copies exactly that inode.
+    Returns (file object, stat result). Caller closes.
+    """
+    validate_manifest_names([name])
+    parent, base = _open_parent(root, name)
+    try:
+        if _DIR_FD:
+            fd = os.open(base, os.O_RDONLY | os.O_NOFOLLOW,
+                         dir_fd=parent)
+        else:
+            path = os.path.join(parent, base)
+            before = os.lstat(path)
+            if stat_mod.S_ISLNK(before.st_mode):
+                raise OSError(f"source symlink refuses sync: {name}")
+            fd = os.open(path, os.O_RDONLY)
+            after = os.fstat(fd)
+            if (before.st_dev, before.st_ino) != \
+                    (after.st_dev, after.st_ino):
+                os.close(fd)
+                raise OSError(
+                    f"source swapped during open refuses sync: {name}")
+    finally:
+        _close_parent(parent)
+    st = os.fstat(fd)
+    if not stat_mod.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise OSError(f"source is not a regular file: {name}")
+    if st.st_nlink > 1:
+        os.close(fd)
+        raise OSError(
+            f"source hardlink (link count {st.st_nlink}) "
+            f"refuses sync: {name}")
+    return os.fdopen(fd, "rb"), st
+
+
+def hash_guarded(root, name):
+    """sha256 of name below root through the guarded open."""
+    h = hashlib.sha256()
+    with open_guarded_source(root, name)[0] as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def copy_guarded(src_root, src_name, dst_root, dst_name=None):
+    """Copy one named file between folders, guarded both sides.
+
+    Source reads through open_guarded_source. The destination
+    temp file is created exclusively in the guarded parent
+    folder, carries the source permission bits exactly, and
+    is renamed over the destination name inside that folder,
+    so a hardlink or symlink planted at the destination name
+    is replaced itself and its outside target is untouched.
+    Returns the sha256 of the bytes copied.
+    """
+    dst_name = dst_name or src_name
+    validate_manifest_names([dst_name])
+    inp, st = open_guarded_source(src_root, src_name)
+    parent, base = _open_parent(dst_root, dst_name, create=True)
+    tmp_name = None
+    try:
+        h = hashlib.sha256()
+        for _ in range(100):
+            tmp_name = ".sync-" + secrets.token_hex(8)
+            try:
+                if _DIR_FD:
+                    fd = os.open(tmp_name,
+                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                 0o600, dir_fd=parent)
+                else:
+                    fd = os.open(os.path.join(parent, tmp_name),
+                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                 0o600)
+                break
+            except FileExistsError:
+                tmp_name = None
+        if tmp_name is None:
+            raise OSError(f"cannot create temp file for: {dst_name}")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                for chunk in iter(lambda: inp.read(1 << 20), b""):
+                    h.update(chunk)
+                    out.write(chunk)
+            # mkstemp shape: the temp starts mode 0600, so carry
+            # the source permission bits across exactly, never
+            # widened beyond the source mode, before the rename.
+            if _DIR_FD:
+                os.chmod(tmp_name, st.st_mode & 0o7777,
+                         dir_fd=parent)
+                os.replace(tmp_name, base, src_dir_fd=parent,
+                           dst_dir_fd=parent)
+            else:
+                os.chmod(os.path.join(parent, tmp_name),
+                         st.st_mode & 0o7777)
+                os.replace(os.path.join(parent, tmp_name),
+                           os.path.join(parent, base))
+            tmp_name = None
+        finally:
+            if tmp_name is not None:
+                try:
+                    if _DIR_FD:
+                        os.unlink(tmp_name, dir_fd=parent)
+                    else:
+                        os.unlink(os.path.join(parent, tmp_name))
+                except OSError:
+                    pass
+        return h.hexdigest()
+    finally:
+        inp.close()
+        _close_parent(parent)
+
+
 def load_manifest(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -196,39 +390,26 @@ def sync(live_dir, run_dir, manifest_path, check_only=False,
     extra = [RELEASE_RECORD_NAME] if os.path.isfile(
         os.path.join(live_dir, RELEASE_RECORD_NAME)) else []
     for name in names + extra:
-        src = os.path.join(live_dir, name)
         dst = os.path.join(run_dir, name)
         try:
             if not check_only:
-                os.makedirs(os.path.dirname(dst) or run_dir, exist_ok=True)
-                fd, tmp = tempfile.mkstemp(prefix=".sync-",
-                                           dir=os.path.dirname(dst) or run_dir)
-                try:
-                    with os.fdopen(fd, "wb") as out:
-                        with open(src, "rb") as inp:
-                            shutil.copyfileobj(inp, out)
-                    # mkstemp creates mode 0600, so without this the
-                    # synced copy loses the executable bit and the
-                    # wrapper and CLI entrypoints arrive correct but
-                    # not executable. Carry the source permission
-                    # bits across exactly, never widened beyond the
-                    # source mode, before the atomic replace.
-                    os.chmod(tmp, os.stat(src).st_mode & 0o7777)
-                    os.replace(tmp, dst)
-                except BaseException:
-                    try:
-                        os.unlink(tmp)
-                    except OSError:
-                        pass
-                    raise
+                # Guarded copy: the source inode checked is the
+                # inode copied, a hardlink source refuses by
+                # name, and the destination rename swaps the
+                # entry inside a parent folder opened without
+                # following symlinks, so a swap after the guard
+                # above still cannot read or write outside.
+                digest = copy_guarded(live_dir, name, run_dir)
                 copied.append(name)
-            if not os.path.isfile(dst):
+            else:
+                digest = hash_guarded(live_dir, name)
+            if not os.path.lexists(dst):
                 failures.append(f"missing in run folder {run_dir}: {name}")
                 continue
-            if sha256_file(src) != sha256_file(dst):
+            if digest != hash_guarded(run_dir, name):
                 failures.append(
                     f"hash mismatch after sync (live vs run folder): {name}")
-        except OSError as e:
+        except (OSError, ValueError) as e:
             failures.append(f"cannot sync {name} -> {dst}: {e}")
     return (not failures), failures, copied
 
