@@ -35,7 +35,11 @@
 // inside the scan root, destructured, as a namespace, through a
 // promise variable, inside a then callback or as a parenthesized
 // awaited member, so loading the placeholder half dynamically
-// cannot hide a site either.
+// cannot hide a site either. A require scan also follows a relative
+// CommonJS require inside the scan root, destructured, as a
+// namespace, as a member or inline, with CommonJS export shapes in
+// the defining file, so loading the placeholder half through
+// CommonJS cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of parameter or
 // call-result values, a computed key built from a call, a parameter,
@@ -44,9 +48,8 @@
 // it, or mutating through a nested call or a returned object, an
 // alias passed through a function call or returned from one, a
 // deletion that removes placeholder evidence from a shape another
-// scan already counted, an import that escapes the scan root, a
-// computed dynamic import path, and a CommonJS require are not
-// seen, and a brace
+// scan already counted, an import that escapes the scan root, and a
+// computed dynamic import or require path are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -89,7 +92,7 @@ const BLOCK_SUCCESS = /\bstatus\s*:\s*['"]success['"]/;
 const BLOCK_SENT_FALSE = /\bsent\s*:\s*false\b/;
 
 function isProductionFile(name) {
-  return /\.(?:mjs|js)$/.test(name)
+  return /\.(?:mjs|cjs|js)$/.test(name)
     && !name.includes('.test.')
     && name !== 'placeholder-census.mjs';
 }
@@ -668,10 +671,11 @@ function resolveImport(spec, fromPath, rootDir) {
   if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
   const base = resolve(dirname(fromPath), spec);
   const root = resolve(rootDir);
-  const candidates = /\.(?:mjs|js)$/.test(base)
+  const candidates = /\.(?:mjs|cjs|js)$/.test(base)
     ? [base]
-    : [base, `${base}.mjs`, `${base}.js`,
-      join(base, 'index.mjs'), join(base, 'index.js')];
+    : [base, `${base}.mjs`, `${base}.cjs`, `${base}.js`,
+      join(base, 'index.mjs'), join(base, 'index.cjs'),
+      join(base, 'index.js')];
   for (const candidate of candidates) {
     if (candidate !== root && !candidate.startsWith(root + sep)) continue;
     if (existsSync(candidate)) return candidate;
@@ -814,7 +818,89 @@ function exportedBindings(path, rootDir, seen = new Set()) {
       }
     }
   }
-  return { definitions, helpers };
+  // CommonJS export shapes bind the same evidence: a member
+  // assignment on exports or module.exports, an exports object
+  // literal with plain or renamed entries, and a whole
+  // module.exports assignment of a plain name, an object literal, a
+  // helper or a require re-export. A whole assignment also marks
+  // the module so a plain require binding reads the default
+  // evidence directly, the way CommonJS returns it.
+  let cjsWhole = false;
+  const bindValue = (exportName, at) => {
+    const rest = text.slice(at);
+    const required = rest.match(/^require\s*\(\s*['"]([^'"]+)['"]\s*\)(?:\.([A-Za-z_$][\w$]*))?/);
+    if (required) {
+      const target = resolveImport(required[1], path, rootDir);
+      if (!target) return;
+      const far = exportedBindings(target, rootDir, new Set(seen));
+      if (required[2]) {
+        if (far.definitions.has(required[2])) definitions.set(exportName, far.definitions.get(required[2]));
+        if (far.helpers.has(required[2])) helpers.set(exportName, far.helpers.get(required[2]));
+        return;
+      }
+      for (const [name, evidence] of far.definitions) {
+        definitions.set(exportName === 'default' ? name : `${exportName}.${name}`, evidence);
+      }
+      for (const [name, helper] of far.helpers) {
+        helpers.set(exportName === 'default' ? name : `${exportName}.${name}`, helper);
+      }
+      if (exportName === 'default' && far.cjsWhole) cjsWhole = true;
+      return;
+    }
+    if (rest.startsWith('{')) {
+      const block = blocks.find(([cs]) => cs === at);
+      if (!block) return;
+      if (exportName === 'default') {
+        // An exports object literal names its entries, it is not a
+        // whole-module base, so each entry binds under its own name.
+        let cursor = block[0] + 1;
+        for (const entry of callArguments(text, block[0]) ?? []) {
+          const entryAt = text.indexOf(entry, cursor);
+          cursor = entryAt + entry.length;
+          const method = entry.match(/^(?:async\s+)?([A-Za-z_$][\w$]*)\s*\(/);
+          const renamed = entry.match(/^([A-Za-z_$][\w$]*)\s*:\s*/);
+          if (renamed) bindValue(renamed[1], entryAt + renamed[0].length);
+          else if (method) bindValue(method[1], entryAt);
+          else if (/^[A-Za-z_$][\w$]*$/.test(entry)) bind(entry, entry);
+        }
+        return;
+      }
+      const own = ownEvidence(text, blocks, block[0], block[1]);
+      definitions.set(exportName, `${own}\n${spreadEvidence(own, local)}`);
+      return;
+    }
+    const helper = rest.match(/^(?:async\s*)?(?:function\s*(?:[A-Za-z_$][\w$]*)?\s*|[A-Za-z_$][\w$]*\s*)?\(([^)]*)\)\s*(?:=>\s*)?\{/);
+    if (helper) {
+      const params = helper[1].split(',').map((part) => part.trim().split('=')[0].trim())
+        .filter((part) => /^[A-Za-z_$][\w$]*$/.test(part));
+      const start = at + helper[0].length - 1;
+      const block = blocks.find(([cs]) => cs === start);
+      if (params.length > 0 && block) {
+        const writes = helperWrites(text.slice(block[0], block[1] + 1), params[0]);
+        if (writes.length > 0) {
+          helpers.set(exportName, {
+            name: exportName, params, writes, declaration: true,
+            at: -1, bodyStart: -1, bodyEnd: -1,
+          });
+        }
+      }
+      return;
+    }
+    const plain = rest.match(/^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*(?=[;,})]|$)/);
+    if (plain) bind(exportName, plain[1]);
+  };
+  for (const match of text.matchAll(/\b(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+    bindValue(match[1], match.index + match[0].length);
+  }
+  for (const match of text.matchAll(/\bmodule\.exports\s*=\s*/g)) {
+    const at = match.index + match[0].length;
+    const rest = text.slice(at);
+    // An object literal exports named entries. Anything else is the
+    // whole module value a plain require binding receives.
+    if (!rest.startsWith('{')) cjsWhole = true;
+    bindValue('default', at);
+  }
+  return { definitions, helpers, cjsWhole };
 }
 
 // Object evidence and helper writes one file imports, under the
@@ -835,6 +921,10 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
   };
   const bindNamespace = (far, localName) => {
     namespaces.set(localName, far);
+    // A whole-module CommonJS value is what a plain require
+    // binding receives, so spreading or calling the binding itself
+    // reads the default evidence.
+    if (far.cjsWhole) bind(far, 'default', localName);
     for (const name of new Set([...far.definitions.keys(), ...far.helpers.keys()])) {
       bind(far, name, `${localName}.${name}`);
     }
@@ -921,23 +1011,59 @@ function importedBindings(text, path, rootDir, seen = new Set()) {
       bindNamespace(far, match[3] ?? match[4]);
     }
   }
-  // A destructure or member alias off a bound namespace carries the
-  // exported evidence under the plain local name.
-  for (const [localName, far] of namespaces) {
+  // A require of a plain relative string literal binds the same
+  // evidence as an import. The call rewrites to a synthetic
+  // namespace name in the text the spread and mutation scans see,
+  // so a destructure, a namespace binding, a member alias and an
+  // inline member spread or helper call all read through the same
+  // namespace paths below. A computed path, a missing file and a
+  // path escaping the root bind nothing and stay as written.
+  // Comments are already blanked, so a require named in prose binds
+  // nothing either.
+  let rewritten = text;
+  let requireCounter = 0;
+  rewritten = rewritten.replace(
+    /(^|[^\w$.]|\.\.\.\s*)require\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    (whole, prefix, spec) => {
+      const far = farFor(spec);
+      if (!far) return whole;
+      let localName = `__requireImport${requireCounter}`;
+      requireCounter += 1;
+      while (text.includes(localName)) {
+        localName = `__requireImport${requireCounter}`;
+        requireCounter += 1;
+      }
+      bindNamespace(far, localName);
+      return prefix + localName;
+    },
+  );
+  // A destructure, member alias or plain alias off a bound
+  // namespace carries the exported evidence under the plain local
+  // name.
+  const namespaceQueue = [...namespaces];
+  for (let queueAt = 0; queueAt < namespaceQueue.length; queueAt += 1) {
+    const [localName, far] = namespaceQueue[queueAt];
     const escaped = localName.replace(/\./g, '\\.');
     const fromNamespace = new RegExp(
       String.raw`\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${escaped}\b`, 'g');
-    for (const match of text.matchAll(fromNamespace)) {
+    for (const match of rewritten.matchAll(fromNamespace)) {
       for (const { from, to } of parseDestructureList(match[1])) bind(far, from, to);
     }
     const memberAlias = new RegExp(
       String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${escaped}\.([A-Za-z_$][\w$]*)\b`, 'g');
-    for (const match of text.matchAll(memberAlias)) bind(far, match[2], match[1]);
+    for (const match of rewritten.matchAll(memberAlias)) bind(far, match[2], match[1]);
+    const plainAlias = new RegExp(
+      String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${escaped}\s*(?=[;,})]|$)`, 'g');
+    for (const match of rewritten.matchAll(plainAlias)) {
+      if (match[1] !== localName && !namespaces.has(match[1])) {
+        bindNamespace(far, match[1]);
+        namespaceQueue.push([match[1], far]);
+      }
+    }
   }
   // A parenthesized awaited member reads through a synthetic
   // namespace name in the rewritten text the spread and mutation
   // scans see, so spreading or calling it counts the same way.
-  let rewritten = text;
   let counter = 0;
   rewritten = rewritten.replace(
     /\(\s*await\s+import\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\)/g,
