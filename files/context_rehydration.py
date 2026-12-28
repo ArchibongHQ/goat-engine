@@ -62,6 +62,32 @@ RESTRICTION_WORDS = re.compile(
     r"|\b(at most|no more than|at least|upper bound|lower bound)\b",
     re.IGNORECASE,
 )
+# The same listed restriction words as finite forms, plus the
+# prefix families the pattern above spells with a word tail, so a
+# joined shape whose digit positions each match either reading of
+# that digit can judge per position against the list. This tuple
+# and RESTRICTION_WORDS name one list in two shapes and change
+# together, never one without the other.
+RESTRICTION_WORD_FORMS = (
+    "cap", "caps", "capped", "capping", "limit", "limits",
+    "limited", "limiting", "filter", "filters", "filtered",
+    "filtering", "exclude", "excludes", "excluded", "excluding",
+    "exclusion", "exclusions", "watchlist", "watchlists",
+    "fence", "fences", "fenced", "block", "blocks", "blocked",
+    "blocking", "ban", "bans", "banned", "threshold",
+    "thresholds", "ceiling", "ceilings", "floor", "floors",
+    "maximum", "max", "never", "only", "drop", "drops",
+    "dropped", "dropping", "skip", "skips", "skipped", "quota",
+    "quotas", "trim", "trims", "trimmed", "shrink", "shrinks",
+    "shrunk", "omit", "omits", "omitted", "remove", "removes",
+    "removed", "ineligible", "cutoff", "cutoffs", "veto",
+    "vetoes", "vetoed", "atmost", "nomorethan", "atleast",
+    "upperbound", "lowerbound",
+)
+RESTRICTION_WORD_PREFIXES = (
+    "demot", "restrict", "blacklist", "discard", "reject",
+    "disallow",
+)
 # A deferral reason must name what it waits on. "Later" is a dropped
 # directive wearing a reason costume.
 # Shape only: the reason must name a dependency or proof in a phrase,
@@ -516,11 +542,44 @@ PLACEHOLDER_OWNER_TOKENS = frozenset({
     "unassigned", "someone", "anyone", "somebody", "anybody",
     "whoever", "pending", "vacant",
 })
+# Placeholder tokens with the plural inflections _is_placeholder_token
+# accepts, as finite forms for the same per position judging.
+PLACEHOLDER_OWNER_FORMS = tuple(
+    form for token in sorted(PLACEHOLDER_OWNER_TOKENS)
+    for form in (token, token + "s", token + "es") + (
+        (token[:-1] + "ies",) if token.endswith("y") else ()))
 PLACEHOLDER_OWNER_PHRASES = (
     "awaiting assignment", "awaiting confirmation",
     "not yet assigned", "not assigned", "to be named",
     "to be decided", "to confirm",
 )
+def _word_trie(words, prefixes=()):
+    """Listed words as a letter trie for per position judging.
+    A node carries a terminal mark when a listed word ends
+    there and a prefix mark when a prefix family stem ends
+    there, so one walk over a joined shape finds either with
+    each digit position read either way, and no reading is
+    ever multiplied out per digit."""
+    root = {}
+    for word in words:
+        node = root
+        for letter in word:
+            node = node.setdefault(letter, {})
+        node[""] = True
+    for stem in prefixes:
+        node = root
+        for letter in stem:
+            node = node.setdefault(letter, {})
+        node["\0"] = True
+    return root
+
+
+_RESTRICTION_TRIE = _word_trie(
+    RESTRICTION_WORD_FORMS, RESTRICTION_WORD_PREFIXES)
+_PLACEHOLDER_TRIE = _word_trie(PLACEHOLDER_OWNER_FORMS)
+_PLACEHOLDER_PHRASE_TRIE = _word_trie(
+    [phrase.replace(" ", "")
+     for phrase in PLACEHOLDER_OWNER_PHRASES])
 BARE_ROLE_OWNERS = frozenset({
     "owner", "lane", "team", "the owner", "the lane", "the team",
     "a owner", "a lane", "a team", "an owner", "an lane", "an team",
@@ -648,8 +707,12 @@ def _scan_token_streams(tokens):
     and the digit 6 spells both g and b, blockin6 and some6ody
     alike, so both readings of each judge in bounded streams
     beside the dropped one, expanded and repeated digit
-    collapsed, never a stream per digit. Honest numbered text
-    joins to no listed word on any stream."""
+    collapsed, never a stream per digit. A word where one digit
+    spells one letter early and another late, 6lockin6 or
+    b1ack11st, matches no fixed reading stream, so the per
+    position matcher below judges those joined shapes beside
+    these streams, with 9 read as q beside g there. Honest
+    numbered text joins to no listed word on any stream."""
     streams = [_letter_tokens(tokens)]
     for one_reading in ("l", "i"):
         for six_reading in ("g", "b"):
@@ -660,6 +723,188 @@ def _scan_token_streams(tokens):
                 if lookalike not in streams:
                     streams.append(lookalike)
     return tuple(streams)
+
+
+# Digit positions with both readings a reader sees: 1 spells l
+# and i, 6 spells g and b, 9 spells g and q. Every other digit
+# keeps the single reading in _DIGIT_LOOKALIKES, and 2 has none.
+_DIGIT_READINGS = {"1": "li", "6": "gb", "9": "gq"}
+
+
+def _ambiguous_chunks(tokens, collapse_limit=0):
+    """Token chunks as letter units, each unit the readings that
+    position can spell, so a joined shape judges per position
+    against a listed word: 6lockin6 spells blocking with the
+    first 6 read as b and the last as g, b1ack11st spells
+    blacklist with 1 read as l, then i, then l, and 9uota
+    spells quota with 9 read as q. With a collapse limit, a
+    repeated run that involves a digit-derived letter reads as
+    at most that many of the letter however the run is spelled,
+    alpha beside digit and digit beside alpha alike, so b1o0ck
+    and b10ock spell block at a limit of one and fl00or spells
+    floor at a limit of two. The merged run keeps only the
+    readings every unit in it shares, so 6 beside an alpha g
+    merges to g alone and can never then read as b. A repeated
+    alpha run with no digit in it never merges, so the double
+    letter in unassigned stays whole. Building is one pass over
+    the tokens, so the scan stays linear on hostile counts."""
+    units = []
+    for chunk_id, token in enumerate(tokens):
+        if token.isdigit():
+            for digit in token:
+                readings = _DIGIT_READINGS.get(digit) or \
+                    _DIGIT_LOOKALIKES.get(digit, "")
+                if readings:
+                    units.append((readings, chunk_id, True))
+        else:
+            for letter in token.rstrip("0123456789"):
+                units.append((letter, chunk_id, False))
+    if collapse_limit:
+        merged = []
+        start = 0
+        while start < len(units):
+            end = start
+            shared = units[start][0]
+            has_digit = units[start][2]
+            while end + 1 < len(units):
+                narrowed = "".join(
+                    letter for letter in shared
+                    if letter in units[end + 1][0])
+                if not narrowed:
+                    break
+                end += 1
+                shared = narrowed
+                has_digit = has_digit or units[end][2]
+            if end > start and has_digit:
+                readings = shared
+                merged.extend(
+                    [(readings, units[start][1], True)] *
+                    min(collapse_limit, end - start + 1))
+            else:
+                merged.extend(units[start:end + 1])
+            start = end + 1
+        units = merged
+    chunks = []
+    for readings, chunk_id, _digit in units:
+        if chunks and chunks[-1][0] == chunk_id:
+            chunks[-1][1].append(readings)
+        else:
+            chunks.append((chunk_id, [readings]))
+    return [tuple(chunk) for _chunk_id, chunk in chunks]
+
+
+def _ambiguous_needed(tokens):
+    """True when per position judging can add anything the fixed
+    reading streams cannot already see: a digit with both
+    readings, or a repeated run split between an alpha chunk
+    and a digit chunk. Honest hostile text with neither, zz 0
+    repeated, skips the matcher whole instead of paying for a
+    second scan that can only repeat the fixed verdict."""
+    previous = None
+    previous_digit = False
+    for token in tokens:
+        if token.isdigit():
+            if any(digit in _DIGIT_READINGS for digit in token):
+                return True
+            readings = [_DIGIT_LOOKALIKES.get(digit, "")
+                        for digit in token]
+            readings = [reading for reading in readings if reading]
+            if previous and not previous_digit and readings and \
+                    previous[-1] in readings[0]:
+                return True
+            previous = "".join(readings) or None
+            previous_digit = True
+        else:
+            alpha = token.rstrip("0123456789")
+            if previous and previous_digit and alpha and \
+                    alpha[0] in previous[-1]:
+                return True
+            previous = alpha or None
+            previous_digit = False
+    return False
+
+
+def _ambiguous_joined_hit(tokens, cap, trie):
+    """True when a joined shape inside the cap spells a listed
+    word with each digit position read either way, expanded and
+    repeated run collapsed beside each other. Adjacent chunks
+    join while the joined length stays inside the cap, every
+    chunk contributes at least one unit, and one trie walk per
+    start follows both readings of a digit position without
+    multiplying readings out, so the scan stays linear on
+    hostile token counts with no stream per digit. A collapse
+    stream identical to one already judged is skipped."""
+    if not _ambiguous_needed(tokens):
+        return False
+    seen = []
+    for collapse_limit in (0, 1, 2):
+        chunks = _ambiguous_chunks(tokens, collapse_limit)
+        if chunks in seen:
+            continue
+        seen.append(chunks)
+        for start in range(len(chunks)):
+            nodes = [trie]
+            prefix_seen = False
+            length = 0
+            for end in range(start, len(chunks)):
+                if length + len(chunks[end]) > cap:
+                    break
+                length += len(chunks[end])
+                for unit in chunks[end]:
+                    following = []
+                    for node in nodes:
+                        for letter in unit:
+                            child = node.get(letter)
+                            if child is not None and not any(
+                                    child is kept
+                                    for kept in following):
+                                following.append(child)
+                    nodes = following
+                    if any("\0" in node for node in nodes):
+                        prefix_seen = True
+                    if not nodes and not prefix_seen:
+                        break
+                if prefix_seen or any("" in node for node in nodes):
+                    return True
+                if not nodes:
+                    break
+    return False
+
+
+def _ambiguous_phrase_hit(tokens, trie):
+    """True when a listed phrase spells flat across the units
+    with each digit position read either way, so a placeholder
+    phrase hidden by digit lookalikes still refuses. One trie
+    walk per start over the flat units, stopping at the first
+    position that cannot spell a phrase letter, and a collapse
+    stream identical to one already judged is skipped."""
+    if not _ambiguous_needed(tokens):
+        return False
+    seen = []
+    for collapse_limit in (0, 1, 2):
+        units = [unit for chunk in
+                 _ambiguous_chunks(tokens, collapse_limit)
+                 for unit in chunk]
+        if units in seen:
+            continue
+        seen.append(units)
+        for start in range(len(units)):
+            nodes = [trie]
+            for unit in units[start:start + 24]:
+                following = []
+                for node in nodes:
+                    for letter in unit:
+                        child = node.get(letter)
+                        if child is not None and not any(
+                                child is kept
+                                for kept in following):
+                            following.append(child)
+                nodes = following
+                if not nodes:
+                    break
+                if any("" in node for node in nodes):
+                    return True
+    return False
 
 
 def _answerable_owner(owner):
@@ -738,6 +983,15 @@ def _answerable_owner(owner):
                     break
                 if _is_placeholder_token(joined_token):
                     return False
+    # Per position beside the fixed streams: a placeholder word
+    # or phrase where one digit spells one letter early and
+    # another late matches no fixed reading stream, so joined
+    # shapes judge each digit position either way inside the
+    # same cap, and phrases judge flat the same way.
+    if _ambiguous_joined_hit(tokens, 13, _PLACEHOLDER_TRIE):
+        return False
+    if _ambiguous_phrase_hit(tokens, _PLACEHOLDER_PHRASE_TRIE):
+        return False
     return True
 
 
@@ -1384,7 +1638,13 @@ def _restriction_hit(text):
                 if joined_token in phrases or \
                         RESTRICTION_WORDS.fullmatch(joined_token):
                     return True
-    return False
+    # Per position beside the fixed streams: 6lockin6, b1ack11st
+    # and f11terin6 spell listed words with one digit read one
+    # way early and another late, and 9uota spells quota with 9
+    # read as q, so joined shapes judge each digit position
+    # either way inside the same cap.
+    return _ambiguous_joined_hit(
+        _owner_tokens(text), 24, _RESTRICTION_TRIE)
 
 
 def check_plan(pack, plan, now=None,

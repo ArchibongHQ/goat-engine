@@ -1873,3 +1873,71 @@ class Lane5503Fix6Test(unittest.TestCase):
             result = check_plan(
                 pack, plan, expected_pack_sha256=pack["pack_sha256"])
             self.assertEqual(result["findings"], [], owner)
+
+
+class Lane5541Fix7Test(unittest.TestCase):
+    """Lane 5530 fresh reaffirm on 19c68930: the collapse limit
+    judges the whole repeated run however its letters are spelled,
+    alpha beside digit and digit beside alpha alike, and the digit
+    9 reads as q beside g in bounded streams."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_alpha_digit_run_collapse_and_nine_q_reading(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("B1o0ck thin leagues.",
+                     "B10ock thin leagues.",
+                     "Bloo0ck thin leagues.",
+                     "Fl00or of two legs.",
+                     "9uota of two legs.",
+                     "6lockin6 thin leagues.",
+                     "B1ack11st thin leagues.",
+                     "F11terin6 thin leagues."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Room 101 booked at 5 for the team.",
+                     "Version 3 notes for 2026.",
+                     "Section 6 row 9 seat 2 for the team.",
+                     "Team 6 lead notes for 2026.",
+                     "Lane 999 coordinator writes notes."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+        for owner in ("unass1g9ned owner", "some6b0dy owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Alex Morgan", "catalogue owner",
+                      "team 6 lead", "lane 999 coordinator",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
