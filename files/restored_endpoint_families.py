@@ -45,6 +45,96 @@ from datetime import datetime, timedelta, timezone
 DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
 DECISION_WEIGHT = 0.05
 DECISION_SIGNAL_CAP = 0.15
+DUPLICATE_SOURCES_MAX = 100
+DUPLICATE_SOURCE_MAX_CHARS = 200
+REFUSED_EVENT_ID_REASON = (
+    "record refused, event identifier is not lawful text")
+VALUE_MAX_CHARS = 20000
+VALUE_MAX_NODES = 1000
+VALUE_MAX_DEPTH = 20
+
+
+def _lawful_event_id(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _value_exceeds_bound(value):
+    """True when a value payload is too large to echo whole.
+
+    Iterative walk, so a deeply nested payload cannot exhaust the
+    stack. Total text, node count, and depth are each capped. A
+    lawful small payload returns False and echoes unchanged.
+    """
+    chars = 0
+    nodes = 0
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        nodes += 1
+        if nodes > VALUE_MAX_NODES or depth > VALUE_MAX_DEPTH:
+            return True
+        if isinstance(item, str):
+            chars += len(item)
+            if chars > VALUE_MAX_CHARS:
+                return True
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    return True
+                chars += len(key)
+                if chars > VALUE_MAX_CHARS:
+                    return True
+                stack.append((child, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            stack.extend((child, depth + 1) for child in item)
+        elif isinstance(item, bool) or item is None:
+            continue
+        elif isinstance(item, (int, float)):
+            if isinstance(item, float) and item != item:
+                return True
+            if abs(item) > 10 ** 15:
+                return True
+        else:
+            return True
+    return False
+
+
+def _bounded_duplicate_source(source):
+    if isinstance(source, str):
+        return source[:DUPLICATE_SOURCE_MAX_CHARS]
+    return "non-text source refused: " + type(source).__name__
+
+
+def _bounded_echo(value, label, prefix):
+    """Bound one echo, naming type and length.
+
+    Lawful short text returns unchanged with no extra keys, so
+    lawful rows stay byte equal. Text over the duplicate bound
+    echoes its first characters with the full length named.
+    Non-text is named by type and length, never copied.
+    """
+    if value is None:
+        return None, {}
+    if isinstance(value, str):
+        if len(value) <= DUPLICATE_SOURCE_MAX_CHARS:
+            return value, {}
+        return (value[:DUPLICATE_SOURCE_MAX_CHARS],
+                {prefix + "_length": len(value),
+                 prefix + "_truncated": True})
+    try:
+        length = len(value)
+    except TypeError:
+        length = None
+    name = ("non-text " + label + " refused: "
+            + type(value).__name__)
+    if length is None:
+        return name, {}
+    return (name + " (length " + str(length) + ")",
+            {prefix + "_length": length})
+
+
+def _bounded_first_source(source):
+    return _bounded_echo(source, "source", "source")
 
 
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
@@ -196,6 +286,9 @@ def _validate_record(family_id, record, event):
         return "identity mismatch on away team"
     if record.get("value") is None:
         return "value missing"
+    if _value_exceeds_bound(record.get("value")):
+        return ("value exceeds the attachment bound, refused "
+                "rather than echoed unbounded")
     if not record.get("retrieved_at"):
         return "provenance missing retrieved time"
     if not record.get("source"):
@@ -569,12 +662,45 @@ def attach_restored_context(events, records_by_family=None,
     records_by_family = records_by_family or {}
     retrieved_at = retrieved_at or datetime.now(
         timezone.utc).isoformat()
+    retrieved_echo, retrieved_extra = _bounded_echo(
+        retrieved_at, "retrieved_at", "retrieved_at")
+    recorded_echo, recorded_extra = _bounded_echo(
+        retrieved_at, "retrieved_at", "recorded_at")
     eligible = [e for e in events if not _is_simulated(e)]
+    eligible_ids = {e.get("eventId") for e in eligible
+                    if _lawful_event_id(e.get("eventId"))}
     by_id = {}
+    duplicates = {}
+    duplicate_counts = {}
+    refused = {}
     for family_id in REGISTRY:
         rows = records_by_family.get(family_id) or []
-        by_id[family_id] = {r.get("eventId"): r for r in rows
-                            if isinstance(r, dict)}
+        by_id[family_id] = {}
+        duplicates[family_id] = {}
+        duplicate_counts[family_id] = {}
+        refused[family_id] = 0
+        for record in rows:
+            if not isinstance(record, dict):
+                continue
+            event_id = record.get("eventId")
+            if not _lawful_event_id(event_id):
+                refused[family_id] += 1
+                continue
+            if event_id in by_id[family_id] and (
+                    event_id in eligible_ids):
+                # Deterministic duplicate rule: the first record
+                # wins and every later duplicate is named with its
+                # source. Silent last record wins is banned, since
+                # which source voted must never depend on read order
+                # without a trace.
+                duplicate_counts[family_id][event_id] = (
+                    duplicate_counts[family_id].get(event_id, 0) + 1)
+                kept = duplicates[family_id].setdefault(event_id, [])
+                if len(kept) < DUPLICATE_SOURCES_MAX:
+                    kept.append(_bounded_duplicate_source(
+                        record.get("source")))
+            else:
+                by_id[family_id][event_id] = record
     coverage = {}
     ledger = []
     for family_id, spec in REGISTRY.items():
@@ -582,8 +708,14 @@ def attach_restored_context(events, records_by_family=None,
         reasons = {}
         for event in eligible:
             block = event.setdefault("restored_endpoint_context", {})
-            record = by_id[family_id].get(event.get("eventId"))
+            event_id = event.get("eventId")
+            if not _lawful_event_id(event_id):
+                event_id = None
+            record = by_id[family_id].get(event_id)
             if record is None:
+                # The refused count and reason live in coverage.
+                # A refused record cannot be tied to this fixture,
+                # so the per fixture reason names the nearer cause.
                 if by_id[family_id]:
                     reason = ("identity mismatch on Sportradar "
                               "event identifier")
@@ -593,7 +725,8 @@ def attach_restored_context(events, records_by_family=None,
                 block[family_id] = {
                     "status": "missing", "value": None,
                     "reason": reason, "source": None,
-                    "retrieved_at": retrieved_at,
+                    "retrieved_at": retrieved_echo,
+                    **retrieved_extra,
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
@@ -601,35 +734,60 @@ def attach_restored_context(events, records_by_family=None,
                     "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
+            extra = duplicates[family_id].get(event_id) or []
+            extra_total = duplicate_counts[family_id].get(
+                event_id, 0)
             problem = _validate_record(family_id, record, event)
+            first_source, source_extra = _bounded_first_source(
+                record.get("source"))
+            record_echo, record_extra = _bounded_echo(
+                record.get("retrieved_at"), "retrieved_at",
+                "retrieved_at")
             if problem:
                 block[family_id] = {
                     "status": "missing", "value": None,
-                    "reason": problem, "source": record.get("source"),
-                    "retrieved_at": record.get("retrieved_at"),
+                    "reason": problem, "source": first_source,
+                    **source_extra,
+                    "retrieved_at": record_echo,
+                    **record_extra,
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
                     "role": spec["role"], "weight": spec["weight"],
                     "affects_selections": spec["affects_selections"],
-                    "unverified": spec["group"] in DECISION_GROUPS}
+                    "unverified": spec["group"] in DECISION_GROUPS,
+                    "duplicate_records": extra_total,
+                    "duplicate_sources": list(extra),
+                    "duplicate_sources_omitted":
+                        extra_total - len(extra)}
                 reasons[problem] = reasons.get(problem, 0) + 1
                 continue
             present += 1
             block[family_id] = {
                 "status": "present", "value": record.get("value"),
-                "reason": None, "source": record.get("source"),
-                "retrieved_at": record.get("retrieved_at"),
+                "reason": None, "source": first_source,
+                **source_extra,
+                "retrieved_at": record_echo,
+                **record_extra,
                 "lawful_route": spec["lawful_route"],
                 "terms_blocker": spec["terms_blocker"],
                 "role": spec["role"], "weight": spec["weight"],
                 "affects_selections": spec["affects_selections"],
-                "unverified": spec["group"] in DECISION_GROUPS}
+                "unverified": spec["group"] in DECISION_GROUPS,
+                "duplicate_records": extra_total,
+                "duplicate_sources": list(extra),
+                "duplicate_sources_omitted":
+                    extra_total - len(extra)}
         total = len(eligible)
         coverage[family_id] = {
             "group": spec["group"], "data_type": spec["data_type"],
             "present": present, "eligible": total,
             "share": round(present / total, 4) if total else None,
             "missing_reasons": reasons,
+            "duplicate_records": sum(
+                duplicate_counts[family_id].values()),
+            "refused_records": refused[family_id],
+            "refused_reason": (REFUSED_EVENT_ID_REASON
+                               if refused[family_id] else None),
             "lawful_route": spec["lawful_route"],
             "terms_blocker": spec["terms_blocker"],
             "consumer": spec["consumer"], "role": spec["role"],
@@ -645,7 +803,7 @@ def attach_restored_context(events, records_by_family=None,
                 "missing on every fixture"),
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"],
-            "recorded_at": retrieved_at})
+            "recorded_at": recorded_echo, **recorded_extra})
     for event in eligible:
         contributions = []
         total = 0.0
@@ -684,7 +842,7 @@ def attach_restored_context(events, records_by_family=None,
             "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
             "contributions": contributions,
             "affects_selections": bool(contributions),
-            "recorded_at": retrieved_at}
+            "recorded_at": recorded_echo, **recorded_extra}
     for event in events:
         if _is_simulated(event):
             event["restored_endpoint_context"] = {
@@ -694,7 +852,7 @@ def attach_restored_context(events, records_by_family=None,
     return {"coverage": coverage, "consumption_ledger": ledger,
             "eligible_fixtures": len(eligible),
             "families": len(REGISTRY),
-            "retrieved_at": retrieved_at}
+            "retrieved_at": retrieved_echo, **retrieved_extra}
 
 
 def _parse_instant(value):
