@@ -124,7 +124,9 @@ import copy
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 TRACK_LIVE = "live"
@@ -760,11 +762,31 @@ def write_flags(path, flags, by="", reason=""):
         "reason": reason,
         "flags": {f: flags[f] for f in sorted(flags)},
     }
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode) & 0o777
+        if os.path.islink(path):
+            mode = 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=folder, prefix=".flags-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     return payload
 
 
