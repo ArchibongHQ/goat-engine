@@ -49,6 +49,24 @@ function pairs(data, key) {
   return value.map(([, record]) => record);
 }
 
+// Contribution slices name which checkout bought which slice of a
+// stacked or converted pass. The view carries the references only,
+// so the reconciliation report can explain every settled checkout
+// behind the pass instead of reading the earlier ones as orphans.
+// A malformed slice fails closed: dropping it would invent an
+// orphan, and trusting a junk reference would explain money that
+// was never explained. Absent slices read as an empty list, so
+// records written before contributions existed keep working.
+function contributionReferences(entry, label) {
+  if (entry.contributions === undefined) return [];
+  if (!Array.isArray(entry.contributions)
+    || !entry.contributions.every((slice) => isRecord(slice)
+      && text(slice.reference) && finite(slice.ms) !== null && slice.ms > 0)) {
+    throw new AccountStoreCorrupt(`${label} entitlement contribution shape is wrong`);
+  }
+  return [...new Set(entry.contributions.map((slice) => slice.reference))];
+}
+
 function localEntitlementView(entry, nowMs) {
   if (!isRecord(entry) || !text(entry.userId) || !text(entry.tier)) {
     throw new AccountStoreCorrupt('public app entitlement record shape is wrong');
@@ -75,6 +93,7 @@ function localEntitlementView(entry, nowMs) {
     graceEndsAt: status === 'grace' ? iso(graceEndsAtMs) : null,
     source: 'public_app_store',
     entitlementSource: text(entry.source),
+    contributionReferences: contributionReferences(entry, 'public app'),
     readOnly: true,
   };
 }
@@ -105,6 +124,7 @@ function billingEntitlementViews(entry, nowMs, views = []) {
     graceEndsAt: null,
     source: 'billing_store',
     entitlementSource: text(entry.source),
+    contributionReferences: contributionReferences(entry, 'billing'),
     readOnly: true,
   });
   if (entry.queued !== undefined) {

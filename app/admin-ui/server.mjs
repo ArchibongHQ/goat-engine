@@ -2503,6 +2503,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // joined real records only. Placeholder seed rows stay in
         // the screen total above and never count toward the gate,
         // and an unjoined store never reads as a false zero.
+        // Entitlement views carry contribution references, so a
+        // stacked or converted pass explains every settled
+        // checkout behind it, not only its primary reference.
         const report = {
           ...buildReconciliationReport({
             payments: records.payments,
@@ -2526,7 +2529,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             gateState: !records.joined || !records.billingJoined
               ? 'not_joined'
               : gatePassed ? 'zero_unexplained' : 'unexplained_difference',
-            rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
+            rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled, including a stacked checkout explained by a contribution reference on the pass it bought into. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
           },
         });
       }
