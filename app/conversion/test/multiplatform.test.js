@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   ONEXBET_BRANDS, buildSaveCouponPayload, createOnexbetAdapter,
   buildBetikaEncodePayload, createBetikaAdapter, PLATFORM_PROOF,
+  parseGetCoupon, parseBetikaDecode,
 } from '../src/multiplatform.js';
 
 const leg = { fixtureId: 'Coventry City - Chelsea', market: '1X2', specifier: '', outcome: 'W2' };
@@ -262,4 +263,108 @@ test('SaveCoupon and GetCoupon Success must be exactly true', async () => {
   const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
   assert.equal(r.status, 'failed');
   assert.equal(r.code, null);
+});
+
+test('brand allowlist refuses inherited keys and non-string brands', () => {
+  const transport = { async request() {} };
+  for (const brand of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'Betway', Symbol('x'), { toString: () => 'Helabet' }, 42, null]) {
+    assert.throws(
+      () => createOnexbetAdapter({ brand, transport, resolveLeg: async () => resolved }),
+      /unknown 1xBet-family brand/, String(typeof brand));
+  }
+  for (const brand of ['Helabet', 'Betwinner', '22bet']) {
+    assert.equal(createOnexbetAdapter({ brand, transport, resolveLeg: async () => resolved }).bookmaker, brand);
+  }
+});
+
+test('transport credential guard names token, apiKey, cookie and authorization', () => {
+  for (const key of ['token', 'apiKey', 'cookie', 'authorization', 'credentials', 'password', 'session', 'stake']) {
+    const transport = { async request() {}, [key]: 'x' };
+    assert.throws(() => createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }), /must never carry/, key);
+    assert.throws(() => createBetikaAdapter({ transport, resolveLeg: async () => null }), /must never carry/, key);
+  }
+});
+
+test('hostile reload field types fail withheld, never throw after mint, onexbet', async () => {
+  const throwing = { toString() { throw new Error('boom'); } };
+  const getterRow = { Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 };
+  Object.defineProperty(getterRow, 'Opp1', { get() { throw new Error('boom'); } });
+  const rows = [
+    { Opp1: Symbol('x'), Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+    { Opp1: 'Coventry City', Opp2: throwing, MarketName: 'W2', Type: 3, Param: 0 },
+    { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: Symbol('x'), Type: 3, Param: 0 },
+    { Opp1: { toString: () => 'Coventry City' }, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+    getterRow,
+  ];
+  for (const row of rows) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [row] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed');
+    assert.equal(r.code, null);
+    assert.ok(r.flags.includes('code-withheld'));
+  }
+  assert.deepEqual(parseGetCoupon({ Success: true, Value: { Events: [rows[0]] } }),
+    [{ fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' }]);
+});
+
+test('hostile reload field types fail withheld, never throw after mint, betika', async () => {
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const throwing = { toString() { throw new Error('boom'); } };
+  const getterRow = { home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea' };
+  Object.defineProperty(getterRow, 'valid', { get() { throw new Error('boom'); } });
+  const rows = [
+    { home_team: Symbol('x'), away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: '1' },
+    { home_team: 'Coventry City', away_team: throwing, sub_type_id: '1', odd_key: 'Chelsea', valid: '1' },
+    { home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: Symbol('x'), valid: '1' },
+    { home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: { toString: () => '1' } },
+    getterRow,
+  ];
+  for (const row of rows) {
+    const transport = { async request(req) {
+      if (req.path.includes('encode')) return { code: 'KMLSec' };
+      return { data: [row] };
+    } };
+    const r = await createBetikaAdapter({ transport, resolveLeg: async () => sel }).create([leg]);
+    assert.equal(r.status, 'failed');
+    assert.equal(r.code, null);
+    assert.ok(r.flags.includes('code-withheld'));
+  }
+  assert.deepEqual(parseBetikaDecode({ data: [rows[0]] }), []);
+});
+
+test('check leg echo is bounded and sanitised, no raw platform text', async () => {
+  const evil = 'X'.repeat(50000) + '\nhttps://evil.example/steal';
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: evil, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+  assert.ok(JSON.stringify(r).length < 2000, JSON.stringify(r).length);
+  assert.ok(!JSON.stringify(r).includes('evil.example'));
+});
+
+test('betika identity fields are bounded plain string or number only', () => {
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1' };
+  for (const bad of [
+    { ...sel, oddKey: 'x'.repeat(100000) },
+    { ...sel, oddKey: { toString: () => 'Chelsea' } },
+    { ...sel, oddKey: Symbol('x') },
+    { ...sel, outcomeId: { toString: () => '3' } },
+    { ...sel, parentMatchId: 'x'.repeat(1000) },
+    { ...sel, specialBetValue: { toString: () => '1.5' } },
+    { ...sel, subTypeId: true },
+  ]) {
+    assert.throws(() => buildBetikaEncodePayload([bad]), /betika .* (required|bounded)/);
+  }
+  const ok = buildBetikaEncodePayload([{ ...sel, outcomeId: 3, parentMatchId: 72221518, subTypeId: 1 }]);
+  assert.equal(ok.betslip[0].outcome_id, '3');
+  assert.equal(ok.betslip[0].parent_match_id, '72221518');
 });

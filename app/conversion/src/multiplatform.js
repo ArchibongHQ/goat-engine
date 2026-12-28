@@ -57,6 +57,39 @@ function validCode(value) {
   return BOOKING_CODE_RE.test(code) ? code : '';
 }
 
+// Platform and resolver text is bounded plain text only. A symbol,
+// an object with a toString, a throwing getter or a huge string is
+// never coerced or echoed: it reads as missing identity, so the
+// reload check fails withheld instead of throwing after a code was
+// minted or carrying raw platform text into a caller message.
+const MAX_IDENTITY_TEXT = 256;
+const MAX_ECHO_TEXT = 120;
+
+function plainText(value) {
+  return typeof value === 'string' && value.length <= MAX_IDENTITY_TEXT ? value : '';
+}
+
+// Read one field once inside a guard. A throwing getter on a
+// transport response reads as a missing field, never a throw out
+// of create after a code was minted.
+function safeField(obj, key) {
+  try { return obj?.[key]; } catch { return undefined; }
+}
+
+// Check legs are echoed to callers, so each field is bounded and
+// control characters are replaced. Identity comparison already ran
+// on the full values; this only shapes what is handed back.
+function echoLeg(leg) {
+  const clean = (v) => (typeof v === 'string'
+    ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MAX_ECHO_TEXT) : '');
+  return {
+    fixtureId: clean(safeField(leg, 'fixtureId')),
+    market: clean(safeField(leg, 'market')),
+    specifier: clean(safeField(leg, 'specifier')),
+    outcome: clean(safeField(leg, 'outcome')),
+  };
+}
+
 // Error flags carry shape only. A platform error code is echoed
 // only as a bounded integer or short token, never raw text.
 function errorFlag(value) {
@@ -84,7 +117,12 @@ function fixtureBinds(leg, resolved) {
 function exactReload(expectedLegs, reloadedLegs) {
   const check = verifyReload(expectedLegs, reloadedLegs);
   const countsMatch = check.reloaded === check.expected;
-  return { ...check, complete: check.complete && countsMatch, proven: check.proven && countsMatch };
+  return {
+    ...check,
+    dropped: check.dropped.map(echoLeg),
+    extra: check.extra.map(echoLeg),
+    complete: check.complete && countsMatch, proven: check.proven && countsMatch,
+  };
 }
 
 // Expected reload identity is validated whole before any request.
@@ -102,10 +140,16 @@ function reloadIdentityValid(resolved) {
   }
 }
 
+const CREDENTIAL_KEYS = [
+  'credentials', 'password', 'session', 'stake',
+  'token', 'apiKey', 'cookie', 'authorization',
+];
+
 function refuseCredentials(obj, what) {
-  if (obj && ('credentials' in obj || 'password' in obj || 'session' in obj || 'stake' in obj)) {
-    throw new Error(`${what} must never carry credentials or a stake`);
-  }
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return;
+  let bad;
+  try { bad = CREDENTIAL_KEYS.some((k) => k in obj); } catch { bad = true; }
+  if (bad) throw new Error(`${what} must never carry credentials or a stake`);
 }
 
 // Build the SaveCoupon body from resolver output. Each resolved leg
@@ -153,23 +197,24 @@ export function onexbetReloadSpecifier(type, param) {
 // reload check closed instead of passing on labels alone.
 export function parseGetCoupon(json) {
   // Success must be exactly true. A truthy string or number is a
-  // malformed claim, never a verified reload.
-  if (json?.Success !== true || !Array.isArray(json?.Value?.Events)) return [];
-  return json.Value.Events.map((e) => {
-    // A null or malformed row parses identity-missing, so the
-    // reload check fails withheld instead of throwing after a
-    // code was minted.
-    if (!e || typeof e !== 'object') {
-      return { fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' };
-    }
+  // malformed claim, never a verified reload. Every field is read
+  // once inside a guard and must be bounded plain text, so a
+  // symbol, object or throwing getter parses identity-missing and
+  // the reload check fails withheld instead of throwing after a
+  // code was minted.
+  const missing = { fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' };
+  if (safeField(json, 'Success') !== true) return [];
+  const events = safeField(safeField(json, 'Value'), 'Events');
+  if (!Array.isArray(events)) return [];
+  return events.map((e) => {
+    if (!e || typeof e !== 'object') return { ...missing };
+    const opp1 = plainText(safeField(e, 'Opp1'));
+    const opp2 = plainText(safeField(e, 'Opp2'));
+    const market = plainText(safeField(e, 'MarketName'));
+    if (!opp1 || !opp2 || !market) return { ...missing };
     let specifier = 'identity-missing';
-    try { specifier = onexbetReloadSpecifier(e.Type, e.Param); } catch { /* fail closed below */ }
-    return {
-      fixtureId: `${e.Opp1 ?? ''} - ${e.Opp2 ?? ''}`,
-      market: String(e.MarketName ?? ''),
-      specifier,
-      outcome: String(e.MarketName ?? ''),
-    };
+    try { specifier = onexbetReloadSpecifier(safeField(e, 'Type'), safeField(e, 'Param')); } catch { /* fail closed below */ }
+    return { fixtureId: `${opp1} - ${opp2}`, market, specifier, outcome: market };
   });
 }
 
@@ -178,8 +223,12 @@ export function parseGetCoupon(json) {
 // the whole slip. Transport receives {method, path, headers, body}
 // and returns parsed JSON, anonymous only.
 export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
-  const cfg = ONEXBET_BRANDS[brand];
-  if (!cfg) throw new Error(`unknown 1xBet-family brand: ${brand}`);
+  // Own key lookup on a plain string brand only. An inherited key
+  // such as constructor or __proto__ is an unknown brand, never an
+  // adapter, and a hostile brand is never echoed raw.
+  const cfg = typeof brand === 'string' && Object.hasOwn(ONEXBET_BRANDS, brand)
+    ? ONEXBET_BRANDS[brand] : null;
+  if (!cfg) throw new Error('unknown 1xBet-family brand');
   refuseCredentials(transport, 'transport');
   if (typeof transport?.request !== 'function') throw new Error(`${brand} transport with request required`);
   if (typeof resolveLeg !== 'function') throw new Error(`${brand} resolveLeg required (exact mapping, never invented)`);
@@ -215,11 +264,12 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
         method: 'POST', path: '/service-api/LiveBet/Open/SaveCoupon', headers,
         body: buildSaveCouponPayload(cfg.partner, resolved),
       });
-      const code = validCode(saved?.Value);
+      const code = validCode(safeField(saved, 'Value'));
       // Success must be exactly true; a truthy string such as
       // 'false' is a malformed failure claim and hands over no code.
-      if (saved?.Success !== true || !code) {
-        const shape = saved?.Success === true ? 'code-shape-invalid' : errorFlag(saved?.ErrorCode);
+      const savedSuccess = safeField(saved, 'Success');
+      if (savedSuccess !== true || !code) {
+        const shape = savedSuccess === true ? 'code-shape-invalid' : errorFlag(safeField(saved, 'ErrorCode'));
         return { status: 'failed', code: null, link: null, flags: ['save-failed', shape, 'code-withheld'] };
       }
       const loaded = await transport.request({
@@ -239,17 +289,24 @@ export function createOnexbetAdapter({ brand, transport, resolveLeg } = {}) {
 // from the Betika feed selection itself, never from a guess.
 export function buildBetikaEncodePayload(resolvedLegs) {
   if (!Array.isArray(resolvedLegs) || !resolvedLegs.length) throw new Error('at least one resolved leg required');
-  const betslip = resolvedLegs.map((r) => {
-    for (const f of ['oddKey', 'outcomeId', 'parentMatchId', 'subTypeId']) {
-      if (r?.[f] === undefined || r[f] === null || String(r[f]) === '') throw new Error(`betika ${f} required`);
-    }
-    return {
-      odd_key: String(r.oddKey), outcome_id: String(r.outcomeId),
-      special_bet_value: String(r.specialBetValue ?? ''),
-      parent_match_id: String(r.parentMatchId), sub_type_id: String(r.subTypeId),
-      has_parent: null, parent_code: null,
-    };
-  });
+  // Identity fields are bounded plain string or finite number only.
+  // An object is never coerced through toString and a huge value
+  // never rides whole into the encode payload.
+  const field = (r, name, required) => {
+    const v = safeField(r, name);
+    if (typeof v === 'string' && v.length <= MAX_IDENTITY_TEXT && (!required || v !== '')) return v;
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+    if (!required && (v === undefined || v === null)) return '';
+    throw new Error(`betika ${name} required as bounded plain text`);
+  };
+  const betslip = resolvedLegs.map((r) => ({
+    odd_key: field(r, 'oddKey', true),
+    outcome_id: field(r, 'outcomeId', true),
+    special_bet_value: field(r, 'specialBetValue', false),
+    parent_match_id: field(r, 'parentMatchId', true),
+    sub_type_id: field(r, 'subTypeId', true),
+    has_parent: null, parent_code: null,
+  }));
   return { profile_id: null, bet_id: null, token: null, src: 'MOBILE_WEB', product_type: 'PREMATCH', betslip };
 }
 
@@ -257,16 +314,32 @@ export function buildBetikaEncodePayload(resolvedLegs) {
 // the platform marks invalid is dropped from the parse, which makes
 // the reload check fail and withholds the code.
 export function parseBetikaDecode(json) {
-  if (!Array.isArray(json?.data)) return [];
+  const data = safeField(json, 'data');
+  if (!Array.isArray(data)) return [];
   // A null or malformed row is dropped like an invalid leg, so
   // the reload check fails withheld instead of throwing after a
-  // code was minted.
-  return json.data.filter((d) => d && typeof d === 'object' && String(d.valid) === '1').map((d) => ({
-    fixtureId: `${d.home_team ?? ''} - ${d.away_team ?? ''}`,
-    market: String(d.sub_type_id ?? ''),
-    specifier: String(d.special_bet_value ?? ''),
-    outcome: String(d.odd_key ?? ''),
-  }));
+  // code was minted. Valid must be exactly 1 or '1', every other
+  // field bounded plain text read once inside a guard.
+  const legs = [];
+  for (const d of data) {
+    if (!d || typeof d !== 'object') continue;
+    const valid = safeField(d, 'valid');
+    if (valid !== 1 && valid !== '1') continue;
+    const home = plainText(safeField(d, 'home_team'));
+    const away = plainText(safeField(d, 'away_team'));
+    const subTypeRaw = safeField(d, 'sub_type_id');
+    const subType = typeof subTypeRaw === 'number' && Number.isFinite(subTypeRaw)
+      ? String(subTypeRaw) : plainText(subTypeRaw);
+    const oddKey = plainText(safeField(d, 'odd_key'));
+    if (!home || !away || !subType || !oddKey) continue;
+    legs.push({
+      fixtureId: `${home} - ${away}`,
+      market: subType,
+      specifier: plainText(safeField(d, 'special_bet_value')),
+      outcome: oddKey,
+    });
+  }
+  return legs;
 }
 
 // Betika adapter. The transport must execute inside a Betika
@@ -298,7 +371,7 @@ export function createBetikaAdapter({ transport, resolveLeg } = {}) {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: buildBetikaEncodePayload(resolved),
       });
-      const code = validCode(encoded?.code);
+      const code = validCode(safeField(encoded, 'code'));
       if (!code) return { status: 'failed', code: null, link: null, flags: ['encode-failed', 'code-shape-invalid', 'code-withheld'] };
       const decoded = await transport.request({
         method: 'GET', path: `/v2/share/decode?code=${encodeURIComponent(code)}&src=MOBILE_WEB`,
