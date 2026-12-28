@@ -134,7 +134,8 @@ export function lockScreenPayload(alert) {
   return { severity, severityLabel: SEVERITY_LABELS[severity] || null,
     title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: /^alert-\d{1,12}$/.test(alert?.id || '') ? alert.id : null,
+    alertId: typeof alert?.id === 'string'
+      && /^alert-\d{1,12}$/.test(alert.id) ? alert.id : null,
     section: SECTIONS.includes(section) ? section : null,
     stage: safeSource(alert?.source),
     stateChange: INCIDENT_STATE_CHANGES.includes(alert?.stateChange)
@@ -178,7 +179,10 @@ export const ALERT_TITLES = Object.freeze({
 });
 export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
 const safeSource = (source) => {
-  const value = String(source || 'operations').trim().toLowerCase()
+  // Plain string only. An object with a crafted toString must not
+  // coerce its way into the stage token or the dedupe key.
+  const value = (typeof source === 'string' ? source : 'operations')
+    .trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return value || 'operations';
 };
@@ -335,7 +339,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     if (!quiet) {
       for (const user of soundEligibleUsers(alert.section, alert.soundUsers, at)) {
         const recipient = user.id || user.userId;
-        const payload = { ...lockScreenPayload(alert), section: alert.section };
+        const payload = lockScreenPayload(alert);
         if (typeof tools.sound !== 'function') {
           const dead = { alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: alert.at,
@@ -443,7 +447,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
           const result = await tools.sound({ tool: 'notify_sound',
             scope: 'notify:sound:send', recipient,
             section: alert.section,
-            payload: { ...lockScreenPayload(alert), section: alert.section },
+            payload: lockScreenPayload(alert),
             escalation: alert.escalations });
           receipts.push({ alertId: alert.id, channel: 'sound', recipient,
             section: alert.section, at: new Date(now()).toISOString(),

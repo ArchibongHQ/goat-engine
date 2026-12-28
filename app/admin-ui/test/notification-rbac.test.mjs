@@ -461,3 +461,48 @@ test('deep link is a fixed path with no query secret, hostile fields read null o
   assert.equal(JSON.stringify(payload).includes('tok-secret'), false);
   assert.equal(JSON.stringify(payload).includes('evil.example'), false);
 });
+
+test('object alert id and source with crafted toString never ride the payload', () => {
+  const payload = lockScreenPayload({
+    id: { toString: () => 'alert-7', secret: 'tok-secret' },
+    severity: 'cosmetic', section: 'payments',
+    source: { toString: () => 'payments-stage', secret: 'tok-secret' },
+    stateChange: 'opened', at: '2026-12-28T07:00:00Z' });
+  assert.equal(payload.alertId, null);
+  assert.equal(payload.stage, 'operations');
+  assert.equal(JSON.stringify(payload).includes('tok-secret'), false);
+});
+
+test('sound payload section is the canonical validated section, alias included', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const existingAlert = { id: 'alert-9', severity: 'money_or_account',
+    source: 'accounts', section: 'accounts', stateChange: 'opened',
+    at: '2026-12-21T10:00:00.000Z', occurrences: 1,
+    soundUsers: [{ id: 'accounts-user', role: 'support',
+      soundSections: ['accounts'] }] };
+  await router.route({ severity: 'money_or_account', source: 'accounts',
+    existingAlert });
+  const soundCall = calls.find((c) => c.channel === 'sound');
+  assert.equal(soundCall.call.payload.section, 'users');
+  const slackCall = calls.find((c) => c.channel === 'slack');
+  assert.equal(slackCall.call.payload.section, 'users');
+});
+
+test('escalation sound payload section is canonical, never the raw stored alias', async () => {
+  let clock = Date.parse('2026-12-21T10:00:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => clock });
+  await router.route({ severity: 'board_blocking', source: 'accounts',
+    section: 'accounts',
+    soundUsers: [{ id: 'accounts-user', role: 'support',
+      soundSections: ['accounts'] }] });
+  router.state().alerts[0].section = 'accounts';
+  calls.length = 0;
+  clock += 16 * 60000;
+  await router.escalateOverdue();
+  const soundCall = calls.find((c) => c.channel === 'sound');
+  assert.equal(soundCall.call.payload.section, 'users');
+});
