@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -348,7 +348,10 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     status: 'published',
     date: verdictsDoc.date || codes.date || null,
     run: codes.date || null,
-    generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
+    // Lane 4922: generated time through the shared timestamp
+    // bound, never the raw codes or verdicts value.
+    generatedAt: boundTimestamp(codes.generated_at_utc)
+      ?? boundTimestamp(verdictsDoc.generated_at_utc),
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
@@ -675,7 +678,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const view = {
     status: 'published', date: boundDate(field(safe, 'date')),
     run: boundDate(field(safe, 'run')),
-    generatedAt: boundText(field(safe, 'generatedAt'), null),
+    // Lane 4922: same shared timestamp bound as every other
+    // served path, so bidi or newline text reads null here.
+    generatedAt: boundTimestamp(field(safe, 'generatedAt')),
     source: boundText(field(safe, 'source'), null),
     slips: boardSlips, fixtures: boardFixtures, counts,
     coverage: cleanCoverage(field(safe, 'coverage'), boardFixtures),

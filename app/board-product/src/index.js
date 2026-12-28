@@ -551,7 +551,9 @@ const boundDate = (value) => typeof value === 'string'
 // Only an ISO shape with sane fields serves, so a newline or
 // a bidi override can never print verbatim in generatedAt or
 // generated_at_utc on any served path sharing this helper.
-const boundTimestamp = (value) => {
+// Lane 4922: exported so the board feed served paths share
+// this one helper instead of a local free text bound.
+export const boundTimestamp = (value) => {
   if (typeof value !== 'string' || value.length > 64) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
     .exec(value);
