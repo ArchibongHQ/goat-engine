@@ -28,6 +28,8 @@ and is deliberately NOT the place for either half.
 import json
 import os
 import re
+import stat
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 WAT = timezone(timedelta(hours=1))
@@ -233,6 +235,44 @@ def readd_early_fixtures(kept, work_dir, run_date):
     return kept, report
 
 
+def _write_fixtures_atomic(path, fixtures):
+    """Write fixtures as JSON to path through an exclusive temp inode.
+
+    Inputs: target path and the fixtures list to store.
+    Outputs: none. Failure behaviour: the temp is an exclusive
+    mkstemp inode in the target folder, so a planted link at the
+    old fixed temp name or at the target is never written through.
+    Existing permission bits are preserved with special bits
+    masked, a new file gets 0o644, and a failed write removes
+    only its own temp, keeps the old target, and re-raises. No
+    folder is created. Bytes stay json.dumps ensure_ascii False,
+    indent 1, utf-8, no trailing newline, as before.
+    """
+    data = json.dumps(fixtures, ensure_ascii=False,
+                      indent=1).encode("utf-8")
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".merge-early-pass-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def stamp_fixtures_early_flags(work_dir):
     """Stamp early_pass flags onto an existing fixtures.json.
 
@@ -269,8 +309,5 @@ def stamp_fixtures_early_flags(work_dir):
         entry["early_pass_window"] = True
         entry["early_pass_done"] = bool(done)
         stamped += 1 if done else 0
-    tmp = fixtures_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(fixtures, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, fixtures_path)
+    _write_fixtures_atomic(fixtures_path, fixtures)
     return stamped
