@@ -38,6 +38,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 import board_generation
@@ -83,6 +84,41 @@ class SuiteRecordRefused(ValueError):
     generation needs a genuinely fresh suite run.
     """
 
+
+
+def _write_record_exclusive(path, rec):
+    """Write the suite record through an exclusive temp plus replace.
+
+    Inputs: target path and the record dict. Outputs: none, the
+    target holds JSON indent 2, sort_keys True, one trailing
+    newline, exactly as the fixed temp writers produced. Failure
+    behaviour: a planted hardlink or symlink at the old fixed
+    temp name or at the target is never written through, the old
+    target survives any failure, the temp this run created is
+    removed, and the error re-raises. Existing regular target
+    permission bits are kept, a new file gets 0o644.
+    """
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+        regular = stat.S_ISREG(st.st_mode)
+        mode = st.st_mode & 0o777 if regular else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".suite-gate-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 _HASH_CACHE = {}
 
@@ -739,11 +775,7 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
         rec["board_content_fingerprint"] = fingerprint
     os.makedirs(run_dir, exist_ok=True)
     path = os.path.join(run_dir, SUITE_RECORD_NAME)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f, indent=2, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, path)
+    _write_record_exclusive(path, rec)
     return rec
 
 
@@ -924,11 +956,7 @@ def rebind_suite_record(run_dir, early=False, now=None):
         return rec, reasons
     rec["board_content_fingerprint"] = fingerprint
     rec["rebound_at_utc"] = now.isoformat()
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(rec, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    _write_record_exclusive(path, rec)
     return rec, []
 
 
