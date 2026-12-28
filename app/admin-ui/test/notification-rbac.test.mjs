@@ -777,3 +777,39 @@ test('one throwing descriptor drops only its own key or entry', async () => {
   assert.equal(router.state().deadLetters
     .filter((d) => d.reason === 'invalid_stored_alert').length, 2);
 });
+
+test('throwing descriptor markers hash in sorted order', async () => {
+  const at = Date.parse('2026-12-21T10:00:00Z');
+  const past = new Date(at - 1000).toISOString();
+  const name = (id) => lockScreenPayload({ id, severity: 'cosmetic',
+    at: past }).alertId;
+  // Two throwing descriptors, ownKeys order flips every read, so
+  // unsorted markers would give one stored row two unknown names
+  // and two dead letters on repeat sweep.
+  let flipped = false;
+  const flippingId = new Proxy({ a: 1, b: 2, v: 3 }, {
+    ownKeys() {
+      flipped = !flipped;
+      return flipped ? ['a', 'b', 'v'] : ['b', 'a', 'v'];
+    },
+    getOwnPropertyDescriptor(t, key) {
+      if (key === 'a' || key === 'b') throw new Error('boom SECRETVALUE');
+      return Object.getOwnPropertyDescriptor(t, key);
+    } });
+  assert.match(name(flippingId), /^unknown-[0-9a-f]{16}$/);
+  assert.equal(name(flippingId), name(flippingId));
+  assert.equal(name(flippingId).includes('SECRETVALUE'), false);
+  const stored = (id) => ({ id, severity: 'bogus', source: 'x',
+    section: 'users', soundUsers: [], acknowledgedAt: null,
+    ackDeadlineAt: past, escalations: 0, at: past });
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r1' }) }, now: () => at,
+    initialState: { alerts: [stored(flippingId)] } });
+  const first = await router.escalateOverdue();
+  assert.equal(first.deadLettered.length, 1);
+  await router.escalateOverdue();
+  assert.equal(router.state().deadLetters
+    .filter((d) => d.reason === 'invalid_stored_alert').length, 1);
+  // Honest shapes unchanged.
+  assert.equal(name('alert-123'), 'alert-123');
+});

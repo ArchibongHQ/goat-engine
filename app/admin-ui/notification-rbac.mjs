@@ -119,13 +119,13 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
 // Enumerable own keys of a stored value, string and symbol
 // apart. Reflect.ownKeys runs inside its guard and each key
 // descriptor inside its own guard, so one throwing descriptor
-// drops only its own key beside a throws marker, never the
-// whole key list. With keepThrowing the throwing key stays in
-// the walk, so the digest still hashes its readable value;
-// without it the throwing entry drops, so a hidden entry can
-// never grant sound or permission. An ownKeys read that
-// throws for the whole value leaves no enumerable content,
-// named ok false beside the marker.
+// never drops the whole key list. With keepThrowing the
+// throwing key stays in the walk beside a throws marker, so
+// the digest still hashes its readable value; without it the
+// throwing entry drops, so a hidden entry can never grant
+// sound or permission. An ownKeys read that throws for the
+// whole value leaves no enumerable content, named ok false
+// beside the marker.
 const enumerableKeys = (current, keepThrowing) => {
   let own;
   try { own = Reflect.ownKeys(current); }
@@ -170,11 +170,13 @@ const canonicalDigest = (value) => {
       .sort((a, b) => String(a).localeCompare(String(b))) };
     hash.update(makePrefix(keys, symbols));
     if (!found.ok) hash.update('ownKeys:throws;');
-    for (const key of found.throwing) {
-      hash.update(typeof key === 'symbol'
-        ? `descriptor:throws:symbol:${String(key)};`
-        : `descriptor:throws:key:${key.length}:${key};`);
-    }
+    // Markers sort by text, so an ownKeys order that flips
+    // between reads still hashes one stable name and dedupe
+    // holds on repeat sweep.
+    const markers = found.throwing.map((key) => (typeof key === 'symbol'
+      ? `descriptor:throws:symbol:${String(key)};`
+      : `descriptor:throws:key:${key.length}:${key};`)).sort();
+    for (const marker of markers) hash.update(marker);
     stack.push({ text: close });
     for (let index = symbols.value.length - 1; index >= 0; index -= 1) {
       const key = symbols.value[index];
