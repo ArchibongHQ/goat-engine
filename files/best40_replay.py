@@ -37,7 +37,9 @@ magnitude bound, so a huge integer number counts malformed
 instead of raising on float conversion. An unhashable or oversized chosen_engine on a final
 is dropped before the builder, never crashing census.
 Only plain int, float, str, dict and list shapes read as lawful values, so a hostile
-subclass counts malformed instead of raising or lying.
+subclass counts malformed instead of raising or lying. Plain shape checks run before
+any truthiness test on supplied data, so a value whose bool raises counts malformed
+or empty instead of raising out of replay, lane 4887.
 """
 import best40_builder
 
@@ -108,6 +110,20 @@ def _bound_leg(leg):
             "malformed_identity": True}
 
 
+def _fault_named(value):
+    """True where a booking identity fault is named.
+
+    Mirrors the builder rule: plain falsy shapes name no
+    fault, every other shape fails closed, and truthiness
+    is never tested on supplied data.
+    """
+    if value is None or value is False:
+        return False
+    if type(value) in (int, float, str) and not value:
+        return False
+    return True
+
+
 def _is_number(value):
     """Finite number check that never converts a huge integer.
 
@@ -135,8 +151,9 @@ def _card_leg(card, fixture):
             or card.get("decision") != "pick":
         return None
     leg = card.get("leg")
-    if type(leg) is not dict or not leg.get("market_name") \
-            or not leg.get("outcome") \
+    if type(leg) is not dict \
+            or not _bounded_text(leg.get("market_name")) \
+            or not _bounded_text(leg.get("outcome")) \
             or _event_key(fixture.get("event_id")) is None:
         # A pick was recorded but its identity is incomplete.
         # The marker counts malformed in the pools and is
@@ -148,7 +165,8 @@ def _card_leg(card, fixture):
         "engine": card.get("engine"),
         "event_id": _event_key(fixture.get("event_id")),
         "market": leg.get("market_name"),
-        "specifier": leg.get("specifier") or "",
+        "specifier": leg.get("specifier")
+        if leg.get("specifier") is not None else "",
         "outcome": leg.get("outcome"),
         "odds": card.get("odds"),
         "probability": card.get("probability"),
@@ -162,7 +180,8 @@ def _card_leg(card, fixture):
         rank = {
             "data_tier": core.get("oracle_data_tier"),
             "story_family": core.get("oracle_story_family")
-            or core.get("story_code"),
+            if core.get("oracle_story_family") is not None
+            else core.get("story_code"),
             "story_strength": core.get("oracle_story_strength"),
             "p_stats": core.get("oracle_p_stats"),
             "delta_p": core.get("oracle_delta_p"),
@@ -222,7 +241,7 @@ def _accepted(leg, engine):
         return False
     if not _identity_ok(leg):
         return False
-    if leg.get("booking_identity_fault"):
+    if _fault_named(leg.get("booking_identity_fault")):
         return False
     odds, probability = leg.get("odds"), leg.get("probability")
     return (_is_number(odds) and odds > 1.0
@@ -293,10 +312,11 @@ def _dedupe_leg_events(engine_legs):
 def _identity_set(legs):
     """Leg identity set from leg dicts or identity rows."""
     identities = set()
-    for leg in legs or []:
+    for leg in legs if type(legs) in (list, tuple) else []:
         if type(leg) is dict:
             probe = {"event_id": leg.get("event_id")
-                     or leg.get("eventId"),
+                     if leg.get("event_id") is not None
+                     else leg.get("eventId"),
                      "market": leg.get("market"),
                      "specifier": leg.get("specifier"),
                      "outcome": leg.get("outcome")}

@@ -42,7 +42,11 @@ raising out of the builder or inventing identity.
 Security fix 4, lane 4876: known fields data tier, story
 family and kickoff clean in leg cleaning, so an unclean
 value drops at the shared root instead of echoing into
-agreement, Arbiter or GOAT legs.
+agreement, Arbiter or GOAT legs. Hybrid fix 5, lane 4887:
+plain shape checks run before any truthiness test on
+supplied data, so a value whose bool raises fails closed
+as a named fault or an empty container instead of raising
+out of the builder.
 
 Hybrid extraction, lane 4789: DeepSeek PR 1150 parts adopted
 into this builder are the midrank story percentile, Oracle rank
@@ -135,6 +139,31 @@ def _event_key(event):
     if abs(event) >= 10 ** MAX_IDENTITY_TEXT:
         return None
     return str(event)
+
+
+def _fault_named(value):
+    """True where a booking identity fault is named.
+
+    Plain falsy shapes, None, False, zero and empty text,
+    name no fault. Every other shape fails closed as a
+    named fault, and truthiness is never tested on supplied
+    data, so a value whose bool raises cannot escape.
+    """
+    if value is None or value is False:
+        return False
+    if type(value) in (int, float, str) and not value:
+        return False
+    return True
+
+
+def _plain_rows(value):
+    """Rows from a plain list or tuple container, else empty.
+
+    A hostile container subclass whose bool or iteration
+    raises reads empty here instead of raising, because
+    truthiness and iteration never run on supplied shapes.
+    """
+    return value if type(value) in (list, tuple) else []
 
 
 def _identity(leg):
@@ -297,7 +326,7 @@ def _clean_leg(leg, engine, census):
             or len(specifier or "") > MAX_IDENTITY_TEXT:
         census["malformed"] += 1
         return None
-    if leg.get("booking_identity_fault"):
+    if _fault_named(leg.get("booking_identity_fault")):
         census["identity_fault"] += 1
         return None
     odds, p = _num(leg.get("odds")), _num(leg.get("probability"))
@@ -511,7 +540,7 @@ def build_best40(engine_legs_by_fixture, final_picks):
     census, shortfall reason or None, notes, and the leg
     identity set slice 4 alias binding reads.
     """
-    fixtures = [row for row in (engine_legs_by_fixture or [])
+    fixtures = [row for row in _plain_rows(engine_legs_by_fixture)
                 if type(row) is dict]
     fixtures, duplicate_fixtures = _dedupe_rows(
         fixtures, _fixture_event, _fixture_score)
@@ -747,7 +776,7 @@ def _arbiter(final_picks):
     census = {"unknown_origin": 0, "identity_fault": 0,
               "malformed": 0, "duplicate_finals": 0,
               "chosen_engine_split": {"goat": 0, "oracle": 0}}
-    picks = [pick for pick in (final_picks or [])
+    picks = [pick for pick in _plain_rows(final_picks)
              if type(pick) is dict]
     picks, census["duplicate_finals"] = _dedupe_rows(
         picks, lambda pick: _event_key(pick.get("event_id")),
