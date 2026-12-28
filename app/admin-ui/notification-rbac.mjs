@@ -118,7 +118,16 @@ const dedupeKey = (alert) => createHash('sha256')
 export const INCIDENT_STATE_CHANGES = Object.freeze(['opened', 'updated',
   'worsened', 'acknowledged', 'escalated', 'resolved', 'healed', 'drill']);
 const OPENING_STATE_CHANGES = Object.freeze(['opened', 'updated', 'worsened']);
-const CLOSING_STATE_CHANGES = Object.freeze(['resolved', 'healed']);
+// Lifecycle notices after an opening. A drill notice is exempt by
+// name, because a drill must be able to send on its own.
+const LIFECYCLE_STATE_CHANGES = Object.freeze(['acknowledged',
+  'escalated', 'resolved', 'healed']);
+// Stored state comes back from disk, so a corrupt collection or
+// row must read as absent, never crash routing.
+const plainRow = (value) => Boolean(value) && typeof value === 'object'
+  && !Array.isArray(value);
+const storedRows = (value) => (Array.isArray(value)
+  ? value.filter(plainRow) : []);
 const validIncidentId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 const incidentDedupeKey = (incidentId, stateChange) => createHash('sha256')
@@ -155,6 +164,13 @@ export const SECTION_ALIASES = Object.freeze({
   trinity: 'agents', analytics: 'vendors',
 });
 export const canonicalSection = (section) => SECTION_ALIASES[section] || section;
+// Only a known section name is stored on an alert or a suppressed
+// record. Caller text that names no section reads as null, so it
+// can never ride a record the router keeps.
+const knownSection = (section) => {
+  const canonical = canonicalSection(section);
+  return SECTIONS.includes(canonical) ? canonical : null;
+};
 // Sound eligibility for one individual user and one section. The
 // user must hold view permission for that section through role
 // or a live grant, must not have muted sound, and, where the user
@@ -180,12 +196,36 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // caller writes the audit trail entry from the returned record.
 export function createNotificationRouter({ registry = defaultToolRegistry(),
   tools = {}, now = () => Date.now(), initialState = null } = {}) {
-  const alerts = new Map((initialState?.alerts || [])
-    .filter((a) => a && a.id).map((a) => [a.id, { ...a }]));
-  const receipts = [...(initialState?.receipts || [])];
-  const deadLetters = [...(initialState?.deadLetters || [])];
-  const quietQueue = [...(initialState?.quietQueue || [])];
-  const suppressedEvents = [...(initialState?.suppressedEvents || [])];
+  const alerts = new Map(storedRows(initialState?.alerts)
+    .filter((a) => typeof a.id === 'string' && a.id.length > 0
+      && a.id.length <= 128).map((a) => [a.id, { ...a }]));
+  const receipts = storedRows(initialState?.receipts);
+  const deadLetters = storedRows(initialState?.deadLetters);
+  const quietQueue = storedRows(initialState?.quietQueue);
+  // Suppressed records are rebuilt from known fields only, so a
+  // stored row cannot echo caller text back out of the state.
+  const suppressedEvents = [];
+  for (const row of storedRows(initialState?.suppressedEvents)
+    .map((row) => ({
+      incidentId: validIncidentId(row.incidentId) ? row.incidentId : null,
+      stateChange: INCIDENT_STATE_CHANGES.includes(row.stateChange)
+        ? row.stateChange : null,
+      source: safeSource(row.source),
+      section: knownSection(row.section),
+      reason: row.reason === 'no_delivered_or_dead_lettered_opening'
+        ? row.reason : 'suppressed',
+      at: typeof row.at === 'string' && row.at.length <= 40 ? row.at : null,
+      count: Number.isSafeInteger(row.count) && row.count > 0
+        ? Math.min(row.count, 1000000000) : 1,
+    }))) {
+    const existing = suppressedEvents.find((kept) =>
+      kept.incidentId === row.incidentId
+      && kept.stateChange === row.stateChange
+      && kept.reason === row.reason);
+    if (existing) {
+      existing.count = Math.min(existing.count + row.count, 1000000000);
+    } else suppressedEvents.push(row);
+  }
   let seq = [...alerts.keys()].reduce((max, id) =>
     Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
   async function route({ severity, source, section = null,
@@ -201,24 +241,39 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       return { ok: false, error: 'unknown_state_change' };
     }
     const at = now();
-    const canonical = canonicalSection(section);
-    // A resolved or healed notice routes only where an opening
-    // alert for the same incident was delivered or dead-lettered
-    // by name. Otherwise nothing sends and the reason is recorded,
-    // so a closing notice can never invent an incident.
-    if (CLOSING_STATE_CHANGES.includes(stateChange) && !existingAlert) {
-      const opening = incidentId ? [...alerts.values()].find((a) =>
-        a.incidentId === incidentId
-        && OPENING_STATE_CHANGES.includes(a.stateChange)) : null;
-      const openingRouted = opening && (receipts.some((r) =>
-        r.alertId === opening.id)
-        || deadLetters.some((d) => d.alertId === opening.id));
+    const canonical = knownSection(section);
+    // A lifecycle notice routes only where an opening alert for
+    // the same incident was delivered or dead-lettered by name.
+    // Every opening state alert counts, so a quiet held opened
+    // alert never hides a delivered worsened alert. A caller
+    // supplied existingAlert earns no exemption: only a stored
+    // opening alert with a receipt or dead letter opens the way.
+    // Otherwise nothing sends and the reason is recorded once
+    // with a rising count, so a lifecycle notice can never invent
+    // an incident and a repeating detector cannot grow the store.
+    if (LIFECYCLE_STATE_CHANGES.includes(stateChange)) {
+      const routedIds = new Set([...receipts, ...deadLetters]
+        .map((row) => row.alertId)
+        .filter((id) => typeof id === 'string'));
+      const openingRouted = Boolean(incidentId)
+        && [...alerts.values()].some((a) => a.incidentId === incidentId
+          && OPENING_STATE_CHANGES.includes(a.stateChange)
+          && routedIds.has(a.id));
       if (!openingRouted) {
-        const suppressed = { incidentId, stateChange, source,
-          section: canonical || null,
-          reason: 'no_delivered_or_dead_lettered_opening',
-          at: new Date(at).toISOString() };
-        suppressedEvents.push(suppressed);
+        const reason = 'no_delivered_or_dead_lettered_opening';
+        let suppressed = suppressedEvents.find((row) =>
+          row.incidentId === incidentId
+          && row.stateChange === stateChange && row.reason === reason);
+        if (suppressed) {
+          suppressed.count = Math.min(suppressed.count + 1, 1000000000);
+          suppressed.lastSeenAt = new Date(at).toISOString();
+        } else {
+          suppressed = { incidentId, stateChange, source,
+            section: canonical, reason,
+            at: new Date(at).toISOString(), count: 1,
+            lastSeenAt: new Date(at).toISOString() };
+          suppressedEvents.push(suppressed);
+        }
         return { ok: true, delivered: false, state: 'suppressed_no_opening',
           deduplicated: false, alert: null, receipts: [], suppressed };
       }
@@ -232,10 +287,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       existing.lastSeenAt = new Date(at).toISOString();
       return { ok: true, delivered: false, state: 'deduplicated', deduplicated: true, alert: existing, receipts: [] };
     }
-    if (existingAlert) {
-      const alert = existingAlert;
-      alert.quietReleaseAt = null;
-      return deliver(alert, at, false);
+    // Only the exact stored alert object can be delivered again
+    // by reference. A caller built object with a borrowed id is
+    // not a stored alert and earns nothing.
+    if (existingAlert && alerts.get(existingAlert.id) === existingAlert) {
+      existingAlert.quietReleaseAt = null;
+      return deliver(existingAlert, at, false);
     }
     seq += 1;
     const alert = { id: `alert-${seq}`, severity, source,

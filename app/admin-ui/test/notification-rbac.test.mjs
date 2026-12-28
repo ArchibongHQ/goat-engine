@@ -406,3 +406,107 @@ test('invalid incident identity and state change refuse by name', async () => {
     incidentId: 'inc-1', stateChange: 'exploded' })).error,
   'unknown_state_change');
 });
+
+test('repeat suppressed closing notices dedupe with count and clean section', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const hostile = `https://evil.example/${'x'.repeat(100000)}`;
+  for (let i = 0; i < 300; i += 1) {
+    const result = await router.route({ severity: 'board_blocking',
+      source: 'board', section: hostile,
+      incidentId: 'inc-missing', stateChange: 'resolved' });
+    assert.equal(result.state, 'suppressed_no_opening');
+  }
+  const suppressed = router.state().suppressedEvents;
+  assert.equal(suppressed.length, 1);
+  assert.equal(suppressed[0].count, 300);
+  assert.equal(suppressed[0].section, null);
+  assert.equal(JSON.stringify(suppressed).includes('evil.example'), false);
+  assert.equal(calls.length, 0);
+
+  const honest = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools([]), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  await honest.route({ severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(honest.state().suppressedEvents[0].section, 'board');
+  assert.equal(honest.state().suppressedEvents[0].count, 1);
+});
+
+test('closing routes when a later opening state alert was delivered', async () => {
+  let at = Date.parse('2026-12-21T22:30:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const opened = await router.route({ severity: 'degraded_quality',
+    source: 'vendor', section: 'vendors',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(opened.state, 'quiet_hours_held');
+  at = Date.parse('2026-12-22T05:00:00Z');
+  const worsened = await router.route({ severity: 'degraded_quality',
+    source: 'vendor', section: 'vendors',
+    incidentId: 'inc-1', stateChange: 'worsened' });
+  assert.equal(worsened.delivered, true);
+  const resolved = await router.route({ severity: 'degraded_quality',
+    source: 'vendor', section: 'vendors',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(resolved.delivered, true);
+  assert.equal(calls.length, 2);
+});
+
+test('hostile stored collections and rows never crash routing', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: { alerts: 'bad', receipts: [null, 42, 'bad'],
+      deadLetters: [null], quietQueue: 'bad', suppressedEvents: 'bad' } });
+  const missing = await router.route({ severity: 'board_blocking',
+    source: 'board', incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(missing.state, 'suppressed_no_opening');
+  assert.equal(router.state().suppressedEvents.length, 1);
+  assert.equal(calls.length, 0);
+
+  const stored = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z'),
+    initialState: {
+      alerts: [{ id: 'alert-9', severity: 'board_blocking', source: 'board',
+        section: 'board', incidentId: 'inc-1', stateChange: 'opened',
+        dedupeKey: 'opening-key', acknowledgedAt: null,
+        createdMs: Date.parse('2026-12-21T09:00:00Z'), occurrences: 1,
+        at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+        ackDeadlineAt: '2026-12-21T09:15:00.000Z' }],
+      receipts: [null, { alertId: 'alert-9', channel: 'slack',
+        state: 'delivered' }],
+      deadLetters: [null, 'bad'], quietQueue: [], suppressedEvents: [] } });
+  const resolved = await stored.route({ severity: 'board_blocking',
+    source: 'board', section: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(resolved.delivered, true);
+  assert.equal(calls.length, 1);
+});
+
+test('lifecycle notices cannot invent an incident', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const fake = { id: 'alert-99', severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-missing', stateChange: 'opened',
+    at: '2026-12-21T10:00:00.000Z', soundUsers: [], escalations: 0,
+    ackDeadlineAt: '2026-12-21T10:15:00.000Z' };
+  const closing = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', existingAlert: fake,
+    incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(closing.state, 'suppressed_no_opening');
+  for (const stateChange of ['acknowledged', 'escalated']) {
+    const result = await router.route({ severity: 'board_blocking',
+      source: 'board', section: 'board',
+      incidentId: 'inc-missing', stateChange });
+    assert.equal(result.state, 'suppressed_no_opening');
+  }
+  assert.equal(calls.length, 0);
+  const drill = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board',
+    incidentId: 'inc-drill', stateChange: 'drill' });
+  assert.equal(drill.delivered, true);
+  assert.equal(calls.length, 1);
+});
