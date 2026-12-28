@@ -44,6 +44,10 @@ Output allowlist, lane 4913: a present market_id that is
 not bounded non blank text or None is not accepted here
 either, mirroring the builder identity_fault exclusion,
 so replay pool counts never diverge from category legs.
+Allowlist security fix, lane 4936: bounded text here also
+refuses control, format and default ignorable shapes, and
+accepted odds take the builder cap, mirroring leg cleaning
+so pools never count a leg the builder excludes.
 """
 import best40_builder
 
@@ -59,7 +63,8 @@ def _bounded_text(value, allow_empty=False):
     """True where value is text inside the identity bound."""
     return (type(value) is str
             and len(value) <= MAX_IDENTITY_TEXT
-            and (allow_empty or bool(value)))
+            and (allow_empty or bool(value))
+            and best40_builder._clean_text(value))
 
 
 def _event_key(event):
@@ -256,7 +261,8 @@ def _accepted(leg, engine):
                 or not market_id.strip()):
             return False
     odds, probability = leg.get("odds"), leg.get("probability")
-    return (_is_number(odds) and odds > 1.0
+    return (_is_number(odds) and 1.0 < odds
+            <= best40_builder.MAX_ODDS
             and _is_number(probability) and 0.0 < probability < 1.0)
 
 
