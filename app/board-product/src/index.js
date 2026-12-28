@@ -311,6 +311,30 @@ export function sportyBetLoadUrl(code) {
   const valid = validBookingCode(code);
   return valid ? `https://www.sportybet.com/ng/?shareCode=${valid}` : null;
 }
+// Lane 4801 hybrid extraction from DeepSeek PR 1151: the
+// recorded link is compared against the rebuilt canonical link
+// and the outcome named on the row, never echoed or trusted.
+// canonical: recorded link already exact, or none recorded.
+// rebuilt_mismatch: a recorded link differed and was rebuilt.
+// no_code: no code on the row. code_refused: a code was present
+// but failed the shape check. A prior rebuilt_mismatch naming
+// survives re-fencing, so later passes do not wash the evidence
+// away, and a claimed canonical cannot hide a recorded mismatch.
+export function linkStatusFor(rawCode, recorded, prior = null) {
+  if (rawCode === null || rawCode === undefined || rawCode === '') {
+    return 'no_code';
+  }
+  const code = validBookingCode(rawCode);
+  if (!code) return 'code_refused';
+  if (typeof recorded === 'string' && recorded
+    && recorded !== sportyBetLoadUrl(code)) return 'rebuilt_mismatch';
+  if (prior === 'rebuilt_mismatch') return 'rebuilt_mismatch';
+  return 'canonical';
+}
+const recordedLink = (row) => {
+  const direct = readField(row, 'loadUrl') ?? readField(row, 'load_url');
+  return typeof direct === 'string' && direct ? direct : null;
+};
 // Reason labels are bounded the same way, with room for a full
 // plain sentence. A label carrying markup or a code shaped token
 // falls back to the fixed reason for that row state.
@@ -342,6 +366,8 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const code = validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
+  const linkStatus = linkStatusFor(rawCode, recordedLink(row),
+    readField(row, 'linkStatus'));
   const cat = category ?? safeCategory(readField(row, 'category'));
   const boundedName = safeName(readField(row, 'display_name'))
     ?? safeName(readField(row, 'name')) ?? name ?? cat ?? 'Slip';
@@ -349,7 +375,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const layer = BOARD_51_DEFS.find((d) => d.category === cat)?.layer;
   return {
     category: cat, name: boundedName, display_name: boundedName,
-    code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
+    code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
@@ -378,6 +404,8 @@ export function cleanFeelingLucky(row) {
   const loadUrl = sportyBetLoadUrl(code);
   return {
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
+    linkStatus: linkStatusFor(rawCode, recordedLink(row),
+      readField(row, 'linkStatus')),
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'totalOdds')) : null,
@@ -730,6 +758,11 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ?? readField(slip, 'code') ?? codeById.get(category) ?? null;
     return cleanServedRow({
       category, name: snap.display_name ?? snap.name, code: rawCode,
+      loadUrl: recordedLink(slip)
+        ?? recordedLink({ loadUrl: readField(
+          readField(codesJson, 'loadUrls') ?? readField(codesJson, 'load_urls'),
+          category) }),
+      linkStatus: readField(slip, 'linkStatus'),
       legs: readField(slip, 'legs'),
       combinedOdds: readField(slip, 'combined_odds')
         ?? readField(slip, 'combinedOdds'),
@@ -791,7 +824,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
     ? board.earlyOvernight : live.get('overnight');
   return BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
-      code: null, bookmaker: null, loadUrl: null, legs: 0,
+      code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
       combinedOdds: null, lottery: def.category === 'lottery_ticket' };
     if (tier === 'free-trial' && def.category !== 'three_odds') {
       return { ...base, status: 'locked',
@@ -826,7 +859,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
         return { ...base, status: 'booked', code,
-          bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, legs,
+          bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
+          linkStatus: linkStatusFor(code, recordedLink(source),
+            readField(source, 'linkStatus')), legs,
           combinedOdds: Number.isFinite(odds) ? odds : null,
           label: boundLabel(readField(source, 'label'),
             def.category === 'lottery_ticket'
@@ -834,6 +869,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       }
       const status = readField(source, 'status');
       return { ...base,
+        linkStatus: linkStatusFor(code, recordedLink(source),
+          readField(source, 'linkStatus')),
         status: ['empty', 'short', 'alias'].includes(status) ? status : 'empty',
         label: code ? INVALID_CODE_LABEL
           : boundLabel(readField(source, 'label')
@@ -946,7 +983,10 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       slips: revealed ? [{ category: 'three_odds',
         name: safeDisplayName(revealed.name, '3 odds'),
         code: validBookingCode(revealed.code), bookmaker: 'SportyBet',
-        loadUrl: sportyBetLoadUrl(revealed.code), legs: boundLegs(revealed.legs),
+        loadUrl: sportyBetLoadUrl(revealed.code),
+        linkStatus: linkStatusFor(revealed.code, recordedLink(revealed),
+          readField(revealed, 'linkStatus')),
+        legs: boundLegs(revealed.legs),
         synthetic: board.synthetic === true,
         label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] };
   }
@@ -963,7 +1003,10 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       category: c.category, name: safeDisplayName(c.name,
         BOARD_51_DEFS.find((d) => d.category === c.category)?.name ?? c.category),
       code: validBookingCode(c.code), bookmaker: 'SportyBet',
-      loadUrl: sportyBetLoadUrl(c.code), legs: boundLegs(c.legs),
+      loadUrl: sportyBetLoadUrl(c.code),
+      linkStatus: linkStatusFor(c.code, recordedLink(c),
+        readField(c, 'linkStatus')),
+      legs: boundLegs(c.legs),
       lottery: c.category === 'lottery_ticket',
       synthetic: board.synthetic === true,
       label: board.synthetic === true

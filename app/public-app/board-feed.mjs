@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, safeDisplayName, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -250,10 +250,15 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     const slip = slipById.get(category) || {};
     const code = validBookingCode(field(slip, 'code'))
       ?? validBookingCode(codeById.get(category));
+    const recorded = field(slip, 'loadUrl') ?? field(slip, 'load_url')
+      ?? field(field(codes, 'loadUrls'), category)
+      ?? field(field(codes, 'load_urls'), category) ?? null;
     return cleanServedRow({
       category,
       name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
       code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
+      loadUrl: typeof recorded === 'string' ? recorded : null,
+      linkStatus: field(slip, 'linkStatus'),
       legs: field(slip, 'legs'),
       combinedOdds: field(slip, 'combined_odds')
         ?? field(slip, 'combinedOdds'),
@@ -326,7 +331,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
   })).map((f) => ({ ...f, explanation: explainPick(f) }));
-  const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, linkStatus: 'no_code', totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
   return {
     status: 'published',
@@ -455,19 +460,25 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           code: validBookingCode(freeTrialSlip?.code),
           bookmaker: sportyBetLoadUrl(freeTrialSlip?.code) ? 'SportyBet' : null,
           loadUrl: sportyBetLoadUrl(freeTrialSlip?.code),
+          linkStatus: linkStatusFor(freeTrialSlip?.code,
+            field(freeTrialSlip, 'loadUrl') ?? field(freeTrialSlip, 'load_url'),
+            field(freeTrialSlip, 'linkStatus')),
           legs: validBookingCode(freeTrialSlip?.code) ? boundLegs(freeTrialSlip?.legs) : 0,
           combinedOdds: validBookingCode(freeTrialSlip?.code)
             ? boundOdds(freeTrialSlip?.combinedOdds) : null,
           status: validBookingCode(freeTrialSlip?.code) ? 'booked' : 'empty',
           locked: !validBookingCode(freeTrialSlip?.code) },
         ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
-          bookmaker: null, loadUrl: null, locked: true }))]
+          bookmaker: null, loadUrl: null, linkStatus: 'no_code', locked: true }))]
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
           .map((x) => ({ category: x.category,
             name: safeDisplayName(x.name, x.category),
             code: validBookingCode(x.code),
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
+            linkStatus: linkStatusFor(x.code,
+              field(x, 'loadUrl') ?? field(x, 'load_url'),
+              field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
             status: validBookingCode(x.code) ? 'booked'
@@ -578,7 +589,7 @@ function cleanFreeTrialClaim(claim) {
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null, freeTrialRevealState = null } = {}) {
-  const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, linkStatus: 'no_code', legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   // Allowlist, never denylist: a corrupt or renamed entitlement tier
   // must fall to the free summary, not unlock the full board. The
   // old check granted full access to any non-empty unknown string.
