@@ -73,5 +73,84 @@ class R1Test(unittest.TestCase):
             recompute_day([pick()], [close()], {"a": "x"})
 
 
+class R1HostileTest(unittest.TestCase):
+    """Lane 5103: lane 5095 blocker shapes read finding or a named
+    disposition, never a match, never a crash."""
+
+    def rec(self):
+        return {"mean_log": round(math.log(2.0 / 1.8), 4),
+                "n_with_closing": 1, "denominator": 1, "decimals": 4}
+
+    def test_reconciliation_tamper_shapes_are_findings(self):
+        for bad in (dict(self.rec(), mean_log=0.5, decimals=-3),
+                    dict(self.rec(), mean_log=0.14, decimals=True),
+                    dict(self.rec(), decimals="4"),
+                    dict(self.rec(), decimals=-1000),
+                    dict(self.rec(), decimals=13),
+                    dict(self.rec(), mean_log=True),
+                    dict(self.rec(), mean_log=None),
+                    dict(self.rec(), mean_log=float("nan")),
+                    dict(self.rec(), n_with_closing=True),
+                    dict(self.rec(), denominator=1.0),
+                    [1, 2], "junk"):
+            r = recompute_day([pick()], [close()], STAMP, recorded=bad)
+            self.assertEqual(r["reconciliation"]["status"], "finding", bad)
+
+    def test_identity_is_exact_typed(self):
+        for p, c in ((pick(eid=1), close(eid=True)),
+                     (pick(eid=1), close(eid=1.0)),
+                     (pick(spec=0), close(spec="")),
+                     (pick(spec=False), close(spec=""))):
+            r = recompute_day([p], [c], STAMP)
+            self.assertEqual(r["dispositions"]["missing_closing_row"], 1)
+        r = recompute_day([pick(eid=1)], [close(eid=1)], STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+
+    def test_hostile_rows_never_crash_or_consume(self):
+        cases = [
+            ([pick(eid=["e1"])], [close()]),
+            ([pick()], [close(usable=False, reason=["x"])]),
+            (["junk"], [close()]),
+            ([pick()], ["junk"]),
+            ([pick(odds=10 ** 400)], [close()]),
+            ([pick()], [close(odds=10 ** 400)]),
+            ([pick()], [close(retrieved=123)]),
+            ([pick()], [close(usable="false")]),
+        ]
+        for picks, rows in cases:
+            r = recompute_day(picks, rows, STAMP)
+            self.assertEqual(r["dispositions"]["consumed"], 0)
+            self.assertEqual(sum(r["dispositions"].values()), len(picks))
+        for complete in ("false", 0, False):
+            row = close()
+            row["outcome_set_complete"] = complete
+            r = recompute_day([pick()], [row], STAMP)
+            self.assertEqual(r["dispositions"]["incomplete_outcome_set"], 1)
+        row = close()
+        row["outcome_set_complete"] = True
+        r = recompute_day([pick()], [row], STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+
+    def test_capture_time_compares_as_instant(self):
+        r = recompute_day([pick()],
+                          [close(retrieved="2026-12-10T16:40:00+02:00")],
+                          STAMP)
+        self.assertEqual(r["dispositions"]["consumed"], 1)
+        r = recompute_day([pick()],
+                          [close(retrieved="2026-12-10T17:30:00+02:00")],
+                          STAMP)
+        self.assertEqual(r["dispositions"]["late_capture"], 1)
+        for junk in ("not-a-time", "2026-12-10T14:40:00", None, 123):
+            r = recompute_day([pick()], [close(retrieved=junk)], STAMP)
+            self.assertEqual(r["dispositions"]["late_capture"], 1, junk)
+
+    def test_stamp_values_must_be_named_text(self):
+        for stamp in ({k: False for k in "abcdefgh"},
+                      {k: 0 for k in "abcdefgh"},
+                      {k: [] for k in "abcdefgh"}):
+            with self.assertRaises(ValueError):
+                recompute_day([pick()], [close()], stamp)
+
+
 if __name__ == "__main__":
     unittest.main()
