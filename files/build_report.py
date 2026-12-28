@@ -2519,8 +2519,9 @@ def raw_rows(event, verdict, msport, enrich=None):
                 f"elevation {wv.get('elevation_m')} m")
         if wv.get("venue"):
             wval = f"{wv['venue']} — " + wval
-        attribution = (wv.get("attribution") or w.get("attribution")
-                       or "Weather data from MET Norway, CC BY 4.0")
+        attribution = (wv.get("attribution") or w.get("attribution"))
+        if not isinstance(attribution, str) or not attribution.strip():
+            attribution = "Weather data from MET Norway, CC BY 4.0"
         if "GeoNames" not in attribution:
             attribution += ("; Geographic data from GeoNames, "
                             "CC BY 4.0")
