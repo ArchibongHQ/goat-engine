@@ -47,9 +47,6 @@ class ReaderWeatherPrepTest(unittest.TestCase):
                 self.assertTrue(href.startswith("#"), (name, href))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WeatherShownRowTest(unittest.TestCase):
     """Lane 5655: shown weather carries attribution and ruling label."""
@@ -73,7 +70,7 @@ class WeatherShownRowTest(unittest.TestCase):
                       "wind_speed_kmh": 12, "elevation_m": 40},
         })
         self.assertIn("MET Norway", row[1])
-        self.assertIn("GeoNames", row[1])
+        self.assertNotIn("GeoNames", row[1])
         self.assertIn("CC BY 4.0", row[1])
         self.assertIn("weight 0 by ruling, not measurement", row[1])
         self.assertEqual(row[4], "Verified")
@@ -99,3 +96,106 @@ class WeatherShownRowTest(unittest.TestCase):
         }])
         self.assertIn("weather_values present 1 of 1 (met-norway 1)",
                       line)
+
+
+class WeatherAttributionSourceTest(unittest.TestCase):
+    """Lane 5734: attribution follows the record source, never invented."""
+
+    def _row(self, weather):
+        """Return the weather raw row for one external weather record."""
+        import build_report
+
+        event = {"stats": {}, "odds": {},
+                 "external": {"weather": weather}}
+        rows = build_report.raw_rows(event, {}, None)
+        return [row for row in rows
+                if row[0] == "Weather at kickoff"][0]
+
+    def _value(self, **extra):
+        """Return a shown weather value with named extra fields."""
+        base = {"temperature_c": 8, "precipitation_mm": 0.1,
+                "wind_speed_kmh": 12, "elevation_m": 40}
+        base.update(extra)
+        return base
+
+    def test_geonames_credited_only_for_geonames_city(self):
+        """GeoNames credit follows coords_source, as the producer stamps."""
+        row = self._row({"source": "met-norway", "value": self._value(
+            coords_source="geonames_city",
+            attribution="Weather data from MET Norway, CC BY 4.0; "
+                        "Geographic data from GeoNames, CC BY 4.0")})
+        self.assertIn("MET Norway", row[1])
+        self.assertIn("GeoNames", row[1])
+        row = self._row({"source": "met-norway", "value": self._value(
+            coords_source="stadium_record",
+            attribution="Weather data from MET Norway, CC BY 4.0")})
+        self.assertNotIn("GeoNames", row[1])
+        row = self._row({"source": "met-norway", "value": self._value(
+            coords_source="stadium_record",
+            attribution="Weather data from MET Norway, CC BY 4.0; "
+                        "Geographic data from GeoNames, CC BY 4.0")})
+        self.assertNotIn("GeoNames", row[1])
+
+    def test_open_meteo_stays_open_meteo(self):
+        """The lawful Open-Meteo route is never relabelled."""
+        row = self._row({"source": "open-meteo", "value": self._value(
+            coords_source="stadium_record",
+            attribution="Weather data by Open-Meteo.com, CC BY 4.0")})
+        self.assertIn("Open-Meteo", row[1])
+        self.assertNotIn("MET Norway", row[1])
+        self.assertNotIn("GeoNames", row[1])
+        row = self._row({"source": "open-meteo",
+                         "value": self._value()})
+        self.assertIn("Open-Meteo", row[1])
+        self.assertNotIn("MET Norway", row[1])
+
+    def test_unknown_source_invents_nothing(self):
+        """Unknown or missing source prints attribution not recorded."""
+        for weather in ({"source": "unknown-source",
+                         "value": self._value()},
+                        {"value": self._value()},
+                        {"source": "unknown-source",
+                         "value": self._value(
+                             attribution="Weather data from MET Norway, "
+                                         "CC BY 4.0")}):
+            row = self._row(weather)
+            self.assertIn("attribution not recorded", row[1])
+            self.assertNotIn("MET Norway", row[1])
+            self.assertNotIn("GeoNames", row[1])
+
+    def test_invalid_record_attribution_falls_back_canonical(self):
+        """Text naming no provider or licence never suppresses credit."""
+        row = self._row({"source": "met-norway", "value": self._value(
+            coords_source="geonames_city", attribution="GeoNames")})
+        self.assertIn("MET Norway", row[1])
+        self.assertIn("GeoNames", row[1])
+        self.assertIn("CC BY 4.0", row[1])
+        row = self._row({"source": "met-norway", "value": self._value(
+            attribution="Weather data from MET Norway")})
+        self.assertIn("CC BY 4.0", row[1])
+
+    def test_hostile_attribution_bounded(self):
+        """Unbounded record text is never echoed whole."""
+        row = self._row({"source": "met-norway", "value": self._value(
+            attribution="x" * 100000)})
+        self.assertLess(len(row[1]), 1000)
+        self.assertIn("MET Norway", row[1])
+
+    def test_whitespace_value_keeps_valid_outer_attribution(self):
+        """First valid text wins between value and record."""
+        row = self._row({
+            "source": "met-norway",
+            "attribution": "Weather data from MET Norway, CC BY 4.0",
+            "value": self._value(attribution="   ")})
+        self.assertIn("MET Norway", row[1])
+        self.assertIn("CC BY 4.0", row[1])
+
+    def test_stage_labels_provider_neutral(self):
+        """Stage labels claim no provider the switch may not have used."""
+        self.assertNotIn("MET Norway weather", read("acquire.py"))
+        self.assertNotIn("MET Norway weather",
+                         read("early_acquire_stats.py"))
+
+
+if __name__ == "__main__":
+    unittest.main()

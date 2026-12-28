@@ -2,7 +2,7 @@
 """Daily acquisition for the 2 Dec 2026 run.
 Primary source: Bookie (fixtures already acquired -> fixtures.json).
 Stages: 1) S4 odds + market inventory, 2) Sportradar gismo stats,
-3) external enrichment (FotMob, beyondELO, MET Norway weather, FootyMetrics),
+3) external enrichment (FotMob, beyondELO, weather, FootyMetrics),
 4) enrichment v2 (enrich_v2.py: match_statistics + timelines + sportList
    + Stats_to_acquire enrichment standard; writes enrichment_v2.json and
    coverage_v2.json). Stage 4 never fails the run - see the block at the
@@ -809,7 +809,7 @@ except Exception as e:
     note("checkpoint", f"stage-2 checkpoint failed: {e}")
 
 # ---------------------------------------------------------------- stage 3a: FotMob
-print("STAGE 3: external enrichment (FotMob, beyondELO, MET Norway weather, FootyMetrics)", flush=True)
+print("STAGE 3: external enrichment (FotMob, beyondELO, weather, FootyMetrics)", flush=True)
 # Fix 5 (fetch part, 5 Dec 2026): the FotMob date was hardcoded 20261202 —
 # wrong for any other run day. It is now the run day (RUN_DATE, from the
 # run-folder name). NOTE: FotMob's api/data surface returned HTTP 401 with
