@@ -31,12 +31,51 @@ inputs are unreadable.
 
 import json
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sharp_closing as sharp
 from call_counter import CallCounter
+
+
+def _atomic_write_json(path, doc):
+    """Atomic JSON write: readers never see a half written map.
+
+    Inputs: target path and the document, written with json.dump
+    indent 1 and no trailing newline exactly as the capture map
+    write did before. Outputs: none. Failure behaviour: the temp
+    is an exclusive mkstemp inode in the target folder, so a
+    planted link at the fixed temp name or at the target is never
+    written through. Existing permission bits are preserved with
+    special bits masked, a new file gets 0o644, and a failed write
+    removes only its own temp, keeps the old target, and
+    re-raises.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".capture-fixture-ids-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _parse_ko(raw):
@@ -177,10 +216,7 @@ def main(argv=None):
                       "to": (datetime.fromisoformat(date_iso).date()
                              + timedelta(days=1)).isoformat()},
            "stats": stats, "mapping": mapping}
-    tmp = out_p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1)
-    os.replace(tmp, out_p)
+    _atomic_write_json(out_p, doc)
     print("capture_fixture_ids: wrote %s" % out_p)
     if counter is not None:
         try:
