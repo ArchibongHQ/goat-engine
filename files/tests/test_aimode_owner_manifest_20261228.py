@@ -58,9 +58,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         core = manifest["modules"]
         closure = manifest["import_closure"]
         self.assertEqual(len(core), 53)
-        self.assertEqual(len(closure), 353)
+        # Lane 4605 added aimode_owner_caller.py to the closure, so
+        # the recount moved from 353 closure and 406 unique to 354
+        # and 407. The pin moves with the named addition, never
+        # silently.
+        self.assertEqual(len(closure), 354)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 406)
+        self.assertEqual(len(set(core + closure)), 407)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:

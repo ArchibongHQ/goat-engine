@@ -38,6 +38,11 @@ class FixtureExpansionTest(unittest.TestCase):
                              tasks_from_tiers(pack([entry("e1", "q1")])))
         job.claim("agent-a", 100)
         tid = next(iter(job.tasks))
+        # Lawful route under the lane 4606 state guard: a pending
+        # task is claimed into a batch and answered before it can
+        # be consumed. Pending straight to consumed is refused.
+        job.next_batch("agent-a", 100)
+        job.record("agent-a", tid, "answered", 101)
         job.record("agent-a", tid, "consumed", 101)
         report = expand_job(job, pack([entry("e1", "q1"),
                                        entry("e2", "q2")]))
