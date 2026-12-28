@@ -237,7 +237,15 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')
           || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
           return invalid('bachs', { reference });
-        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) {
+          // Placeholder honesty (lane 4498 step 5): unconfigured
+          // Bachs has no checkout, so ok true would lie to a caller
+          // checking only the flag. Placeholder survives only in
+          // explicit local mode, production naming wins over local.
+          if (env.GOAT_ENV === 'local' && !production)
+            return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
+          return { ok: false, mode: 'vendor-error', vendor: 'bachs', reason: 'vendor_not_configured', reference };
+        }
         return attempt('bachs', { reference }, async () => {
           const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
             headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },

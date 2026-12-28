@@ -331,7 +331,15 @@ export function createPayments({
     if (provider === 'bachs') {
       const key = env.BACHS_API_KEY || '';
       if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
-      if (!key || !bachs.apiUrl) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      if (!key || !bachs.apiUrl) {
+        // Placeholder honesty (lane 4498 step 5): an enabled Bachs
+        // rail with no key or no URL has no checkout, so it must not
+        // read as success. The mock shape survives only in explicit
+        // local mode, and production naming wins over local.
+        const explicitLocal = env.GOAT_ENV === 'local' && env.NODE_ENV !== 'production';
+        if (!explicitLocal) return { ok: false, reason: 'bachs_not_configured' };
+        return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
+      }
       let res;
       try {
         res = await fetchImpl(`${bachs.apiUrl.replace(/\/$/, '')}/checkouts`, {
