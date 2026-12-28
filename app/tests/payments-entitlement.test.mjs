@@ -11,7 +11,11 @@ const T0 = Date.UTC(2026, 11, 16, 7, 0, 0); // 08:00 WAT
 const DAY = 24 * 3600e3;
 function setup(opts = {}) {
   let t = T0;
-  const pay = createPayments({ now: () => t, webhookSecret: 'fake_not_a_real_test_secret', confirmSecret: 'test-confirm-secret', ...opts });
+  // Test change reason, lane 4626 slice F: mock is no longer the default
+  // since lane 4581, so fixtures opt in explicitly. A supplied env is
+  // passed through exactly, so live key and test key cases stay unmocked.
+  const { env = { PAYMENTS_LOCAL_MOCK: '1' }, ...rest } = opts;
+  const pay = createPayments({ now: () => t, webhookSecret: 'fake_not_a_real_test_secret', confirmSecret: 'test-confirm-secret', env, ...rest });
   return { pay, set: (v) => { t = v; }, advance: (ms) => { t += ms; } };
 }
 const sign512 = (raw, secret = 'fake_not_a_real_test_secret') => createHmac('sha512', secret).update(raw).digest('hex');
