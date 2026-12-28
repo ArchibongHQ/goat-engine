@@ -88,10 +88,24 @@ def canonical_market_name(market, specifier="", home="", away=""):
 
 
 def split_codes(code):
-    """Booked codes from a codes.json value (comma-joined parts)."""
+    """Booked codes from a codes.json value (comma-joined parts).
+
+    One code listed twice, in any case mix, is one code: dedupe
+    case insensitively, first spelling and order kept, matching
+    cancelled-code matching. Every caller (report links, copy
+    buttons, basket metric, telegram, whatsapp, feeling lucky)
+    then renders and counts the code once (lane 4737).
+    """
     if not isinstance(code, str):
         return []
-    return [part.strip() for part in code.split(",") if part.strip()]
+    parts = []
+    seen = set()
+    for part in code.split(","):
+        part = part.strip()
+        if part and part.upper() not in seen:
+            seen.add(part.upper())
+            parts.append(part)
+    return parts
 
 
 def _code_shape(code):
