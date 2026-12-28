@@ -59,7 +59,9 @@ Rules enforced here, in one place:
   bidi overrides, unicode line separators and invisible
   combining shapes, falls back to the honest default instead
   of printing display spoofing text. Honest combining accents
-  stay lawful.
+  stay lawful. An empty reason carrying six or more uppercase
+  letters or digits in order, however split, also falls back:
+  a codeless row never prints a readable code in its reason.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -176,9 +178,18 @@ def _safe_reason(value, fallback):
     invisible combining shapes such as U+034F and U+FE0F can
     visually reorder or hide printed text on the report or
     dashboard. Ordinary whitespace and honest combining
-    accents stay lawful and are normalised below.
+    accents stay lawful and are normalised below. A reason
+    carrying six or more uppercase letters or digits in
+    order, however split by spaces or filler words, also
+    refuses whole: the reason is the printed field on a
+    codeless row, so it must never carry a readable code
+    with no link beside it. Honest reasons below that count
+    stay printed.
     """
     if type(value) is not str or len(value) > 1024:
+        return fallback
+    if sum(1 for char in value
+           if "A" <= char <= "Z" or "0" <= char <= "9") >= 6:
         return fallback
     if "<" in value or ">" in value or re.search(
             r"(?i)\b(?:javascript|data|vbscript)\s*:", value):

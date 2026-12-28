@@ -682,5 +682,28 @@ class Lane4921SecurityFix2Tests(unittest.TestCase):
             self.assertEqual(rows[0]["reason"], good, repr(good))
 
 
+class Lane5936EmptyReasonCodeTests(unittest.TestCase):
+    """Lane 5935 blocker: empty_reason must never print a code."""
+
+    def test_code_shaped_empty_reason_falls_back(self):
+        fallback = "no qualified legs; short and honest, no code"
+        for bad in ("ABC123", "Code ABC123 here", "AB CD 12",
+                    "no legs ABC123 today"):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [], reason=bad)], {})
+            self.assertEqual(rows[0]["state"], "empty", repr(bad))
+            self.assertEqual(rows[0]["reason"], fallback, repr(bad))
+            self.assertIsNone(rows[0]["code"], repr(bad))
+            self.assertIsNone(rows[0]["sportybet_link"], repr(bad))
+
+    def test_honest_empty_reason_stays_printed(self):
+        for good in ("no qualified legs today",
+                     "thin day, 3 legs short",
+                     "Top 20 thin today"):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [], reason=good)], {})
+            self.assertEqual(rows[0]["reason"], good, repr(good))
+
+
 if __name__ == "__main__":
     unittest.main()
