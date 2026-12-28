@@ -234,8 +234,9 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    # Twenty-one active categories, Peter decision 23 Dec 2026
-    # 18:22 WAT: thirteen core and eight optional. Six retired
+    # Twenty-six active categories, Peter decision 23 Dec 2026
+    # extended 28 Dec 2026 Best 40 five: thirteen core and
+    # thirteen optional. Six retired
     # categories stay in the display map below only so historical
     # boards resolve; they are not approved for a new board.
     "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5",
@@ -244,11 +245,15 @@ APPROVED_CATEGORIES = {
     "Banker Treble", "Clean Sheet", "EV+ Six", "Single Pick",
     "Singles Basket (separate codes)", "Lottery ticket", "xG 10",
     "NONSENIOR", "Overnight",
+    # Best 40 five, Peter 28 Dec 2026, optional class.
+    "Oracle only Best 40", "GOAT only Best 40",
+    "Oracle and GOAT Best 40", "Oracle and GOAT Agreement 40",
+    "Arbiter Best 40",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # Display name -> normalized (config) name. The map covers the
-# approved 21 slips plus retired names, so old boards still resolve.
+# approved 26 slips plus retired names, so old boards still resolve.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against
@@ -274,6 +279,11 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Overnight": "overnight",
     "Steady 2": "steady_2", "Double Pick": "steady_2",
     "Single Pick": "single_pick",
+    "Oracle only Best 40": "oracle_best_40",
+    "GOAT only Best 40": "goat_best_40",
+    "Oracle and GOAT Best 40": "oracle_goat_best_40",
+    "Oracle and GOAT Agreement 40": "agreement_best_40",
+    "Arbiter Best 40": "arbiter_best_40",
     # Historical aliases only, so a retired row on a new board
     # resolves and is rejected. They are not approved categories.
     "Top 3 by Slip Score (provisional)": "top_3_slip_score",
@@ -2406,7 +2416,7 @@ def fixture_coverage_check(sdata):
             <= categories)
         if current:
             return ("FAIL", "no fixture coverage census recorded "
-                    "on a current twenty-one category board; "
+                    "on a current twenty-six category board; "
                     "selected fixtures cannot be proven covered "
                     "or named")
         return ("WARN", "no fixture coverage census recorded; "

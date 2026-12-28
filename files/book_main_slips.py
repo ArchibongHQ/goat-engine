@@ -556,7 +556,7 @@ def validate_new_board_categories(slips_doc, cfg):
 
     Historical boards without the current frozen gate record
     remain readable. A board carrying that record must contain
-    only the twenty-one approved active categories.
+    only the twenty-six approved active categories.
     """
     frozen = (slips_doc or {}).get("empty_majority_gate") or {}
     if frozen.get("config_version") != _empty_gate.CONFIG_VERSION:
@@ -573,7 +573,7 @@ def validate_new_board_categories(slips_doc, cfg):
                 else category)
         if base not in active:
             raise ValueError(
-                "category %s is not one of the twenty-one active "
+                "category %s is not one of the twenty-six active "
                 "categories on a new board; booking refused"
                 % category)
     return True

@@ -318,12 +318,20 @@ DEFAULT_LEAGUE_TABLE_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "league_base_rates.json")
 
 VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
-                     "composite_first_reach", "accumulate")
+                     "composite_first_reach", "accumulate",
+                     "best40")
+# Best 40 engine pools, Peter 28 Dec 2026. The builder for
+# these pools is slice 3; slice 2 defines and validates only.
+VALID_BEST40_POOLS = ("oracle", "goat", "oracle_goat",
+                      "agreement", "arbiter_final")
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
                    "calibrated_p", "story_conviction", "confidence",
-                   "ev", "slip_score")
+                   "ev", "slip_score",
+                   # Best 40 settled rankings, Peter 28 Dec 2026.
+                   "oracle_rank", "probability",
+                   "hybrid_oracle_goat", "weaker_probability")
 # Audit section 5 (18 Dec 2026): generic per-category leg filters,
 # named in build.filters. Unknown keys fail config validation, so a
 # typo can never silently widen a pool. See _leg_filters_ok.
@@ -480,7 +488,7 @@ def load_config(path=None):
                 _empty_gate.OPTIONAL_CATEGORIES):
             raise SlipConfigError(
                 f"{path}: empty-majority optional list does not "
-                "match the approved eight optional categories")
+                "match the approved thirteen optional categories")
         if list(gate_spec.get("retired") or []) != list(
                 _empty_gate.RETIRED_CATEGORIES):
             raise SlipConfigError(
@@ -489,7 +497,7 @@ def load_config(path=None):
         if set(approved) != set(_empty_gate.ACTIVE_CATEGORIES):
             raise SlipConfigError(
                 f"{path}: approved slips must be exactly the "
-                "twenty-one active categories")
+                "twenty-six active categories")
         retired_defs = {
             c.get("name"): c
             for c in cfg.get("retired_categories") or []
@@ -505,7 +513,7 @@ def load_config(path=None):
             (glob.get("overlap_cap") or {}).get("exempt") or [])
         if overlap_exempt != set(_empty_gate.OVERLAP_EXEMPT_CATEGORIES):
             raise SlipConfigError(
-                f"{path}: overlap exemption must be the eight "
+                f"{path}: overlap exemption must be the thirteen "
                 "optional categories plus Lottery and Singles Basket")
     for cat in cats:
         name = cat["name"]
@@ -583,6 +591,17 @@ def load_config(path=None):
                 raise SlipConfigError(
                     f"{path}: category {name!r} references unknown family "
                     f"{fam!r}")
+        elif kind == "best40":
+            # Best 40 definitions, Peter 28 Dec 2026. Engine pool
+            # and cap are the definition; the builder is slice 3.
+            if build.get("engine_pool") not in VALID_BEST40_POOLS:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} best40 needs "
+                    f"engine_pool in {sorted(VALID_BEST40_POOLS)}")
+            if build.get("n") != 40 or max_legs != 40:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} best40 cap is "
+                    f"forty legs, a cap and never a quota")
         elif kind == "accumulate":
             # NE24: an accumulate build accumulates eligible legs until
             # the running product first reaches the config target.
@@ -8436,7 +8455,8 @@ OVERLAP_PRIORITY = ("long_100", "long_50", "bold_20", "bold_10",
                     "corners_10", "goal_rush", "steady_5",
                     "single_pick", "steady_2", "banker_treble",
                     "three_odds")
-# Peter decision, 23 Dec 2026 18:22 WAT: the eight optional
+# Peter decision, 23 Dec 2026 18:22 WAT, extended 28 Dec 2026
+# with the Best 40 five: the thirteen optional
 # categories are exempt only from the three-appearance overlap
 # cap. Lottery and Singles Basket keep their existing exemption.
 # Exempt slips do not spend core appearances. Every other fence,
@@ -10704,6 +10724,17 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     ["Carried verbatim from the early pass "
                      "(early_slips.json), already booked, never "
                      "re-booked."])
+        elif kind == "best40":
+            # Best 40 slice 2 definitions only, Peter 28 Dec
+            # 2026. The engine pool builder is slice 3. Record
+            # empty with the reason named, qualified zero, never
+            # filled from the eligible Arbiter pool, never
+            # padded, no code. Optional class: never withholds.
+            _record(name, [], 0,
+                    "Best 40 builder pending (slice 3): "
+                    "definition only, empty with reason named",
+                    ["Best 40 builder pending (slice 3): "
+                     "definition only, never padded"])
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
                 cat, ranked_eligible, cfg, verdicts=verdicts)

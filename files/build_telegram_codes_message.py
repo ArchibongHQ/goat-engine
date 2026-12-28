@@ -59,8 +59,9 @@ import tomorrow_close
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The twenty-one active slips (Peter final classification,
-# 23 Dec 2026 18:22 WAT: thirteen core and eight optional,
+# The twenty-six active slips (Peter classification 23 Dec
+# 2026, Best 40 five added 28 Dec 2026: thirteen core and
+# thirteen optional,
 # six retired), in board order, by current display name.
 # Display names are the keys of codes.json and the name of
 # each slip in slips.json on a new board. Historical names
@@ -72,7 +73,7 @@ LOTTERY_HIT_RATE = 0.01
 # emitted order still derives from the run folder slips and
 # codes, with booked slips first and empty slips grouped.
 # Absent names group under one plain reason line, so naming
-# all twenty-one does not push old boards past the 4096
+# all twenty-six does not push old boards past the 4096
 # UTF-16 send limit; compaction below is the second guard.
 CATEGORY_ORDER = [
     "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5",
@@ -81,6 +82,10 @@ CATEGORY_ORDER = [
     "Banker Treble", "Clean Sheet", "Single Pick",
     "Singles Basket (separate codes)", "EV+ Six",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
+    # Best 40 five, Peter 28 Dec 2026, optional class.
+    "Oracle only Best 40", "GOAT only Best 40",
+    "Oracle and GOAT Best 40", "Oracle and GOAT Agreement 40",
+    "Arbiter Best 40",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display

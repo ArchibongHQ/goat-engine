@@ -20,7 +20,12 @@
   "lottery_ticket",
   "xg_10",
   "nonsenior",
-  "overnight"
+  "overnight",
+  "oracle_best_40",
+  "goat_best_40",
+  "oracle_goat_best_40",
+  "agreement_best_40",
+  "arbiter_best_40"
  ],
  "categories": [
   {
@@ -658,6 +663,91 @@
     "status": "draft-pending-owner-approval"
    },
    "gate_class": "optional"
+  },
+  {
+   "build": {
+    "engine_pool": "oracle",
+    "kind": "best40",
+    "n": 40,
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Oracle only Best 40",
+   "max_legs": 40,
+   "name": "oracle_best_40",
+   "note": "Best 40 category (Peter, 28 Dec 2026). Oracle selections only, ranked by the Oracle rank method exactly: data tier, story strength percentile inside its story family, stats chance, event identity; fallback data tier, stats chance, delta. Strongest story first, never safest bet, probability never substituted. An Oracle leg missing rank fields is unrankable and excluded with the reason named. Forty is a cap, never a quota, none padded from another engine. Optional gate class: short or empty prints the reason named and never withholds the board. Engine origin prints on every leg. Builder lands in slice 3; until then the row records empty with the builder pending reason named and no code.",
+   "rank_key": "oracle_rank",
+   "source": "best40",
+   "tier": 7,
+   "gate_class": "optional"
+  },
+  {
+   "build": {
+    "engine_pool": "goat",
+    "kind": "best40",
+    "n": 40,
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "GOAT only Best 40",
+   "max_legs": 40,
+   "name": "goat_best_40",
+   "note": "Best 40 category (Peter, 28 Dec 2026). GOAT selections only, GOAT probability first, ties by edge, kickoff, event identity. Forty is a cap, never a quota, none padded from another engine. Optional gate class: short or empty prints the reason named and never withholds the board. Engine origin prints on every leg. Builder lands in slice 3; until then the row records empty with the builder pending reason named and no code.",
+   "rank_key": "probability",
+   "source": "best40",
+   "tier": 7,
+   "gate_class": "optional"
+  },
+  {
+   "build": {
+    "engine_pool": "oracle_goat",
+    "kind": "best40",
+    "n": 40,
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Oracle and GOAT Best 40",
+   "max_legs": 40,
+   "name": "oracle_goat_best_40",
+   "note": "Best 40 category (Peter, 28 Dec 2026). Oracle best 20 by the Oracle rank method plus GOAT best 20 by probability, no cross engine number comparison, one leg per fixture with refill from the losing half next best non colliding candidate. A half that runs out ships short with the reason named. Forty is a cap, never a quota, none padded from another engine. Optional gate class: short or empty prints the reason named and never withholds the board. Engine origin prints on every leg. Builder lands in slice 3; until then the row records empty with the builder pending reason named and no code.",
+   "rank_key": "hybrid_oracle_goat",
+   "source": "best40",
+   "tier": 7,
+   "gate_class": "optional"
+  },
+  {
+   "build": {
+    "engine_pool": "agreement",
+    "kind": "best40",
+    "n": 40,
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Oracle and GOAT Agreement 40",
+   "max_legs": 40,
+   "name": "agreement_best_40",
+   "note": "Best 40 category (Peter, 28 Dec 2026). Exact agreement only: identical fixture, market, specifier and outcome from both engines. Ranked by weaker engine probability first, ties by mean chance, edge, kickoff, event identity. Both chances, the gap and the stamped flag print on every leg. Near agreement never pads. Forty is a cap, never a quota, none padded from another engine. Optional gate class: short or empty prints the reason named and never withholds the board. Engine origin prints on every leg. Builder lands in slice 3; until then the row records empty with the builder pending reason named and no code.",
+   "rank_key": "weaker_probability",
+   "source": "best40",
+   "tier": 7,
+   "gate_class": "optional"
+  },
+  {
+   "build": {
+    "engine_pool": "arbiter_final",
+    "kind": "best40",
+    "n": 40,
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Arbiter Best 40",
+   "max_legs": 40,
+   "name": "arbiter_best_40",
+   "note": "Best 40 category (Peter, 28 Dec 2026). Arbiter final signed selections only, probability first, ties by edge, kickoff, event identity. Chosen engine split prints report only, never a quota. Identical leg set with Lottery ticket aliases to one code. Forty is a cap, never a quota, none padded from another engine. Optional gate class: short or empty prints the reason named and never withholds the board. Engine origin prints on every leg. Builder lands in slice 3; until then the row records empty with the builder pending reason named and no code.",
+   "rank_key": "probability",
+   "source": "best40",
+   "tier": 7,
+   "gate_class": "optional"
   }
  ],
  "global": {
@@ -682,7 +772,12 @@
    "lottery_ticket",
    "xg_10",
    "nonsenior",
-   "overnight"
+   "overnight",
+   "oracle_best_40",
+   "goat_best_40",
+   "oracle_goat_best_40",
+   "agreement_best_40",
+   "arbiter_best_40"
   ],
   "build_order": [
    "three_odds",
@@ -705,9 +800,14 @@
    "ev_plus_six",
    "xg_10",
    "nonsenior",
-   "overnight"
+   "overnight",
+   "oracle_best_40",
+   "goat_best_40",
+   "oracle_goat_best_40",
+   "agreement_best_40",
+   "arbiter_best_40"
   ],
-  "build_order_note": "Peter, 23 Dec 2026 18:22 WAT: twenty-one active categories. Three Odds builds first, Lottery second, remaining core categories next, optional categories after core. Optional categories are exempt only from the three-appearance overlap cap. Maximum legs, clean admission, thin, audit, parity, proof, direction bans, kickoff buffer, category fences, concentration caps unless already exempt, exact-duplicate dedup, booking identity and reload verification still bind. Lottery remains overlap exempt. Six retired categories are not built on new boards. Build order and overlap priority order are not identical: build order runs every active category, overlap priority reserves core categories only.",
+  "build_order_note": "Peter, 23 Dec 2026 18:22 WAT: twenty-one active categories. Three Odds builds first, Lottery second, remaining core categories next, optional categories after core. Optional categories are exempt only from the three-appearance overlap cap. Maximum legs, clean admission, thin, audit, parity, proof, direction bans, kickoff buffer, category fences, concentration caps unless already exempt, exact-duplicate dedup, booking identity and reload verification still bind. Lottery remains overlap exempt. Six retired categories are not built on new boards. Build order and overlap priority order are not identical: build order runs every active category, overlap priority reserves core categories only. Peter, 28 Dec 2026: five Best 40 categories join the optional class, twenty-six active, thirteen core and thirteen optional. They build after optional categories in board order and never enter the empty majority denominator.",
   "combined_odds_cap": {
    "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10); band slips, Lottery, shadow/early slips, single_pick and singles_basket exempt",
    "cap": 1000.0,
@@ -981,7 +1081,12 @@
     "nonsenior",
     "overnight",
     "lottery_ticket",
-    "singles_basket"
+    "singles_basket",
+    "oracle_best_40",
+    "goat_best_40",
+    "oracle_goat_best_40",
+    "agreement_best_40",
+    "arbiter_best_40"
    ]
   },
   "owner_decisions": {
@@ -1047,7 +1152,7 @@
    "weights_status": "provisional pending Peter approval"
   },
   "empty_majority_gate": {
-   "version": "empty-majority-core-2026-12-23-v1",
+   "version": "empty-majority-core-2026-12-28-v2",
    "core": [
     "three_odds",
     "lottery_ticket",
@@ -1071,7 +1176,12 @@
     "ev_plus_six",
     "xg_10",
     "nonsenior",
-    "overnight"
+    "overnight",
+    "oracle_best_40",
+    "goat_best_40",
+    "oracle_goat_best_40",
+    "agreement_best_40",
+    "arbiter_best_40"
    ],
    "retired": [
     "top_3_slip_score",
@@ -1084,7 +1194,7 @@
    "coded_core_floor": 4,
    "main_collapse_eligible_minimum": 20,
    "main_collapse_impossible_minimum": 7,
-   "note": "Peter decision 23 Dec 2026 18:22 WAT. Empty majority judges feasible core categories only. A core category leaves the denominator only when impossibility is recomputed from the frozen lawful pool. Optional categories never dilute or trigger the majority count. Reclassification needs Peter approval, a version bump, and applies only to later boards."
+   "note": "Peter decision 23 Dec 2026 18:22 WAT. Empty majority judges feasible core categories only. A core category leaves the denominator only when impossibility is recomputed from the frozen lawful pool. Optional categories never dilute or trigger the majority count. Reclassification needs Peter approval, a version bump, and applies only to later boards. Peter, 28 Dec 2026: five Best 40 categories are optional, print short or empty with the reason named on a thin day, never withhold the board, and Oracle thin alone never blocks through the core gate. Version v2 applies to later boards only."
   }
  },
  "retired": [
@@ -1456,5 +1566,5 @@
   }
  ],
  "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR live and booked (shadow labels fixed 20 Dec 2026), Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe. Short accuracy family P1-P7 added 19 Dec 2026 beside existing categories: Single Pick, Double Pick as steady_2 display name only, Top 3 by Slip Score, Short 5 by Slip Score (provisional, D4 rename), Top 8 by Slip Score step-up only, Non-Under Three, Singles Basket labelled set of separate codes. No slip is called safe or low-variance.",
- "version": "slips_config 4.0 (twenty-one active categories, thirteen core and eight optional, six retired, Peter 23 Dec 2026 18:22 WAT)"
+ "version": "slips_config 4.1 (twenty-six active categories, thirteen core and thirteen optional, six retired, Peter 28 Dec 2026)"
 }

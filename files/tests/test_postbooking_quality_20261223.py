@@ -101,7 +101,9 @@ class TestPostbookingQuality(unittest.TestCase):
         # 23 Dec 2026. Metrics count twenty-one active
         # categories. Seven feasible core and eight optional
         # categories are empty after booking in this shape.
-        self.assertEqual(result["metrics"]["categories"], 21)
+        # Test-change-reason: twenty-six active since Peter
+        # 28 Dec 2026 Best 40 five joined optional.
+        self.assertEqual(result["metrics"]["categories"], 26)
         # Test-change-reason: Peter 24 Dec 2026 discard
         # authorisation. Five core slips coded below half
         # their target now count as filled under achieved
@@ -109,7 +111,10 @@ class TestPostbookingQuality(unittest.TestCase):
         # and two feasible core categories are empty. The
         # board still fails on coverage collapse, stale
         # achieved odds, name integrity and report text.
-        self.assertEqual(result["metrics"]["empty_categories"], 10)
+        # Test-change-reason: five Best 40 optional rows are
+        # empty in this shape since Peter 28 Dec 2026, so
+        # fifteen categories are empty, not ten.
+        self.assertEqual(result["metrics"]["empty_categories"], 15)
         self.assertEqual(
             result["metrics"]["feasible_core_categories"], 13)
         self.assertEqual(result["metrics"]["empty_core_categories"], 2)

@@ -369,15 +369,14 @@ class TestConfigAndCoverage(unittest.TestCase):
         self.assertEqual(cats["banker_treble"]["rank_key"],
                          "confidence")
         self.assertEqual(cats["long_100"]["rank_key"], "edge")
-        # Test-change-reason: Peter final classification on
-        # 23 Dec 2026 at 18:22 WAT moves the config to 4.0:
-        # twenty-one active, thirteen core, eight optional,
-        # six retired.
+        # Test-change-reason: Peter Best 40 five optional on
+        # 28 Dec 2026 moves the config to 4.1: twenty-six
+        # active, thirteen core, thirteen optional, six retired.
         self.assertEqual(
             cfg["version"],
-            "slips_config 4.0 (twenty-one active categories, "
-            "thirteen core and eight optional, six retired, "
-            "Peter 23 Dec 2026 18:22 WAT)")
+            "slips_config 4.1 (twenty-six active categories, "
+            "thirteen core and thirteen optional, six retired, "
+            "Peter 28 Dec 2026)")
 
 
 @unittest.skipUnless(

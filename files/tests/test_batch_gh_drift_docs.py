@@ -98,9 +98,10 @@ class TestGeneratedTables(unittest.TestCase):
         self.assertEqual(len(whitelist) + len(cut), 22)
         config = gdt.slip_categories()
         # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active
-        # categories, thirteen core and eight optional.
-        self.assertEqual(len(config["approved_slips"]), 21)
+        # 23 Dec 2026, then added Best 40 five optional on
+        # 28 Dec 2026, leaving twenty-six active categories,
+        # thirteen core and thirteen optional.
+        self.assertEqual(len(config["approved_slips"]), 26)
         text = gdt.render(today="2026-12-11")
         self.assertIn("22 keys", text)
         self.assertIn("[20000, 30000)", text)
