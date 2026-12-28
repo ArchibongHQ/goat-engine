@@ -32,7 +32,12 @@ export function authReadiness(env = process.env) {
   const missing = SLOTS.filter((n) => !env[n]);
   const window = adminMfaWindow(env);
   return {
-    mode: missing.length === 0 ? 'configured' : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
+    // A malformed admin MFA window fails every admin exchange closed,
+    // so the summary mode names it first. A consumer reading mode
+    // alone must never read healthy in that state.
+    mode: window.minutes === null ? 'misconfigured'
+      : missing.length === 0 ? 'configured'
+      : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
     slots: SLOTS, missing,
     authorizedPartiesConfigured: Boolean(env.CLERK_AUTHORIZED_PARTIES),
     mfa: { requiredForAdmin: true, methods: ['totp'], gated: 'Clerk plan and live keys, owner step',
