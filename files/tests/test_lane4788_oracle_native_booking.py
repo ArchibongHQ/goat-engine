@@ -1,4 +1,4 @@
-"""Lane 4788 plus lane 4819, 4844, 4861, 4869, 4888 and 4909 fixes.
+"""Lane 4788 plus 4819, 4844, 4861, 4869, 4888, 4909, 4921 fixes.
 
 Slice B of the 51 order. Twenty three native entries are booking
 eligible in shape, NONSENIOR prints only under A5, and the price
@@ -632,6 +632,54 @@ class Lane4909SecurityFixTests(unittest.TestCase):
                    reason="no qualified legs today")], {})
         self.assertEqual(rows[0]["reason"],
                          "no qualified legs today")
+
+
+class Lane4921SecurityFix2Tests(unittest.TestCase):
+    """Lane 4916 probe shapes: bounded output, ignorable text."""
+
+    def test_entries_flood_output_bounded_no_code(self):
+        shots = entry("STATS_SHOTS", [leg()])
+        # 26 entries: 25 kinds plus one excess row naming count.
+        many = [entry(kind, []) for kind in native.DISPLAY]
+        many.append(entry("STATS_SHOTS", [leg()]))
+        rows = native_booking.resolve_native_booking(many, {})
+        self.assertEqual(len(rows), 26)
+        self.assertEqual(rows[25]["state"], "held")
+        self.assertIn("25", rows[25]["reason"])
+        self.assertIn("1 excess", rows[25]["reason"])
+        self.assertIsNone(rows[25]["code"])
+        self.assertIsNone(rows[25]["sportybet_link"])
+        # Duplicate flood: output stays bounded, excess named
+        # once, never one held row per excess entry.
+        for total in (5000, 200000):
+            rows = native_booking.resolve_native_booking(
+                [shots] * total, {})
+            self.assertLessEqual(len(rows), 26, total)
+            self.assertEqual(rows[0]["state"], "ready_to_book")
+            self.assertIn("%d excess" % (total - 25),
+                          rows[-1]["reason"])
+            self.assertEqual(rows[-1]["state"], "held")
+            for row in rows[1:]:
+                self.assertIsNone(row["code"], total)
+                self.assertIsNone(row["sportybet_link"], total)
+
+    def test_reason_default_ignorable_falls_back(self):
+        fallback = "no qualified legs; short and honest, no code"
+        for bad in ("thin\u034fday", "thin\ufe0fday",
+                    "thin\u17b4day", "thin\U000e0100day",
+                    "thin\u17b5day", "thin\u180bday",
+                    "thin\ufe00day", "thin\u115fday",
+                    "thin\u3164day", "thin\uffa0day"):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [], reason=bad)], {})
+            self.assertEqual(rows[0]["state"], "empty", repr(bad))
+            self.assertEqual(rows[0]["reason"], fallback, repr(bad))
+        # Honest combining accents stay lawful, decomposed and
+        # precomposed alike.
+        for good in ("cafe\u0301 thin day", "café thin day"):
+            rows = native_booking.resolve_native_booking(
+                [entry("STATS_SHOTS", [], reason=good)], {})
+            self.assertEqual(rows[0]["reason"], good, repr(good))
 
 
 if __name__ == "__main__":

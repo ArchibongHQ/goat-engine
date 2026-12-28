@@ -46,15 +46,20 @@ Rules enforced here, in one place:
   a held identical row whose journal record is corrupt, carries
   no code, or matches the leg set hash while its counts or
   category mismatch.
-- Work is bounded by the product rules: at most 50 legs in one
-  native category, at most 25 entries in one resolve, one entry
-  per native kind, and reload legs under the same leg cap.
-  Excess and duplicate entries hold by name without leg work.
-  Combined odds must stay finite, so the journal builder never
-  writes a record its own validator rejects. An empty reason
-  carrying control or format characters, including bidi
-  overrides and unicode line separators, falls back to the
-  honest default instead of printing display spoofing text.
+- Work and output are bounded by the product rules: at most
+  50 legs in one native category, at most 25 entries resolved
+  in one call, one entry per native kind, and reload legs
+  under the same leg cap. Entries past the bound are never
+  iterated for leg work and never return one row each: one
+  held row names the excess count, so a duplicate flood
+  cannot scale row building or output memory. Combined odds
+  must stay finite, so the journal builder never writes a
+  record its own validator rejects. An empty reason carrying
+  control, format or default ignorable characters, including
+  bidi overrides, unicode line separators and invisible
+  combining shapes, falls back to the honest default instead
+  of printing display spoofing text. Honest combining accents
+  stay lawful.
 - The journal leg identity hash binds booked odds, so it cannot
   be rechecked against current legs at drifted prices. The leg
   set hash, booked count, requested count and record category
@@ -83,6 +88,29 @@ BOOKING_ELIGIBLE = tuple(
 # kinds in DISPLAY, one entry per kind.
 MAX_NATIVE_LEGS = 50
 MAX_NATIVE_ENTRIES = len(DISPLAY)
+
+# Default ignorable code points (Unicode DerivedCoreProperties):
+# assigned shapes that render as nothing, so a printed reason
+# holding one can hide or reorder text around it. Named as
+# ranges so the whole set is refused at once (lane 4916), not
+# shape by shape as each review finds the next one. The same
+# set the revised board guard refuses in slip names. Unassigned,
+# private use and surrogate code points are refused by category
+# in _safe_reason beside this table.
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+    (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D182),
+    (0xE0000, 0xE0FFF),
+)
+
+
+def _is_default_ignorable(char):
+    """True when char renders as nothing by default."""
+    return any(lo <= ord(char) <= hi
+               for lo, hi in _DEFAULT_IGNORABLE_RANGES)
 
 
 def _text(value):
@@ -142,11 +170,13 @@ def _event_text(value):
 def _safe_reason(value, fallback):
     """Bounded plain reason text, never raw markup or a scheme.
 
-    Control and format characters refuse the whole reason:
-    bidi overrides, zero width and soft hyphen shapes, and
-    unicode line or paragraph separators can visually reorder
-    or hide printed text on the report or dashboard. Ordinary
-    whitespace stays lawful and is normalised below.
+    Control, format and default ignorable characters refuse
+    the whole reason: bidi overrides, zero width and soft
+    hyphen shapes, unicode line or paragraph separators, and
+    invisible combining shapes such as U+034F and U+FE0F can
+    visually reorder or hide printed text on the report or
+    dashboard. Ordinary whitespace and honest combining
+    accents stay lawful and are normalised below.
     """
     if type(value) is not str or len(value) > 1024:
         return fallback
@@ -157,7 +187,8 @@ def _safe_reason(value, fallback):
         if char in "\t\n\r":
             continue
         if unicodedata.category(char) in (
-                "Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"):
+                "Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") \
+                or _is_default_ignorable(char):
             return fallback
     text = value
     text = " ".join(text.split())[:160].strip()
@@ -443,7 +474,9 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                            generation_id=None):
     """Resolve every native entry against journal and reload.
 
-    Returns one row per entry, in entry order. States: ready_to_book,
+    Returns one row per entry up to the 25 native kinds bound,
+    in entry order, plus one held row naming the excess count
+    when more entries are supplied. States: ready_to_book,
     booked_verified, booked_unverified, alias, print_only, empty,
     held. Only booked and alias rows carry a code and a rebuilt
     SportyBet link. Nothing here mints, so a ready row is an
@@ -473,16 +506,13 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     tombstoned = set()
     journal_blocked = set()
     seen_kinds = set()
-    for index, entry in enumerate(entries):
+    # Slice before iterating: entries past the bound do no leg
+    # work and build no row each. One held row after the loop
+    # names the excess count, so output stays bounded however
+    # large the supplied flood is.
+    excess = len(entries) - MAX_NATIVE_ENTRIES
+    for entry in entries[:MAX_NATIVE_ENTRIES]:
         entry = entry if type(entry) is dict else {}
-        if index >= MAX_NATIVE_ENTRIES:
-            rows.append(_row(
-                entry, "held",
-                "native entries exceed the %d native kinds; "
-                "excess entry held, never booked"
-                % MAX_NATIVE_ENTRIES))
-            identity_sets.append(None)
-            continue
         kind = entry.get("category")
         if type(kind) is str:
             if kind in seen_kinds:
@@ -629,6 +659,14 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             "booked_verified" if verified else "booked_unverified",
             reason, legs=legs, code=code,
             reload_verified=verified, reload_drift=drift))
+    if excess > 0:
+        rows.append(_row(
+            {}, "held",
+            "native entries exceed the %d native kinds; "
+            "%d excess %s held, never booked"
+            % (MAX_NATIVE_ENTRIES, excess,
+               "entry" if excess == 1 else "entries")))
+        identity_sets.append(None)
     _apply_aliases(rows, identity_sets, tombstoned, journal_blocked)
     return rows
 
