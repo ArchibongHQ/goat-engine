@@ -209,7 +209,8 @@ def _batch_tiers(batch):
 def run_owner_stage(tiers, board_date, generation_id, agent_id,
                     runner, now=None, pace_seconds=60, batch_size=6,
                     lease_seconds=300, max_batches=None, job=None,
-                    max_attempts=3, sleeper=None):
+                    max_attempts=3, sleeper=None,
+                    missing_reason="shard_dropped_or_empty"):
     """Claim the daily job and drive paced batches through shards.
 
     A live lease held by another agent returns claimed false with the
@@ -228,12 +229,17 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
     block is never hammered inside one call. A later call resumes
     the same pending tasks. A dropped query that reaches
     max_attempts ends unavailable_named with the cap named, terminal
-    in the census, never retried forever. Each exact query is sent
+    in the census, never retried forever. max_attempts None disables
+    the cap: a missing answer returns to pending with missing_reason
+    named and never terminalises, for callers ingesting evidence
+    already gathered where absence proves nothing about availability. Each exact query is sent
     once per call however many tasks share it, and every sharing
     task records the same verbatim answer.
     """
-    if max_attempts < 1:
-        raise ValueError("max_attempts must be at least 1")
+    if max_attempts is not None and max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1 or None")
+    if not missing_reason:
+        raise ValueError("missing_reason is required")
     if callable(now):
         read_clock = lambda: float(now())
         wait = sleeper or time.sleep
@@ -327,7 +333,8 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                 # below, never hammer the block.
                 job.record(agent_id, task["task_id"], "pending",
                            read_clock(), reason="shard_blocked")
-            elif task["attempts"] >= max_attempts:
+            elif (max_attempts is not None
+                  and task["attempts"] >= max_attempts):
                 job.record(
                     agent_id, task["task_id"], "unavailable_named",
                     read_clock(),
@@ -338,7 +345,7 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                 # silently lost with the shard.
                 job.record(agent_id, task["task_id"], "pending",
                            read_clock(),
-                           reason="shard_dropped_or_empty")
+                           reason=missing_reason)
         job.heartbeat(agent_id, read_clock())
         if blocked:
             stopped_reason = "shard_blocked"

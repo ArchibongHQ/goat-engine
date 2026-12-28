@@ -124,15 +124,21 @@ class CallerTest(unittest.TestCase):
                    "agent-one", {}, now=1000.0)
         other = pack()
         other["tiers"][0]["entries"][0]["eventId"] = "e9"
-        with self.assertRaises(ValueError):
-            run_caller(self.dir, "2026-12-28", "main", other,
-                       "agent-one", {}, now=1010.0)
+        # Lane 4620 test change reason: a changed pack is fixture
+        # expansion plus retention, not a mismatch. The new e9 task
+        # enters pending, retained e1 tasks still gate, and only a
+        # date, generation or identity mismatch raises.
+        result = run_caller(self.dir, "2026-12-28", "main", other,
+                            "agent-one", {}, now=1010.0)
+        self.assertEqual(result["exit_code"], 2)
+        self.assertEqual(result["census"]["total"], 3)
+        self.assertEqual(len(result["gate"]["pending_task_ids"]), 3)
         with self.assertRaises(ValueError):
             run_caller(self.dir, "2026-12-29", "main", pack(),
                        "agent-one", {}, now=1010.0)
         result = gate_only(self.dir, now=1020.0)
         self.assertEqual(result["exit_code"], 2)
-        self.assertEqual(len(result["gate"]["pending_task_ids"]), 2)
+        self.assertEqual(len(result["gate"]["pending_task_ids"]), 3)
 
     def test_main_cli_exit_codes(self):
         pack_path = os.path.join(self.dir, "pack.json")
