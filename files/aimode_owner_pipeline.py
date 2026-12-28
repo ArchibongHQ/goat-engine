@@ -23,6 +23,9 @@ worker later. No agent product or model name is baked in.
 """
 
 import hashlib
+import json
+import os
+import tempfile
 
 from aimode_acquisition_owner import AcquisitionJob
 from aimode_cloud_dispatch import dispatch_cloud_shards
@@ -282,6 +285,7 @@ def save_job(job):
         "last_heartbeat_at": job.last_heartbeat_at,
         "next_allowed_at": job.next_allowed_at,
         "stop_reason": job.stop_reason,
+        "lease_epoch": getattr(job, "lease_epoch", 0),
         "tasks": [dict(task) for task in job.tasks.values()],
     }
 
@@ -306,4 +310,132 @@ def load_job(record):
     job.last_heartbeat_at = record.get("last_heartbeat_at")
     job.next_allowed_at = record.get("next_allowed_at")
     job.stop_reason = record.get("stop_reason")
+    job.lease_epoch = record.get("lease_epoch", 0)
     return job
+
+
+def _acquire_lock(path):
+    """Exclusive lock file beside the job record, or None when held.
+
+    O_CREAT with O_EXCL is the atomic test and set: exactly one
+    claimant creates the lock, every other claimant sees it exists.
+    A crashed holder leaves the lock behind, which refuses claims by
+    name instead of allowing a second owner; removing a stale lock
+    is an operator act, never guessed here.
+    """
+    lock_path = path + ".lock"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return None
+    os.close(fd)
+    return lock_path
+
+
+def _write_record_atomic(path, record):
+    """Write the job record so a reader never sees a partial file.
+
+    Exclusive temp file in the same folder, fsync, then os.replace
+    swaps the whole record in one step. Failure removes only the
+    temp this call created and keeps the old record.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, temp_path = tempfile.mkstemp(dir=folder, prefix=".owner-job-")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(record, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    except BaseException:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _read_record(path):
+    """Saved record dict, or None when no job file exists yet."""
+    try:
+        with open(path) as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+
+
+def claim_job_file(path, pack, board_date, generation_id, agent_id, now,
+                   pace_seconds=60, batch_size=6, lease_seconds=300):
+    """Atomically claim the saved owner job for one agent.
+
+    The whole load, expand, claim and save runs under an exclusive
+    lock file, so two agents loading the same saved record cannot
+    both claim: the second sees the first agent lease on disk and
+    is refused with the owner named, file untouched. A granted
+    claim that changes owner or follows an expired lease advances
+    the fencing epoch, which later refuses stale owner saves.
+    Returns the claim result plus job and lease_epoch.
+    """
+    lock_path = _acquire_lock(path)
+    if lock_path is None:
+        record = _read_record(path) or {}
+        return {"claimed": False, "reason": "lease_lock_held",
+                "owner": record.get("owner"),
+                "lease_expires_at": record.get("lease_expires_at"),
+                "lease_epoch": record.get("lease_epoch", 0),
+                "resumed": False, "job": None}
+    try:
+        record = _read_record(path)
+        if record is None:
+            job = AcquisitionJob(board_date, generation_id,
+                                 tasks_from_tiers(pack),
+                                 batch_size=batch_size,
+                                 pace_seconds=pace_seconds,
+                                 lease_seconds=lease_seconds)
+            job.lease_epoch = 0
+        else:
+            job = load_job(record)
+            expand_job(job, pack)
+        previous_owner = job.owner
+        previous_expiry = job.lease_expires_at
+        claim = job.claim(agent_id, now)
+        if not claim["claimed"]:
+            return {"claimed": False, "owner": claim["owner"],
+                    "lease_expires_at": claim["lease_expires_at"],
+                    "lease_epoch": job.lease_epoch,
+                    "resumed": False, "job": job}
+        if previous_owner != agent_id or (
+                previous_expiry is not None and now >= previous_expiry):
+            job.lease_epoch += 1
+        _write_record_atomic(path, save_job(job))
+        return {"claimed": True, "owner": agent_id,
+                "lease_expires_at": job.lease_expires_at,
+                "lease_epoch": job.lease_epoch,
+                "resumed": claim["resumed"], "job": job}
+    finally:
+        os.unlink(lock_path)
+
+
+def save_job_file(job, path, expected_epoch):
+    """Fenced atomic save: a stale owner copy cannot overwrite.
+
+    Under the same exclusive lock, the epoch on disk must equal the
+    epoch the writer claimed under. A takeover advanced the epoch,
+    so the previous owner copy is refused by name and the disk
+    record stays untouched. Returns the epoch saved under.
+    """
+    lock_path = _acquire_lock(path)
+    if lock_path is None:
+        raise ValueError("lease lock held for %r" % (path,))
+    try:
+        record = _read_record(path)
+        disk_epoch = record.get("lease_epoch", 0) if record else 0
+        if disk_epoch != expected_epoch:
+            raise ValueError(
+                "stale lease epoch %r, disk holds %r: a replacement "
+                "owner holds the job" % (expected_epoch, disk_epoch))
+        job.lease_epoch = expected_epoch
+        _write_record_atomic(path, save_job(job))
+        return expected_epoch
+    finally:
+        os.unlink(lock_path)
