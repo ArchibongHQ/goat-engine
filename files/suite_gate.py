@@ -141,8 +141,24 @@ def _repo_head(suite_dir):
 
 
 def suite_provenance(suite_dir):
-    """Exact-head provenance for a suite run in suite_dir."""
+    """Exact-head provenance for a suite run in suite_dir.
+
+    Refuses a sparse checkout by name: the suite reads repo root
+    paths beside files, and a sparse tree missing them turned
+    into 116 missing file failures on the 29 Dec 2026 early
+    board instead of one named root.
+    """
     suite_dir = os.path.abspath(os.path.expanduser(suite_dir))
+    root = os.path.dirname(suite_dir)
+    missing = [name for name in
+               ("crons", ".qa", "docs", "scripts", "app")
+               if not os.path.isdir(os.path.join(root, name))]
+    if missing:
+        raise ValueError(
+            "sparse checkout at %s: repo root paths missing (%s); "
+            "materialise the full tree with git sparse-checkout "
+            "disable before running the suite"
+            % (root, ", ".join(missing)))
     return {"repo_head": _repo_head(suite_dir),
             "manifest_digest": _manifest_digest(suite_dir)}
 

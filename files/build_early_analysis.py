@@ -1034,28 +1034,34 @@ if NO_CANDIDATES:
                "no_bet_reason_code": "data_void",
                "eventIds": NO_CANDIDATES},
               open(os.path.join(BASE, "early_no_bets.json"), "w"), indent=1)
+# Persist priced candidates into the run folder on every run.
+# The scored-share census and the board gate read
+# early_candidates.json from the run folder; writing it only in
+# candidates-only mode left the 29 Dec 2026 early board with no
+# census input and a withheld checklist.
+_dump = {}
+for eid, b in PICKS.items():
+    _pm = pick_meta_from_label(eid, b["label"])
+    _dump[eid] = {"label": b["label"], "odds": b["odds"],
+                  "score": b["score"], "raw": b["raw"],
+                  "imp": b["imp"], "edge": b["edge"],
+                  "market": _pm["market"], "specifier": _pm["specifier"],
+                  "outcome": _pm["outcome"],
+                  "edge_basis": "ev" if b.get("ev") else "implied",
+                  # Market/outcome per priced candidate so the
+                  # scored-share census can count priced lines
+                  # (labels alone do not match offered entries).
+                  "candidates": [
+                      {k: v for k, v in c.items()} | (
+                          {"market": _LABEL_MAP[c["label"]][0],
+                           "outcome": _LABEL_MAP[c["label"]][1]}
+                          if c.get("label") in _LABEL_MAP else {})
+                      for c in ALL[eid]]}
+json.dump(_dump, open(os.path.join(BASE, "early_candidates.json"), "w"),
+          indent=1, default=str)
 if os.environ.get("EARLY_CANDIDATES_ONLY") == "1":
-    _dump = {}
-    for eid, b in PICKS.items():
-        _pm = pick_meta_from_label(eid, b["label"])
-        _dump[eid] = {"label": b["label"], "odds": b["odds"],
-                      "score": b["score"], "raw": b["raw"],
-                      "imp": b["imp"], "edge": b["edge"],
-                      "market": _pm["market"], "specifier": _pm["specifier"],
-                      "outcome": _pm["outcome"],
-                      "edge_basis": "ev" if b.get("ev") else "implied",
-                      # Market/outcome per priced candidate so the
-                      # scored-share census can count priced lines
-                      # (labels alone do not match offered entries).
-                      "candidates": [
-                          {k: v for k, v in c.items()} | (
-                              {"market": _LABEL_MAP[c["label"]][0],
-                               "outcome": _LABEL_MAP[c["label"]][1]}
-                              if c.get("label") in _LABEL_MAP else {})
-                          for c in ALL[eid]]}
-    json.dump(_dump, open(os.path.join(BASE, "early_candidates.json"), "w"),
-              indent=1, default=str)
-    print("CANDIDATES ONLY — wrote early_candidates.json; exiting before verdicts")
+    print("CANDIDATES ONLY, wrote early_candidates.json; "
+          "exiting before verdicts")
     sys.exit(0)
 
 # ============================================================ PART 2: verdicts
