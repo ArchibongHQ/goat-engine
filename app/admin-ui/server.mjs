@@ -1267,15 +1267,77 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         (g.subject || g.requester) === account.id),
       soundSections: seed.soundPreferences?.[account.id]?.sections
         || [section] }));
+  // Sweep timer and start sweep. Quiet release and escalation run
+  // on a named interval and once when the app starts, so neither
+  // waits for someone to open the console. The alert routing
+  // restriction toggle governs start, timer and request sweeps
+  // alike. State persists after any release, escalation or
+  // dead-lettered escalation. A sweep failure is named in health
+  // by error class only, never by message text, and never stops
+  // later ticks.
+  const sweepIntervalRaw = env.ADMIN_NOTIFICATION_SWEEP_MS;
+  const sweepIntervalParsed = sweepIntervalRaw === undefined
+    ? 60000 : Number(sweepIntervalRaw);
+  const notificationSweepIntervalMs = sweepIntervalParsed === 0 ? 0
+    : Number.isFinite(sweepIntervalParsed) && sweepIntervalParsed > 0
+      ? Math.min(Math.max(Math.floor(sweepIntervalParsed), 5), 3600000)
+      : 60000;
+  const notificationSweepStatus = {
+    intervalMs: notificationSweepIntervalMs,
+    state: 'pending', lastSweepAt: null,
+    lastReleased: 0, lastEscalated: 0, lastError: null,
+  };
+  let notificationSweepInFlight = false;
   const sweepNotifications = async () => {
     if (!effectiveRestrictions(godModeRestrictions, now().getTime())
-      .alert_routing.enabled) return { released: [], escalated: [] };
-    const released = await notificationRouter.releaseQuietQueue();
-    const escalated = await notificationRouter.escalateOverdue();
-    if (released.released.length || escalated.escalated.length) {
-      try { persistAccess(); } catch { /* health names corrupt store */ }
+      .alert_routing.enabled) {
+      notificationSweepStatus.state = 'disabled';
+      return { released: [], escalated: [], state: 'disabled' };
     }
-    return { released: released.released, escalated: escalated.escalated };
+    if (notificationSweepInFlight) {
+      return { released: [], escalated: [], state: 'skipped_in_flight' };
+    }
+    notificationSweepInFlight = true;
+    try {
+      const released = await notificationRouter.releaseQuietQueue();
+      const escalated = await notificationRouter.escalateOverdue();
+      if (released.released.length || escalated.escalated.length
+        || escalated.deadLettered?.length) {
+        persistAccess();
+      }
+      notificationSweepStatus.state = 'ok';
+      notificationSweepStatus.lastSweepAt = now().toISOString();
+      notificationSweepStatus.lastReleased = released.released.length;
+      notificationSweepStatus.lastEscalated = escalated.escalated.length;
+      notificationSweepStatus.lastError = null;
+      return { released: released.released,
+        escalated: escalated.escalated, state: 'ok' };
+    } catch (error) {
+      notificationSweepStatus.state = 'failed';
+      notificationSweepStatus.lastSweepAt = now().toISOString();
+      notificationSweepStatus.lastError = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+        .test(String(error?.name || '')) ? String(error.name) : 'Error';
+      return { released: [], escalated: [], state: 'failed',
+        error: notificationSweepStatus.lastError };
+    } finally {
+      notificationSweepInFlight = false;
+    }
+  };
+  // Start sweep once, queued so app creation never blocks on a
+  // tool call. Timer ticks after that on the named interval.
+  // Zero interval disables the timer only; the start sweep and
+  // the restriction toggle still govern.
+  queueMicrotask(() => { sweepNotifications().catch(() => {}); });
+  let notificationSweepTimer = null;
+  if (notificationSweepIntervalMs > 0) {
+    notificationSweepTimer = setInterval(() => {
+      sweepNotifications().catch(() => {});
+    }, notificationSweepIntervalMs);
+    notificationSweepTimer.unref?.();
+  }
+  const stopNotificationSweep = () => {
+    if (notificationSweepTimer) clearInterval(notificationSweepTimer);
+    notificationSweepTimer = null;
   };
   const alertDeniedAttempt = (session, permission) => {
     const section = String(permission || 'access').split(':')[0];
@@ -2175,6 +2237,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               .filter((task) => task.state === 'open').length,
             lastSweepState: autonomousStore.lastSweep()?.state || null },
           repairControl: repairController.snapshot(),
+          notificationSweep: { ...notificationSweepStatus },
           mcp: {
             state: typeof env.paperclipMcpAuthenticate === 'function'
               ? 'principal_resolver_configured'
@@ -4498,6 +4561,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   server.auditStore = auditLog;
   server.incidentDispatcher = incidentDispatcher;
   server.goatMcpServer = goatMcpServer;
+  server.stopNotificationSweep = stopNotificationSweep;
+  server.on('close', stopNotificationSweep);
   return server;
 }
 
