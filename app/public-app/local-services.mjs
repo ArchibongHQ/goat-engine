@@ -7,9 +7,12 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { clerkReadiness, CLERK_VENDOR_SLOTS } from './clerk-page.mjs';
 
 export const VENDOR_SLOTS = Object.freeze({
-  auth: ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET'],
+  // Auth slots come from the one Clerk readiness owner in
+  // clerk-page.mjs, so this list can never drift from that rule.
+  auth: [...CLERK_VENDOR_SLOTS],
   database: ['DATABASE_URL', 'DATABASE_URL_DIRECT'],
   payments: ['PAYSTACK_SECRET_KEY', 'PAYSTACK_HELPER_PATH', 'NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY'],
   bachs: ['BACHS_API_KEY', 'BACHS_API_URL', 'BACHS_WEBHOOK_SECRET'],
@@ -35,7 +38,11 @@ const vendorConfigured = (group, env) => group === 'payments'
   ? Boolean(env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH)
   : group === 'ai'
     ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
-    : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
+    : group === 'auth'
+      // Auth reads the one Clerk readiness definition, the same
+      // owner the page config reads, never a second copy of the rule.
+      ? clerkReadiness(env).vendorConfigured
+      : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
 
 // Reports only whether each vendor slot is configured. Values never
 // leave. A partly filled group is named vendor-misconfigured, never
@@ -46,7 +53,8 @@ export function vendorStatus(env = process.env) {
     const present = names.filter((n) => Boolean(env[n]));
     const partial = !configured && present.length > 0;
     const missing = configured ? []
-      : VENDOR_REQUIRED[group].filter((n) => !env[n]);
+      : group === 'auth' ? clerkReadiness(env).missingVendor
+        : VENDOR_REQUIRED[group].filter((n) => !env[n]);
     return [group, { configured, partial, missing, slots: names,
       mode: configured ? 'vendor' : partial ? 'vendor-misconfigured' : 'local-placeholder' }];
   }));
