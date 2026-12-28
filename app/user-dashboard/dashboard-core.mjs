@@ -11,7 +11,9 @@ export const TIMEZONE = 'Africa/Lagos';
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 
-// Tier ladder mirrors the decided public-app prices and quotas.
+// Tier ladder mirrors the governing quota table in
+// app/backend/chat-tiers/index.js. The agreement test in
+// app/web-home/test/lane3740-quota-conflict.test.mjs checks every tier.
 // Report access and queue rank are the dashboard view of that ladder.
 export const TIERS = Object.freeze({
   'free-trial': Object.freeze({
