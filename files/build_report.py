@@ -2405,47 +2405,29 @@ def _livescore_rows(enrich, event):
 
 
 # Canonical shown-weather attribution per record source. The shown
-# row derives its credit from the record source, never from a
-# default provider: an unknown source invents nothing, and
+# row prints the canonical credit for the record source and never
+# echoes record attribution text, so a false GeoNames spelling, a
+# cross provider credit, or control characters in record text
+# cannot reach the reader. An unknown source invents nothing, and
 # GeoNames is credited only when coords_source is geonames_city,
-# exactly as the producer stamps it. Record attribution text is
-# accepted only when it names the source provider and the CC BY
-# 4.0 licence within the length cap; otherwise the canonical text
-# for that source prints. The first valid text between value and
-# record wins, so whitespace never loses a valid outer attribution.
+# exactly as the producer stamps it.
 _WEATHER_ATTRIBUTION = {
-    "met-norway": ("MET Norway",
-                   "Weather data from MET Norway, CC BY 4.0"),
-    "open-meteo": ("Open-Meteo",
-                   "Weather data by Open-Meteo.com, CC BY 4.0"),
+    "met-norway": "Weather data from MET Norway, CC BY 4.0",
+    "open-meteo": "Weather data by Open-Meteo.com, CC BY 4.0",
 }
 _GEONAMES_ATTRIBUTION = "Geographic data from GeoNames, CC BY 4.0"
-_WEATHER_ATTRIBUTION_MAX = 300
 
 
 def _weather_attribution(record, value):
-    """Return shown attribution derived from the weather record source."""
+    """Return canonical shown attribution for the weather source."""
     source = record.get("source")
     source = source.strip().lower() if isinstance(source, str) else ""
-    known = _WEATHER_ATTRIBUTION.get(source)
-    if known is None:
+    canonical = _WEATHER_ATTRIBUTION.get(source)
+    if canonical is None:
         return "Weather attribution not recorded"
-    provider, canonical = known
     coords_source = value.get("coords_source") or record.get(
         "coords_source")
-    geonames = coords_source == "geonames_city"
-    for text in (value.get("attribution"), record.get("attribution")):
-        if not isinstance(text, str):
-            continue
-        text = text.strip()
-        if (not text or len(text) > _WEATHER_ATTRIBUTION_MAX
-                or provider not in text or "CC BY 4.0" not in text
-                or ("GeoNames" in text and not geonames)):
-            continue
-        if geonames and "GeoNames" not in text:
-            text += "; " + _GEONAMES_ATTRIBUTION
-        return text
-    if geonames:
+    if coords_source == "geonames_city":
         canonical += "; " + _GEONAMES_ATTRIBUTION
     return canonical
 

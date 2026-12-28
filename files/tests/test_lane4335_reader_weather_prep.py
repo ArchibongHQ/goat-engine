@@ -21,18 +21,23 @@ def read(name):
 class ReaderWeatherPrepTest(unittest.TestCase):
     """Fail first on stale weather labels and missing attribution."""
 
-    def test_stage_labels_name_met_norway_not_open_meteo(self):
-        """Shipped stage labels must not name the unshipped provider."""
+    def test_stage_labels_provider_neutral(self):
+        """Stage labels name weather without claiming a provider."""
         acquire = read("acquire.py")
         early = read("early_acquire_stats.py")
-        self.assertNotIn(
-            "external enrichment (FotMob, beyondELO, Open-Meteo, FootyMetrics)",
+        self.assertIn(
+            "external enrichment (FotMob, beyondELO, weather, "
+            "FootyMetrics)",
             acquire,
         )
+        self.assertIn("beyondELO (reused raw/beyondelo_teams.json "
+                      "copy), weather,", early)
         self.assertNotIn("Open-Meteo weather", early)
+        self.assertNotIn("MET Norway weather", acquire)
+        self.assertNotIn("MET Norway weather", early)
 
     def test_weather_shown_carries_attribution(self):
-        """Weather shown to a reader carries both CC BY attributions."""
+        """Shown weather carries canonical CC BY attribution text."""
         report = read("build_report.py")
         self.assertIn("MET Norway", report)
         self.assertIn("GeoNames", report)
@@ -62,7 +67,7 @@ class WeatherShownRowTest(unittest.TestCase):
                 if row[0] == "Weather at kickoff"][0]
 
     def test_shown_weather_attribution_and_weight_ruling(self):
-        """Shown weather names both attributions and weight ruling."""
+        """Shown weather names source attribution and weight ruling."""
         row = self._weather_row({
             "source": "met-norway",
             "retrieved_at": "2026-12-28T00:00:00Z",
@@ -190,11 +195,114 @@ class WeatherAttributionSourceTest(unittest.TestCase):
         self.assertIn("MET Norway", row[1])
         self.assertIn("CC BY 4.0", row[1])
 
-    def test_stage_labels_provider_neutral(self):
-        """Stage labels claim no provider the switch may not have used."""
+    def test_stage_labels_provider_neutral_present(self):
+        """Neutral weather label is present in both acquire paths."""
+        self.assertIn("beyondELO, weather, FootyMetrics",
+                      read("acquire.py"))
+        self.assertIn("copy), weather,",
+                      read("early_acquire_stats.py"))
         self.assertNotIn("MET Norway weather", read("acquire.py"))
         self.assertNotIn("MET Norway weather",
                          read("early_acquire_stats.py"))
+
+
+class WeatherCanonicalAttributionTest(unittest.TestCase):
+    """Lane 5761: canonical attribution only, record text never echoed."""
+
+    def _row(self, weather):
+        """Return the weather raw row for one external weather record."""
+        import build_report
+
+        event = {"stats": {}, "odds": {},
+                 "external": {"weather": weather}}
+        rows = build_report.raw_rows(event, {}, None)
+        return [row for row in rows
+                if row[0] == "Weather at kickoff"][0]
+
+    def _value(self, **extra):
+        """Return a shown weather value with named extra fields."""
+        base = {"temperature_c": 8, "precipitation_mm": 0.1,
+                "wind_speed_kmh": 12, "elevation_m": 40}
+        base.update(extra)
+        return base
+
+    def test_false_geonames_spellings_never_echo(self):
+        """No GeoNames spelling prints without geonames_city coords."""
+        for spelling in ("geonames", "GEONAMES", "Geo Names",
+                         "GeoNames"):
+            row = self._row({"source": "met-norway",
+                             "value": self._value(
+                                 coords_source="stadium_record",
+                                 attribution=(
+                                     "Weather data from MET Norway, "
+                                     "CC BY 4.0; Geographic data "
+                                     "from " + spelling
+                                     + ", CC BY 4.0"))})
+            self.assertNotIn(spelling, row[1])
+            self.assertNotIn("geonames", row[1].lower())
+            self.assertIn("Weather data from MET Norway, CC BY 4.0",
+                          row[1])
+
+    def test_cross_provider_credit_never_echo(self):
+        """Record text cannot credit the other known provider."""
+        row = self._row({"source": "met-norway",
+                         "value": self._value(
+                             coords_source="stadium_record",
+                             attribution=(
+                                 "Weather data from MET Norway, "
+                                 "CC BY 4.0, via Open-Meteo"))})
+        self.assertNotIn("Open-Meteo", row[1])
+        row = self._row({"source": "open-meteo",
+                         "value": self._value(
+                             coords_source="stadium_record",
+                             attribution=(
+                                 "Weather data by Open-Meteo.com, "
+                                 "CC BY 4.0, originally MET Norway"))})
+        self.assertNotIn("MET Norway", row[1])
+        self.assertIn("Weather data by Open-Meteo.com, CC BY 4.0",
+                      row[1])
+
+    def test_control_bidi_newline_never_echo(self):
+        """Control and format characters in record text never print."""
+        row = self._row({"source": "met-norway",
+                         "value": self._value(
+                             attribution=(
+                                 "Weather data from MET Norway, "
+                                 "CC BY 4.0\u202e spoofed\n"
+                                 "second line\x00"))})
+        self.assertNotIn("\u202e", row[1])
+        self.assertNotIn("\n", row[1])
+        self.assertNotIn("\x00", row[1])
+        self.assertNotIn("spoofed", row[1])
+
+    def test_hostile_and_whitespace_record_text_never_echo(self):
+        """Hostile or whitespace text still prints canonical credit."""
+        row = self._row({"source": "met-norway",
+                         "value": self._value(
+                             attribution="MET Norway CC BY 4.0 "
+                                         + "x" * 100000)})
+        self.assertLess(len(row[1]), 1000)
+        self.assertIn("Weather data from MET Norway, CC BY 4.0",
+                      row[1])
+        row = self._row({"source": "met-norway",
+                         "attribution": "   ",
+                         "value": self._value(attribution="   ")})
+        self.assertIn("Weather data from MET Norway, CC BY 4.0",
+                      row[1])
+
+    def test_geonames_canonical_only_for_geonames_city(self):
+        """Canonical GeoNames credit follows coords_source only."""
+        row = self._row({"source": "met-norway",
+                         "value": self._value(
+                             coords_source="geonames_city",
+                             attribution="geonames lower case")})
+        self.assertIn("Geographic data from GeoNames, CC BY 4.0",
+                      row[1])
+        row = self._row({"source": "open-meteo",
+                         "value": self._value(
+                             coords_source="geonames_city")})
+        self.assertIn("Geographic data from GeoNames, CC BY 4.0",
+                      row[1])
 
 
 if __name__ == "__main__":
