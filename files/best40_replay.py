@@ -25,12 +25,65 @@ reconciles against exact above the category cap. A pick card
 with an incomplete leg identity is malformed, never No bet.
 The Arbiter finals pool takes the same accepted shape, and
 one leg event identity per engine counts once however many
-fixture rows carry it.
+fixture rows carry it. Identity parts must be bounded text:
+an unhashable or oversized market, outcome, specifier, or
+event identity counts malformed and never echoes into the
+census. Non dict fixture and final rows count malformed
+beside the pools instead of dropping silently.
 """
 import best40_builder
 
 CATEGORIES = best40_builder.CATEGORIES
 COMPARISONS = ("lottery_ticket", "stats_best_40")
+# Longest lawful identity part. Real market, outcome, and
+# event names sit far below this; anything longer is a
+# hostile or corrupt record, counted malformed, not echoed.
+MAX_IDENTITY_TEXT = 256
+
+
+def _bounded_text(value, allow_empty=False):
+    """True where value is text inside the identity bound."""
+    return (isinstance(value, str)
+            and len(value) <= MAX_IDENTITY_TEXT
+            and (allow_empty or bool(value)))
+
+
+def _identity_ok(leg):
+    """True where every leg identity part is bounded text.
+
+    Event identity may read as an integer, as frozen records
+    carry both forms. Market and outcome must be non empty
+    text, specifier text or absent. Unhashable or oversized
+    parts fail here so replay never raises hashing them and
+    never echoes them into a report surface.
+    """
+    event = leg.get("event_id")
+    if isinstance(event, bool) or not isinstance(event, (str, int)):
+        return False
+    if not _bounded_text(str(event)):
+        return False
+    specifier = leg.get("specifier")
+    return (_bounded_text(leg.get("market"))
+            and _bounded_text(leg.get("outcome"))
+            and (specifier is None
+                 or _bounded_text(specifier, allow_empty=True)))
+
+
+def _bound_leg(leg):
+    """Leg unchanged, or a malformed marker with no echo.
+
+    None stays None, the honest No bet. A non dict leg or a
+    leg whose identity breaks the bound becomes a marker
+    carrying only a bounded engine name, so pools count it
+    malformed and the builder never sees supplied values.
+    """
+    if leg is None:
+        return None
+    if isinstance(leg, dict) and _identity_ok(leg):
+        return leg
+    engine = leg.get("engine") if isinstance(leg, dict) else None
+    return {"engine": engine if _bounded_text(engine) else None,
+            "malformed_identity": True}
 
 
 def _is_number(value):
@@ -102,16 +155,18 @@ def _fixture_legs(fixture):
     if isinstance(persisted, dict) and (
             "goat" in persisted or "oracle" in persisted):
         return {
-            "goat": persisted.get("goat"),
-            "oracle": persisted.get("oracle"),
+            "goat": _bound_leg(persisted.get("goat")),
+            "oracle": _bound_leg(persisted.get("oracle")),
             "agreement": persisted.get("agreement")
             if isinstance(persisted.get("agreement"), dict) else {},
         }
     record = fixture.get("record") \
         if isinstance(fixture.get("record"), dict) else {}
     return {
-        "goat": _card_leg(fixture.get("goat_card"), fixture),
-        "oracle": _card_leg(fixture.get("oracle_card"), fixture),
+        "goat": _bound_leg(_card_leg(fixture.get("goat_card"),
+                                     fixture)),
+        "oracle": _bound_leg(_card_leg(fixture.get("oracle_card"),
+                                       fixture)),
         "agreement": {
             "stamped": record.get("agreement_case") is True,
             "strong": record.get("strong_agreement") is True,
@@ -130,8 +185,7 @@ def _accepted(leg, engine):
     """
     if not isinstance(leg, dict) or leg.get("engine") != engine:
         return False
-    if not leg.get("event_id") or not leg.get("market") \
-            or not leg.get("outcome"):
+    if not _identity_ok(leg):
         return False
     if leg.get("booking_identity_fault"):
         return False
@@ -206,13 +260,22 @@ def _identity_set(legs):
     identities = set()
     for leg in legs or []:
         if isinstance(leg, dict):
-            event = leg.get("event_id") or leg.get("eventId")
-            if event and leg.get("market") and leg.get("outcome"):
-                identities.add((str(event), leg.get("market"),
-                                leg.get("specifier") or "",
-                                leg.get("outcome")))
+            probe = {"event_id": leg.get("event_id")
+                     or leg.get("eventId"),
+                     "market": leg.get("market"),
+                     "specifier": leg.get("specifier"),
+                     "outcome": leg.get("outcome")}
+            if _identity_ok(probe):
+                identities.add((str(probe["event_id"]),
+                                probe["market"],
+                                probe["specifier"] or "",
+                                probe["outcome"]))
         elif isinstance(leg, (list, tuple)) and len(leg) == 4:
-            identities.add((str(leg[0]), leg[1], leg[2] or "", leg[3]))
+            probe = {"event_id": leg[0], "market": leg[1],
+                     "specifier": leg[2], "outcome": leg[3]}
+            if _identity_ok(probe):
+                identities.add((str(leg[0]), leg[1],
+                                leg[2] or "", leg[3]))
     return identities
 
 
@@ -252,12 +315,34 @@ def replay_best40(record, comparison_sets=None):
     it never raises on shape and never books a code.
     """
     record = record if isinstance(record, dict) else {}
-    fixtures, duplicate_fixtures = _dedupe(
-        [row for row in record.get("fixtures") or []
-         if isinstance(row, dict)])
-    finals, duplicate_finals = _dedupe(
-        [row for row in record.get("final_picks") or []
-         if isinstance(row, dict)])
+
+    def rows(name):
+        """Dict rows plus a malformed count, never silent.
+
+        A missing value reads empty. A non list container
+        counts one malformed row and is never iterated by
+        character or key. Non dict rows count malformed
+        beside the pools so census never understates.
+        """
+        raw = record.get(name)
+        if raw is None:
+            return [], 0
+        if not isinstance(raw, list):
+            return [], 1
+        kept = [row for row in raw if isinstance(row, dict)]
+        return kept, len(raw) - len(kept)
+
+    fixture_rows, fixtures_malformed = rows("fixtures")
+    final_rows, finals_malformed_rows = rows("final_picks")
+    fixtures, duplicate_fixtures = _dedupe(fixture_rows)
+    finals, duplicate_finals = _dedupe(final_rows)
+    # Finals pass the same identity bound before the builder
+    # can echo a supplied market or outcome.
+    finals = [pick if _identity_ok(pick) else
+              {"source": pick.get("source")
+               if _bounded_text(pick.get("source")) else None,
+               "malformed_identity": True}
+              for pick in finals]
     engine_legs = [_fixture_legs(fixture) for fixture in fixtures]
     duplicate_leg_events = _dedupe_leg_events(engine_legs)
     built = best40_builder.build_best40(engine_legs, finals)
@@ -359,9 +444,10 @@ def replay_best40(record, comparison_sets=None):
                 and not _accepted(row["oracle"], "oracle")),
             "arbiter_finals": sum(
                 1 for pick in finals if _accepted_final(pick)),
-            "arbiter_finals_malformed": sum(
+            "arbiter_finals_malformed": finals_malformed_rows + sum(
                 1 for pick in finals
                 if not _accepted_final(pick)),
+            "fixtures_malformed": fixtures_malformed,
         },
         "agreement": agreement,
         "combined": built["oracle_goat_best_40"]["census"],
