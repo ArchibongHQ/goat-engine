@@ -925,3 +925,126 @@ test('throwing sound user fields drop only that user', () => {
   ], nowMs);
   assert.deepEqual(honest.map((user) => user.id), ['owner-user']);
 });
+
+test('hostile users collection reads drop only the refused element', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  // Element getter throws: honest user beside it survives.
+  const users = [{ id: 'other-user', role: 'owner' }];
+  Object.defineProperty(users, '0', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  users.length = 2; users[1] = { id: 'other-user', role: 'owner' };
+  assert.deepEqual(soundEligibleUsers('board', users, nowMs)
+    .map((user) => user.id), ['other-user']);
+  // Proxy array whose length get throws: no crash, no sound.
+  const proxyUsers = new Proxy([{ id: 'other-user', role: 'owner' }], {
+    get(target, key, receiver) {
+      if (key === 'length') throw new Error('boom');
+      return Reflect.get(target, key, receiver);
+    } });
+  assert.deepEqual(soundEligibleUsers('board', proxyUsers, nowMs), []);
+  // Route soundUsers element getter throws: alert still stored,
+  // honest user still copied and still hears sound.
+  const soundUsers = [];
+  Object.defineProperty(soundUsers, '0', { enumerable: true,
+    get() { throw new Error('boom'); } });
+  soundUsers.length = 2;
+  soundUsers[1] = { id: 'owner-user', role: 'owner' };
+  const soundCalls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }),
+      sound: async (call) => { soundCalls.push(call);
+        return { receiptId: 's' }; } },
+    now: () => nowMs });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', soundUsers });
+  assert.equal(routed.ok, true);
+  assert.equal(routed.delivered, true);
+  assert.deepEqual(routed.alert.soundUsers.map((user) => user.id),
+    ['owner-user']);
+  assert.deepEqual(soundCalls.map((call) => call.recipient),
+    ['owner-user']);
+  // Route soundUsers proxy length throws: alert still routes.
+  const proxySoundUsers = new Proxy([{ id: 'owner-user', role: 'owner' }], {
+    get(target, key, receiver) {
+      if (key === 'length') throw new Error('boom');
+      return Reflect.get(target, key, receiver);
+    } });
+  const proxyRouter = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs });
+  const proxyRouted = await proxyRouter.route({ severity: 'board_blocking',
+    source: 'board', section: 'board', soundUsers: proxySoundUsers });
+  assert.equal(proxyRouted.ok, true);
+  assert.equal(proxyRouted.delivered, true);
+  assert.deepEqual(proxyRouted.alert.soundUsers, []);
+});
+
+test('echoed identity and error text is cleaned, honest text unchanged', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00Z');
+  const honestStored = { id: 'alert-9', severity: 'board_blocking',
+    source: 'board', section: 'board', incidentId: 'inc-1',
+    stateChange: 'opened', dedupeKey: 'opening-key',
+    acknowledgedAt: null, createdMs: nowMs - 3600000, occurrences: 1,
+    at: '2026-12-21T09:00:00.000Z', soundUsers: [], escalations: 0,
+    ackDeadlineAt: '2026-12-21T09:15:00.000Z' };
+  // Stored alert id with ANSI escape and bidi override: the row
+  // drops by name, the honest row beside it survives whole.
+  const evilId = 'alert-\u001b[31m\u202eevil';
+  const stored = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs,
+    initialState: { alerts: [{ ...honestStored, id: evilId },
+      honestStored] } });
+  assert.deepEqual(stored.state().alerts.map((alert) => alert.id),
+    ['alert-9']);
+  assert.equal(JSON.stringify(stored.state()).includes('\u001b'), false);
+  assert.equal(JSON.stringify(stored.state()).includes('\u202e'), false);
+  // Stored acknowledgedBy with control and bidi characters reads
+  // back cleaned, honest actor text unchanged.
+  const acked = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs,
+    initialState: { alerts: [{ ...honestStored,
+      acknowledgedAt: '2026-12-21T09:30:00.000Z',
+      acknowledgedBy: 'ops\u001b[31m\u202elead' }] } });
+  assert.equal(acked.state().alerts[0].acknowledgedBy, 'ops[31mlead');
+  // Recipient with bidi or format characters hears no sound.
+  for (const id of ['user\u202ename', 'user\u200bname', 'user\u00adname']) {
+    assert.deepEqual(soundEligibleUsers('board',
+      [{ id, role: 'owner' }], nowMs), [], JSON.stringify(id));
+  }
+  // Honest recipient still hears sound.
+  assert.deepEqual(soundEligibleUsers('board',
+    [{ id: 'owner-user', role: 'owner' }], nowMs)
+    .map((user) => user.id), ['owner-user']);
+  // Tool error text with control and bidi characters dead-letters
+  // cleaned, honest error text unchanged.
+  const failing = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => {
+      throw new Error('down\u001b[31m\u202estream'); } },
+    now: () => nowMs });
+  const failed = await failing.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  assert.deepEqual(failed.deadLetterReasons,
+    ['tool_failed:down[31mstream']);
+  assert.equal(JSON.stringify(failing.state()).includes('\u001b'), false);
+  assert.equal(JSON.stringify(failing.state()).includes('\u202e'), false);
+  const honestFailing = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => { throw new Error('plain failure'); } },
+    now: () => nowMs });
+  const honestFailed = await honestFailing.route({
+    severity: 'board_blocking', source: 'board', section: 'board' });
+  assert.deepEqual(honestFailed.deadLetterReasons,
+    ['tool_failed:plain failure']);
+  // Acknowledge actor echo is cleaned, honest actor unchanged.
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: { slack: async () => ({ receiptId: 'r' }) },
+    now: () => nowMs });
+  const routed = await router.route({ severity: 'board_blocking',
+    source: 'board', section: 'board' });
+  const acknowledged = router.acknowledge(routed.alert.id,
+    'ops\u001b[31m\u202elead');
+  assert.equal(acknowledged.alert.acknowledgedBy, 'ops[31mlead');
+  const honestAck = router.acknowledge(routed.alert.id, 'ops lead');
+  assert.equal(honestAck.alert.acknowledgedBy, 'ops lead');
+});

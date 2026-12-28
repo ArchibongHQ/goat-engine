@@ -219,15 +219,25 @@ const guardedClockMs = (now, fallbackMs) => {
     return usableClockMs(value) ? value : fallbackMs;
   } catch { return fallbackMs; }
 };
+// Echoed identity and error text is bounded and cleaned
+// through one helper, so control, format and bidi characters
+// can never ride a recipient, a dead letter reason, a returned
+// reason or an actor name into a rendered or terminal read
+// report and spoof it. Honest text passes unchanged.
+const ECHO_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g;
+const boundedCleanText = (value, max) => (typeof value === 'string'
+  ? value.replace(ECHO_UNSAFE, '').slice(0, max) : null);
 // Sound recipient identity is bounded plain text only. An
-// object id or an overlong id hears no sound, never rides to
-// the sound tool as a recipient.
+// object id, an overlong id, or an id carrying control, format
+// or bidi characters hears no sound, never rides to the sound
+// tool as a recipient.
 const boundedRecipient = (user) => {
   for (const key of ['id', 'userId']) {
     let value;
     try { value = user?.[key]; } catch { continue; }
     if (typeof value === 'string' && value.length > 0
-      && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value)) {
+      && value.length <= 256
+      && boundedCleanText(value, 256) === value) {
       return value;
     }
   }
@@ -240,8 +250,31 @@ const plainScalar = (value) => (typeof value === 'string'
   ? value.slice(0, 256)
   : typeof value === 'number' && Number.isFinite(value) ? value : null);
 const safeErrorText = (error) => {
-  try { return String(error?.message || error).slice(0, 80); }
-  catch { return 'unknown_error'; }
+  try {
+    return boundedCleanText(String(error?.message || error), 80)
+      ?? 'unknown_error';
+  } catch { return 'unknown_error'; }
+};
+// One guarded row list reader for caller collections. Length
+// and each element are read through a guarded reader, so a
+// proxy whose length get throws reads as empty and an element
+// getter that throws drops only that element, never the honest
+// rows beside it. The limit slices before any per row copying.
+const guardedRowList = (value, limit = Infinity) => {
+  let length;
+  try {
+    if (!Array.isArray(value)) return [];
+    length = value.length;
+  } catch { return []; }
+  if (!Number.isSafeInteger(length) || length < 0) return [];
+  const rows = [];
+  const count = Math.min(length, limit);
+  for (let index = 0; index < count; index += 1) {
+    let row;
+    try { row = value[index]; } catch { continue; }
+    rows.push(row);
+  }
+  return rows;
 };
 const storedRows = (state, key) => {
   let value;
@@ -270,6 +303,11 @@ const storedIsoAt = (value) => (typeof value === 'string'
   && new Date(Date.parse(value)).toISOString() === value ? value : null);
 const validIncidentId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+// A stored alert id is the same plain bounded token shape. A
+// stored row whose id carries control, format or bidi
+// characters drops by name at rebuild, so the id can never
+// echo in state or ride a lock screen payload to a tool.
+const validAlertId = validIncidentId;
 const incidentDedupeKey = (incidentId, stateChange) => createHash('sha256')
   .update(['incident', incidentId, stateChange].join('|'))
   .digest('hex').slice(0, 16);
@@ -326,8 +364,7 @@ const boundedCount = (value, fallback) => (Number.isSafeInteger(value)
   && value >= fallback ? Math.min(value, 1000000000) : fallback);
 const CLOCK_SKEW_MS = 300000;
 const storedAlert = (row, referenceMs) => {
-  if (typeof row.id !== 'string' || row.id.length === 0
-    || row.id.length > 128 || !SEVERITIES.includes(row.severity)) return null;
+  if (!validAlertId(row.id) || !SEVERITIES.includes(row.severity)) return null;
   const atRaw = storedIsoAt(row.at);
   const atMs = atRaw ? Date.parse(atRaw) : null;
   const saneMs = (value) => typeof value === 'number'
@@ -378,8 +415,7 @@ const storedAlert = (row, referenceMs) => {
     soundUsers: Array.isArray(row.soundUsers)
       ? row.soundUsers.filter(plainRow).slice(0, 1000) : [],
     acknowledgedAt: saneIso(row.acknowledgedAt),
-    acknowledgedBy: typeof row.acknowledgedBy === 'string'
-      ? row.acknowledgedBy.slice(0, 128) : null,
+    acknowledgedBy: boundedCleanText(row.acknowledgedBy, 128),
     ackDeadlineAt,
     escalations: boundedCount(row.escalations, 0) };
   if ('quietReleaseAt' in row) {
@@ -389,8 +425,7 @@ const storedAlert = (row, referenceMs) => {
 };
 const storedQuietRow = (row) => {
   const releaseAt = storedIsoAt(row.releaseAt);
-  return typeof row.alertId === 'string' && row.alertId.length > 0
-    && row.alertId.length <= 128 && releaseAt
+  return validAlertId(row.alertId) && releaseAt
     ? { alertId: row.alertId, releaseAt } : null;
 };
 // Sound eligibility for one individual user and one section. The
@@ -409,10 +444,7 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
     try { return { ok: true, value: user?.[key] }; }
     catch { return { ok: false, value: undefined }; }
   };
-  let userRows;
-  try { userRows = Array.isArray(users) ? users : []; }
-  catch { return []; }
-  return userRows.filter((user) => {
+  return guardedRowList(users).filter((user) => {
     try {
       if (!boundedRecipient(user)) return false;
       const soundEnabled = readField(user, 'soundEnabled');
@@ -584,9 +616,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       incidentId, stateChange,
       firstSeenAt: new Date(at).toISOString(),
       lastSeenAt: new Date(at).toISOString(),
-      soundUsers: Array.isArray(soundUsers)
-        ? soundUsers.map((user) => safeCopy(user)).filter(Boolean)
-          .slice(0, 1000) : [],
+      soundUsers: guardedRowList(soundUsers, 1000)
+        .map((user) => safeCopy(user)).filter(Boolean),
       acknowledgedAt: null, acknowledgedBy: null,
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
       escalations: 0 };
@@ -692,8 +723,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     if (!alert) return { ok: false, error: 'alert_not_found' };
     alert = mutableAlert(alert);
     alert.acknowledgedAt = new Date(guardedClockMs(now, Date.now())).toISOString();
-    alert.acknowledgedBy = typeof actor === 'string'
-      ? actor.slice(0, 128) : null;
+    alert.acknowledgedBy = boundedCleanText(actor, 128);
     return { ok: true, alert: copyRow(alert) };
   }
   // Escalation sweep. An unacknowledged alert past its deadline
