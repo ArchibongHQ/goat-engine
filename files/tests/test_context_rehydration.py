@@ -1800,3 +1800,76 @@ class Lane5481Fix5Test(unittest.TestCase):
         pack = build_pack(matrix_path=self.matrix_path,
                           artefact_paths=[self.artefact])
         self.assertTrue(pack["pack_sha256"])
+
+
+class Lane5503Fix6Test(unittest.TestCase):
+    """Lane 5497 security reaffirm on 03f622c8, plus lane 5496
+    fresh: 6 and 9 read as g, 6 also reads as b, and a repeated
+    digit-derived letter collapses across token boundaries and
+    inside a mixed run, with the expansion cap after collapse."""
+
+    setUp = Lane289IncidentTest.setUp
+    codes = Lane289IncidentTest.codes
+    rehashed = Lane289IncidentTest.rehashed
+
+    def test_digit_g_readings_and_repeated_run_collapse(self):
+        binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
+        for text in ("Blockin6 thin leagues.",
+                     "Blockin9 thin leagues.",
+                     "Cappin6 thin leagues.",
+                     "Limitin9 thin leagues.",
+                     "Excludin6 thin leagues.",
+                     "Bl" + "0" * 25 + "ck thin leagues.",
+                     "Bl" + "0" * 100 + "ck thin leagues.",
+                     "Fl" + "0" * 30 + "r of two legs.",
+                     "Bl 0 0 ck thin leagues.",
+                     "B100ck thin leagues."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertIn("orphan_rule", self.codes(result), text)
+        for text in ("Room 101 booked at 5 for the team.",
+                     "Version 3 notes for 2026.",
+                     "Section 6 notes for the team.",
+                     "Row 9 seat 2 booked for the team.",
+                     "Team 8 lead notes for 2026."):
+            plan = dict(self.plan, items=[{"kind": "task",
+                                           "registry_id": None,
+                                           "text": text}])
+            result = check_plan(self.pack, plan, **binding)
+            self.assertNotIn("orphan_rule", self.codes(result), text)
+        for owner in ("pendin6 owner", "pendin9 owner",
+                      "awaitin6 assignment owner",
+                      "some6ody owner", "unassi9ned owner",
+                      "t" + "8" * 25 + "d owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("Alex Morgan", "catalogue owner",
+                      "team 8 lead", "lane 999 coordinator",
+                      "pendingford owner", "unknownson owner"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)

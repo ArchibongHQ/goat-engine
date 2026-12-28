@@ -562,36 +562,81 @@ def _letter_tokens(tokens):
 
 
 _DIGIT_LOOKALIKES = {"0": "o", "3": "e", "4": "a", "5": "s",
-                     "7": "t", "8": "b"}
+                     "7": "t", "8": "b", "9": "g"}
 
 
-def _lookalike_stream(tokens, one_reading, collapse_repeats=False):
+def _lookalike_stream(tokens, one_reading, six_reading="g",
+                      collapse_limit=0):
     """One lookalike stream: each digit token expands digit by
     digit as the letters the digits spell, with the digit 1 read
-    as one_reading, so b10ck spells block, fl00r spells floor
-    and t8d spells tbd. A digit with no letter reading drops
-    out of the expansion. An expansion longer than the joining
-    cap can join to no listed word, so it drops out whole
-    instead of stretching the scan, exactly as digit filler
-    drops on the dropped stream. With collapse_repeats, a run
-    of one repeated digit reads as its single letter, so bl00ck
-    and bl 00 ck spell block beside the expanded reading."""
+    as one_reading and the digit 6 read as six_reading, so b10ck
+    spells block, fl00r spells floor, t8d spells tbd and
+    blockin6 spells blocking. A digit with no letter reading
+    drops out of the expansion. An expansion longer than the
+    joining cap can join to no listed word, so it drops out
+    whole instead of stretching the scan, exactly as digit
+    filler drops on the dropped stream. With a collapse limit,
+    a run of one repeated digit-derived letter reads as at
+    most that many of the letter across token boundaries and
+    inside a mixed run, so bl00ck, bl 0 0 ck and b100ck spell
+    block at a limit of one and a long zero run still spells
+    floor at a limit of two, beside the expanded reading.
+    The cap judges the collapsed expansion, so a repeated
+    digit run of any length still reads as its collapsed
+    letters, and the scan stays linear on hostile token
+    counts because building stops at the cap."""
     stream = []
+    last_digit_letter = None
+    last_digit_run = 0
     for token in tokens:
         if token.isdigit():
-            if len(token) > 24:
+            letters = []
+            for digit in token:
+                if digit == "1":
+                    letter = one_reading
+                elif digit == "6":
+                    letter = six_reading
+                else:
+                    letter = _DIGIT_LOOKALIKES.get(digit, "")
+                if not letter:
+                    continue
+                if collapse_limit and len(letters) >= collapse_limit \
+                        and all(ch == letter
+                                for ch in letters[-collapse_limit:]):
+                    continue
+                letters.append(letter)
+                if len(letters) > 24:
+                    break
+            if len(letters) > 24:
                 continue
-            if collapse_repeats and len(set(token)) == 1:
-                token = token[:1]
-            expanded = "".join(
-                one_reading if digit == "1"
-                else _DIGIT_LOOKALIKES.get(digit, "")
-                for digit in token)
+            expanded = "".join(letters)
+            boundary_run = 0
+            if collapse_limit and expanded and \
+                    last_digit_letter == expanded[0]:
+                boundary_run = last_digit_run
+                keep = max(0, collapse_limit - boundary_run)
+                run = len(expanded) - \
+                    len(expanded.lstrip(expanded[0]))
+                if keep < run:
+                    expanded = expanded[run - keep:]
             if expanded:
                 stream.append(expanded)
+                trailing = len(expanded) - \
+                    len(expanded.rstrip(expanded[-1]))
+                if trailing == len(expanded) and boundary_run:
+                    trailing += boundary_run
+                last_digit_letter = expanded[-1]
+                last_digit_run = trailing
+            elif letters:
+                last_digit_letter = letters[-1]
+                last_digit_run = collapse_limit
         else:
-            stream.append(token.rstrip("0123456789"))
-    return [token for token in stream if token]
+            alpha = token.rstrip("0123456789")
+            if alpha:
+                stream.append(alpha)
+                last_digit_letter = None
+                last_digit_run = 0
+    return stream
 
 
 def _scan_token_streams(tokens):
@@ -600,17 +645,20 @@ def _scan_token_streams(tokens):
     bl 0 ck states block and s0mebody spells somebody while
     ca1 ps2 still spells caps on the dropped stream. The digit
     1 spells both l and i to a reader, b10ck and f1lter alike,
-    so both readings judge in bounded streams beside the
-    dropped one, expanded and repeated digit collapsed, never
-    a stream per digit. Honest numbered text joins to no
-    listed word on any stream."""
+    and the digit 6 spells both g and b, blockin6 and some6ody
+    alike, so both readings of each judge in bounded streams
+    beside the dropped one, expanded and repeated digit
+    collapsed, never a stream per digit. Honest numbered text
+    joins to no listed word on any stream."""
     streams = [_letter_tokens(tokens)]
     for one_reading in ("l", "i"):
-        for collapse_repeats in (False, True):
-            lookalike = _lookalike_stream(tokens, one_reading,
-                                          collapse_repeats)
-            if lookalike not in streams:
-                streams.append(lookalike)
+        for six_reading in ("g", "b"):
+            for collapse_limit in (0, 1, 2):
+                lookalike = _lookalike_stream(
+                    tokens, one_reading, six_reading,
+                    collapse_limit)
+                if lookalike not in streams:
+                    streams.append(lookalike)
     return tuple(streams)
 
 
