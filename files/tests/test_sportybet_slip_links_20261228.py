@@ -218,7 +218,8 @@ class SportyBetSlipLinksTest(unittest.TestCase):
         self.assertEqual(split("AAA111, AAA112"),
                          ["AAA111", "AAA112"])
 
-    def _telegram_text(self, codes, slips, booking=None):
+    def _telegram_text(self, codes, slips, booking=None,
+                       codes_slips=None):
         import json
         import tempfile
         from datetime import datetime, timezone
@@ -235,7 +236,10 @@ class SportyBetSlipLinksTest(unittest.TestCase):
              "odds_retrieved_at": "2026-12-02T05:30:00+00:00"}
             for i in range(1, 6)], "strongest_5": [
                 "sr:match:%d" % i for i in range(1, 6)]}
-        docs = {"codes.json": {"date": "2026-12-02", "codes": codes},
+        codes_doc = {"date": "2026-12-02", "codes": codes}
+        if codes_slips is not None:
+            codes_doc["slips"] = codes_slips
+        docs = {"codes.json": codes_doc,
                 "slips.json": {"date": "2026-12-02", "slips": slips},
                 "verdicts.json": verdicts}
         if booking is not None:
@@ -509,6 +513,98 @@ class SportyBetSlipLinksTest(unittest.TestCase):
             self.assertIn(evil, text)
         self.assertNotIn("9" * 100, text)
         self.assertLess(len(text), 4096)
+
+    def test_telegram_huge_alias_name_never_echoed(self):
+        # Lane 5011 blocker: a recorded alias display_name of
+        # 5,000 characters echoed verbatim in the alias
+        # disclosure line and bloated the one telegram message.
+        # The code and its link still survive.
+        text = self._telegram_text(
+            {"Steady 5": "AAA111"},
+            [self._tg_slip("Steady 5", "steady_5")],
+            codes_slips=[
+                {"category": "steady_5", "code": "AAA111",
+                 "display_name": "Steady 5", "legs": 2,
+                 "alias_categories": ["alias_cat"]},
+                {"category": "alias_cat", "code": "AAA111",
+                 "code_claim": False,
+                 "display_name": "Z" * 5000,
+                 "alias_disclosure": "D" * 5000}])
+        self.assertNotIn("Z" * 200, text)
+        self.assertNotIn("D" * 200, text)
+        self.assertIn("shareCode=AAA111", text)
+        self.assertLess(len(text), 4096)
+
+    def test_telegram_honest_alias_disclosure_unchanged(self):
+        text = self._telegram_text(
+            {"Steady 5": "AAA111"},
+            [self._tg_slip("Steady 5", "steady_5")],
+            codes_slips=[
+                {"category": "steady_5", "code": "AAA111",
+                 "display_name": "Steady 5", "legs": 2,
+                 "alias_categories": ["alias_cat"]},
+                {"category": "alias_cat", "code": "AAA111",
+                 "code_claim": False,
+                 "display_name": "Bold 10",
+                 "alias_disclosure":
+                     "Alias of Steady 5: identical leg set and "
+                     "same code AAA111. This is not a separate "
+                     "category claim."}])
+        self.assertIn(
+            "Alias disclosure: Bold 10 has the identical leg "
+            "set and same code AAA111.", text)
+
+    def test_telegram_huge_alias_slip_never_echoed(self):
+        # Lane 5011 blocker: the alias slip branch echoed a
+        # huge alias heading and alias_disclosure verbatim.
+        # Non-text recorded values take the same fallback.
+        for display_name, disclosure in (
+                ("Q" * 5000, "R" * 5000),
+                (["Q" * 5000], {"text": "R" * 5000})):
+            text = self._telegram_text(
+                {"Steady 5": "AAA111"},
+                [self._tg_slip("Steady 5", "steady_5"),
+                 self._tg_slip("Alias Slip", "alias_cat")],
+                codes_slips=[
+                    {"category": "steady_5", "code": "AAA111",
+                     "display_name": "Steady 5", "legs": 2},
+                    {"category": "alias_cat", "code": "AAA111",
+                     "code_claim": False,
+                     "display_name": display_name,
+                     "alias_disclosure": disclosure}])
+            self.assertNotIn("Q" * 200, text)
+            self.assertNotIn("R" * 200, text)
+            self.assertIn("shareCode=AAA111", text)
+            self.assertLess(len(text), 4096)
+
+    def test_telegram_huge_basket_alias_disclosure_bounded(self):
+        # Lane 5011 blocker: basket alias disclosure joined
+        # and appended recorded disclosures verbatim, in the
+        # booked basket block and the empty basket entry.
+        alias_entry = {
+            "category": "singles_basket_1", "code": "AAA111",
+            "code_claim": False, "alias_of": "single_pick",
+            "alias_disclosure": "S" * 5000, "legs": 1}
+        booked = self._telegram_text(
+            {"Singles Basket 1": "AAA111"},
+            [self._tg_slip("Singles Basket", "singles_basket",
+                           legs=1)],
+            codes_slips=[alias_entry])
+        self.assertNotIn("S" * 200, booked)
+        self.assertIn("shareCode=AAA111", booked)
+        self.assertLess(len(booked), 4096)
+        empty = self._telegram_text(
+            {"Steady 5": "AAA111"},
+            [self._tg_slip("Steady 5", "steady_5"),
+             self._tg_slip("Singles Basket", "singles_basket",
+                           legs=1)],
+            codes_slips=[
+                {"category": "steady_5", "code": "AAA111",
+                 "display_name": "Steady 5", "legs": 2},
+                alias_entry])
+        self.assertNotIn("S" * 200, empty)
+        self.assertIn("shareCode=AAA111", empty)
+        self.assertLess(len(empty), 4096)
 
 
 if __name__ == "__main__":

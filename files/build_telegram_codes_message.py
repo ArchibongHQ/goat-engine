@@ -133,6 +133,34 @@ def utf16_len(text):
     return len(text.encode("utf-16-le")) // 2
 
 
+# A recorded category name or alias disclosure is data, not a
+# heading or a disclosure to trust at any length: a huge value
+# echoed verbatim bloats the one telegram message past its
+# limit (lanes 4983 and 5011). Honest names and the producer
+# alias disclosure sentence sit at or under 120 characters, so
+# anything longer, empty, or not text reads as the shape-only
+# fallback and the code still survives beside it.
+_RECORDED_TEXT_LIMIT = 120
+_ALIAS_DISCLOSURE_FALLBACK = (
+    "Alias disclosure only. This category has the identical "
+    "leg set as the canonical category and is not a separate "
+    "category claim.")
+
+
+def _bounded_recorded_text(value, fallback):
+    """Recorded text at honest length, else the fallback.
+
+    Inputs: a recorded value of any shape and the fixed
+    fallback text. Output: the value unchanged when it is
+    non-empty text of at most 120 characters, else the
+    fallback. Never raises on a corrupt recorded shape.
+    """
+    if isinstance(value, str) and value \
+            and len(value) <= _RECORDED_TEXT_LIMIT:
+        return value
+    return fallback
+
+
 def _norm_key(name):
     """Display name -> booking-file key ('Handicap & DNB' -> 'handicap_dnb')."""
     out = []
@@ -555,27 +583,37 @@ def build(run_dir, date, old_code_specs=None, now=None):
             and str(category).startswith("singles_basket")]
         if _basket_aliases and not code:
             _heading = board_presentation.plain_slip_heading(
-                board_presentation.slip_display_name(slip_cat, name))
+                board_presentation.slip_display_name(
+                    slip_cat, _bounded_recorded_text(
+                        name,
+                        "Recorded alias, corrupt "
+                        "category name")))
             empty_entries.append((
                 board_presentation.slip_order_key(
                     slip_cat, _heading, has_code=False, is_empty=True),
                 _heading,
-                " ".join(str(entry.get("alias_disclosure") or "")
-                         for entry in _basket_aliases)))
+                " ".join(_bounded_recorded_text(
+                    entry.get("alias_disclosure"),
+                    _ALIAS_DISCLOSURE_FALLBACK)
+                    for entry in _basket_aliases)))
             continue
         if slip_cat in alias_by_cat:
             _alias = alias_by_cat[slip_cat]
             _heading = board_presentation.plain_slip_heading(
                 board_presentation.slip_display_name(
-                    slip_cat, _alias.get("display_name") or name))
+                    slip_cat, _bounded_recorded_text(
+                        _alias.get("display_name"),
+                        _bounded_recorded_text(
+                            name,
+                            "Recorded alias, corrupt "
+                            "category name"))))
             empty_entries.append((
                 board_presentation.slip_order_key(
                     slip_cat, _heading, has_code=False, is_empty=True),
                 _heading,
-                _alias.get("alias_disclosure")
-                or "Alias disclosure only. This category has the "
-                   "identical leg set as the canonical category and "
-                   "is not a separate category claim."))
+                _bounded_recorded_text(
+                    _alias.get("alias_disclosure"),
+                    _ALIAS_DISCLOSURE_FALLBACK)))
             continue
         booked_key = (slip_cat if isinstance(slip_cat, str) and slip_cat
                       else BOOKING_KEYS.get(name) or _norm_key(name))
@@ -643,10 +681,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # heading: a huge name echoed verbatim bloats the one
         # telegram message past its limit (lane 4983). The code
         # still survives below, under a shape-only heading.
-        _raw_heading = _entry.get("display_name") or name
-        if not isinstance(_raw_heading, str) \
-                or len(_raw_heading) > 120:
-            _raw_heading = "Recorded code, corrupt category name"
+        _raw_heading = _bounded_recorded_text(
+            _entry.get("display_name") or name,
+            "Recorded code, corrupt category name")
         heading = board_presentation.slip_display_name(
             slip_cat, _raw_heading)
         if "Slip Score" in heading:
@@ -764,11 +801,21 @@ def build(run_dir, date, old_code_specs=None, now=None):
                    "s are" if _invalid_code_count != 1 else " is"))
         for _basket_alias in _basket_aliases:
             if _basket_alias.get("alias_disclosure"):
-                block.append(_basket_alias["alias_disclosure"])
-        for _alias_category in (_entry.get("alias_categories") or []):
+                block.append(_bounded_recorded_text(
+                    _basket_alias["alias_disclosure"],
+                    _ALIAS_DISCLOSURE_FALLBACK))
+        _alias_categories = _entry.get("alias_categories")
+        if not isinstance(_alias_categories, (list, tuple)):
+            _alias_categories = []
+        for _alias_category in _alias_categories:
+            if not isinstance(_alias_category, str):
+                continue
             _alias = alias_by_cat.get(_alias_category) or {}
-            _alias_name = (_alias.get("display_name")
-                           or _alias_category)
+            _alias_name = _bounded_recorded_text(
+                _alias.get("display_name"),
+                _bounded_recorded_text(
+                    _alias_category,
+                    "Recorded alias, corrupt category name"))
             block.append(
                 "Alias disclosure: %s has the identical leg set and "
                 "same code %s. It is not a separate category claim."
