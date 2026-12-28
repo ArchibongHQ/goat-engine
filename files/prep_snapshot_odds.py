@@ -16,8 +16,11 @@ bizCode rules (exactly as acquire.py curl_get_json):
 Paced ~1s between fixtures. Exit code is 0 on a completed run even
 when individual fixtures fail (failures are recorded, never faked).
 Run: python3 prep_snapshot_odds.py  (cwd = run folder, GOAT_RUN_DIR exported)
+The snapshot document is written through an exclusive temp inode in
+the run folder and moved onto its target with os.replace, so a name
+planted at the old fixed temp path is never written through.
 """
-import json, os, subprocess, sys, time
+import json, os, stat, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -191,10 +194,31 @@ def main():
            "totals": totals,
            "failures": failures,
            "rows": rows}
-    tmp = os.path.join(WORK, f"snapshot_odds_{DATE}.json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, os.path.join(WORK, f"snapshot_odds_{DATE}.json"))
+    target = os.path.join(WORK, f"snapshot_odds_{DATE}.json")
+    folder = os.path.dirname(os.path.abspath(target))
+    try:
+        st = os.lstat(target)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=folder,
+                                   prefix=".prep-snapshot-odds-",
+                                   suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        if tmp is not None:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
     with open(os.path.join(WORK, "prep_snapshot_odds.log"), "w", encoding="utf-8") as f:
         f.write("\n".join(LOG_LINES) + "\n")
     log(f"DONE snapshot: {totals}")
