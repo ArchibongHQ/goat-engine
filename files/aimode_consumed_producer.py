@@ -12,9 +12,12 @@ expected goals first in pack order, never expected goals alone.
 Inputs: run folder, the pack file, the evidence file the evidence
 producer wrote, and the apply records the validator and apply
 path stamped (field, eventId, side, accepted, joined_bucket,
-consumed). Outputs: the consumed file the caller reads, plus a
-provenance sidecar naming pack, evidence and apply digests and
-known, answered, consumed and pending task counts. A task is
+consumed). Outputs: the consumed file the caller reads, carrying
+accepted, joined and consumed task ids from the same records so
+the cron shape that passes only that file can open the gate, plus
+a provenance sidecar naming pack, evidence, apply and consumed
+file digests and known, answered, accepted, joined, consumed and
+pending task counts. A task is
 consumed only when an apply record matches its event, field and
 side with accepted, joined and consumed all truthy and its exact
 query holds a verbatim answer in evidence. Consumed without
@@ -139,11 +142,31 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
                                            "apply records file")
         records = _records_from(payload, apply_path)
     consumed = []
+    accepted = []
+    joined = []
     seen = set()
     duplicates = 0
     joined_not_consumed = 0
     for record in records:
         matched = [task for task in tasks if _matches(record, task)]
+        # Lane 4714 cron seam: both cron bodies pass only the
+        # consumed file, so accepted and joined proof rides in
+        # that one record, from these same apply records. An
+        # accepted or joined record matching no pack task refuses
+        # by name, never inflates the funnel quietly.
+        if record.get("accepted") or record.get("joined_bucket"):
+            if not matched:
+                raise ValueError(
+                    "accepted or joined apply record field %r "
+                    "event %r matches no pack task"
+                    % (record.get("field"), record.get("eventId")))
+            for task in matched:
+                if record.get("accepted") \
+                        and task["task_id"] not in accepted:
+                    accepted.append(task["task_id"])
+                if record.get("joined_bucket") \
+                        and task["task_id"] not in joined:
+                    joined.append(task["task_id"])
         proven = bool(record.get("accepted")
                       and record.get("joined_bucket")
                       and record.get("consumed"))
@@ -177,7 +200,16 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
             consumed.append(task["task_id"])
     order = {task["task_id"]: index
              for index, task in enumerate(tasks)}
-    consumed.sort(key=lambda task_id: order[task_id])
+    for ids in (accepted, joined, consumed):
+        ids.sort(key=lambda task_id: order[task_id])
+    record_payload = {"accepted_task_ids": accepted,
+                      "joined_task_ids": joined,
+                      "consumed_task_ids": consumed}
+    # Digest of the exact bytes written, so the caller can verify
+    # this record is the producer output, not a self asserted one.
+    record_digest = hashlib.sha256(
+        (json.dumps(record_payload, sort_keys=True) + "\n")
+        .encode("utf-8")).hexdigest()
     provenance = {
         "pack_file": os.path.basename(pack_path),
         "pack_sha256": pack_digest,
@@ -188,6 +220,10 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
         "apply_records": len(records),
         "known_tasks": len(tasks),
         "answered_queries": len(evidence),
+        "consumed_file": CONSUMED_NAME,
+        "consumed_sha256": record_digest,
+        "accepted_tasks": len(accepted),
+        "joined_tasks": len(joined),
         "consumed_tasks": len(consumed),
         "joined_not_consumed": joined_not_consumed,
         "pending_tasks": len(tasks) - len(consumed),
@@ -195,7 +231,7 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
     }
     if out_path is None:
         out_path = os.path.join(run_dir, CONSUMED_NAME)
-    _write_json_atomic(out_path, {"consumed_task_ids": consumed})
+    _write_json_atomic(out_path, record_payload)
     _write_json_atomic(os.path.join(run_dir, PROVENANCE_NAME),
                        provenance)
     return dict(provenance, exit_code=0)
