@@ -33,7 +33,9 @@ Swap scoring lives in swap_scoring.py (the 06:30 review), not here.
 
 import json
 import os
+import stat
 import sys
+import tempfile
 
 # Phase 5 (10 Dec 2026): this module moved into engine/; goat_scoring
 # lives one level up, in files/ — put that dir on sys.path, not engine/.
@@ -179,15 +181,46 @@ def validate_log(records):
 
 
 def write_swap_log_atomic(path, records):
-    """Write the swap log atomically (temp file + os.replace). Raises on
-    failure — the caller treats an unwritable log as WITHHELD."""
+    """Write the swap log atomically through an exclusive temp inode.
+
+    Inputs: target path and the swap log records. Outputs: none.
+    Failure behaviour: records are validated first and serialised
+    second, so an invalid or unserialisable log raises before the
+    target folder is touched, and the caller treats an unwritable
+    log as WITHHELD. The temp is an exclusive mkstemp inode in the
+    target folder, so a planted link at the old fixed temp name or
+    at the target is never written through. Existing permission
+    bits are preserved with special bits masked, a new file gets
+    0o644, and a failed write removes only its own temp, keeps the
+    old target, and re-raises. No folder is created, so a missing
+    target folder raises as the old open did. Bytes are json.dump
+    with indent 1 and sort_keys True, exactly as before.
+    """
     problems = validate_log(records)
     if problems:
         raise ValueError("swap log fails its own schema check: %s" % "; ".join(problems[:5]))
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"records": records}, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    text = json.dumps({"records": records}, indent=1, sort_keys=True)
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.lstat(path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".goat-verifier-swap-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _verifier_lb_enabled():
