@@ -18,11 +18,68 @@ import claimed_probability
 import re
 from datetime import datetime, timedelta, timezone
 
+
+def _text(value):
+    """Safe text reading, lane 5841: a huge integer, or a
+    container holding one, refuses text conversion past
+    the digit limit, so it reads as no text, never raises.
+    Honest values read exactly as str() read them."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return str(value)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+def _safe_repr(value):
+    """Problem message reading, lane 5841: a record holding
+    a huge integer refuses repr past the digit limit, so
+    it reads as not recorded, never raises."""
+    try:
+        return repr(value)
+    except (TypeError, ValueError, OverflowError):
+        return "not recorded"
+
+
+def _count(value):
+    """Bounded count guard, lane 5841: a count past a
+    trillion, or a digit string past twelve digits, is
+    not a board count and reads as not recorded before
+    any integer conversion or formatting, never raises."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if abs(value) <= 10 ** 12 else None
+    if isinstance(value, float):
+        if math.isfinite(value) and abs(value) <= 10 ** 12:
+            return int(value)
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        digits = text[1:] if text[:1] in ("+", "-") else text
+        if digits.isdigit() and len(digits) <= 12:
+            return int(text)
+    return None
+
+
 try:
     from market_register import display_market_name as _display_market_name
 except Exception:  # noqa: BLE001 - label fallback keeps raw name
     def _display_market_name(market, specifier=""):
-        return str(market or "")
+        return _text(market or "")
+
+
+def _market_name(market, specifier=""):
+    """Display name through the safe text reading, lane
+    5841: a huge market or specifier value reads as no
+    name, never raises inside the register helper."""
+    try:
+        return _text(_display_market_name(market, specifier))
+    except Exception:  # noqa: BLE001 - raw name fallback
+        return _text(market)
 
 try:
     from zoneinfo import ZoneInfo
@@ -78,15 +135,15 @@ def clean_dashes(text):
     """
     if text is None:
         return ""
-    return str(text).replace("\u2014", "-").replace("\u2013", "-")
+    return _text(text).replace("\u2014", "-").replace("\u2013", "-")
 
 
 def slip_display_name(category=None, name=None):
     """Approved board name for a slip (D1/D4). An old or booked
     name never drops the provisional label, and P4 never prints
     as Top 5. Achieved-count and part suffixes are kept."""
-    cat = str(category or "").split("_part")[0]
-    text = str(name or "").strip()
+    cat = _text(category or "").split("_part")[0]
+    text = _text(name or "").strip()
     part = ""
     if " \u2014 Part " in text:
         text, part = text.split(" \u2014 Part ", 1)
@@ -115,13 +172,13 @@ def slip_label_lines(category=None, name=None, existing=""):
     already printed word for word is not repeated; a stale note
     saying the weights are unapproved never counts as the D1
     explanation."""
-    cat = str(category or "").split("_part")[0]
+    cat = _text(category or "").split("_part")[0]
     lines = []
-    if cat in SLIP_SCORE_NAMES or "slip score" in str(name or "").lower():
+    if cat in SLIP_SCORE_NAMES or "slip score" in _text(name or "").lower():
         lines.append(SLIP_SCORE_PROVISIONAL_LINE)
     if cat in TRIAL_SLIP_CATEGORIES:
         lines.append(TRIAL_SLIP_LINE)
-    return [line for line in lines if line not in str(existing or "")]
+    return [line for line in lines if line not in _text(existing or "")]
 
 
 # Reader presentation order and plain words (23 Dec 2026). Report and
@@ -146,21 +203,19 @@ PRESENTATION_BANNED_TERMS = (
 
 def presentation_violations(text):
     """Internal terms that must not reach the main reading path."""
-    haystack = str(text or "")
+    haystack = _text(text or "")
     return [term for term in PRESENTATION_BANNED_TERMS if term in haystack]
 
 
 def strongest_heading(count):
     """Heading count always matches the picks actually listed.
 
-    A non-finite count reads as no qualified picks, lane
-    5838, never raises: int() on infinity is OverflowError,
-    not the TypeError or ValueError a list or string gives.
+    A non-finite or huge count reads as no qualified
+    picks, lane 5838 and lane 5841, never raises: the
+    count reads through the bounded count guard before
+    any integer conversion or formatting.
     """
-    try:
-        n = int(count)
-    except (TypeError, ValueError, OverflowError):
-        n = 0
+    n = _count(count) or 0
     if n <= 0:
         return "Strongest picks: none qualified"
     return "Strongest %d" % n
@@ -172,9 +227,9 @@ def slip_order_key(category=None, name=None, has_code=False, is_empty=False):
     Lottery stays last among booked slips because it is the highest
     risk ticket, not because the builder happened to emit it there.
     """
-    cat = str(category or "").split("_part")[0]
+    cat = _text(category or "").split("_part")[0]
     group = 0 if has_code else (2 if is_empty else 1)
-    return (group, _SLIP_ORDER_INDEX.get(cat, 999), str(name or "").lower())
+    return (group, _SLIP_ORDER_INDEX.get(cat, 999), _text(name or "").lower())
 
 
 def plain_slip_heading(heading, legs=None, odds=None):
@@ -184,7 +239,7 @@ def plain_slip_heading(heading, legs=None, odds=None):
     fifty odds target was reached. The target stays visible for the
     record, after the plain short label.
     """
-    text = clean_dashes(str(heading or "").strip())
+    text = clean_dashes(_text(heading or "").strip())
     text = {"xG 10": "Expected Goals 10",
             "Corners 10": "Corners Rush 10",
             "NONSENIOR": "Lower Level Fixtures"}.get(text, text)
@@ -199,7 +254,10 @@ def plain_slip_heading(heading, legs=None, odds=None):
         short = True
         text = text[:count_match.start()].strip()
         if legs is None:
-            legs = int(count_match.group(1))
+            # Bounded count guard, lane 5841: a digit string
+            # past twelve digits is not a leg count and
+            # never reaches int() conversion.
+            legs = _count(count_match.group(1))
     if not short:
         target = re.search(r"\b(?:Long|Bold|Steady)\s+(\d+)\+?\b", text)
         if target and isinstance(odds, (int, float)) and odds < float(target.group(1)) * 0.8:
@@ -207,8 +265,10 @@ def plain_slip_heading(heading, legs=None, odds=None):
     if not short:
         return text
     details = []
-    if isinstance(legs, int) and not isinstance(legs, bool):
-        details.append("%d leg%s" % (legs, "" if legs == 1 else "s"))
+    legs_count = _count(legs) if isinstance(legs, int) else None
+    if legs_count is not None:
+        details.append("%d leg%s" % (legs_count,
+                                     "" if legs_count == 1 else "s"))
     # Finite odds only, lane 5838: an infinite or huge
     # price never prints as infinite odds.
     odds_num = _num(odds)
@@ -220,10 +280,10 @@ def plain_slip_heading(heading, legs=None, odds=None):
 
 def plain_empty_reason(reason, category=None, name=None):
     """Translate builder empty reasons into one plain reader sentence."""
-    text = str(reason or "").strip()
+    text = _text(reason or "").strip()
     low = text.lower()
-    cat = str(category or "").lower()
-    label = str(name or "").lower()
+    cat = _text(category or "").lower()
+    label = _text(name or "").lower()
     if "xg" in low or cat == "xg_10" or label.startswith("xg"):
         count = re.search(r"(\d+\s*/\s*\d+)\s+fixtures with xg", low)
         detail = (": %s fixtures with expected goals values"
@@ -323,7 +383,7 @@ def parse_time(value):
     else:
         try:
             dt = datetime.fromisoformat(
-                str(value).strip().replace("Z", "+00:00"))
+                _text(value).strip().replace("Z", "+00:00"))
         except ValueError:
             return None
     return dt if dt.tzinfo else dt.replace(tzinfo=WAT)
@@ -369,7 +429,11 @@ def _row(v):
     Unhashable identity and reason values read through
     _hashable before any dict key or set membership, and
     non-finite values read through _num, lane 5838, so
-    they fail closed the same way."""
+    they fail closed the same way. Huge integer values
+    read through _text and _count, lane 5841, and
+    arithmetic results read back through _num before
+    returning or printing, so a huge integer or an
+    overflowed result fails closed the same way."""
     return v if isinstance(v, dict) else {}
 
 
@@ -424,7 +488,8 @@ def _labels(v):
             # lane 5779: a padded list stale label must not
             # evade the fence its string form triggers.
             out.extend(x.strip() if isinstance(x, str)
-                       else str(x) for x in val)
+                       else _text(x) for x in val)
+            out = [x for x in out if x]
     return out
 
 
@@ -503,12 +568,12 @@ def _audit_bound(audit, v):
         return False
     if key.get("eventId") and key.get("eventId") != v.get("eventId"):
         return False
-    return (str(key.get("market") or "").strip()
-            == str(v.get("market") or "").strip()
-            and str(key.get("outcome") or "").strip()
-            == str(v.get("outcome") or "").strip()
-            and str(key.get("specifier") or "").strip()
-            == str(v.get("specifier") or "").strip()
+    return (_text(key.get("market") or "").strip()
+            == _text(v.get("market") or "").strip()
+            and _text(key.get("outcome") or "").strip()
+            == _text(v.get("outcome") or "").strip()
+            and _text(key.get("specifier") or "").strip()
+            == _text(v.get("specifier") or "").strip()
             and _num(key.get("odds")) == _num(v.get("odds")))
 
 
@@ -535,7 +600,7 @@ def audit_state(v):
                 "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
         if v.get(key):
-            direct.append(str(v[key]).upper())
+            direct.append(_text(v[key]).upper())
     gv = v.get("goal_verifier") or {}
     # Every recorded audit location counts (20 Dec drift port):
     # top level, goal_verifier and engine_selfcheck, both audit
@@ -549,7 +614,7 @@ def audit_state(v):
                        if isinstance(holder.get(name), dict)
                        and holder.get(name)]
     bound = next((a for a in audits if _audit_bound(a, v)), None)
-    audit_labels = [str(a.get("verdict_before_downgrade")
+    audit_labels = [_text(a.get("verdict_before_downgrade")
                         or a.get("verdict") or "").upper()
                     for a in audits]
     if "NOT_SUPPORTED" in direct or "NOT_SUPPORTED" in audit_labels:
@@ -571,7 +636,7 @@ def audit_state(v):
                     "bound": True, "audit": bound}
         label = bound.get("verdict_before_downgrade") \
             or bound.get("verdict")
-        return {"label": str(label).upper() if label else None,
+        return {"label": _text(label).upper() if label else None,
                 "stale": False, "bound": True, "audit": bound}
     if audits:
         preferred = gv.get("swap_target_audit") \
@@ -580,7 +645,7 @@ def audit_state(v):
                   if isinstance(gv, dict) else None)
         audit = preferred if isinstance(preferred, dict) \
             and preferred else audits[0]
-        original = str(audit.get("verdict_before_downgrade")
+        original = _text(audit.get("verdict_before_downgrade")
                        or audit.get("verdict") or "").upper()
         stamped = any(_audit_key(a) is not None for a in audits)
         if "UNVERIFIABLE" in direct and not stamped:
@@ -665,7 +730,7 @@ def audit_stale(v):
         # label or a second unstamped audit must not mask a
         # stamped mismatch audit_state calls stale.
         return any(
-            str(a.get("verdict_before_downgrade")
+            _text(a.get("verdict_before_downgrade")
                 or a.get("verdict") or "").upper()
             != "NOT_SUPPORTED" for a in stamped)
     return False
@@ -737,9 +802,9 @@ def _is_corners(v):
 
 def _is_clean_sheet(v):
     v = _row(v)
-    fam = str(v.get("market_family")
+    fam = _text(v.get("market_family")
               or v.get("family") or "").lower()
-    market = str(v.get("market") or "").lower()
+    market = _text(v.get("market") or "").lower()
     return fam == "clean_sheet" or "clean sheet" in market \
         or "win to nil" in market
 
@@ -753,7 +818,7 @@ def _corners_lambda_sourced(v):
         return True
     fam = _mapping(
         _mapping(v.get("evaluated_families")).get("corners"))
-    return "Corner lambdas" in str(fam.get("reason") or "")
+    return "Corner lambdas" in _text(fam.get("reason") or "")
 
 
 CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
@@ -764,7 +829,7 @@ def _speculative_only(v):
     disagreement keep a leg off clean slips, Lottery only."""
     v = _row(v)
     gv = v.get("goal_verifier") or {}
-    if isinstance(gv, dict) and str(gv.get("trigger") or "") == "M1":
+    if isinstance(gv, dict) and _text(gv.get("trigger") or "") == "M1":
         return True
     if v.get("story_disagrees") is True:
         if (_audit_label(v) or "").upper() in (
@@ -793,8 +858,8 @@ def _under_direction(v):
             row.get("market"), row.get("outcome"),
             row.get("market_family") or row.get("family"))
     except Exception:
-        outcome = str(row.get("outcome") or "").strip().lower()
-        market = str(row.get("market") or "").strip().lower()
+        outcome = _text(row.get("outcome") or "").strip().lower()
+        market = _text(row.get("market") or "").strip().lower()
         if outcome.startswith("under") or outcome in (
                 "gg no", "btts no"):
             return True
@@ -922,10 +987,11 @@ def watchlist_reason(v, booking_time=None):
         detail = ""
         if key.get("odds") is not None:
             detail = ("stale: audited %s %s at %s, shipped at "
-                      "%s; " % (key.get("market") or "an "
-                                "unrecorded market",
-                                key.get("outcome") or "",
-                                key.get("odds"), v.get("odds")))
+                      "%s; " % (_text(key.get("market"))
+                                or "an unrecorded market",
+                                _text(key.get("outcome")),
+                                _text(key.get("odds")),
+                                _text(v.get("odds"))))
         parts.append("evidence audit is stale, " + detail +
                      "so a fresh audit on the exact final leg "
                      "is required before slip use")
@@ -1028,7 +1094,7 @@ def headline_pass(v, booking_time=None):
     lb = _num(v.get("lb_ev"))
     clean_band = (v.get("slip_eligible") is True and ev is not None
                   and ev <= 0 and lb is not None
-                  and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS)
+                  and (_num(lb * 100.0) or -1e308) >= CLEAN_BAND_LB_EV_PTS)
     blocking = {"negative_ev", "negative_value_edge", "data_thin",
                 "raw_edge_quarantine", "below_confidence_floor",
                 "raw_edge_nonpositive"}
@@ -1045,7 +1111,7 @@ def headline_pass(v, booking_time=None):
     if v.get("slip_eligible") is True:
         if ev is not None and ev <= 0:
             return lb is not None \
-                and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS
+                and (_num(lb * 100.0) or -1e308) >= CLEAN_BAND_LB_EV_PTS
         return ev is not None
     if ev is None or ev <= 0:
         return False
@@ -1092,7 +1158,10 @@ def headline_ev(v):
     if lose is None:
         push = _num(v.get("p_push_pct")) or 0.0
         lose = max(0.0, 100.0 - win - push)
-    return round(win * (odds - 1.0) - lose, 4)
+    # Arithmetic result read back through _num, lane
+    # 5841: finite inputs can overflow to infinity, and
+    # an overflowed result reads as not recorded.
+    return _num(round(win * (odds - 1.0) - lose, 4))
 
 
 def value_wording(ev):
@@ -1172,7 +1241,9 @@ def odds_age_stats(verdicts, now):
 
 
 def _fmt_minutes(minutes):
-    if minutes is None:
+    # Bounded reading, lane 5841: a huge minutes value
+    # reads as not recorded, never raises at formatting.
+    if _num(minutes) is None or abs(minutes) > 10 ** 12:
         return "not recorded"
     hours, mins = divmod(int(round(abs(minutes))), 60)
     return "%dh %02dm" % (hours, mins) if hours else "%dm" % mins
@@ -1232,13 +1303,16 @@ def interim_confidence_line(scored_days=None, sample_size=None):
     """Q10 wording: interim confidence, not yet fitted calibration,
     with scored days and sample size when recorded."""
     bits = []
-    if scored_days is not None:
-        bits.append("%s scored days" % scored_days)
-    if sample_size is not None:
+    # Bounded count guard, lane 5841: a huge scored days
+    # or sample size reads as not recorded, never raises
+    # at percent s or the comma format.
+    scored = _count(scored_days)
+    if scored is not None:
+        bits.append("%d scored days" % scored)
+    sample = _count(sample_size)
+    if sample is not None:
         bits.append("sample size %s graded picks"
-                    % format(sample_size, ",")
-                    if isinstance(sample_size, int) else
-                    "sample size %s graded picks" % sample_size)
+                    % format(sample, ","))
     evidence = (" (%s)" % ", ".join(bits)) if bits else \
         " (scored days and sample size not recorded on this board)"
     return ("Confidence is interim confidence, not yet fitted "
@@ -1258,8 +1332,9 @@ def assert_board_counts(rendered, verdicts):
     for key, value in _mapping(rendered).items():
         if key in actual and value != actual[key]:
             raise AssertionError(
-                "board count mismatch: %s printed %r, parsed %r"
-                % (key, value, actual[key]))
+                "board count mismatch: %s printed %s, parsed %s"
+                % (_text(key), _safe_repr(value),
+                   _safe_repr(actual[key])))
     return actual
 
 
@@ -1279,15 +1354,15 @@ PLACEHOLDER_ID_RE = re.compile(r"^sr:match:11111111")
 def is_placeholder_id(event_id):
     """True for sr:match:11111111-prefixed placeholder ids."""
     return bool(event_id) and bool(
-        PLACEHOLDER_ID_RE.match(str(event_id)))
+        PLACEHOLDER_ID_RE.match(_text(event_id)))
 
 
 def is_srl_row(row):
     # Non-dict row fails closed through _row, lane 5835.
     row = _row(row)
-    league = str(row.get("league") or "")
-    home = str(row.get("home") or "")
-    away = str(row.get("away") or "")
+    league = _text(row.get("league") or "")
+    home = _text(row.get("home") or "")
+    away = _text(row.get("away") or "")
     return ("srl" in league.lower()
             or home.strip().lower().endswith(" srl")
             or away.strip().lower().endswith(" srl"))
@@ -1317,11 +1392,11 @@ def _market_bindable(market):
     if isinstance(outcomes, dict):
         inactive_raw = (market.get("inactive_outcomes")
                         or market.get("outcomes_inactive") or [])
-        inactive = {str(x) for x in inactive_raw} \
+        inactive = {_text(x) for x in inactive_raw} \
             if isinstance(inactive_raw,
                           (list, tuple, set, frozenset, dict)) \
             else set()
-        return any(str(desc) not in inactive
+        return any(_text(desc) not in inactive
                    and (_odds_num(odds) or 0) > 1
                    for desc, odds in outcomes.items())
     if isinstance(outcomes, list):
@@ -1355,9 +1430,9 @@ def bindable_market_count(row):
             counts.append(sum(1 for m in markets
                               if _market_bindable(m)))
     if row.get("placeholder_markets_bind") is True:
-        stamped = _num(row.get("placeholder_bindable_markets"))
+        stamped = _count(row.get("placeholder_bindable_markets"))
         if stamped is not None:
-            counts.append(int(stamped))
+            counts.append(stamped)
     return max(counts) if counts else 0
 
 
@@ -1382,14 +1457,14 @@ def _listed_market_total(row):
     # Non-dict row fails closed through _row, lane 5835.
     row = _row(row)
     for key in ("markets", "marketCount_listing", "market_count"):
-        value = _num(row.get(key))
+        value = _count(row.get(key))
         if value is not None:
-            return int(value)
+            return value
     odds = row.get("odds")
     if isinstance(odds, dict):
-        value = _num(odds.get("market_count"))
+        value = _count(odds.get("market_count"))
         if value is not None:
-            return int(value)
+            return value
         if isinstance(odds.get("markets"), list):
             return len(odds["markets"])
     if isinstance(row.get("listing_markets"), list):
@@ -1486,10 +1561,10 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     for row in listed_rows:
         eid = _row_id(row)
         if not eid or not _hashable(eid):
-            problems.append("listed fixture with no eventId: %r"
-                            % (row,))
+            problems.append("listed fixture with no eventId: %s"
+                            % _safe_repr(row))
         elif eid in listed_by_id:
-            problems.append("duplicate listed eventId %s" % eid)
+            problems.append("duplicate listed eventId %s" % _text(eid))
         else:
             listed_by_id[eid] = row if isinstance(row, dict) else {
                 "eventId": eid}
@@ -1499,37 +1574,37 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         if not eid or not _hashable(eid):
             problems.append("reported fixture with no eventId")
         elif eid in reported_ids:
-            problems.append("duplicate reported eventId %s" % eid)
+            problems.append("duplicate reported eventId %s" % _text(eid))
         else:
             reported_ids.append(eid)
     reported_set = set(reported_ids)
     for eid in reported_ids:
         if eid not in listed_by_id:
             problems.append(
-                "reported fixture %s was never listed" % eid)
+                "reported fixture %s was never listed" % _text(eid))
     excluded_records = []
     excluded_ids = []
     for rec in _rows(excluded):
         if not isinstance(rec, dict) or not rec.get("eventId") \
                 or not _hashable(rec.get("eventId")):
-            problems.append("exclusion record with no eventId: %r"
-                            % (rec,))
+            problems.append("exclusion record with no eventId: %s"
+                            % _safe_repr(rec))
             continue
         eid = rec["eventId"]
         if eid in excluded_ids:
-            problems.append("duplicate exclusion for %s" % eid)
+            problems.append("duplicate exclusion for %s" % _text(eid))
             continue
         if eid in reported_set:
             problems.append(
-                "fixture %s is both reported and excluded" % eid)
+                "fixture %s is both reported and excluded" % _text(eid))
             continue
         if eid not in listed_by_id:
             problems.append(
-                "excluded fixture %s was never listed" % eid)
+                "excluded fixture %s was never listed" % _text(eid))
             continue
         if not (rec.get("reason_code") or rec.get("reason")):
             problems.append(
-                "excluded fixture %s has no named reason" % eid)
+                "excluded fixture %s has no named reason" % _text(eid))
             continue
         row = listed_by_id[eid]
         if (placeholder_markets_bind(row)
@@ -1538,9 +1613,10 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append(
                 "placeholder fixture %s has %d bindable market(s) "
                 "but was excluded (%s); a real fixture must not "
-                "be dropped" % (eid, bindable_market_count(row),
-                                rec.get("reason_code")
-                                or rec.get("reason")))
+                "be dropped" % (_text(eid),
+                                bindable_market_count(row),
+                                _text(rec.get("reason_code")
+                                      or rec.get("reason"))))
             continue
         excluded_records.append(rec)
         excluded_ids.append(eid)
@@ -1561,14 +1637,16 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
                 "placeholder fixture %s (%s v %s) has %d bindable "
                 "market(s) but no verdict; a real fixture was "
                 "dropped with no exclusion surface"
-                % (eid, row.get("home"), row.get("away"),
+                % (_text(eid), _text(row.get("home")),
+                   _text(row.get("away")),
                    bindable_market_count(row)))
             unexplained.append(eid)
         else:
             problems.append(
                 "listed fixture %s (%s v %s) has no verdict and "
                 "no named exclusion reason"
-                % (eid, row.get("home"), row.get("away")))
+                % (_text(eid), _text(row.get("home")),
+                   _text(row.get("away"))))
             unexplained.append(eid)
     by_reason = {}
     for rec in excluded_records:
@@ -1576,7 +1654,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         # fallback, lane 5838: it passed the named reason
         # check above, so it must not raise as a dict key.
         code = rec.get("reason_code")
-        if not code or not _hashable(code):
+        if not isinstance(code, str) or not code:
             code = "named_reason"
         by_reason[code] = by_reason.get(code, 0) + 1
     counts = {"listed": len(listed_rows),
@@ -1607,8 +1685,8 @@ def future_selections(verdicts, now):
             and v.get("verdict") == "SELECTION"
             and bookable(v, now)]
     return sorted(rows, key=lambda v: (
-        str(v.get("kickoff_wat") or v.get("kickoff") or ""),
-        str(v.get("eventId") or "")))
+        _text(v.get("kickoff_wat") or v.get("kickoff") or ""),
+        _text(v.get("eventId") or "")))
 
 
 def future_selection_index(verdicts, now, anchor_by_id=None):
@@ -1651,8 +1729,8 @@ def presentation_order(fixtures, verdicts_by_id, now):
             rank = 1
         else:
             rank = 2
-        return (rank, str(probe["kickoff_wat"] or ""),
-                str(fx.get("eventId") or ""))
+        return (rank, _text(probe["kickoff_wat"] or ""),
+                _text(fx.get("eventId") or ""))
 
     return sorted([f for f in _rows(fixtures)
                    if isinstance(f, dict)], key=key)
@@ -1663,7 +1741,7 @@ def postmortem_label(run_date):
     dt = parse_time(run_date)
     if dt is None:
         try:
-            dt = datetime.strptime(str(run_date), "%Y-%m-%d")
+            dt = datetime.strptime(_text(run_date), "%Y-%m-%d")
         except (TypeError, ValueError):
             return "Yesterday"
     try:
@@ -1725,15 +1803,15 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     ext = (event or {}).get("external") \
         if isinstance(event, dict) else {}
     ext = ext if isinstance(ext, dict) else {}
-    xg_kind = str(v.get("xg_kind") or "").strip().lower()
+    xg_kind = _text(v.get("xg_kind") or "").strip().lower()
     xg = xg_kind in ("real", "measured", "proxy", "proxy_shots",
                      "shots-proxy", "mirrored", "copied") \
-        and str(v.get("xg_source") or "").lower() != "apwin"
+        and _text(v.get("xg_source") or "").lower() != "apwin"
     if not xg and isinstance(v.get("xg"), dict):
         block = v["xg"]
         xg = _num(block.get("home")) is not None \
             and _num(block.get("away")) is not None \
-            and "apwin" not in str(block.get("source") or "").lower()
+            and "apwin" not in _text(block.get("source") or "").lower()
     if not xg:
         # Enrichment attacking xG (FotMob val cells, both sides)
         # or the event packet FotMob block.
@@ -1813,10 +1891,12 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     if score is None and isinstance(v.get("score_breakdown"), dict):
         score = _num(v["score_breakdown"].get("data"))
     components = v.get("story_data_score_components") or {}
-    rich_stats = isinstance(components, dict) and sum(
+    rich_total = _num(sum(
         _num(components.get(k)) or 0
         for k in ("last5", "h2h", "stats", "venue",
-                  "corners_rates")) >= 40
+                  "corners_rates"))) \
+        if isinstance(components, dict) else None
+    rich_stats = rich_total is not None and rich_total >= 40
     if present >= 5 and not core_missing:
         tier = "full"
     elif present >= 3 and len(core_missing) < 2:
@@ -1898,11 +1978,12 @@ def story_conflict_line(v):
     if "story_unaligned" not in _labels(v) \
             and not v.get("story_unaligned"):
         return ""
-    rule = v.get("selection_rule") or v.get("decision_reason") \
+    rule = _text(v.get("selection_rule")
+                 or v.get("decision_reason")) \
         or "engine ranking chose the printed leg"
-    audit = _audit_label(v) or "not recorded"
-    verifier = v.get("verifier_label") or v.get("audit_label") \
-        or "not recorded"
+    audit = _text(_audit_label(v)) or "not recorded"
+    verifier = _text(v.get("verifier_label")
+                     or v.get("audit_label")) or "not recorded"
     parts = ["Story conflict (story_unaligned): ranking penalty, "
              "cleaner legs rank first. Rule that chose the printed leg: "
              "%s. Evidence audit: %s. Verifier label: %s."
@@ -1912,9 +1993,9 @@ def story_conflict_line(v):
             and (sp.get("slip_eligible") is True
                  or sp.get("gate_pass") is True):
         parts.append("Story pick (passes slip gates): %s %s."
-                     % (_display_market_name(sp.get("market"),
+                     % (_market_name(sp.get("market"),
                                              sp.get("specifier")),
-                        sp.get("outcome") or ""))
+                        _text(sp.get("outcome") or "")))
     return " ".join(parts)
 
 
@@ -1924,7 +2005,7 @@ def scrub_rationale(text):
     if not text:
         return ""
     keep = []
-    for sentence in str(text).replace("\n", " ").split(". "):
+    for sentence in _text(text).replace("\n", " ").split(". "):
         low = sentence.lower()
         if "every-fixture doctrine" in low or "assigned market" in low \
                 or "every fixture" in low and "doctrine" in low:
@@ -1983,12 +2064,27 @@ def card_text(v, booking_time=None):
         below_floor = lb is None or lb < -0.218
         penalty_pts = 25.0 if lb is None else max(
             0.0, (-0.218 - lb) * 100.0)
-    floor_note = (
-        " Below the former clean floor (cautious value margin "
-        "below minus 21.8 points per 100 staked, or cautious "
-        "value margin missing), labelled with a ranking "
-        "penalty of %.1f points, no edge claimed." % penalty_pts
-        if below_floor else "")
+    # Penalty read back through _num, lane 5841: finite
+    # lb_ev arithmetic can overflow to infinity, and an
+    # overflowed penalty reads as not recorded, never
+    # prints inf points.
+    penalty_num = _num(penalty_pts)
+    if below_floor and penalty_num is not None:
+        floor_note = (
+            " Below the former clean floor (cautious value "
+            "margin below minus 21.8 points per 100 staked, "
+            "or cautious value margin missing), labelled "
+            "with a ranking penalty of %.1f points, no edge "
+            "claimed." % penalty_num)
+    elif below_floor:
+        floor_note = (
+            " Below the former clean floor (cautious value "
+            "margin below minus 21.8 points per 100 staked, "
+            "or cautious value margin missing), labelled "
+            "with a ranking penalty not recorded, no edge "
+            "claimed.")
+    else:
+        floor_note = ""
     audit_note = ""
     # Lane 5758: stale judged through audit_stale, the one
     # definition audit_blocked uses, before the signed
@@ -2023,16 +2119,19 @@ def card_text(v, booking_time=None):
             "Fair chance from the price %s. Price margin %s. "
             "Value margin %s points per 100 staked (%s). "
             "Cautious value margin %s."
-            % (label, _display_market_name(v.get("market"),
+            % (label, _market_name(v.get("market"),
                                            v.get("specifier")),
-               " (%s)" % v["specifier"] if v.get("specifier")
-               and not ("X.5" in str(v.get("market") or "")
-                        and "total=" in str(v.get("specifier")))
+               " (%s)" % _text(v["specifier"])
+               if v.get("specifier")
+               and not ("X.5" in _text(v.get("market") or "")
+                        and "total=" in _text(v.get("specifier")))
                else "",
-               v.get("outcome") or "",
+               _text(v.get("outcome") or ""),
                ("%.2f" % v["odds"]) if _num(v.get("odds"))
                else "Not publicly available",
-               v.get("confidence"), split,
+               _num(v.get("confidence"))
+               if _num(v.get("confidence")) is not None
+               else "Not publicly available", split,
                ("%.1f%%" % implied) if implied is not None
                else "Not publicly available",
                _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
@@ -2055,13 +2154,14 @@ def card_headline(v, booking_time=None):
     odds = _num(v.get("odds"))
     chance = _num(v.get("confidence"))
     return ("%s%s: %s at %s odds. Estimated chance %s."
-            % (_display_market_name(v.get("market"),
+            % (_market_name(v.get("market"),
                                     v.get("specifier")) or "Pick",
-               " (%s)" % v["specifier"] if v.get("specifier")
-               and not ("X.5" in str(v.get("market") or "")
-                        and "total=" in str(v.get("specifier")))
+               " (%s)" % _text(v["specifier"])
+               if v.get("specifier")
+               and not ("X.5" in _text(v.get("market") or "")
+                        and "total=" in _text(v.get("specifier")))
                else "",
-               v.get("outcome") or "",
+               _text(v.get("outcome") or ""),
                ("%.2f" % odds) if odds else "Not publicly available",
                ("%.1f%%" % chance) if chance is not None
                else "Not publicly available"))
@@ -2129,7 +2229,7 @@ def board_data(verdicts, build_time, delivery_time=None,
             "verdict": v.get("verdict"),
             "market": v.get("market"),
             "specifier": v.get("specifier") or "",
-            "outcome": v.get("outcome"), "odds": v.get("odds"),
+            "outcome": v.get("outcome"), "odds": _num(v.get("odds")),
             "thin_data": bool(v.get("thin_data")),
             "verdict_data_tier": v.get("data_tier"),
             "headline_market": v.get("headline_market")
@@ -2156,13 +2256,14 @@ def board_data(verdicts, build_time, delivery_time=None,
                              else "story_aligned"),
             "conflict_note": story_conflict_line(v) or None,
             "headline_ev_pts": ev,
-            "headline_ev_fraction": (ev / 100.0
+            "headline_ev_fraction": (_num(ev / 100.0)
                                      if ev is not None else None),
             "confidence_pct": (_pair["confidence_pct"] if _pair
                                else conf),
             "confidence_fraction": (
                 _pair["confidence_fraction"] if _pair
-                else (conf / 100.0 if conf is not None else None)),
+                else (_num(conf / 100.0)
+                      if conf is not None else None)),
             "claimed_probability_status": (
                 _pair["claimed_probability_status"] if _pair
                 else "not_signed"),
@@ -2221,10 +2322,11 @@ def board_data(verdicts, build_time, delivery_time=None,
         % reconciliation
     return {
         "header": {
-            "build_time": str(build_time),
-            "delivery_time": str(delivery_time)
+            "build_time": _text(build_time) or "not recorded",
+            "delivery_time": (_text(delivery_time) or None)
                              if delivery_time else None,
-            "cutoff_time": str(cutoff_time) if cutoff_time else None,
+            "cutoff_time": (_text(cutoff_time) or None)
+                           if cutoff_time else None,
             "bookable_rule": "kickoff more than %d minutes after "
                              "booking" % BOOKABLE_BUFFER_MINUTES,
             "scored_days": scored_days,
@@ -2266,7 +2368,7 @@ def excluded_reconciliation(fixtures, verdicts, excluded=None):
     # with no excluded file, so the surface never hides them.
     derived = []
     for f in unexplained:
-        eid = str(f.get("eventId") or "")
+        eid = _text(f.get("eventId") or "")
         if eid.startswith("sr:match:11111111"):
             derived.append({
                 "eventId": eid, "home": f.get("home"),

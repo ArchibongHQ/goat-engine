@@ -77,6 +77,16 @@ the shared roots, with the same conversion guard at the
 shared numeric reading, so an unhashable or non-finite
 value fails closed at every public presentation entry
 point without raising.
+
+Lane 5839 fresh review and lane 5840 security review found
+wider shapes in the same class still raising: a huge
+integer reaching text conversion at public count and text
+entry points, and finite arithmetic overflow printing an
+infinite value. Lane 5841 closes them at the shared roots,
+one bounded count guard, one safe text reading and the
+shared numeric reading on arithmetic results, so a huge
+integer or an overflowed result fails closed at every
+public presentation entry point without raising.
 """
 import copy
 import os
@@ -721,6 +731,155 @@ class TestUnhashableAndNonFiniteLane5838(unittest.TestCase):
             row, "9999-12-31T23:59:59+01:00"))
         self.assertTrue(board_presentation.started(
             row, "9999-12-31T23:59:59+01:00"))
+
+
+class TestHugeIntegerTextLane5841(unittest.TestCase):
+    HUGE = 10 ** 10000
+
+    def test_huge_count_conversions_fail_closed(self):
+        # Lanes 5839 and 5840: a huge count passed int()
+        # then raised at percent d formatting, a huge legs
+        # value and a 5,000 digit leg count raised the same
+        # way, and huge scored days and sample size raised
+        # at percent s and the comma format.
+        huge = self.HUGE
+        self.assertEqual(
+            board_presentation.strongest_heading(huge),
+            "Strongest picks: none qualified")
+        self.assertEqual(
+            board_presentation.strongest_heading(3),
+            "Strongest 3")
+        heading = board_presentation.plain_slip_heading(
+            "Long 50 (1 legs)", legs=huge, odds=1.31)
+        self.assertIn("1.31 odds", heading)
+        self.assertNotIn("leg", heading.split("target")[1])
+        digit_heading = board_presentation.plain_slip_heading(
+            "Long 50 (" + "9" * 5000 + " legs)")
+        self.assertTrue(
+            digit_heading.startswith("Short today: Long 50"))
+        honest = board_presentation.plain_slip_heading(
+            "Long 50 (2 legs)", legs=2, odds=1.31)
+        self.assertIn("2 legs", honest)
+        for kwargs in ({"scored_days": huge},
+                       {"sample_size": huge}):
+            line = board_presentation.interim_confidence_line(
+                **kwargs)
+            self.assertIn("not recorded", line, kwargs)
+        honest_line = board_presentation.interim_confidence_line(
+            scored_days=21, sample_size=1550)
+        self.assertIn("21 scored days", honest_line)
+        self.assertIn("sample size 1,550 graded picks",
+                      honest_line)
+
+    def test_huge_text_conversions_fail_closed(self):
+        # Lane 5839: plain text conversion of a huge
+        # integer raised at the scalar entry points, in
+        # card and story text, in board_data build time,
+        # and in percent r problem messages.
+        huge = self.HUGE
+        self.assertEqual(board_presentation.clean_dashes(huge), "")
+        self.assertEqual(
+            board_presentation.clean_dashes("a\u2014b"), "a-b")
+        self.assertEqual(
+            board_presentation.slip_display_name(
+                category=huge, name=huge), "")
+        self.assertEqual(
+            board_presentation.slip_display_name(
+                category="corners_10", name="Corners 10"),
+            "Corners Rush 10")
+        self.assertEqual(
+            board_presentation.presentation_violations(huge), [])
+        self.assertEqual(
+            board_presentation.presentation_violations(
+                "headline pool"), ["headline pool"])
+        self.assertIsNone(board_presentation.parse_time(huge))
+        self.assertIsNotNone(board_presentation.parse_time(
+            "2026-12-28T16:00:00+01:00"))
+        self.assertEqual(
+            board_presentation.postmortem_label(huge),
+            "Yesterday")
+        self.assertEqual(
+            board_presentation.postmortem_label("2026-12-28"),
+            "Yesterday (27 Dec)")
+        self.assertEqual(
+            board_presentation.scrub_rationale(huge), "")
+        self.assertIn(
+            "form", board_presentation.scrub_rationale(
+                "Good form."))
+        card = board_presentation.card_text(
+            corners_row(confidence=huge), NOW)
+        self.assertIn("Estimated chance Not publicly "
+                      "available%", card)
+        honest_card = board_presentation.card_text(
+            corners_row(), NOW)
+        self.assertIn("Estimated chance 62.0%", honest_card)
+        story = board_presentation.story_conflict_line(
+            corners_row(gate_labels=["story_unaligned"],
+                        selection_rule=huge))
+        self.assertIn("Story conflict", story)
+        self.assertNotIn("10000000000", story)
+        data = board_presentation.board_data(
+            [corners_row()], huge)
+        self.assertEqual(
+            data["header"]["build_time"], "not recorded")
+        record = board_presentation.reconcile_fixture_counts(
+            [{"eventId": ["x"], "note": huge}], [])
+        self.assertFalse(record["ok"])
+        self.assertTrue(record["problems"])
+        with self.assertRaises(AssertionError):
+            board_presentation.assert_board_counts(
+                {"fixtures": huge}, [])
+        self.assertEqual(
+            board_presentation.assert_board_counts(
+                {"fixtures": 0}, [])["fixtures"], 0)
+
+    def test_huge_label_and_identity_text_fail_closed(self):
+        # Lane 5840: a huge integer label, in a list or as
+        # a dict key, raised when the label reading turned
+        # it into text. The same reading guards identity
+        # text in sorting and placeholder checks.
+        huge = self.HUGE
+        self.assertEqual(
+            board_presentation.ranking_labels(
+                corners_row(gate_labels=[huge])), [])
+        self.assertEqual(
+            board_presentation.ranking_labels(
+                corners_row(gate_labels={huge: 1})), [])
+        self.assertEqual(
+            board_presentation.ranking_labels(
+                corners_row(gate_labels=["negative_ev"])),
+            ["negative_ev"])
+        self.assertFalse(
+            board_presentation.is_placeholder_id(huge))
+        self.assertTrue(board_presentation.is_placeholder_id(
+            "sr:match:111111111"))
+
+    def test_finite_arithmetic_overflow_fails_closed(self):
+        # Lane 5839: finite odds and confidence multiplied
+        # to infinity in headline_ev, board_data stamped
+        # the infinite value, and the card clean floor
+        # penalty printed inf points.
+        row = corners_row(odds=1e308, confidence=100.0,
+                          p_win_pct=None, p_lose_pct=None,
+                          p_push_pct=None)
+        self.assertIsNone(board_presentation.headline_ev(row))
+        honest = corners_row(odds=2.0, confidence=60.0,
+                             p_win_pct=None, p_lose_pct=None,
+                             p_push_pct=None)
+        self.assertEqual(
+            board_presentation.headline_ev(honest), 20.0)
+        data = board_presentation.board_data([row], NOW)
+        self.assertIsNone(data["cards"][0]["headline_ev_pts"])
+        self.assertIsNone(
+            data["cards"][0]["headline_ev_fraction"])
+        card = board_presentation.card_text(
+            corners_row(lb_ev=-1e308), NOW)
+        self.assertNotIn("inf points", card)
+        self.assertIn("ranking penalty", card)
+        honest_card = board_presentation.card_text(
+            corners_row(lb_ev=-0.50), NOW)
+        self.assertIn("ranking penalty of", honest_card)
+        self.assertNotIn("inf", honest_card)
 
 
 if __name__ == "__main__":
