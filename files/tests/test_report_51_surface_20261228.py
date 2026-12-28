@@ -279,5 +279,115 @@ class Report51FixTest(unittest.TestCase):
             self.assertNotIn("shareCode=", html)
 
 
+
+
+class Report51Fix2Test(unittest.TestCase):
+    """Lane 4934: the four lane 4928 blocker classes."""
+
+    def test_forged_recorded_index_never_steals_or_duplicates(self):
+        forged = slip("steady_5", "Steady 5")
+        forged["report51_recorded_index"] = 1
+        rows = build_report.ensure_report51_slips(
+            [slip("three_odds", "3 odds"), forged])
+        steady = [r for r in rows if r["category"] == "steady_5"][0]
+        self.assertEqual(steady["report51_recorded_index"], 2)
+        html = build_report.slip_table(
+            rows, {"1": "IDX111"}, display={})
+        self.assertEqual(html.count("shareCode=IDX111"), 2)
+        self.assertLess(html.index("3 odds"),
+                        html.index("shareCode=IDX111"))
+        # Duplicate direct claims fail closed, neither links.
+        a = slip("three_odds", "3 odds")
+        a["report51_recorded_index"] = 7
+        b = slip("steady_5", "Steady 5")
+        b["report51_recorded_index"] = 7
+        html = build_report.slip_table(
+            [a, b], {"7": "IDX777"}, display={})
+        self.assertNotIn("IDX777", html)
+        # One marker never suppresses legacy index for others.
+        a["report51_recorded_index"] = 9
+        html = build_report.slip_table(
+            [a, slip("steady_5", "Steady 5")],
+            {"2": "IDX222"}, display={})
+        self.assertIn("shareCode=IDX222", html)
+
+    def test_display_name_identity_never_links_wrong_card(self):
+        rows = build_report.ensure_report51_slips([
+            slip("lottery_ticket", "Lottery ticket", legs=5),
+            slip("mystery", "Lottery ticket", legs=5),
+        ])
+        html = build_report.slip_table(
+            rows, {"Lottery ticket": "LOT111"}, display={})
+        self.assertEqual(html.count("shareCode=LOT111"), 2)
+        rows = build_report.ensure_report51_slips([
+            slip("lottery_ticket", "Top best 40 (price only)",
+                 legs=5)])
+        html = build_report.slip_table(
+            rows, {"Top best 40 (price only)": "BEN111"},
+            display={})
+        self.assertNotIn("BEN111", html)
+
+    def test_duplicate_and_entry_prefer_honest_fuller(self):
+        rows = build_report.ensure_report51_slips([
+            slip("steady_5", "Steady 5", legs=1),
+            slip("steady_5", "Steady 5", legs=5),
+        ])
+        row = [r for r in rows if r["category"] == "steady_5"][0]
+        self.assertEqual(len(row["legs"]), 5)
+        html = build_report.slip_table(
+            rows, {}, display={}, booked_entries=[
+                {"category": "steady_5", "code": "javascript:x",
+                 "alias_of": "lottery_ticket", "legs": 5},
+                {"category": "steady_5", "code": "STD111",
+                 "legs": 5}])
+        self.assertIn("shareCode=STD111", html)
+
+    def test_hostile_subclasses_and_floods_bounded_named(self):
+        class EvilStr(str):
+            def split(self, *a, **k):
+                raise RuntimeError("boom")
+
+        class EvilList(list):
+            def __len__(self):
+                raise RuntimeError("boom")
+
+        row = slip("steady_5", EvilStr("Steady 5"))
+        row["legs"] = EvilList([{"eventId": "1"}])
+        row["leg_summaries"] = EvilList(["x"])
+        row["extra"] = "y" * 100000
+        rows = build_report.ensure_report51_slips([row])
+        steady = [r for r in rows if r["category"] == "steady_5"][0]
+        self.assertEqual(steady["legs"], [])
+        self.assertNotIn("extra", steady)
+        # Basket disclosure flood capped with omission named.
+        rows = build_report.ensure_report51_slips(
+            [slip("singles_basket", "Singles Basket", legs=5)])
+        entries = [
+            {"category": "singles_basket_%d" % i, "code": "BSK111",
+             "alias_of": "singles_basket",
+             "alias_disclosure": "x" * 300}
+            for i in range(512)]
+        html = build_report.slip_table(
+            rows, {"Singles Basket": "BSK111"}, display={},
+            booked_entries=entries)
+        self.assertLess(len(html), 60000)
+        self.assertIn("omitted", html.lower())
+        # Excess codes and entries named, never silent.
+        codes = {"junk%d" % i: "JNK111" for i in range(600)}
+        codes["Steady 5 (achieved 2.50)"] = "STD111"
+        rows = build_report.ensure_report51_slips(
+            [slip("steady_5", "Steady 5", legs=5)])
+        html = build_report.slip_table(rows, codes, display={})
+        self.assertIn("512", html)
+        self.assertIn("omitted", html.lower())
+        entries = [{"category": "unk%d" % i, "code": "JNK111"}
+                   for i in range(512)]
+        entries.append({"category": "steady_5", "code": "STD111",
+                        "legs": 5})
+        html = build_report.slip_table(
+            rows, {}, display={}, booked_entries=entries)
+        self.assertIn("omitted", html.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
