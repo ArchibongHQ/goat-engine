@@ -368,3 +368,88 @@ test('betika identity fields are bounded plain string or number only', () => {
   assert.equal(ok.betslip[0].outcome_id, '3');
   assert.equal(ok.betslip[0].parent_match_id, '72221518');
 });
+
+test('check leg echo strips short hostile URL and format text, honest names unchanged', async () => {
+  const hostiles = [
+    'Evil\u202ehttps://evil.example.com/steal\u200b',
+    't.me/evilchannel',
+    '//evil.example.com/x',
+    'user@evil.example.com',
+    'bit.ly/abc123',
+    'www.evil.example.com',
+  ];
+  for (const hostile of hostiles) {
+    const transport = { async request(req) {
+      if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+      return { Success: true, Value: { Events: [
+        { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+        { Opp1: hostile, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      ] } };
+    } };
+    const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+    assert.equal(r.status, 'failed', hostile);
+    assert.equal(r.code, null);
+    const text = JSON.stringify(r);
+    assert.ok(!text.includes('evil'), text);
+    assert.ok(!text.includes('t.me'), text);
+    assert.ok(!text.includes('bit.ly'), text);
+    assert.ok(!/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/.test(text), text);
+  }
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: [
+      { Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 },
+      { Opp1: 'St. Johnstone', Opp2: '1,000 Rovers', MarketName: 'Over 1.5', Type: 3, Param: 0 },
+    ] } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.check.extra[0].fixtureId, 'St. Johnstone - 1,000 Rovers');
+  assert.equal(r.check.extra[0].market, 'Over 1.5');
+});
+
+test('array element getters fail withheld, never throw after mint, both adapters', async () => {
+  const events = [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 }];
+  Object.defineProperty(events, '1', { get() { throw new Error('boom'); } });
+  events.length = 2;
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: events } };
+  } };
+  const r1 = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r1.status, 'failed');
+  assert.equal(r1.code, null);
+  assert.ok(r1.flags.includes('code-withheld'));
+
+  const sel = { oddKey: 'Chelsea', outcomeId: '3', specialBetValue: '', parentMatchId: '72221518', subTypeId: '1', reloadLeg: { fixtureId: 'Coventry City - Chelsea', market: '1', specifier: '', outcome: 'Chelsea' } };
+  const data = [{ home_team: 'Coventry City', away_team: 'Chelsea', sub_type_id: '1', odd_key: 'Chelsea', valid: '1' }];
+  Object.defineProperty(data, '1', { get() { throw new Error('boom'); } });
+  data.length = 2;
+  const bt = { async request(req) {
+    if (req.path.includes('encode')) return { code: 'KMLSec' };
+    return { data };
+  } };
+  const r2 = await createBetikaAdapter({ transport: bt, resolveLeg: async () => sel }).create([leg]);
+  assert.equal(r2.status, 'failed');
+  assert.equal(r2.code, null);
+  assert.ok(r2.flags.includes('code-withheld'));
+});
+
+test('check echo volume is capped by count, counts still exact', async () => {
+  const events = [{ Opp1: 'Coventry City', Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 }];
+  for (let i = 0; i < 5000; i++) {
+    events.push({ Opp1: `Team ${i}`, Opp2: 'Chelsea', MarketName: 'W2', Type: 3, Param: 0 });
+  }
+  const transport = { async request(req) {
+    if (req.path.endsWith('SaveCoupon')) return { Value: 'HHZJL', Success: true };
+    return { Success: true, Value: { Events: events } };
+  } };
+  const r = await createOnexbetAdapter({ brand: 'Helabet', transport, resolveLeg: async () => resolved }).create([leg]);
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, null);
+  assert.equal(r.check.reloaded, 5001);
+  assert.equal(r.check.exact, 1);
+  assert.equal(r.check.complete, false);
+  assert.ok(r.check.extra.length <= 10, r.check.extra.length);
+  assert.equal(r.check.extraCount, 5000);
+  assert.ok(JSON.stringify(r).length < 5000, JSON.stringify(r).length);
+});

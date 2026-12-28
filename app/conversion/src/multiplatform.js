@@ -64,6 +64,17 @@ function validCode(value) {
 // minted or carrying raw platform text into a caller message.
 const MAX_IDENTITY_TEXT = 256;
 const MAX_ECHO_TEXT = 120;
+// Echoed dropped and extra legs are capped by count as well as by
+// field length, so a reload with thousands of extra rows cannot
+// hand back a result sized by the platform response. The full
+// counts ride in droppedCount, extraCount, expected, reloaded and
+// exact, and complete and proven are computed before echo shaping.
+const MAX_ECHO_LEGS = 10;
+// Reload rows read per parse. A slip holds at most 50 legs, so a
+// reload past this bound can never be exact; reading stops at the
+// bound and one identity-missing marker keeps the check failed
+// instead of looping over a crafted sparse array.
+const MAX_RELOAD_ROWS = 10000;
 
 function plainText(value) {
   return typeof value === 'string' && value.length <= MAX_IDENTITY_TEXT ? value : '';
@@ -76,12 +87,42 @@ function safeField(obj, key) {
   try { return obj?.[key]; } catch { return undefined; }
 }
 
+// Read array elements one by one inside a guard. A throwing index
+// getter reads as an undefined element, which parsers treat as
+// identity-missing, never a throw out of create after
+// a code was minted. Length is read inside the guard too, and
+// reading stops at MAX_RELOAD_ROWS with truncated set.
+function safeItems(arr) {
+  let length;
+  try { length = arr.length; } catch { return { items: [], truncated: true }; }
+  if (!Number.isSafeInteger(length) || length < 0) return { items: [], truncated: true };
+  const count = Math.min(length, MAX_RELOAD_ROWS);
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    try { items.push(arr[i]); } catch { items.push(undefined); }
+  }
+  return { items, truncated: length > MAX_RELOAD_ROWS };
+}
+
 // Check legs are echoed to callers, so each field is bounded and
-// control characters are replaced. Identity comparison already ran
-// on the full values; this only shapes what is handed back.
+// sanitised. Control characters become spaces; format, bidi, zero
+// width, private use, unassigned and default ignorable characters
+// are removed; URL shapes (scheme, www, protocol-relative, user at
+// host and bare host with an alphabetic final label) are removed,
+// so a short hostile extra leg cannot plant a tappable link or a
+// direction override beside the withheld result. Honest dotted
+// text such as St. Johnstone and Over 1.5 stays unchanged.
+// Identity comparison already ran on the full values; this only
+// shapes what is handed back.
+const ECHO_FORMAT_RE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u3002\uff0e\uff61]/gu;
+const ECHO_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|\/\/|[^\s@]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[:/?#][^\s]*)?|\b(?:javascript|data|mailto|tel|tg|whatsapp|file|ftp):[^\s]*/gi;
 function echoLeg(leg) {
   const clean = (v) => (typeof v === 'string'
-    ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MAX_ECHO_TEXT) : '');
+    ? v.replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(ECHO_FORMAT_RE, '')
+      .replace(ECHO_URL_RE, ' ')
+      .replace(/ {2,}/g, ' ').trim()
+      .slice(0, MAX_ECHO_TEXT) : '');
   return {
     fixtureId: clean(safeField(leg, 'fixtureId')),
     market: clean(safeField(leg, 'market')),
@@ -119,8 +160,10 @@ function exactReload(expectedLegs, reloadedLegs) {
   const countsMatch = check.reloaded === check.expected;
   return {
     ...check,
-    dropped: check.dropped.map(echoLeg),
-    extra: check.extra.map(echoLeg),
+    dropped: check.dropped.slice(0, MAX_ECHO_LEGS).map(echoLeg),
+    extra: check.extra.slice(0, MAX_ECHO_LEGS).map(echoLeg),
+    droppedCount: check.dropped.length,
+    extraCount: check.extra.length,
     complete: check.complete && countsMatch, proven: check.proven && countsMatch,
   };
 }
@@ -206,7 +249,8 @@ export function parseGetCoupon(json) {
   if (safeField(json, 'Success') !== true) return [];
   const events = safeField(safeField(json, 'Value'), 'Events');
   if (!Array.isArray(events)) return [];
-  return events.map((e) => {
+  const { items, truncated } = safeItems(events);
+  const legs = items.map((e) => {
     if (!e || typeof e !== 'object') return { ...missing };
     const opp1 = plainText(safeField(e, 'Opp1'));
     const opp2 = plainText(safeField(e, 'Opp2'));
@@ -216,6 +260,8 @@ export function parseGetCoupon(json) {
     try { specifier = onexbetReloadSpecifier(safeField(e, 'Type'), safeField(e, 'Param')); } catch { /* fail closed below */ }
     return { fixtureId: `${opp1} - ${opp2}`, market, specifier, outcome: market };
   });
+  if (truncated) legs.push({ ...missing });
+  return legs;
 }
 
 // One adapter per 1xBet-family brand. resolveLeg maps one exact
@@ -321,7 +367,15 @@ export function parseBetikaDecode(json) {
   // code was minted. Valid must be exactly 1 or '1', every other
   // field bounded plain text read once inside a guard.
   const legs = [];
-  for (const d of data) {
+  const { items, truncated } = safeItems(data);
+  for (const d of items) {
+    // An undefined element is a throwing index getter or a hole,
+    // not a platform invalid row: identity is unknown, so a marker
+    // keeps the check failed instead of dropping it silently.
+    if (d === undefined) {
+      legs.push({ fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' });
+      continue;
+    }
     if (!d || typeof d !== 'object') continue;
     const valid = safeField(d, 'valid');
     if (valid !== 1 && valid !== '1') continue;
@@ -338,6 +392,12 @@ export function parseBetikaDecode(json) {
       specifier: plainText(safeField(d, 'special_bet_value')),
       outcome: oddKey,
     });
+  }
+  // A truncated reload can never be exact, so one identity-missing
+  // marker keeps the check failed instead of silently dropping
+  // rows past the bound.
+  if (truncated) {
+    legs.push({ fixtureId: '', market: '', specifier: 'identity-missing', outcome: '' });
   }
   return legs;
 }
