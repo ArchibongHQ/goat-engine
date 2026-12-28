@@ -117,6 +117,54 @@ export function installGracefulShutdown(server, {
   return onSignal;
 }
 
+// Global fatal capture (lane 4509, lane 4471 step 4). A failure
+// outside any request handler, an uncaught exception or an
+// unhandled rejection, used to die unseen: only two call sites
+// captured errors, so most crashes never reached Sentry. The first
+// fatal event is captured once through the vendor errors path,
+// which owns redaction and size caps, while the server drains like
+// the signal path above. Then the process exits 1, always: a
+// capture that throws or hangs past the deadline still exits 1 by
+// the deadline, and a second fatal event exits at once with no
+// second capture, so a crash loop cannot spend capture quota. The
+// log line names the kind and whether capture landed, never the
+// error message, so no secret or personal data reaches the log.
+export function installGlobalErrorHandlers(server, {
+  capture = server?.goat?.vendors?.errors?.capture,
+  timeoutMs = 8000,
+  signals = process,
+  exit = (code) => process.exit(code),
+  log = (line) => console.log(line),
+} = {}) {
+  let handling = false;
+  const onFatal = (kind) => async (reason) => {
+    if (handling) {
+      server.closeAllConnections?.();
+      return exit(1);
+    }
+    handling = true;
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    server.draining = true;
+    server.close?.(() => {});
+    server.closeIdleConnections?.();
+    let captured = false;
+    let timer = null;
+    try {
+      const result = await Promise.race([
+        Promise.resolve().then(() => capture(error, { route: 'global-handler', kind })),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+      ]);
+      captured = result?.captured === true;
+    } catch { captured = false; } finally { clearTimeout(timer); }
+    log(`[fatal] ${kind} captured=${captured} exiting`);
+    server.closeAllConnections?.();
+    return exit(1);
+  };
+  signals.on('uncaughtException', onFatal('uncaughtException'));
+  signals.on('unhandledRejection', onFatal('unhandledRejection'));
+  return onFatal;
+}
+
 // Constant-time secret compare: hash both sides first so neither
 // length nor prefix leaks through timing.
 const secretMatches = (given, expected) => Boolean(expected)
@@ -1515,5 +1563,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const host = process.env.HOST || '127.0.0.1';
   const server = createApp();
   installGracefulShutdown(server);
+  installGlobalErrorHandlers(server);
   server.listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
 }
