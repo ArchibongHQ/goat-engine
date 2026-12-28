@@ -107,7 +107,9 @@ import csv
 import json
 import math
 import os
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 # Pi-ratings constants (Constantinou & Fenton 2013).
@@ -663,7 +665,13 @@ def attach_to_events(run_dir, ratings, fd_dir, run_date):
     The (division, football-data team name) per fixture comes from the
     dry-run blocks refresh.py already mapped — this module never re-guesses
     team names. Uncovered fixtures get a covered=false block with the
-    reason. Atomic write (temp + os.replace). Returns (attached, covered).
+    reason. Atomic write through an exclusive mkstemp inode in the
+    run folder plus os.replace, so a planted link at the old fixed
+    temp name or at events.json itself is never written through.
+    Existing permission bits are preserved with special bits masked
+    and a replaced link gets 0o644. A write failure removes only its
+    own temp, keeps the old events.json, prints to stderr and
+    returns ((0, 0), []). Returns ((attached, covered), blocks).
     """
     events_path = os.path.join(run_dir, "events.json")
     events = _load_json_quiet(events_path)
@@ -692,19 +700,31 @@ def attach_to_events(run_dir, ratings, fd_dir, run_date):
         attached += 1
         if block.get("covered"):
             covered += 1
-    tmp_path = events_path + ".pi_tmp"
+    folder = os.path.dirname(os.path.abspath(events_path))
     try:
-        with open(tmp_path, "w") as f:
+        st = os.lstat(events_path)
+        mode = st.st_mode & 0o777 if stat.S_ISREG(st.st_mode) else 0o644
+    except OSError:
+        mode = 0o644
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=folder, prefix=".events-pi-",
+                                        suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(events, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, mode)
         os.replace(tmp_path, events_path)
     except Exception as exc:
         print("pi_ratings: attach_to_events: could not write %s (%s: %s); "
               "attached 0 blocks" % (events_path, type(exc).__name__, exc),
               file=sys.stderr)
-        try:
-            os.remove(tmp_path)
-        except Exception:
-            pass
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
         return ((0, 0), [])
     return ((attached, covered), blocks)
 
