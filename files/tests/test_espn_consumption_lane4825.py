@@ -533,6 +533,51 @@ class TestEspnConsumptionSecurityFixLane4908(unittest.TestCase):
             {EVENT_ID: verdict()})
         self.assertEqual(result["counts"]["consumed"], 1)
 
+    def test_simulated_claim_survives_hidden_identity_shapes(self):
+        # Lane 4912: simulated evidence must claim its identity
+        # even when the field budget, a text subclass identity, or
+        # a dict subclass container hides it from the plain reads,
+        # so the honest twin never counts consumed or affected.
+        class EvilStr(str):
+            def strip(self, *args):
+                raise RuntimeError("strip boom")
+
+        class EvilDict(dict):
+            def get(self, *args):
+                raise RuntimeError("get boom")
+
+            def items(self):
+                raise RuntimeError("items boom")
+
+            def __bool__(self):
+                raise RuntimeError("bool boom")
+
+        ablation = {EVENT_ID: verdict(market="Under 1.5",
+                                       probability=0.6)}
+        over_budget = event(simulated=True)
+        for i in range(1030):
+            over_budget["junk%d" % i] = i
+        over_budget_text = event(league="Simulated League")
+        for i in range(1030):
+            over_budget_text["junk%d" % i] = i
+        shapes = [
+            over_budget,
+            over_budget_text,
+            event(eventId=EvilStr(EVENT_ID), simulated=True),
+            EvilDict(event(simulated=True)),
+        ]
+        for index, shape in enumerate(shapes):
+            for events in ([shape, event()], [event(), shape]):
+                result = census.census_espn(
+                    events, {EVENT_ID: verdict()}, ablation)
+                self.assertEqual(result["eligible"], 0, index)
+                self.assertEqual(
+                    result["refused_simulated"], 2, index)
+                self.assertEqual(
+                    result["counts"]["consumed"], 0, index)
+                self.assertEqual(
+                    result["counts"]["affected"], 0, index)
+
     def test_work_budgets_refuse_by_name(self):
         big = {"sr:match:%08d" % i: None for i in range(60000)}
         result = census.census_espn([], big)

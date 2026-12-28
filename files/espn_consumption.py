@@ -26,7 +26,10 @@ nothing to join. Every record under a duplicate normalised key is
 considered and the record whose inside identity matches wins
 over a wrong identity or null record. Truthy simulated shapes
 refuse and claim their identity so no second row with that
-identity counts, empty top level container values read absent,
+identity counts. The claim scan reads identity and simulated
+evidence by direct lookup, so the record field budget and
+container or identity subclass shapes never hide a claim.
+Empty top level container values read absent,
 and a malformed events, verdicts, or ablation container is a
 named refusal noted once up front, even when no fixture reaches
 that stage, never a silent zero under a false reason and never
@@ -84,8 +87,12 @@ MAX_EVENTS = 10000
 MAX_INDEX_KEYS = 50000
 MAX_VALUE_NODES = 4096
 MAX_RECORD_FIELDS = 1024
+# Fallback scan bound for the simulated claim lookup, used only
+# when a direct lookup raises on a hostile stored key.
+MAX_CLAIM_SCAN = 8192
 
 _CLOSED_ABSENT_REASONS = frozenset({REASON_NO_RECORD, REASON_NULL_VALUE})
+_CLAIM_UNREADABLE = object()
 
 
 def _safe_get(mapping, key):
@@ -110,6 +117,61 @@ def _normalised_id(value):
         return None
     text = value.strip()
     return text if text and len(text) <= 256 else None
+
+
+def _claim_get(mapping, key):
+    """Direct lookup for the simulated identity claim scan only.
+
+    The plain record read hides every field past the field
+    budget and refuses dict subclass containers, so a simulated
+    row in either shape claimed nothing and its honest twin
+    counted. This read goes straight to the underlying dict
+    storage, bypassing subclass methods, so neither shape hides
+    identity or simulated evidence. A hostile stored key whose
+    equality raises falls back to a bounded scan matching exact
+    plain text keys only, and anything still unreadable returns
+    a sentinel the simulated check refuses on, never a silent
+    absent field.
+    """
+    if not isinstance(mapping, dict):
+        return None
+    try:
+        return dict.get(mapping, key)
+    except Exception:
+        pass
+    try:
+        for index, (stored_key, value) in \
+                enumerate(dict.items(mapping)):
+            if index >= MAX_CLAIM_SCAN:
+                break
+            if type(stored_key) is str and stored_key == key:
+                return value
+    except Exception:
+        pass
+    return _CLAIM_UNREADABLE
+
+
+def _claim_id(event):
+    """Return the identity a simulated row claims, or None.
+
+    A text subclass identity still claims the identity it
+    carries: the underlying plain text is copied without running
+    subclass methods, bounded before the copy, then normalised
+    the same way as a plain identity.
+    """
+    raw = _claim_get(event, "eventId")
+    if type(raw) is str:
+        return _normalised_id(raw)
+    if isinstance(raw, str):
+        try:
+            if str.__len__(raw) > 4096:
+                return None
+            plain = str.__getitem__(raw, slice(None))
+        except Exception:
+            return None
+        if type(plain) is str:
+            return _normalised_id(plain)
+    return None
 
 
 def _canonical_value(value, depth=0, budget=None):
@@ -166,7 +228,7 @@ def _canonical_value(value, depth=0, budget=None):
     return None
 
 
-def _is_simulated(event):
+def _is_simulated(event, get=_safe_get):
     """True when the fixture is simulated and must never count.
 
     Any flag shape outside the explicit false shapes refuses, so
@@ -180,10 +242,12 @@ def _is_simulated(event):
     are stripped and accents folded before matching, so a hidden
     character inside the word never slips past. Overlong text
     refuses, because honest fixture names are short and scanning
-    unbounded text is unbounded work.
+    unbounded text is unbounded work. The claim scan passes the
+    direct lookup reader, so the same evidence is seen even when
+    the plain record read would hide it.
     """
     for key in ("simulated", "is_simulated", "isSimulated"):
-        flag = _safe_get(event, key)
+        flag = get(event, key)
         if flag is None or flag is False:
             continue
         if type(flag) in (int, float) and flag == 0:
@@ -195,7 +259,7 @@ def _is_simulated(event):
     parts = []
     for key in ("home", "away", "league", "competition",
                 "tournament_name", "category_name", "event_source"):
-        value = _safe_get(event, key)
+        value = get(event, key)
         if value is None:
             continue
         if type(value) is not str or len(value) > 4096:
@@ -402,22 +466,30 @@ def census_espn(events, verdicts_by_event_id=None,
 
     simulated_ids = set()
     for event in events:
-        if type(event) is dict and _is_simulated(event):
-            sim_id = _normalised_id(_safe_get(event, "eventId"))
+        if isinstance(event, dict) \
+                and _is_simulated(event, _claim_get):
+            sim_id = _claim_id(event)
             if sim_id is not None:
                 simulated_ids.add(sim_id)
 
     for event in events:
-        if type(event) is not dict:
-            note(REASON_MALFORMED_EVENT)
-            continue
-        raw_event_id = _safe_get(event, "eventId")
-        event_id = _normalised_id(raw_event_id)
-        if _is_simulated(event) or event_id in simulated_ids:
+        claim_id = _claim_id(event) \
+            if isinstance(event, dict) else None
+        claim_simulated = isinstance(event, dict) \
+            and _is_simulated(event, _claim_get)
+        event_id = _normalised_id(_safe_get(event, "eventId")) \
+            if type(event) is dict else None
+        if claim_simulated or event_id in simulated_ids \
+                or claim_id in simulated_ids:
             if event_id is not None:
                 seen_event_ids.add(event_id)
+            if claim_id is not None:
+                seen_event_ids.add(claim_id)
             refused_simulated += 1
             note(REASON_SIMULATED)
+            continue
+        if type(event) is not dict:
+            note(REASON_MALFORMED_EVENT)
             continue
         if event_id is None:
             note(REASON_NO_IDENTITY)
