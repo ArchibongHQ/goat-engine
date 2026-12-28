@@ -94,3 +94,59 @@ test('telegram link token: single use, 10 minute expiry, hashed at rest, one acc
   links.unlink('user_1');
   assert.equal(links.linkedTelegramId('user_1'), null);
 });
+
+const baseEnv = { CLERK_ISSUER_URL: "https://clerk.example.com", CLERK_AUTHORIZED_PARTIES: "https://app.example.com" };
+const adminClaims = { publicMetadata: { role: "admin" } };
+
+test("admin MFA freshness window defaults to 5 minutes from the named configuration", async () => {
+  const mod = await import("../src/clerk-session.js");
+  assert.equal(mod.ADMIN_MFA_DEFAULT_MAX_AGE_MIN, 5);
+  assert.equal(mod.ADMIN_MFA_MAX_AGE_ENV, "CLERK_ADMIN_MFA_MAX_AGE_MIN");
+  const v = verifier();
+  assert.equal((await v.verify(token({ ...adminClaims, fva: [1, 5] }))).ok, true);
+  const stale = await v.verify(token({ ...adminClaims, fva: [1, 6] }));
+  assert.deepEqual(stale, { ok: false, reason: "mfa_required" });
+  // Ordinary sign in is unchanged: a viewer with an old or absent second factor still signs in.
+  assert.equal((await v.verify(token({ publicMetadata: { role: "viewer" }, fva: [1, 600] }))).ok, true);
+  assert.equal((await v.verify(token({ publicMetadata: {}, fva: [1, -1] }))).ok, true);
+});
+
+test("admin MFA freshness window reads the named env only when set", async () => {
+  const fifteen = verifier({ env: { ...baseEnv, CLERK_ADMIN_MFA_MAX_AGE_MIN: "15" } });
+  assert.equal((await fifteen.verify(token({ ...adminClaims, fva: [1, 15] }))).ok, true);
+  assert.equal((await fifteen.verify(token({ ...adminClaims, fva: [1, 16] }))).reason, "mfa_required");
+  const blank = verifier({ env: { ...baseEnv, CLERK_ADMIN_MFA_MAX_AGE_MIN: "  " } });
+  assert.equal((await blank.verify(token({ ...adminClaims, fva: [1, 5] }))).ok, true);
+  assert.equal((await blank.verify(token({ ...adminClaims, fva: [1, 6] }))).reason, "mfa_required");
+});
+
+test("admin MFA freshness window refuses bad config by name for admins only", async () => {
+  for (const bad of ["0", "-1", "5.5", "ten", "Infinity", "NaN", "1e2", "5 0"]) {
+    const v = verifier({ env: { ...baseEnv, CLERK_ADMIN_MFA_MAX_AGE_MIN: bad } });
+    const r = await v.verify(token({ ...adminClaims, fva: [1, 1] }));
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.reason, "admin_mfa_window_invalid", bad);
+    // Ordinary sign in still works when only the admin window is misconfigured.
+    assert.equal((await v.verify(token({ publicMetadata: { role: "viewer" }, fva: [1, -1] }))).ok, true, bad);
+  }
+  for (const bad of [0, -5, 5.5, NaN, Infinity, "5", true, null]) {
+    const v = verifier({ adminMfaMaxAgeMin: bad });
+    const r = await v.verify(token({ ...adminClaims, fva: [1, 1] }));
+    assert.equal(r.ok, false, String(bad));
+    assert.equal(r.reason, "admin_mfa_window_invalid", String(bad));
+  }
+});
+
+test("explicit admin MFA window overrides env and authReadiness names the config", async () => {
+  const v = verifier({ env: { ...baseEnv, CLERK_ADMIN_MFA_MAX_AGE_MIN: "15" }, adminMfaMaxAgeMin: 2 });
+  assert.equal((await v.verify(token({ ...adminClaims, fva: [1, 2] }))).ok, true);
+  assert.equal((await v.verify(token({ ...adminClaims, fva: [1, 3] }))).reason, "mfa_required");
+  const ready = authReadiness({});
+  assert.equal(ready.mfa.adminMaxAgeMin, 5);
+  assert.equal(ready.mfa.adminMaxAgeEnv, "CLERK_ADMIN_MFA_MAX_AGE_MIN");
+  const overridden = authReadiness({ CLERK_ADMIN_MFA_MAX_AGE_MIN: "15" });
+  assert.equal(overridden.mfa.adminMaxAgeMin, 15);
+  const invalid = authReadiness({ CLERK_ADMIN_MFA_MAX_AGE_MIN: "bad" });
+  assert.equal(invalid.mfa.adminMaxAgeMin, null);
+  assert.equal(invalid.mfa.adminMaxAgeState, "invalid_config");
+});
