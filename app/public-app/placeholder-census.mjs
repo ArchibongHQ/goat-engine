@@ -21,13 +21,18 @@
 // a remembered base, cannot hide a site either. A computed key that
 // plainly names an outcome field, quoted, joined, template or held
 // in a same-file name, is read as that field, so spelling the key
-// indirectly cannot hide a site either.
+// indirectly cannot hide a site either. A helper scan also reads a
+// same-file helper that writes outcome fields onto its parameter as
+// those assignments at each call on a plain object name, so moving
+// the completing assignment into a helper cannot hide a site either.
 // Named limits remain: prose-only placeholder wording in a note field,
 // splits under non-envelope keys, spreads of imported, parameter or
 // call-result values, a computed key built from a call, a parameter,
-// an import or a template expression, mutation through a helper
-// call, an alias passed through a function call or returned from
-// one, and deletion of a field are not seen, and a brace
+// an import or a template expression, a helper imported from another
+// file, reached through a property or a variable holding it, or
+// mutating through a nested call or a returned object, an alias
+// passed through a function call or returned from one, and deletion
+// of a field are not seen, and a brace
 // inside a regex literal can confuse block matching in that file. A
 // clean census is not proof no placeholder success exists.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -386,6 +391,75 @@ function normalizeComputedKeys(clean) {
   });
 }
 
+// Same-file helpers that write outcome fields onto their first
+// parameter, a function declaration or an arrow or function value
+// held in a plain name. Each write is remembered with its value. A
+// value that is exactly another parameter name takes the matching
+// call argument, so passing the completing value in cannot hide it.
+// A helper imported from another file, or reached through a property
+// or a variable holding it, stays unseen, a named limit above.
+function helperDefinitions(clean, blocks) {
+  const helpers = [];
+  const patterns = [
+    { declaration: true, pattern: /(?<![\w$.])(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{/g },
+    { declaration: false, pattern: /(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\s*)?\(([^)]*)\)\s*(?:=>\s*)?\{/g },
+  ];
+  for (const { declaration, pattern } of patterns) {
+    for (const match of clean.matchAll(pattern)) {
+      const params = match[2].split(',').map((part) => part.trim().split('=')[0].trim())
+        .filter((part) => /^[A-Za-z_$][\w$]*$/.test(part));
+      if (params.length === 0) continue;
+      const start = match.index + match[0].length - 1;
+      const block = blocks.find(([cs]) => cs === start);
+      if (!block) continue;
+      const body = clean.slice(block[0], block[1] + 1);
+      const fieldPattern = MUTATION_FIELDS.join('|');
+      const writePattern = new RegExp(
+        String.raw`(?<![\w$.])${params[0]}\.(${fieldPattern})\s*=(?![=>])\s*([^;\n}]+)`,
+        'g',
+      );
+      const writes = [...body.matchAll(writePattern)]
+        .map((write) => ({ field: write[1], value: write[2].trim() }));
+      if (writes.length === 0) continue;
+      helpers.push({
+        name: match[1], params, writes, declaration,
+        at: match.index, bodyStart: block[0], bodyEnd: block[1],
+      });
+    }
+  }
+  return helpers.sort((a, b) => a.at - b.at);
+}
+
+// Call arguments split on top-level commas, so a string or a nested
+// call holding a comma stays one argument. Returns null when the
+// closing bracket is not found.
+function callArguments(clean, openAt) {
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let current = '';
+  for (let i = openAt; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (quote) {
+      current += ch;
+      if (ch === '\\') { current += clean[i + 1] ?? ''; i += 1; }
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; current += ch; continue; }
+    if ('([{'.includes(ch)) { depth += 1; if (depth > 1) current += ch; continue; }
+    if (')]}'.includes(ch)) {
+      depth -= 1;
+      if (depth === 0) { if (current.trim()) args.push(current.trim()); return args; }
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 1) { args.push(current.trim()); current = ''; continue; }
+    current += ch;
+  }
+  return null;
+}
+
 // Counts placeholder success shapes completed by assigning fields
 // after the object exists. The last literal assigned to a name holds
 // one half, field assignments after it hold the other, and a shape
@@ -394,8 +468,10 @@ function normalizeComputedKeys(clean) {
 // does not already count under the line, block or spread scans. A
 // field overwritten by mutation drops its literal evidence, so an
 // honest overwrite stays honest. Honest rules carry over from
-// shapeHit and the local mock guard. Mutation through a helper
-// call stays unseen, a named limit above.
+// shapeHit and the local mock guard. A same-file helper call on a
+// plain object name adds the helper writes as assignments on that
+// object at the call, and the writes inside the helper body alone
+// count nothing until a call performs them.
 function countMutationSites(text) {
   const clean = blankComments(text);
   const blocks = braceBlocks(clean);
@@ -443,14 +519,45 @@ function countMutationSites(text) {
     }
   }
   const mutations = new Map();
-  for (const match of clean.matchAll(mutationPattern)) {
-    const name = resolveAlias(match[1], match.index);
+  function addMutation(name, at, field, value) {
     if (!mutations.has(name)) mutations.set(name, []);
-    mutations.get(name).push({
-      at: match.index,
-      field: match[2] ?? match[3],
-      value: match[4].trim(),
-    });
+    mutations.get(name).push({ at, field, value });
+  }
+  const helpers = helperDefinitions(clean, blocks);
+  for (const match of clean.matchAll(mutationPattern)) {
+    // A write onto a helper parameter inside its own body performs
+    // nothing until a call runs it, so it is not a site by itself.
+    const insideHelper = helpers.some((helper) => helper.params[0] === match[1]
+      && match.index > helper.bodyStart && match.index < helper.bodyEnd);
+    if (insideHelper) continue;
+    addMutation(resolveAlias(match[1], match.index), match.index,
+      match[2] ?? match[3], match[4].trim());
+  }
+  // Each call to a remembered helper on a plain object name adds the
+  // helper writes on that object at the call position. The latest
+  // definition before the call wins. A declaration also counts when
+  // the call sits above it, because declarations hoist. An arrow or
+  // function value only counts after its definition. A recursive
+  // call inside the helper body adds nothing on its own.
+  for (const helper of helpers) {
+    const callPattern = new RegExp(
+      String.raw`(?<![\w$.])${helper.name}\s*\(`,
+      'g',
+    );
+    for (const match of clean.matchAll(callPattern)) {
+      const governing = [...helpers].reverse().find((item) => item.name === helper.name
+        && (item.at < match.index || item.declaration));
+      if (governing !== helper) continue;
+      if (match.index >= helper.at && match.index < helper.bodyEnd) continue;
+      const args = callArguments(clean, match.index + match[0].length - 1);
+      if (!args || !/^[A-Za-z_$][\w$]*$/.test(args[0] ?? '')) continue;
+      const name = resolveAlias(args[0], match.index);
+      for (const write of helper.writes) {
+        const paramAt = helper.params.indexOf(write.value);
+        const value = paramAt > 0 ? (args[paramAt] ?? 'undefined') : write.value;
+        addMutation(name, match.index, write.field, value);
+      }
+    }
   }
   let sites = 0;
   for (const [name, assigned] of mutations) {
