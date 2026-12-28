@@ -102,7 +102,6 @@ FROZEN_COUNTS = {
     "shadow.py": 1,
     "sharp_closing.py": 1,
     "sidecar_archive.py": 1,
-    "slim_events.py": 2,
     "stage_early_board.py": 1,
     "story_selector.py": 1,
     "suite_gate.py": 2,
