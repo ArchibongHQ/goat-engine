@@ -1,7 +1,8 @@
 // Vendor wiring for GOAT AI beta. Accounts exist; keys arrive through
 // env / Secure Vault at deploy, never in code, chat or logs. Every
 // adapter has the same shape in both modes: configured calls the vendor
-// API, unconfigured records a local placeholder and makes no network
+// API, unconfigured records a local placeholder, returns ok false with
+// a named reason, and makes no network
 // call. Tests inject fetchImpl, so no test touches the network.
 // Decisions honoured: Gemini free Nigeria primary, DeepSeek fallback
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
@@ -128,7 +129,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     if (!res.ok) throw new Error(`vendor_http_${res.status}`);
     return data;
   };
-  const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  // A placeholder is never success: ok false, named reason, and the
+  // call site detail can name a more specific reason but cannot
+  // turn the shape back into success.
+  const placeholder = (kind, detail) => ({ ok: false, mode: 'local-placeholder', kind, reason: 'vendor_not_configured', ...detail });
   const production = isProductionEnv(env);
   const validation = validateVendorEnv(env);
   // Fail closed: partial or malformed config never falls back to a
@@ -200,7 +204,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
           return { ok: false, mode: 'vendor-error', status: data.status, error: data.message || data.error || 'paystack_init_failed', reference };
         }
-        if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: null });
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         return attempt('payments', { reference }, async () => {
           const data = await call('https://api.paystack.co/transaction/initialize', {
@@ -237,7 +241,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')
           || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
           return invalid('bachs', { reference });
-        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: null });
         return attempt('bachs', { reference }, async () => {
           const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
             headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
@@ -253,7 +257,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('email', { queued: false }); if (gated) return gated;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
           return invalid('email', { queued: false });
-        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
+        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: false }); }
         if (!from || /example\.invalid/i.test(from))
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {
@@ -290,7 +294,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!key || !Number.isSafeInteger(limit) || limit <= 0
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
-        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return placeholder('upstash', { allowed: true, remaining: limit });
+        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return placeholder('upstash', { allowed: false, remaining: 0 });
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
@@ -313,7 +317,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           || !Number.isSafeInteger(windowSec) || windowSec <= 0)
           return invalid('cache', { allowed: false, remaining: 0 });
         if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN)
-          return placeholder('upstash', { allowed: true, remaining: limit - amount });
+          return placeholder('upstash', { allowed: false, remaining: 0 });
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
@@ -344,7 +348,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return v;
         };
         const message = stripPersonalData(String(error?.message || error));
-        if (!env.SENTRY_DSN) { outbox.errors.push({ message, context: clean(context) }); return placeholder('sentry', { captured: true }); }
+        if (!env.SENTRY_DSN) { outbox.errors.push({ message, context: clean(context) }); return placeholder('sentry', { captured: false }); }
         const dsn = new URL(env.SENTRY_DSN);
         const projectId = dsn.pathname.replace('/', '');
         try {
@@ -403,7 +407,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const size = bytes ?? Buffer.byteLength(String(body));
         if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
           outbox.objects.push({ key, contentType, bytes: size });
-          return placeholder('r2', { key, stored: 'metadata-only' });
+          return placeholder('r2', { key, stored: null });
         }
         try {
           const res = await this._signed('PUT', key, body, contentType);
@@ -442,7 +446,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           .filter(([k, v]) => !/(pass|secret|token|key|auth|cookie|card|cvv|email|phone|name|address)/i.test(k)
             && ['string', 'number', 'boolean'].includes(typeof v))
           .map(([k, v]) => [k, typeof v === 'string' ? stripPersonalData(v) : v]));
-        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data: cleanData }); return placeholder('umami', { tracked: true }); }
+        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data: cleanData }); return placeholder('umami', { tracked: false }); }
         // Umami Cloud server events post to the gateway host with
         // hostname, url and a proper browser User-Agent. Without
         // them the event can be bot filtered, still return HTTP

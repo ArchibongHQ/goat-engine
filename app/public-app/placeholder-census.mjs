@@ -11,8 +11,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-// Frozen at origin main ffaef12f, 28 December 2026. Each honesty slice
-// that lands removes its sites here in the same change.
+// Frozen at origin main ffaef12f, 28 December 2026, 23 sites. Lane
+// 4558 removed the 12 vendors.mjs sites, leaving 11. Each honesty
+// slice that lands removes its sites here in the same change.
 export const PLACEHOLDER_CENSUS = Object.freeze({
   'beta-gaps/gaps.mjs': 1,
   'db/src/neon-client.mjs': 3,
@@ -20,7 +21,6 @@ export const PLACEHOLDER_CENSUS = Object.freeze({
   'liveproof-admin/server.mjs': 1,
   'payments/payments.mjs': 3,
   'public-app/local-services.mjs': 1,
-  'public-app/vendors.mjs': 12,
   'user-dashboard/server.mjs': 1,
 });
 
@@ -54,7 +54,12 @@ function walk(dir, root, counts) {
     } else if (isProductionFile(entry.name)) {
       const path = join(dir, entry.name);
       let sites = 0;
-      for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const text = readFileSync(path, 'utf8');
+      // Placeholder calls count only while the file defines the
+      // helper returning ok true. Once the helper returns ok false
+      // with a named reason, its call sites are honest shapes.
+      const helperSuccess = /\bplaceholder\s*=.*\bok\s*:\s*true\b/.test(text);
+      for (const line of text.split('\n')) {
         // Full-line comments name the shape, they do not return it.
         if (line.trimStart().startsWith('//')) continue;
         // Queued true beside placeholder counts even with sent false,
@@ -62,7 +67,8 @@ function walk(dir, root, counts) {
         // line is honest however ok reads beside it.
         const queued = SITE_PATTERNS[4].test(line);
         if (!queued && /\bsent\s*:\s*false\b/.test(line)) continue;
-        if (queued || SITE_PATTERNS.some((pattern) => pattern.test(line))) sites += 1;
+        const patterns = helperSuccess ? SITE_PATTERNS : SITE_PATTERNS.slice(1);
+        if (queued || patterns.some((pattern) => pattern.test(line))) sites += 1;
       }
       if (sites > 0) counts[relative(root, path).split(sep).join('/')] = sites;
     }
