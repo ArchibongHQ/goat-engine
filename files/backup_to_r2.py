@@ -16,7 +16,10 @@ that locally, and no other tool may mint while a run is active.
 
 Layout in the bucket:
   goat-backup/runs/<YYYY-MM-DD>.tar.xz   one archive per settled run day
-  goat-backup/goat_history.db.xz         latest DB snapshot, overwritten
+  goat-backup/db/goat_history-<date>.db.xz dated DB snapshot, one per
+                                         day, never overwritten
+  goat-backup/goat_history.latest.json   small pointer naming the
+                                         newest dated DB snapshot
   goat-backup/repo/<date>-<head>.tar.xz  daily git bundle plus dirty
                                          patch, untracked, live state
   goat-backup/manifest-index/<date>.jsonl dated copy of the local
@@ -649,7 +652,125 @@ def compress_day_reuse(day, total, latest):
     return out, sz, sha
 
 
+# Legacy fixed key, overwritten in place before dated keys. It is
+# read only as a skip fallback and is never written or deleted here.
 DB_KEY = "goat-backup/goat_history.db.xz"
+DB_SNAPSHOT_PREFIX = "goat-backup/db/"
+DB_LATEST_POINTER_KEY = "goat-backup/goat_history.latest.json"
+# Retention count named in lane 4475 slice 3: keep at least this
+# many dated snapshots in view. Passing it only logs a WARN line.
+# Pruning stays a human decision, nothing here deletes an object.
+DB_RETENTION_SNAPSHOTS = 14
+
+
+def db_snapshot_key(day):
+    """Dated snapshot key for one backup day.
+
+    The day must be a real calendar date written exactly as
+    YYYY-MM-DD. Anything else, including a traversal shape,
+    refuses by name before any mint or upload, so a bad day can
+    never write outside the dated snapshot prefix.
+    """
+    try:
+        parsed = date.fromisoformat(day)
+    except (TypeError, ValueError):
+        raise RuntimeError(f"db snapshot day refused: {day!r}")
+    if parsed.isoformat() != day:
+        raise RuntimeError(f"db snapshot day refused: {day!r}")
+    return f"{DB_SNAPSHOT_PREFIX}goat_history-{day}.db.xz"
+
+
+def _dated_db_keys(objects):
+    """Dated snapshot object keys in a bucket list, parts and
+    manifest objects excluded, oldest first."""
+    keys = []
+    for obj in objects:
+        key = obj.get("key") or ""
+        if not key.startswith(DB_SNAPSHOT_PREFIX):
+            continue
+        name = key[len(DB_SNAPSHOT_PREFIX):]
+        if not (name.startswith("goat_history-")
+                and name.endswith(".db.xz")):
+            continue
+        day = name[len("goat_history-"):-len(".db.xz")]
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                continue
+        except ValueError:
+            continue
+        keys.append(key)
+    return sorted(keys)
+
+
+def upload_db_snapshot(out, day):
+    """Upload one DB snapshot to its dated key, then point latest
+    at it.
+
+    The dated object is never overwritten by a later day, so one
+    bad snapshot cannot replace the last good one. The pointer is
+    a small json object naming the dated key, its size and its
+    sha256, written only after the dated snapshot verifies, with
+    worker size and list size and etag verified like every other
+    upload. Passing the retention count logs a WARN line and
+    deletes nothing.
+    """
+    key = db_snapshot_key(day)
+    man = upload_split(out, key, extra={
+        "snapshot_kind": "db-daily",
+        "backup_day": day,
+    })
+    pointer = {
+        "schema": "goat-db-latest-pointer-v1",
+        "key": key,
+        "backup_day": day,
+        "size": man["size"],
+        "sha256": man["sha256"],
+        "retention_snapshots": DB_RETENTION_SNAPSHOTS,
+    }
+    pointer_path = base.STAGING / "goat_history.latest.json"
+    pointer_path.write_text(json.dumps(pointer, indent=2) + "\n")
+    size = pointer_path.stat().st_size
+    sha = base.sha256_file(pointer_path)
+    tokens = mint([DB_LATEST_POINTER_KEY])
+    r = upload(pointer_path, DB_LATEST_POINTER_KEY,
+               tokens[DB_LATEST_POINTER_KEY])
+    if int(r["size"]) != size:
+        raise RuntimeError(
+            f"{DB_LATEST_POINTER_KEY}: worker size {r['size']} "
+            f"!= local {size}")
+    entry = {"key": DB_LATEST_POINTER_KEY, "size": size,
+             "sha256": sha,
+             "parts": [{"key": DB_LATEST_POINTER_KEY, "size": size,
+                        "sha256": sha,
+                        "etag": _norm_etag(r["etag"])}]}
+    objects = list_r2()
+    problems = verify_remote(entry, objects)
+    if problems:
+        raise RuntimeError(
+            "db latest pointer verify failed: "
+            + "; ".join(problems))
+    dated = _dated_db_keys(objects)
+    log(f"verified db snapshot {key} pointer "
+        f"{DB_LATEST_POINTER_KEY} dated_snapshots={len(dated)} "
+        f"retention={DB_RETENTION_SNAPSHOTS}")
+    if len(dated) > DB_RETENTION_SNAPSHOTS:
+        log(f"WARN dated db snapshots {len(dated)} > "
+            f"{DB_RETENTION_SNAPSHOTS}: retention decision needed, "
+            "nothing pruned")
+    return man
+
+
+def _latest_db_entry(man):
+    """Newest dated DB snapshot manifest entry, with the legacy
+    overwritten key as fallback so migration forces no re-upload
+    of an already verified snapshot."""
+    dated = [e for e in man.values()
+             if e.get("snapshot_kind") == "db-daily"
+             and e.get("key", "").startswith(DB_SNAPSHOT_PREFIX)]
+    if dated:
+        return max(dated, key=lambda e: (
+            e.get("backup_day") or "", e.get("ts") or ""))
+    return man.get(DB_KEY)
 
 
 def _db_source_sidecar_path():
@@ -679,7 +800,7 @@ def db_snapshot_skip(man, force=False):
     the current source, and seed the sidecar from the source
     hash. Any doubt rebuilds. --force always rebuilds.
     """
-    entry = man.get(DB_KEY)
+    entry = _latest_db_entry(man)
     if force or not entry or not base.DB_PATH.exists():
         return False
     stat = base.DB_PATH.stat()
@@ -1077,7 +1198,8 @@ def main():
                 out, sz, sha = base.build_db_snapshot("1")
                 log(f"db snapshot {sz} sha256={sha} "
                     f"elapsed={round(time.monotonic() - started)}s")
-                upload_split(out, DB_KEY)
+                upload_db_snapshot(
+                    out, today_wat.isoformat())
                 out.unlink(missing_ok=True)
                 after = base.DB_PATH.stat()
                 if (after.st_size, after.st_mtime_ns) == (

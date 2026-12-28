@@ -1093,3 +1093,134 @@ class ManifestIndex(unittest.TestCase):
                              "2026-12-28.jsonl",
                       "size": 10, "etag": "ei"}]
             self.assertEqual(self._verify_only(td, index), 0)
+
+
+class DbSnapshotDatedKeys(unittest.TestCase):
+    """Lane 4475 slice 3: dated keys, latest pointer, retention."""
+
+    def _env(self, td):
+        td = Path(td)
+        uploaded = {}
+
+        def fake_upload(path, key, token):
+            blob = Path(path).read_bytes()
+            uploaded[key] = blob
+            return {"size": len(blob),
+                    "etag": hashlib.md5(blob).hexdigest()}
+
+        def fake_list():
+            return [{"key": k, "size": len(v),
+                     "etag": hashlib.md5(v).hexdigest()}
+                    for k, v in uploaded.items()]
+
+        logs = []
+        patches = [
+            mock.patch.object(r2.base, "STAGING", td),
+            mock.patch.object(r2, "MANIFEST",
+                              td / "r2_backup_manifest.jsonl"),
+            mock.patch.object(r2, "LOG", td / "r2.log"),
+            mock.patch.object(
+                r2, "mint", lambda keys: {k: "tok" for k in keys}),
+            mock.patch.object(r2, "upload", fake_upload),
+            mock.patch.object(r2, "list_r2", fake_list),
+            mock.patch.object(r2, "log", logs.append),
+        ]
+        return uploaded, logs, patches
+
+    def test_two_snapshots_different_dates_both_listed(self):
+        with tempfile.TemporaryDirectory() as td:
+            uploaded, logs, patches = self._env(td)
+            for p in patches:
+                p.start()
+            try:
+                first = Path(td) / "one.db.xz"
+                first.write_bytes(b"first snapshot")
+                r2.upload_db_snapshot(first, "2026-12-27")
+                second = Path(td) / "two.db.xz"
+                second.write_bytes(b"second snapshot, longer")
+                man = r2.upload_db_snapshot(second, "2026-12-28")
+            finally:
+                for p in patches:
+                    p.stop()
+            key_one = "goat-backup/db/goat_history-2026-12-27.db.xz"
+            key_two = "goat-backup/db/goat_history-2026-12-28.db.xz"
+            self.assertIn(key_one, uploaded)
+            self.assertIn(key_two, uploaded)
+            self.assertEqual(uploaded[key_one], b"first snapshot")
+            self.assertEqual(man["key"], key_two)
+            self.assertEqual(man["snapshot_kind"], "db-daily")
+            pointer = json.loads(
+                uploaded["goat-backup/goat_history.latest.json"])
+            self.assertEqual(pointer["key"], key_two)
+            self.assertEqual(pointer["backup_day"], "2026-12-28")
+            self.assertEqual(
+                pointer["sha256"],
+                hashlib.sha256(b"second snapshot, longer")
+                .hexdigest())
+            self.assertEqual(pointer["retention_snapshots"], 14)
+
+    def test_bad_day_refuses_before_mint(self):
+        minted = []
+        with mock.patch.object(
+                r2, "mint",
+                lambda keys: minted.append(keys) or {}):
+            for bad in ("../2026-12-28", "2026-2-8", "not-a-date",
+                        "2026-02-30"):
+                with self.assertRaises(RuntimeError):
+                    r2.upload_db_snapshot(Path("x.db.xz"), bad)
+        self.assertEqual(minted, [])
+
+    def test_skip_reads_newest_dated_entry(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            db = td / "goat_history.db"
+            db.write_bytes(b"db bytes")
+            stat = db.stat()
+            sidecar = td / "db_snapshot_source.json"
+            sidecar.write_text(json.dumps({
+                "source_size": stat.st_size,
+                "source_mtime_ns": stat.st_mtime_ns,
+                "source_sha256": "unused",
+                "snapshot_sha256": "newest-sha"}))
+            man = {
+                "goat-backup/db/goat_history-2026-12-27.db.xz": {
+                    "key": "goat-backup/db/"
+                           "goat_history-2026-12-27.db.xz",
+                    "snapshot_kind": "db-daily",
+                    "backup_day": "2026-12-27",
+                    "sha256": "older-sha"},
+                "goat-backup/db/goat_history-2026-12-28.db.xz": {
+                    "key": "goat-backup/db/"
+                           "goat_history-2026-12-28.db.xz",
+                    "snapshot_kind": "db-daily",
+                    "backup_day": "2026-12-28",
+                    "sha256": "newest-sha"},
+            }
+            with mock.patch.object(r2.base, "DB_PATH", db), \
+                    mock.patch.object(
+                        r2, "_db_source_sidecar_path",
+                        lambda: sidecar), \
+                    mock.patch.object(r2, "log", lambda m: None):
+                self.assertTrue(r2.db_snapshot_skip(man))
+
+    def test_retention_warns_and_deletes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            uploaded, logs, patches = self._env(td)
+            for p in patches:
+                p.start()
+            try:
+                for day in range(1, 16):
+                    src = Path(td) / f"snap{day}.db.xz"
+                    src.write_bytes(f"snapshot {day}".encode())
+                    r2.upload_db_snapshot(
+                        src, f"2026-12-{day:02d}")
+            finally:
+                for p in patches:
+                    p.stop()
+            dated = [k for k in uploaded
+                     if k.startswith("goat-backup/db/")
+                     and k.endswith(".db.xz")]
+            self.assertEqual(len(dated), 15)
+            self.assertTrue(any(
+                "WARN dated db snapshots 15 > 14" in line
+                for line in logs))
