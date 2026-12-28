@@ -66,8 +66,10 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -271,11 +273,55 @@ def run_p1(validator_path, verdicts_path, slips_path, events_path, timeout=120):
     return proc.returncode, findings
 
 
+def _write_exclusive(path, write):
+    """Write one file through an exclusive temp plus replace.
+
+    Inputs: target path and a write callable taking the open text
+    handle. Outputs: none, the target holds exactly what write
+    produced. Failure behaviour: a planted hardlink or symlink at
+    the old fixed temp name or at the target is never written
+    through, the old target survives any failure, the temp this
+    run created is removed, and the error re-raises. Existing
+    regular target permission bits are kept, a new file gets
+    0o644.
+    """
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+        regular = stat.S_ISREG(st.st_mode)
+        mode = st.st_mode & 0o777 if regular else 0o644
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".goat-verifier-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            write(handle)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(obj, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    """Write obj as verdict JSON, indent 1, sort_keys True.
+
+    Bytes match the old fixed temp writer exactly, including no
+    trailing newline. See _write_exclusive for failure behaviour.
+    """
+    _write_exclusive(
+        path,
+        lambda handle: json.dump(obj, handle, indent=1,
+                                 sort_keys=True))
+
+
+def atomic_write_text(path, text):
+    """Write text exactly as given. See _write_exclusive."""
+    _write_exclusive(path, lambda handle: handle.write(text))
 
 
 def parse_args(argv):
@@ -419,10 +465,7 @@ def _emit_withheld(args, result, out_dir, date, run_id, timestamp):
               % "; ".join(problems))
     else:
         page_path = os.path.join(out_dir, "verifier_withheld_%s.html" % date)
-        tmp = page_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(page)
-        os.replace(tmp, page_path)
+        atomic_write_text(page_path, page)
     print("goal_verifier: withheld event written to %s" % event_path)
     return verdict_path, page_path, problems
 

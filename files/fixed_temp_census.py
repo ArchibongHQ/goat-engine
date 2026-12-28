@@ -59,7 +59,6 @@ FROZEN_COUNTS = {
     "early_football_data.py": 1,
     "early_integrity_shadow.py": 1,
     "engine/b3_driver.py": 1,
-    "engine/goat_verifier.py": 2,
     "engine/goat_verifier_swap.py": 1,
     "engine/goat_verifier_withheld.py": 1,
     "enrich_v2.py": 1,
