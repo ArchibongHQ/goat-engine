@@ -63,10 +63,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # aimode_evidence_producer.py and lane 4677 added
         # aimode_consumed_producer.py to the closure, so the
         # recount moved to 357 closure and 410 unique. The pin moves with
-        # the named addition, never silently.
-        self.assertEqual(len(closure), 361)
+        # the named addition, never silently. Lane 6085 added
+        # aimode_fixture_bundle.py to the closure for the deterministic
+        # one-request-per-fixture bundle, so the recount is 362 closure
+        # and 416 unique.
+        self.assertEqual(len(closure), 362)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 415)
+        self.assertEqual(len(set(core + closure)), 416)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
