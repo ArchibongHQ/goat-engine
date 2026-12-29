@@ -98,12 +98,9 @@ def build_bundle_prompt(fixture, pending_items):
     pending_items: queue rows (dedupe_key, field, team or None)
     already filtered to quarantined or missing only.
     """
-    wanted = []
-    for item in pending_items:
-        wanted.append({"dedupe_key": item["dedupe_key"],
-                       "field": item["field"],
-                       "team": item.get("team"),
-                       "record_shape": SCHEMAS[item["field"]]})
+    wanted = [{"dedupe_key": i["dedupe_key"], "field": i["field"],
+               "team": i.get("team")} for i in pending_items]
+    shapes = {i["field"]: SCHEMAS[i["field"]] for i in pending_items}
     return (
         "Football data request for one fixture. Reply with only one "
         "JSON object, no prose, no markdown fences.\n"
@@ -120,11 +117,11 @@ def build_bundle_prompt(fixture, pending_items):
         "preferring %s. If a figure does not exist or cannot be "
         "sourced, return that record with basis or status "
         "\"unavailable\" and every figure null. Do not invent.\n"
-        "Records wanted:\n%s"
+        "Record shape per field:\n%s\nRecords wanted:\n%s"
         % (fixture["home"], fixture["away"], fixture["league"],
            fixture["kickoff_wat"], fixture["event_id"],
            fixture["event_id"], len(wanted), SEASON, PREFERRED,
-           json.dumps(wanted, indent=1)))
+           json.dumps(shapes, indent=1), json.dumps(wanted, indent=1)))
 
 
 def split_bundle(bundle, pending_items):
