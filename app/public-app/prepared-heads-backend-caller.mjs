@@ -1,20 +1,42 @@
 // Backend prepared-heads caller.
 // Purpose: observe backend proof from the real local server and an
 // isolated temporary store, never from caller-asserted booleans and
-// never from real subscriber data. Board pipeline proof stays missing
-// by name until a bound, published, reload-exact board record exists;
-// withheld boards and unbound records fail closed.
+// never from real subscriber data. Health proof is local server
+// mechanics only: the caller never injects a build identity into the
+// server environment, so an echoed identity can never bind itself.
+// Build binding stays missing by name until the server derives its
+// identity from the running artefact. Board pipeline proof requires
+// board and booking receipt artefacts bound to an independently
+// supplied generation; an asserted summary record fails closed.
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { createApp } from './server.mjs';
 import { createLocalAuth, createLocalDb, LEGAL_VERSION } from './local-services.mjs';
 import { backendEvidence, preparedHeadsFromSources } from './prepared-heads.mjs';
 
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
-// Board date in Africa/Lagos, the product timezone. A pipeline record
+// Checkout head derived independently of the server, from the tree
+// this module lives in. Null when git or the checkout is unavailable;
+// a null head can never bind a build identity.
+function checkoutHead() {
+  try {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: dir, encoding: 'utf8', timeout: 5000,
+    }).trim();
+    return /^[0-9a-f]{40}$/.test(head) ? head : null;
+  } catch {
+    return null;
+  }
+}
+
+// Board date in Africa/Lagos, the product timezone. A pipeline board
 // from any other date is stale and cannot prove today's pipeline.
 function lagosDate(nowMs) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -22,59 +44,99 @@ function lagosDate(nowMs) {
   }).format(new Date(nowMs));
 }
 
-// Pipeline proof is accepted only from a bound record: today's board
-// date, a generation identity, published status, at least one booked
-// code and an exact booking reload. Anything else stays missing.
-function pipelineSource(record, nowMs) {
-  const r = record && typeof record === 'object' ? record : {};
-  const bound = r.board_date === lagosDate(nowMs)
-    && nonEmpty(r.generation_id)
-    && r.status === 'published'
-    && Number.isInteger(r.codes_booked) && r.codes_booked > 0
-    && r.booking_reload_exact === true;
-  return bound
-    ? { board_produced: true, booking_reload_exact: true, generation_id: r.generation_id }
-    : { board_produced: false, booking_reload_exact: false, generation_id: null };
+// Pipeline proof from artefacts only: the loaded board plus booking
+// receipts, bound to the expected generation supplied independently
+// by the closeout caller. Every receipt must carry a unique category,
+// a non-empty unique code, the same generation and an exact reload.
+// A summary record without artefacts proves nothing.
+function pipelineSource(artefacts, nowMs) {
+  const missing = {
+    board_produced: false, booking_reload_exact: false,
+    generation_id: null, codes_booked: 0, receipts_verified: 0,
+  };
+  const a = isObj(artefacts) ? artefacts : {};
+  const board = isObj(a.board) ? a.board : {};
+  const receipts = Array.isArray(a.receipts) ? a.receipts : [];
+  const generation = board.generation_id || board.generationId || null;
+  if (!nonEmpty(a.expected_generation_id)
+    || generation !== a.expected_generation_id
+    || (board.board_date || board.date) !== lagosDate(nowMs)
+    || board.status !== 'published'
+    || receipts.length === 0) return missing;
+  const categories = new Set();
+  const codes = new Set();
+  for (const receipt of receipts) {
+    const r = isObj(receipt) ? receipt : {};
+    if (!nonEmpty(r.category) || !nonEmpty(r.code)
+      || categories.has(r.category) || codes.has(r.code)
+      || (r.generation_id || r.generationId) !== generation
+      || r.booking_reload_exact !== true) return missing;
+    categories.add(r.category);
+    codes.add(r.code);
+  }
+  return {
+    board_produced: true,
+    booking_reload_exact: true,
+    generation_id: generation,
+    codes_booked: receipts.length,
+    receipts_verified: receipts.length,
+  };
 }
 
-// Observe health, auth and persistence against real local artefacts.
-// Inputs: expectedBuildId the running build must report, an optional
-// bound pipeline record, and a clock. Output: the producer source
-// shape plus named checks. No token or password leaves this module.
-// Failure behaviour: any probe failure yields false proof by name,
-// never a throw that a caller could mistake for readiness.
-export async function observeBackendSource({ expectedBuildId, pipelineRecord = null, now = () => Date.now() } = {}) {
+// Observe health mechanics, auth and persistence against real local
+// artefacts. Inputs: optional pipeline artefacts and a clock. The
+// server starts with an empty environment, so its reported build
+// identity is whatever the server itself derives, never an injected
+// expectation. Output: the producer source shape plus named checks.
+// No token or password leaves this module. Failure behaviour: any
+// probe failure yields false proof by name, never a throw that a
+// caller could mistake for readiness.
+export async function observeBackendSource({
+  pipelineArtefacts = null, now = () => Date.now(),
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'goat-backend-prepared-'));
   const checks = {
+    health_local_mechanics: false,
     health_build_bound: false,
     auth_session_revoked: false,
     persistence_reloaded: false,
   };
-  let health = { status: 'unavailable' };
+  const head = checkoutHead();
+  let health = {
+    status: 'unavailable', build_id: null, checkout_head: head,
+    build_binding: 'missing', database_mode: null, money: false,
+  };
   try {
-    if (nonEmpty(expectedBuildId)) {
-      const server = createApp({
-        now: () => new Date(now()),
-        dbPath: join(dir, 'health-db.json'),
-        env: { GOAT_BUILD_ID: expectedBuildId },
-      });
-      try {
-        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-        const res = await fetch(`http://127.0.0.1:${server.address().port}/health`);
-        const body = await res.json().catch(() => ({}));
-        health = {
-          status: res.ok && body.ok === true ? 'ok' : 'unavailable',
-          build_id: body.buildId || null,
-          expected_build_id: expectedBuildId,
-          database_mode: body.database || null,
-          money: body.money === true,
-        };
-        checks.health_build_bound = health.status === 'ok'
-          && health.build_id === expectedBuildId
-          && health.money === false;
-      } finally {
-        await new Promise((resolve) => server.close(resolve));
-      }
+    const server = createApp({
+      now: () => new Date(now()),
+      dbPath: join(dir, 'health-db.json'),
+      env: {},
+    });
+    try {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const res = await fetch(
+        `http://127.0.0.1:${server.address().port}/health`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+      const body = await res.json().catch(() => ({}));
+      const reported = nonEmpty(body.buildId) ? body.buildId : null;
+      // Bound only when the server itself reports the exact checkout
+      // head. local-unversioned or any other string stays missing.
+      const bound = Boolean(head) && reported === head;
+      health = {
+        status: res.ok && body.ok === true ? 'ok' : 'unavailable',
+        build_id: reported,
+        checkout_head: head,
+        expected_build_id: head,
+        build_binding: bound ? 'bound' : 'missing',
+        database_mode: body.database || null,
+        money: body.money === true,
+      };
+      checks.health_local_mechanics = health.status === 'ok'
+        && health.money === false;
+      checks.health_build_bound = checks.health_local_mechanics && bound;
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
 
     // Auth and persistence probes run only in this isolated store.
@@ -104,7 +166,7 @@ export async function observeBackendSource({ expectedBuildId, pipelineRecord = n
     const source = {
       health,
       auth: {
-        session_verified: checks.auth_session_revoked,
+        session_verified: Boolean(verified),
         revoked_after_logout: revoked === null,
         isolated_store: true,
       },
@@ -112,7 +174,7 @@ export async function observeBackendSource({ expectedBuildId, pipelineRecord = n
         round_trip: checks.persistence_reloaded,
         reloaded_from_disk: checks.persistence_reloaded,
       },
-      pipeline: pipelineSource(pipelineRecord, now()),
+      pipeline: pipelineSource(pipelineArtefacts, now()),
     };
     return { source, checks };
   } catch {
@@ -121,7 +183,7 @@ export async function observeBackendSource({ expectedBuildId, pipelineRecord = n
         health,
         auth: { session_verified: false, revoked_after_logout: false, isolated_store: true },
         persistence: { round_trip: false, reloaded_from_disk: false },
-        pipeline: pipelineSource(pipelineRecord, now()),
+        pipeline: pipelineSource(pipelineArtefacts, now()),
       },
       checks,
     };
@@ -141,6 +203,8 @@ export async function backendPreparedHeads(options = {}) {
     evidence: backendEvidence(source),
     checks,
     build_id: source.health.build_id || null,
+    checkout_head: source.health.checkout_head || null,
+    build_binding: source.health.build_binding,
     generation_id: source.pipeline.generation_id,
   };
 }
