@@ -8,8 +8,11 @@
 // eligible. An environment string, a dirty checkout and an invalid
 // manifest report their source by name and never bind, because any
 // caller or deploy step could assert them without running the code
-// they name. Failure behaviour: every failure degrades to a named
-// unbound source, never a throw and never an invented identity.
+// they name. A caller-supplied identity root is a test seam: it
+// reports a seam-named source and never binds, so a fabricated
+// manifest folder cannot earn bound proof through any caller.
+// Failure behaviour: every failure degrades to a named unbound
+// source, never a throw and never an invented identity.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -37,15 +40,17 @@ function bound(buildId, source) {
 
 // Artefact manifest: app/build-identity.json, written by the
 // packaging step from the merged commit and never committed. A
-// present but invalid manifest fails closed by name instead of
-// falling through, so a stale or tampered manifest cannot be
-// masked by a weaker source.
+// present but invalid or unreadable manifest fails closed by name
+// instead of falling through, so a stale, tampered or unreadable
+// manifest cannot be masked by a weaker source. Only a manifest
+// that is not there at all falls through to the next source.
 function fromManifest(rootDir, read) {
   let text;
   try {
     text = read(join(rootDir, 'build-identity.json'), 'utf8');
-  } catch {
-    return null;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    return unbound('local-unversioned', 'artefact-manifest-invalid');
   }
   try {
     const manifest = JSON.parse(text);
@@ -129,21 +134,29 @@ function fromCheckout(rootDir, read, exec) {
 
 // Resolve the running artefact identity. Inputs: environment for
 // the display-only fallback, the app root holding the manifest,
-// and test seams for file and git reads. Output: buildId, its
-// source by name, and whether that source may bind to an
-// independently supplied expected commit.
+// whether that root was supplied through a caller test seam, and
+// test seams for file and git reads. A seam root may report an
+// identity for diagnosis, but its source is seam-named and never
+// bound eligible, because the caller chose the folder and could
+// have fabricated its contents. Output: buildId, its source by
+// name, and whether that source may bind to an independently
+// supplied expected commit.
 export function resolveBuildIdentity({
-  env = {}, rootDir = APP_DIR, read = readFileSync, exec = execFileSync,
+  env = {}, rootDir = APP_DIR, seam = false,
+  read = readFileSync, exec = execFileSync,
 } = {}) {
   const envId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '')
     .trim().slice(0, 128);
   const injected = read !== readFileSync || exec !== execFileSync;
-  const key = `${rootDir}|${envId}`;
+  const key = `${rootDir}|${envId}|${seam ? 'seam' : 'artefact'}`;
   if (!injected && cache.has(key)) return cache.get(key);
-  const identity = fromManifest(rootDir, read)
+  const resolved = fromManifest(rootDir, read)
     || fromCheckout(rootDir, read, exec)
     || (envId ? unbound(envId, 'env')
       : unbound('local-unversioned', 'none'));
+  const identity = seam && resolved.boundEligible
+    ? unbound(resolved.buildId, `${resolved.source}-seam`)
+    : resolved;
   if (!injected) cache.set(key, identity);
   return identity;
 }

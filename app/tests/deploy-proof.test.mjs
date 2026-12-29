@@ -60,7 +60,7 @@ test('health buildId falls back to GIT_SHA, then honest local-unversioned', asyn
   }
 });
 
-test('artefact manifest identity wins over env on every surface', async (t) => {
+test('seam manifest identity wins over env but is seam-named on every surface', async (t) => {
   const commit = 'e'.repeat(40);
   const dir = mkdtempSync(join(tmpdir(), 'deploy-proof-manifest-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -71,7 +71,9 @@ test('artefact manifest identity wins over env on every surface', async (t) => {
     await withServer(make(), async (base) => {
       const h = await (await fetch(base + '/health')).json();
       assert.equal(h.buildId, commit, name);
-      assert.equal(h.buildSource, 'artefact-manifest', name);
+      // The root came through the test seam, so the source is
+      // seam-named and can never earn bound proof.
+      assert.equal(h.buildSource, 'artefact-manifest-seam', name);
     });
   }
 });

@@ -125,8 +125,9 @@ export async function observeBackendSource({
       now: () => new Date(now()),
       dbPath: join(dir, 'health-db.json'),
       env: {},
-      // Test seam only. A real closeout never sets this, so the
-      // server resolves identity from its own artefact tree.
+      // Test seam only. A seam root reports a seam-named source
+      // and can never bind, so a fabricated folder plus a matching
+      // expectation still stays missing by name below.
       ...(buildIdentityRoot ? { buildIdentityRoot } : {}),
     });
     try {
@@ -140,8 +141,8 @@ export async function observeBackendSource({
       const source = nonEmpty(body.buildSource) ? body.buildSource : null;
       // Bound only when a bound-eligible artefact source reports
       // the independently supplied expected commit. Environment,
-      // dirty, invalid and unversioned sources stay missing, and
-      // so does a run with no independent expectation at all.
+      // dirty, invalid, seam and unversioned sources stay missing,
+      // and so does a run with no independent expectation at all.
       const bound = Boolean(expected) && reported === expected
         && BOUND_BUILD_SOURCES.includes(source);
       health = {
