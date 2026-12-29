@@ -141,68 +141,93 @@ export function produceMobileProofArtefact(capture, options = {}) {
 // by category, plus the featured 12 slips by key under a
 // featured12 prefix so a featured row can never collide with an
 // adopted category of the same name. Reload records for featured
-// rows must use that prefixed name. A named row with no code is
-// an empty category and stays out, and an unnamed row stays out
-// only when it carries an explicit empty status and no code.
-// Anything else malformed refuses by name instead of being
-// skipped: a non-record row, a row with neither category or key
-// nor an explicit empty status, a booked status with no code, a
-// code outside the booking grammar, a code with no category, or
-// one category with two different codes. A present but non-list
-// slips, board51 or featured container refuses the same way, so
-// a corrupted board cannot earn a complete-looking receipts set
-// over a silently omitted row. Identical sets aliasing one code
+// rows must use that prefixed name. All three surfaces must be
+// supplied as lists, featured either as a list or as a record
+// carrying a slips list, because completeness over only the
+// surfaces a caller happened to supply is not completeness over
+// the board. An absent, null or non-list surface refuses by
+// name. A named row with no code stays out only on a recognised
+// empty status, and an unnamed row stays out only when it
+// carries an explicit empty status and no code. An empty-status
+// row carrying legs refuses, named or unnamed, because legs
+// with no code are a selection the receipts set would silently
+// omit. Anything else malformed refuses by name instead of
+// being skipped: a non-record row, a row with neither category
+// or key nor an explicit empty status, a booked or unrecognised
+// status with no code, a non-list legs field, a code outside
+// the booking grammar, a code with no category, or one category
+// with two different codes. Identical sets aliasing one code
 // are lawful: the population groups categories by code, one
 // receipt per code naming every category it serves. Output: a
 // map from code to its categories in board order, or a refusal
 // reason string.
-const EMPTY_ROW_STATUSES = new Set(
-  ['empty', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only']);
-const BOOKED_ROW_STATUSES = new Set(
-  ['booked', 'BOOKED', 'SHORT_SHIPPED']);
+// Recognised codeless row statuses across the three surfaces:
+// served slips and the adopted 51 surface print empty, short or
+// alias, locked, benchmark, print-only, shadow, retired,
+// unknown and not-live rows with no code by design, and the
+// featured surface prints EMPTY, UNAVAILABLE and the WhatsApp
+// only row. Anything outside this vocabulary with no code is
+// unrecognised and refuses, so a status this producer does not
+// understand can never be silently treated as an empty row.
+const EMPTY_ROW_STATUSES = new Set([
+  'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
+  'shadow-stripped', 'retired-stripped', 'unknown-stripped',
+  'not-live', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+]);
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
     ? featured : obj(featured)?.slips;
   const containers = [board?.slips, board?.board51, featuredRows];
-  if ((board?.slips !== undefined && board?.slips !== null
-      && !Array.isArray(board.slips))
-    || (board?.board51 !== undefined && board?.board51 !== null
-      && !Array.isArray(board.board51))
-    || (featured !== undefined && featured !== null
-      && !Array.isArray(featuredRows))) {
-    return 'booking_receipts_board_row_malformed';
+  if (!containers.every((container) => Array.isArray(container))) {
+    return 'booking_receipts_board_surface_missing';
   }
   const rows = [
-    ...arr(containers[0]).map((row) => {
+    ...containers[0].map((row) => {
       const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null];
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
     }),
-    ...arr(containers[1]).map((row) => {
+    ...containers[1].map((row) => {
       const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null];
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
     }),
-    ...arr(containers[2]).map((row) => {
+    ...containers[2].map((row) => {
       const r = obj(row);
       const key = r?.key ?? r?.category;
       return [
         nonEmpty(key) ? `featured12:${key}` : key,
-        r?.code, r?.status, r !== null,
+        r?.code, r?.status, r !== null, r?.legs,
       ];
     }),
   ];
   const byCategory = new Map();
-  for (const [category, code, status, isRecord] of rows) {
+  for (const [category, code, status, isRecord, legs] of rows) {
     const codeless = code === null || code === undefined || code === '';
     if (!isRecord) return 'booking_receipts_board_row_malformed';
+    // Legs ride as a list on the featured surface and as a
+    // bounded count on the served and adopted surfaces. Either
+    // shape above zero is leg-bearing. Any other present shape
+    // is malformed rather than read as no legs.
+    if (legs !== undefined && legs !== null && !Array.isArray(legs)
+      && !(typeof legs === 'number' && Number.isFinite(legs)
+        && legs >= 0)) {
+      return 'booking_receipts_board_row_malformed';
+    }
+    const legBearing = (Array.isArray(legs) && legs.length > 0)
+      || (typeof legs === 'number' && legs > 0);
     if (!nonEmpty(category)) {
-      if (codeless && EMPTY_ROW_STATUSES.has(status)) continue;
+      if (codeless && EMPTY_ROW_STATUSES.has(status) && !legBearing) {
+        continue;
+      }
       return codeless
         ? 'booking_receipts_board_row_malformed'
         : 'booking_receipts_board_row_unbound';
     }
     if (codeless) {
-      if (BOOKED_ROW_STATUSES.has(status)) {
+      const explicitEmpty = status === 'empty' || status === 'EMPTY'
+        || status === 'UNAVAILABLE' || status === 'whatsapp_only';
+      if (!EMPTY_ROW_STATUSES.has(status)
+        || (explicitEmpty && legBearing)) {
         return 'booking_receipts_board_row_malformed';
       }
       continue;
