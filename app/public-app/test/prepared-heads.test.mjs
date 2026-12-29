@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as preparedHeadsModule from '../prepared-heads.mjs';
 import {
   preparedHeadsFromSources, collectEvidence,
-  ADMIN_STEP_UP_MINUTES, PREPARED_SURFACES,
+  ADMIN_STEP_UP_MINUTES, ADOPTED_51_CATEGORIES, PREPARED_SURFACES,
 } from '../prepared-heads.mjs';
 
 const REQ = {
@@ -22,15 +22,29 @@ const fullSources = () => ({
   },
   frontend: {
     sections: ['featured12', 'adopted51'],
+    featured_renderer_bound: true,
     adopted_rows: 51,
-    adopted_categories: Array.from({ length: 51 },
-      (_, i) => `adopted_${i + 1}`),
+    adopted_categories: [...ADOPTED_51_CATEGORIES],
+    adopted_statuses: ADOPTED_51_CATEGORIES.map(
+      (_, i) => (i === 0 ? 'booked' : 'empty')),
+    adopted_renderer_bound: true,
+    board_date: new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
+      day: '2-digit',
+    }).format(new Date()),
+    generation_id: 'gen-test',
     mobile_motion: {
       mobile_proven: true, reduced_motion_respected: true,
-      head: 'abc1234', captured_at: '2026-12-29T12:00:00.000Z',
+      motion_pause_exercised: true,
+      head: 'abc1234', producer_id: 'producer-1',
+      source_id: 'source-1', record_id: 'record-1',
+      artefact_sha256: 'c'.repeat(64),
+      captured_at: new Date().toISOString(),
       viewport_width: 390,
     },
-    unavailable_text: 'Not publicly available: story.',
+    unavailable_text:
+      "Not publicly available in today's bundle: story. "
+      + 'Nothing is estimated to fill the gap.',
     unavailable_missing_fields: ['story'],
   },
   backend: {

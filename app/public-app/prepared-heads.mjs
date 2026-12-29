@@ -9,6 +9,35 @@ export const PREPARED_SURFACES = Object.freeze([
 ]);
 export const ADMIN_STEP_UP_MINUTES = 5;
 export const ADOPTED_CATEGORY_ROWS = 51;
+// Exact adopted 51 contract order. This mirrors BOARD_51_DEFS in
+// app/board-product/src/index.js; a frontend caller test pins the
+// two lists equal so drift fails a test instead of silently
+// accepting arbitrary category strings as adopted proof.
+export const ADOPTED_51_CATEGORIES = Object.freeze([
+  'STATS_BEST', 'STATS_BEST_TOP5', 'STATS_BEST_TOP10', 'STATS_GOALS',
+  'STATS_BTTS', 'STATS_TEAM_GOALS', 'STATS_RESULT_HANDICAP',
+  'STATS_HALVES', 'STATS_CORRECT_SCORE', 'STATS_CORNERS',
+  'STATS_CARDS', 'STATS_SHOTS', 'STATS_FOULS', 'STATS_OFFSIDES',
+  'STATS_PLAYER_SHOTS', 'LADDER_OVER15', 'LADDER_OVER25',
+  'LADDER_WEH', 'STATS_TOP20', 'STATS_ODDS100', 'STATS_ODDS1000',
+  'MORNING_KO', 'EVENING_KO', 'NONSENIOR', 'TOP39_PRICE_ONLY',
+  'three_odds', 'lottery_ticket', 'steady_2', 'steady_5', 'bold_10',
+  'bold_20', 'long_50', 'long_100', 'goal_rush', 'corners_10',
+  'banker_treble', 'single_pick', 'singles_basket',
+  'three_odds_enhanced', 'halves_10', 'value_picks', 'clean_sheet',
+  'ev_plus_six', 'xg_10', 'nonsenior', 'overnight', 'oracle_best_40',
+  'goat_best_40', 'oracle_goat_best_40', 'agreement_best_40',
+  'arbiter_best_40',
+]);
+const ADOPTED_ROW_STATUSES = new Set([
+  'booked', 'empty', 'short', 'alias', 'benchmark', 'print-only',
+  'shadow-stripped', 'not-live', 'unknown-stripped', 'retired-stripped',
+]);
+const UNAVAILABLE_FIELDS = new Set(['probability', 'lowerBoundEv', 'story']);
+const lagosDate = (ms) => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
+  day: '2-digit',
+}).format(new Date(ms));
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -38,29 +67,60 @@ export function frontendEvidence(source = {}) {
   const sections = arr(s.sections);
   const motion = obj(s.mobile_motion);
   const categories = arr(s.adopted_categories);
+  const statuses = arr(s.adopted_statuses);
   const missingFields = arr(s.unavailable_missing_fields);
+  const capturedMs = typeof motion.captured_at === 'string'
+    ? Date.parse(motion.captured_at) : NaN;
+  const nowMs = Date.now();
   return {
-    featured12_first: sections[0] === 'featured12'
-      && sections.indexOf('adopted51') > 0,
-    // Count alone never passes: the caller must name 51 unique
-    // adopted categories in contract order beside the count.
+    // Exact section order only. The caller derives this from
+    // visible containers and a bound featured renderer; a bare
+    // section list with extra or reordered entries earns nothing.
+    featured12_first: sections.length === 2
+      && sections[0] === 'featured12'
+      && sections[1] === 'adopted51'
+      && s.featured_renderer_bound === true,
+    // Scaffold alone never passes: exact categories in contract
+    // order, lawful row statuses, at least one booked row, a
+    // generation-bound board dated today in Nigerian time, and a
+    // bound adopted renderer. Thin rows may ship empty or short;
+    // an empty hand-made board has no booked row and fails here.
     adopted51_rows: s.adopted_rows === ADOPTED_CATEGORY_ROWS
       && categories.length === ADOPTED_CATEGORY_ROWS
-      && categories.every(nonEmptyString)
-      && new Set(categories).size === ADOPTED_CATEGORY_ROWS,
+      && categories.every((c, i) => c === ADOPTED_51_CATEGORIES[i])
+      && statuses.length === ADOPTED_CATEGORY_ROWS
+      && statuses.every((status) => ADOPTED_ROW_STATUSES.has(status))
+      && statuses.includes('booked')
+      && nonEmptyString(s.generation_id)
+      && s.board_date === lagosDate(nowMs)
+      && s.adopted_renderer_bound === true,
     // Booleans alone never pass: the device proof artefact must
-    // carry its bound head, capture time and mobile viewport.
+    // carry its bound head, producer, source, record and content
+    // hash, captured today in Nigerian time and not in the
+    // future beyond a small clock skew.
     mobile_motion: motion.mobile_proven === true
       && motion.reduced_motion_respected === true
+      && motion.motion_pause_exercised === true
       && nonEmptyString(motion.head)
-      && nonEmptyString(motion.captured_at)
+      && nonEmptyString(motion.producer_id)
+      && nonEmptyString(motion.source_id)
+      && nonEmptyString(motion.record_id)
+      && typeof motion.artefact_sha256 === 'string'
+      && /^[0-9a-f]{64}$/.test(motion.artefact_sha256)
+      && Number.isFinite(capturedMs)
+      && capturedMs <= nowMs + 5 * 60 * 1000
+      && lagosDate(capturedMs) === lagosDate(nowMs)
       && Number.isInteger(motion.viewport_width)
       && motion.viewport_width >= 240
       && motion.viewport_width <= 480,
+    // Only the recorded explanation fields count, named inside
+    // the exact unavailable note. A trivial invented field name
+    // inside arbitrary text earns nothing.
     unavailable_verbatim: nonEmptyString(s.unavailable_text)
-      && s.unavailable_text.includes('Not publicly available')
+      && s.unavailable_text.includes(
+        "Not publicly available in today's bundle:")
       && missingFields.length > 0
-      && missingFields.every((m) => nonEmptyString(m)
+      && missingFields.every((m) => UNAVAILABLE_FIELDS.has(m)
         && s.unavailable_text.includes(m)),
   };
 }

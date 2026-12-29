@@ -2,8 +2,8 @@
 // Purpose: prove featured 12 first, adopted 51 rows, mobile motion
 // and unavailable verbatim from observed artefacts, never asserted
 // booleans. The board must be the real loaded board for today in
-// Nigerian time, bound by date and source to what the closeout
-// caller expected; a withheld, stale or hand-made board fails
+// Nigerian time, bound by date, source and generation to what
+// the closeout caller expected; a withheld, stale or hand-made board fails
 // closed by name. Featured order is derived from the subscriber
 // files on disk, so until a featured renderer exists in index.html
 // and app.js that proof stays missing by name. Mobile motion needs
@@ -30,16 +30,21 @@ const lagosDate = (ms) => new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 }).format(new Date(ms));
 
-// Board binding, same rule as the dashboard caller: date today in
-// Africa/Lagos, status published, source named, and both matching
-// the binding the closeout caller expected from the real board.
+// Board binding: date today in Africa/Lagos, status published,
+// source and generation named, and all matching the binding the
+// closeout caller expected from an independent operator record.
+// Date and source alone cannot tell a republished board from the
+// expected one, so generation is part of the binding.
 function boardBinding(board, expected, nowMs) {
   const b = obj(board);
   const e = obj(expected);
+  const generation = b.generationId || b.generation_id
+    || b.board_generation || obj(b.freeTrialClaim).generationId;
   const binding = {
     board_date: typeof b.date === 'string' ? b.date : null,
     board_status: typeof b.status === 'string' ? b.status : null,
     source_id: nonEmpty(b.source) ? b.source : null,
+    generation_id: nonEmpty(generation) ? generation : null,
     expected_date: lagosDate(nowMs),
     bound: false,
     reason: null,
@@ -52,8 +57,11 @@ function boardBinding(board, expected, nowMs) {
     binding.reason = 'board_not_published';
   } else if (!binding.source_id) {
     binding.reason = 'board_source_missing';
+  } else if (!binding.generation_id) {
+    binding.reason = 'board_generation_missing';
   } else if (e.board_date !== binding.board_date
-    || e.source_id !== binding.source_id) {
+    || e.source_id !== binding.source_id
+    || e.generation_id !== binding.generation_id) {
     binding.reason = 'board_binding_mismatch';
   } else {
     binding.bound = true;
@@ -61,15 +69,38 @@ function boardBinding(board, expected, nowMs) {
   return binding;
 }
 
-// Rendered section order from subscriber markup. A featured
-// container must appear before the adopted board slips container.
-// Exported pure so the order rule is testable without pretending
-// the current markup has a featured section it does not have.
+// Comments never count as proof. Markup and script are read with
+// comments stripped, and a hidden container earns no section.
+const stripHtmlComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
+const stripJsComments = (text) => text
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+
+function visibleContainerAt(html, idPattern) {
+  const tagPattern = new RegExp(
+    `<[^>]+(?:id=["'](?:${idPattern})["']`
+    + `|data-section=["'](?:${idPattern})["'])[^>]*>`, 'i');
+  const match = tagPattern.exec(html);
+  if (!match) return -1;
+  const tag = match[0];
+  if (/\shidden(?:\s|=|>)/i.test(tag)
+    || /aria-hidden=["']true["']/i.test(tag)
+    || /style=["'][^"']*display\s*:\s*none/i.test(tag)
+    || /style=["'][^"']*visibility\s*:\s*hidden/i.test(tag)) {
+    return -1;
+  }
+  return match.index;
+}
+
+// Rendered section order from subscriber markup. A visible
+// featured container must appear before the visible adopted
+// board slips container. Exported pure so the order rule is
+// testable without pretending the current markup has a featured
+// section it does not have.
 export function parseRenderedSections(html) {
-  const text = typeof html === 'string' ? html : '';
-  const featuredAt = text.search(
-    /id=["'](?:featured12|featuredSlips)["']|data-section=["']featured12["']/);
-  const adoptedAt = text.search(/id=["']boardSlips["']/);
+  const text = stripHtmlComments(typeof html === 'string' ? html : '');
+  const featuredAt = visibleContainerAt(text, 'featured12|featuredSlips');
+  const adoptedAt = visibleContainerAt(text, 'boardSlips');
   const sections = [];
   if (featuredAt >= 0 && adoptedAt >= 0) {
     sections.push(...(featuredAt < adoptedAt
@@ -82,8 +113,29 @@ export function parseRenderedSections(html) {
   return sections;
 }
 
-// Observe the subscriber files on disk. Featured proof needs both
-// the container order and a renderer reference in app.js. Motion
+// A renderer is bound only when live code assigns rendered
+// featured rows into the featured container from the board
+// featured section, with a named empty state. A comment, a dead
+// string or a bare featured word earns nothing.
+export function featuredRendererBound(js) {
+  const code = stripJsComments(typeof js === 'string' ? js : '');
+  const assigns = /(?:\$\(\s*['"](?:featured12|featuredSlips)['"]\s*\)|getElementById\(\s*['"](?:featured12|featuredSlips)['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*/.test(code);
+  const consumes = /\b\w+\.(?:featured12|featuredSlips)\b/.test(code);
+  const emptyState = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i
+    .test(code);
+  return assigns && consumes && emptyState;
+}
+
+// The adopted renderer is bound only when live code assigns the
+// board51 rows into the board slips container.
+export function adoptedRendererBound(js) {
+  const code = stripJsComments(typeof js === 'string' ? js : '');
+  return /(?:\$\(\s*['"]boardSlips['"]\s*\)|getElementById\(\s*['"]boardSlips['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*\bboard51\b/
+    .test(code);
+}
+
+// Observe the subscriber files on disk. Featured proof needs the
+// visible container order and a bound renderer in app.js. Motion
 // code presence is recorded separately and never counts alone.
 function observeSubscriberFiles() {
   const read = (name) => {
@@ -95,17 +147,23 @@ function observeSubscriberFiles() {
   const css = read('app.css');
   return {
     sections: parseRenderedSections(html),
-    featured_renderer_present: /featured12|featuredSlips/.test(js),
+    featured_renderer_present: featuredRendererBound(js),
+    adopted_renderer_present: adoptedRendererBound(js),
     motion_code_present: css.includes('prefers-reduced-motion')
       && js.includes('motionPause'),
   };
 }
 
-// Mobile proof artefact binding: exact expected head, captured
-// today in Nigerian time, a real mobile viewport, reduced motion
-// respected, the pause control exercised, and a named source.
-function mobileProofBinding(proof, expectedHead, nowMs) {
+// Mobile proof artefact binding: exact expected head, producer
+// and source supplied independently by the closeout caller, a
+// record identity and content hash, captured today in Nigerian
+// time and not in the future, a real mobile viewport, reduced
+// motion respected and the pause control exercised. A hand-made
+// object with invented fields and no expected producer or source
+// binding earns nothing.
+function mobileProofBinding(proof, expected, nowMs) {
   const p = obj(proof);
+  const e = obj(expected);
   const capturedMs = typeof p.captured_at === 'string'
     ? Date.parse(p.captured_at) : NaN;
   const binding = {
@@ -114,15 +172,31 @@ function mobileProofBinding(proof, expectedHead, nowMs) {
     viewport_width: Number.isInteger(p.viewport_width)
       ? p.viewport_width : null,
     source_id: nonEmpty(p.source_id) ? p.source_id : null,
+    producer_id: nonEmpty(p.producer_id) ? p.producer_id : null,
+    record_id: nonEmpty(p.record_id) ? p.record_id : null,
+    artefact_sha256: typeof p.artefact_sha256 === 'string'
+      && /^[0-9a-f]{64}$/.test(p.artefact_sha256)
+      ? p.artefact_sha256 : null,
     bound: false,
     reason: null,
   };
   if (!p || Object.keys(p).length === 0) {
     binding.reason = 'mobile_proof_artefact_missing';
-  } else if (!nonEmpty(expectedHead) || binding.head !== expectedHead) {
+  } else if (!nonEmpty(e.head) || binding.head !== e.head) {
     binding.reason = 'mobile_proof_head_mismatch';
-  } else if (!Number.isFinite(capturedMs)
-    || lagosDate(capturedMs) !== lagosDate(nowMs)) {
+  } else if (!nonEmpty(e.producer_id)
+    || binding.producer_id !== e.producer_id) {
+    binding.reason = 'mobile_proof_producer_mismatch';
+  } else if (!nonEmpty(e.source_id)
+    || binding.source_id !== e.source_id) {
+    binding.reason = 'mobile_proof_source_mismatch';
+  } else if (!binding.record_id || !binding.artefact_sha256) {
+    binding.reason = 'mobile_proof_record_unbound';
+  } else if (!Number.isFinite(capturedMs)) {
+    binding.reason = 'mobile_proof_stale';
+  } else if (capturedMs > nowMs + 5 * 60 * 1000) {
+    binding.reason = 'mobile_proof_future';
+  } else if (lagosDate(capturedMs) !== lagosDate(nowMs)) {
     binding.reason = 'mobile_proof_stale';
   } else if (!binding.viewport_width
     || binding.viewport_width < 240 || binding.viewport_width > 480) {
@@ -130,8 +204,6 @@ function mobileProofBinding(proof, expectedHead, nowMs) {
   } else if (p.reduced_motion_respected !== true
     || p.motion_pause_exercised !== true) {
     binding.reason = 'mobile_proof_motion_unproven';
-  } else if (!binding.source_id) {
-    binding.reason = 'mobile_proof_source_missing';
   } else {
     binding.bound = true;
   }
@@ -140,15 +212,26 @@ function mobileProofBinding(proof, expectedHead, nowMs) {
 
 const emptySource = () => ({
   sections: [],
+  featured_renderer_bound: false,
   adopted_rows: 0,
   adopted_categories: [],
+  adopted_statuses: [],
+  adopted_renderer_bound: false,
+  board_date: null,
+  generation_id: null,
   mobile_motion: {
     mobile_proven: false, reduced_motion_respected: false,
-    head: null, captured_at: null, viewport_width: null,
+    motion_pause_exercised: false,
+    head: null, producer_id: null, source_id: null, record_id: null,
+    artefact_sha256: null, captured_at: null, viewport_width: null,
   },
   unavailable_text: null,
   unavailable_missing_fields: [],
 });
+const ADOPTED_ROW_STATUSES = new Set([
+  'booked', 'empty', 'short', 'alias', 'benchmark', 'print-only',
+  'shadow-stripped', 'not-live', 'unknown-stripped', 'retired-stripped',
+]);
 
 // Observe the frontend source artefacts. A failed check yields a
 // source shape the producer rejects, never a caller-asserted pass.
@@ -156,13 +239,17 @@ export function observeFrontendSource(options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const binding = boardBinding(options.board, options.expectedBoard, nowMs);
   const files = observeSubscriberFiles();
-  const mobile = mobileProofBinding(
-    options.mobileProof, options.expectedHead, nowMs);
+  const mobile = mobileProofBinding(options.mobileProof, {
+    head: options.expectedHead,
+    producer_id: options.expectedMobileProducer,
+    source_id: options.expectedMobileSource,
+  }, nowMs);
   const checks = {
     board_bound: binding.bound,
     featured12_first: false,
     featured_renderer_present: files.featured_renderer_present,
     adopted51_rows: false,
+    adopted_renderer_present: files.adopted_renderer_present,
     mobile_motion: false,
     motion_code_present: files.motion_code_present,
     unavailable_verbatim: false,
@@ -178,11 +265,21 @@ export function observeFrontendSource(options = {}) {
   const paid = boardForTier(options.board, 'odogwu');
   const rows = arr(paid.board51);
   const categories = rows.map((r) => obj(r).category);
+  const statuses = rows.map((r) => obj(r).status);
   const expectedCategories = BOARD_51_DEFS.map((d) => d.category);
+  // Scaffold alone earns nothing: exact categories, lawful
+  // statuses, real fixtures, at least one booked row carrying a
+  // code, a load link and legs, and the bound adopted renderer.
   checks.adopted51_rows = paid.access === 'full'
     && categories.length === expectedCategories.length
     && categories.every((c, i) => c === expectedCategories[i])
-    && rows.every((r) => nonEmpty(obj(r).status));
+    && statuses.every((status) => ADOPTED_ROW_STATUSES.has(status))
+    && arr(paid.fixtures).length > 0
+    && rows.some((r) => obj(r).status === 'booked'
+      && nonEmpty(obj(r).code)
+      && nonEmpty(obj(r).loadUrl)
+      && Number.isInteger(obj(r).legs) && obj(r).legs > 0)
+    && files.adopted_renderer_present;
 
   checks.featured12_first = files.sections[0] === 'featured12'
     && files.sections.indexOf('adopted51') > 0
@@ -192,7 +289,7 @@ export function observeFrontendSource(options = {}) {
     .map((f) => obj(obj(f).explanation))
     .find((e) => arr(e.missing).length > 0
       && nonEmpty(e.note)
-      && e.note.includes('Not publicly available')
+      && e.note.includes("Not publicly available in today's bundle:")
       && arr(e.missing).every((m) => e.note.includes(m)));
   checks.unavailable_verbatim = Boolean(unavailable);
 
@@ -200,12 +297,24 @@ export function observeFrontendSource(options = {}) {
 
   const source = {
     sections: checks.featured12_first ? files.sections : [],
+    featured_renderer_bound: checks.featured12_first,
     adopted_rows: checks.adopted51_rows ? categories.length : 0,
     adopted_categories: checks.adopted51_rows ? categories : [],
+    adopted_statuses: checks.adopted51_rows ? statuses : [],
+    adopted_renderer_bound: checks.adopted51_rows
+      && files.adopted_renderer_present,
+    board_date: binding.board_date,
+    generation_id: binding.generation_id,
     mobile_motion: {
       mobile_proven: checks.mobile_motion,
       reduced_motion_respected: checks.mobile_motion,
+      motion_pause_exercised: checks.mobile_motion,
       head: checks.mobile_motion ? mobile.head : null,
+      producer_id: checks.mobile_motion ? mobile.producer_id : null,
+      source_id: checks.mobile_motion ? mobile.source_id : null,
+      record_id: checks.mobile_motion ? mobile.record_id : null,
+      artefact_sha256: checks.mobile_motion
+        ? mobile.artefact_sha256 : null,
       captured_at: checks.mobile_motion ? mobile.captured_at : null,
       viewport_width: checks.mobile_motion
         ? mobile.viewport_width : null,
