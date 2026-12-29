@@ -361,8 +361,18 @@ def main():
     if binding_error:
         print("FAIL: %s" % binding_error)
         return 1
-    modules = [os.path.splitext(os.path.basename(p))[0]
-               for p in glob.glob(os.path.join(HERE, "test_*.py"))]
+    modules = sorted(os.path.splitext(os.path.basename(p))[0]
+               for p in glob.glob(os.path.join(HERE, "test_*.py")))
+    # CI matrix sharding: GOAT_SUITE_SHARD=i/n runs every n-th module
+    # starting at i, so parallel hosted jobs cover the suite once.
+    shard_spec = os.environ.get("GOAT_SUITE_SHARD", "").strip()
+    if shard_spec:
+        try:
+            idx, total = (int(x) for x in shard_spec.split("/", 1))
+            assert 0 <= idx < total
+        except (ValueError, AssertionError):
+            print("FAIL: bad GOAT_SUITE_SHARD %r" % shard_spec); return 1
+        modules = modules[idx::total]
     jobs = _jobs()
     # Execution-start marker: acceptance.py starts its 900s clock here,
     # not while this run is still queued behind the suite lock.
@@ -445,7 +455,7 @@ def main():
 
     ok = (not totals["failures"] and not totals["errors"]
           and not totals["unexpectedSuccesses"])
-    if totals["testsRun"] < MIN_TESTS_RUN:
+    if not shard_spec and totals["testsRun"] < MIN_TESTS_RUN:
         print("FAIL: only %d tests ran (floor %d) -- "
               "discovery or guards may have skipped the suite"
               % (totals["testsRun"], MIN_TESTS_RUN))
