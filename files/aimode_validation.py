@@ -300,6 +300,39 @@ def validate_xg_record(record, *, expected_team, competition=None,
     named_team = record.get("team")
     if not same_team(expected_team, named_team, aliases):
         reasons.append("wrong_team")
+    # Lane 6022: goals_estimate with null rates and totals is
+    # explicit unavailable for measured expected goals. The kind
+    # stays goals_estimate in audit. It never becomes a measured
+    # figure and never quarantines for the nulls the template
+    # invited. Wrong team or fenced text still quarantines.
+    _kind = _fold(record.get("metric_kind") or requested_kind).replace(
+        " ", "_")
+    _basis = _fold(record.get("basis"))
+    _goals_basis = _kind in {
+        "goals_estimate", "goals", "goals_scored"} or \
+        "goals scored" in _basis or "goals conceded" in _basis
+    if requested_kind == "measured_xg" and _goals_basis \
+            and not reasons and not any(
+                record.get(flag) for flag in (
+                    "identity_flag", "source_flag", "matches_flag",
+                    "conflict", "xg_conflict", "flag", "note")) \
+            and all(
+                record.get(field) is None for field in (
+                    "xg_for", "xgf", "xg_for_per_match",
+                    "xgf_per_match", "xg_against", "xga",
+                    "xg_against_per_match", "xga_per_match",
+                    "xg_for_total", "xgf_total", "total_xg_for",
+                    "xg_for_season_total", "xg_against_total",
+                    "xga_total", "total_xg_against",
+                    "xg_against_season_total")):
+        return {
+            "status": "unavailable",
+            "reasons": [
+                "explicit_unavailable:goals_estimate_no_measured_xg"],
+            "payload": None,
+            "audit": {"named_team": named_team,
+                      "metric_kind": "goals_estimate",
+                      "answer_hash": answer_hash(record)}}
     if not str(record.get("competition") or "").strip():
         reasons.append("competition_missing")
     elif not _competition_matches(competition,

@@ -32,22 +32,39 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from aimode_validation import PREFERRED_SOURCE_DOMAINS as _PREFERRED
+
+# Canonical kinds only, lane 6012: the validator judges
+# measured_xg, goals_estimate and unavailable. The old template
+# asked for xg_basis expected_goals, a legacy spelling answers
+# then stated verbatim, and free text competition names the
+# validator rightly mismatched against the queue competition.
+# The template now demands the exact queue competition string,
+# the canonical metric_kind, and source team pages on the
+# validator preferred domains, one source of truth for the list.
 QUERY_TEMPLATE = (
     "{team} ({league}) football expected goals: what are {team}'s "
     "expected goals for and against per match this season in "
     "{league}, and over how many matches? Reply with only a JSON "
-    "object: {{\"team\": \"{team}\", \"competition\": competition name, "
+    "object: {{\"team\": \"{team}\", \"competition\": \"{league}\", "
     "\"season\": season label, \"matches_sample\": matches the rates "
     "cover, \"xg_for_per_match\": number or null, "
     "\"xg_against_per_match\": number or null, "
     "\"xg_for_total\": season total or null, "
     "\"xg_against_total\": season total or null, "
-    "\"xg_basis\": \"expected_goals\" or \"unavailable\", "
+    "\"metric_kind\": \"measured_xg\" if the figures are measured "
+    "expected goals, \"goals_estimate\" if only goals figures "
+    "exist, or \"unavailable\", "
     "\"as_of\": date the source data is current to, YYYY-MM-DD, "
     "\"source_urls\": [urls the figures come from]}}. "
+    "Cite team pages on preferred source domains "
+    + ", ".join(_PREFERRED) +
+    " in source_urls, and no other addresses. "
     "Use expected goals figures only, never goals scored. "
+    "If only goals figures exist, set metric_kind to "
+    "\"goals_estimate\" and the rates and totals to null. "
     "If no expected goals data exists for this team, set "
-    "xg_basis to \"unavailable\" and the rates to null. "
+    "metric_kind to \"unavailable\" and the rates to null. "
     "Do not estimate."
 )
 
@@ -255,9 +272,6 @@ def parse_answer(text, expected_team):
     if not isinstance(obj, dict):
         return None, ["no JSON object in answer"]
     basis_kinds = _stated_basis_kinds(obj)
-    if basis_kinds and set(basis_kinds) == {"unavailable"}:
-        return None, ["unavailable: answer states no expected goals "
-                      "data exists for this team"]
     # Identity quarantine: a source slug or page that does not
     # match the listed team (batch 1, 24 Dec 2026: Zed FC figures
     # sourced from an fc-masr page) never enters until identity
@@ -280,6 +294,44 @@ def parse_answer(text, expected_team):
     # stated basis stays legacy: no proof is invented here, and
     # the boundary names it metric_kind_missing downstream.
     basis_kind = basis_kinds[0] if len(set(basis_kinds)) == 1 else None
+    named = obj.get("team") or ""
+    # Lane 6022: the template invites goals_estimate with null
+    # rates and totals when only goals figures exist. That answer
+    # states measured expected goals are unavailable. It closes
+    # as explicit unavailable, never as a quarantine, and never
+    # as a goals figure relabelled measured. A stated rate or
+    # total, a wrong team, or an identity flag still quarantines.
+    _rate_total_fields = (
+        "xg_for_per_match", "xgf_per_match", "xg_for", "xgf",
+        "xg_against_per_match", "xga_per_match", "xg_against",
+        "xga", "xg_for_total", "xgf_total", "total_xg_for",
+        "xg_for_season_total", "xg_against_total", "xga_total",
+        "total_xg_against", "xg_against_season_total")
+    # Lane 6058: no unavailable close before team identity and
+    # every recorded flag are judged. Canonical metric_kind and
+    # basis unavailable beside a stated figure quarantines with
+    # no stamp. Sole legacy xg_basis unavailable keeps its named
+    # unavailable reason parser-side while the boundary
+    # quarantines beside the stated figure.
+    _flagged = any(obj.get(flag) for flag in (
+        "identity_flag", "source_flag", "matches_flag",
+        "conflict", "xg_conflict", "flag", "note"))
+    _null_figures = all(
+        obj.get(field) is None for field in _rate_total_fields)
+    if basis_kind == "unavailable" and not _flagged \
+            and _same_team(expected_team, named) \
+            and (_null_figures or (
+                "xg_basis" in obj
+                and "metric_kind" not in obj
+                and "basis" not in obj)):
+        return None, ["unavailable: answer states no expected goals "
+                      "data exists for this team"]
+    if basis_kind == "goals_estimate" and not _flagged \
+            and _same_team(expected_team, named) \
+            and _null_figures:
+        return None, ["unavailable: goals_estimate states no "
+                      "measured expected goals data exists for "
+                      "this team"]
     if len(set(basis_kinds)) > 1:
         reasons.append("xg_name_conflict: basis fields state "
                        "different metric kinds; never first-wins")
@@ -291,7 +343,6 @@ def parse_answer(text, expected_team):
         reasons.append("metric_kind_mismatch: xg_basis is not "
                        "expected_goals or any recognised measured "
                        "spelling; goals figures never enter as xG")
-    named = obj.get("team") or ""
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
                        % (named, expected_team))

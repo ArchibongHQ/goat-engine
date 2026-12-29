@@ -1930,7 +1930,9 @@ def canonical_xg_names(rec):
     quarantines metric_kind_missing and unknown basis
     metric_kind_mismatch;
     legacy rows without metric proof flip on replay, named.
-    Unavailable short-circuits and never becomes zero.
+    Unavailable with null figures short-circuits and never
+    becomes zero; beside a stated figure it quarantines, with
+    the legacy xg_basis spelling keeping its named reason.
     """
     rec = rec if isinstance(rec, dict) else {}
     mapped = {}
@@ -1943,6 +1945,7 @@ def canonical_xg_names(rec):
             reasons.append("xg_name_conflict")
         mapped[canonical] = value
     kinds = []
+    kind_sources = []
     for name in ("xg_basis", "metric_kind", "basis"):
         token = _xg_kind_token(rec.get(name))
         # Free-text basis, such as a goals-scored sentence, is not
@@ -1950,6 +1953,7 @@ def canonical_xg_names(rec):
         if token is not None and (name != "basis" or token in (
                 "measured_xg", "goals_estimate", "unavailable")):
             kinds.append(token)
+            kind_sources.append(name)
     unavailable = False
     if not kinds:
         mapped["metric_kind"] = None
@@ -1957,8 +1961,33 @@ def canonical_xg_names(rec):
     elif len(set(kinds)) > 1:
         mapped["metric_kind"] = None
         reasons.append("xg_name_conflict")
-    elif kinds[0] == "unavailable":
+    elif kinds[0] == "unavailable" and not reasons and all(
+            mapped[field] is None for field in (
+                "xg_for", "xg_against", "xg_for_total",
+                "xg_against_total")):
         mapped["metric_kind"] = None
+        unavailable = True
+    elif kinds[0] == "unavailable":
+        # Lane 6058: plain unavailable beside a stated figure
+        # or a judged spelling conflict quarantines, exactly
+        # as goals estimate does. The figure is never
+        # discarded into a closure.
+        mapped["metric_kind"] = None
+        reasons.append("metric_kind_mismatch")
+        if kind_sources == ["xg_basis"]:
+            # Lane 688 legacy template spelling keeps its named
+            # unavailable reason beside quarantine; canonical
+            # metric_kind unavailable never stamps closure.
+            reasons.append("basis_unavailable_named")
+    elif kinds[0] == "goals_estimate" and not reasons and all(
+            mapped[field] is None for field in (
+                "xg_for", "xg_against", "xg_for_total",
+                "xg_against_total")):
+        # Lane 6022: null rates and totals under goals_estimate
+        # state measured expected goals are unavailable. Keep
+        # the stated kind for audit. A stated figure still goes
+        # to the validator and quarantines under its own name.
+        mapped["metric_kind"] = "goals_estimate"
         unavailable = True
     elif kinds[0] in ("measured_xg", "goals_estimate"):
         mapped["metric_kind"] = kinds[0]
@@ -2022,6 +2051,7 @@ _SAFE_REASON_CODES = frozenset({
     "season_missing", "season_mismatch",
     "sample_size_missing", "sample_size_below_3",
     "sample_size_implausible", "goals_estimate_not_measured_xg",
+    "explicit_unavailable:goals_estimate_no_measured_xg",
     "as_of_missing", "as_of_after_kickoff", "as_of_stale",
     "contradicts_reference_xg_for",
     "contradicts_reference_xg_against",
@@ -2313,8 +2343,19 @@ def validated_xg_record(record, expected_team, kickoff=None,
     mapped, map_reasons, unavailable = canonical_xg_names(rec)
     reasons.extend(map_reasons)
     if unavailable:
-        return None, sorted(set(
-            str(r) for r in reasons + ["basis_unavailable_named"]))
+        # Lane 6058: team identity is judged before any
+        # unavailable close. A wrong team answer never closes
+        # the expected team unit, and an unavailable reason
+        # never stands beside a quarantine reason.
+        if rec.get("team") and not val.same_team(
+                expected_team, rec.get("team"), aliases):
+            reasons.append("wrong_team")
+        if reasons:
+            return None, sorted(set(str(r) for r in reasons))
+        if mapped.get("metric_kind") == "goals_estimate":
+            return None, [
+                "explicit_unavailable:goals_estimate_no_measured_xg"]
+        return None, ["basis_unavailable_named"]
     candidate = {
         "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
@@ -2469,7 +2510,15 @@ def validated_xg_record(record, expected_team, kickoff=None,
         competition=expected_competition or competition,
         season=expected_season or season, existing=existing,
         reference=reference, aliases=aliases)
-    reasons.extend(verdict.get("reasons") or [])
+    _verdict_reasons = verdict.get("reasons") or []
+    if reasons:
+        # Lane 6058: a stated string or alias figure judged
+        # above quarantines. The validator closure on the
+        # nulled candidate must not ride beside it.
+        _verdict_reasons = [
+            r for r in _verdict_reasons
+            if not str(r).startswith("explicit_unavailable")]
+    reasons.extend(_verdict_reasons)
     if verdict.get("status") == "not_needed_existing" and not reasons:
         return None, ["not_needed_existing"]
     if reasons or verdict.get("status") != "accepted":
@@ -2608,6 +2657,12 @@ def _xg_explicit_unavailable_reasons(answer, parsed_record,
     Only an unavailable basis, an unavailable validator reason
     or plain unavailable wording earns this class.
     """
+    # Lane 6058: quarantine reasons stand. Raw unavailable
+    # wording never stamps closure over a quarantined answer.
+    _reasons = _xg_reason_list(reasons, "")
+    if any("unavailable" not in reason.lower()
+           for reason in _reasons):
+        return []
     out = []
     if isinstance(parsed_record, dict):
         basis = str(parsed_record.get("xg_basis")
@@ -2615,7 +2670,7 @@ def _xg_explicit_unavailable_reasons(answer, parsed_record,
                     or parsed_record.get("status") or "").lower()
         if "unavailable" in basis:
             out.append("explicit_unavailable:xg_basis_unavailable")
-    for reason in _xg_reason_list(reasons, ""):
+    for reason in _reasons:
         if "unavailable" in reason.lower():
             out.append("explicit_unavailable:" + reason)
     text = str(answer or "").lower()
@@ -2825,6 +2880,14 @@ def collect_xg(teams, structured_table, cache_path: Path,
                     break
                 route_validator_reasons = _xg_reason_list(_why, "")
                 validator_reasons.extend(route_validator_reasons)
+                if any("unavailable" not in reason.lower()
+                       for reason in route_validator_reasons):
+                    # Lane 6058: validator quarantine retracts
+                    # the phrase stamp taken before it spoke.
+                    unavailable_reasons = [
+                        reason for reason in unavailable_reasons
+                        if reason not in route_unavailable]
+                    route_unavailable = []
                 route_unavailable = list(dict.fromkeys(
                     route_unavailable
                     + _xg_explicit_unavailable_reasons(
@@ -3621,31 +3684,139 @@ def _nested_value(value):
     return value
 
 
+_UNKNOWN_REFEREE_NAMES = {
+    "", "unknown", "none", "n a", "na", "tbc", "tbd",
+    "not announced", "not publicly announced",
+    "referee unknown", "referee not announced",
+    "referee not publicly announced"}
+
+
+def _known_referee_name(value):
+    """A stated referee name, or None for an unknown placeholder."""
+    value = _nested_value(value)
+    if isinstance(value, dict):
+        for key in ("name", "referee", "referee_livescore",
+                    "referee_gismo", "value"):
+            name = _known_referee_name(value.get(key))
+            if name:
+                return name
+        return None
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.strip().split())
+    folded = " ".join(re.sub(r"[^a-z0-9 ]", " ", name.lower()).split())
+    return name if folded not in _UNKNOWN_REFEREE_NAMES else None
+
+
+def _injuries_present(value) -> bool:
+    """True only for stated injuries data, never for unknown.
+
+    Lane 6022: unknown, an unknown status, unknown sides and
+    empty side lists are missing data. They queue the shared
+    query. Explicit none reported, a found or listed status, a
+    named player list, or both sides stated counts as present.
+    """
+    value = _nested_value(value)
+    if isinstance(value, str):
+        folded = " ".join(
+            re.sub(r"[^a-z0-9 ]", " ", value.lower()).split())
+        return folded not in {
+            "", "unknown", "none", "n a", "na", "tbc", "tbd",
+            "not announced", "not publicly announced",
+            "injuries unknown"}
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(
+            _injuries_present(item) if isinstance(item, str)
+            else item not in (None, "", [], {})
+            for item in value)
+    if not isinstance(value, dict) or not value:
+        return False
+    status = str(value.get("status") or "").strip().lower()
+    if status in ("found", "listed", "none_reported"):
+        return True
+    if status == "unknown":
+        return False
+    if "home" in value or "away" in value:
+        return (_injuries_present(value.get("home"))
+                and _injuries_present(value.get("away")))
+    if "home_injuries" in value or "away_injuries" in value:
+        sides = []
+        for side in ("home", "away"):
+            side_status = str(
+                value.get(side + "_status") or "").strip().lower()
+            players = value.get(side + "_injuries")
+            sides.append(
+                side_status in ("found", "listed", "none_reported")
+                or _injuries_present(players))
+        return all(sides)
+    if "players" in value:
+        return _injuries_present(value.get("players"))
+    return any(item not in (None, "", [], {})
+               for item in value.values())
+
+
 def referee_injuries_gap(event) -> dict:
-    """Referee or injuries fields missing from acquired data."""
+    """Referee, card average or injuries missing from acquired data.
+
+    Lane 6012: the card average is its own field. A referee name
+    with no average, or a zero average placeholder, queued zero
+    times before because this check read name and injuries only.
+    Unknown average stays unknown and queues the shared query.
+    Lane 6022: unknown referee names, an average with no name,
+    and unknown injuries also queue. A numeric string average
+    counts present here, matching gap detection.
+    """
     event = event if isinstance(event, dict) else {}
     enrichment = event.get("enrichment") or {}
     inner = enrichment.get("enrichment") or {} if isinstance(
         enrichment, dict) else {}
-    referee = event.get("referee")
-    if not referee and isinstance(inner, dict):
-        block = inner.get("referee") or {}
-        if isinstance(block, dict):
-            referee = (_nested_value(block.get("referee")) or
-                       _nested_value(block.get("referee_livescore")) or
-                       _nested_value(block.get("referee_gismo")))
+    referee = None
+    for cand in (event.get("referee"),
+                 inner.get("referee") if isinstance(inner, dict)
+                 else None,
+                 enrichment.get("referee")
+                 if isinstance(enrichment, dict) else None):
+        referee = _known_referee_name(cand)
+        if referee:
+            break
+    def _avg_from(block):
+        if not isinstance(block, dict):
+            return None
+        for key in ("cards_per_match", "cards_avg", "avg_cards",
+                    "avgYellowCards"):
+            value = _nested_value(block.get(key))
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, str):
+                try:
+                    value = float(value.strip())
+                except ValueError:
+                    continue
+            if (isinstance(value, (int, float))
+                    and 0 < value < float("inf")):
+                return value
+        return None
+    card_avg = _avg_from(event.get("referee"))
+    if card_avg is None and isinstance(inner, dict):
+        card_avg = _avg_from(inner.get("referee"))
+    if card_avg is None and isinstance(enrichment, dict):
+        prep = enrichment.get("livescore_prep") or {}
+        if isinstance(prep, dict):
+            card_avg = _avg_from(prep.get("referee_avg"))
     injuries = event.get("injuries")
-    if injuries in (None, "", [], {}):
-        injuries = enrichment.get("injuries") if isinstance(
-            enrichment, dict) else None
-    if injuries in (None, "", [], {}):
+    if not _injuries_present(injuries) and isinstance(
+            enrichment, dict):
+        injuries = enrichment.get("injuries")
+    if not _injuries_present(injuries):
         stats = event.get("stats") or {}
         injuries = stats.get("stats_season_injuries") if isinstance(
             stats, dict) else None
     reasons = []
     if not referee:
         reasons.append("referee_missing")
-    if injuries in (None, "", [], {}):
+    if card_avg is None:
+        reasons.append("referee_card_avg_missing")
+    if not _injuries_present(injuries):
         reasons.append("injuries_missing")
     return {"gap": bool(reasons), "severity": len(reasons),
             "reasons": reasons}

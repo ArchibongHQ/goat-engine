@@ -162,26 +162,61 @@ def _xg_present(event, enrich, side):
     return "missing"
 
 
+_UNKNOWN_REFEREE_NAMES = {
+    "", "unknown", "none", "n a", "na", "tbc", "tbd",
+    "not announced", "not publicly announced",
+    "referee unknown", "referee not announced",
+    "referee not publicly announced"}
+
+
+def _known_referee_name(value):
+    """A stated referee name, or None for an unknown placeholder."""
+    if isinstance(value, dict):
+        for key in ("name", "referee", "referee_livescore",
+                    "referee_gismo", "value"):
+            name = _known_referee_name(value.get(key))
+            if name:
+                return name
+        return None
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.strip().split())
+    folded = " ".join(_fold(name))
+    return name if folded not in _UNKNOWN_REFEREE_NAMES else None
+
+
 def _referee_name(event, enrich):
+    # Lane 6022: unknown and not publicly announced are missing
+    # names, never present names. An average-only record queues
+    # for the name in this producer and the shared producer.
     for cand in (_get(event, "referee", "name"),
+                 _get(event, "referee"),
                  _get(enrich, "enrichment", "referee", "referee"),
+                 _get(enrich, "enrichment", "referee"),
                  _get(enrich, "referee", "name"),
+                 _get(enrich, "referee"),
                  _get(event, "stats", "match_info", "data", "referee", "name"),
-                 _get(enrich, "livescore", "referee", "name")):
-        if isinstance(cand, dict):
-            cand = cand.get("name") or cand.get("value")
-        if cand:
-            return cand
+                 _get(event, "stats", "match_info", "data", "referee"),
+                 _get(enrich, "livescore", "referee", "name"),
+                 _get(enrich, "livescore", "referee")):
+        name = _known_referee_name(cand)
+        if name:
+            return name
     return None
 
 
 def _referee_avg(event, enrich):
+    # Lane 6012: a zero average is a placeholder, never a measured
+    # card average. Unknown stays unknown and the field queues.
     for cand in (_get(event, "referee", "cards_per_match"),
+                 _get(event, "referee", "cards_avg"),
                  _get(enrich, "livescore_prep", "referee_avg", "cards_per_match"),
                  _get(enrich, "livescore_prep", "referee_avg", "avg_cards"),
                  _get(enrich, "enrichment", "referee", "cards_per_match")):
-        if _num(cand) is not None:
-            return _num(cand)
+        value = _num(cand)
+        if value is not None and value > 0 and not isinstance(
+                cand, bool):
+            return value
     return None
 
 
