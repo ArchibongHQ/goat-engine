@@ -265,7 +265,7 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_against_per_match": 1.1,
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
-                      "as_of": "2026-12-29",
+                      "as_of": "2026-12-28",
                       "source_urls": ["https://footystats.org/clubs/team-a"]}
             answer_b = dict(answer, team="Team B",
                             source_urls=[
@@ -305,7 +305,7 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_against_per_match": 1.1,
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
-                      "as_of": "2026-12-29",
+                      "as_of": "2026-12-28",
                       "source_urls": ["https://footystats.org/clubs/team-a"]}
             with open(os.path.join(
                     run_dir, "aimode_shard1_evidence.json"), "w") as h:

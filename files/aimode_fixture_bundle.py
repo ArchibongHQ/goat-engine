@@ -19,9 +19,20 @@ import re
 SEASON = "2026/27"
 RATE_FIELDS = ("shots_on_target_for_against", "big_chances_for_against",
                "shots_for_against", "corners_for_against")
-PREFERRED = ("soccerway.com, playmakerstats.com, zerozero.pt, "
-             "besoccer.com, futbol24.com, sofascore.com, "
-             "flashscore.com, fotmob.com")
+# Team-field source allowlist, identical to the validator
+# allowlist in aimode_validation.ALLOWED_SOURCE_DOMAINS. The
+# prompt states the whole list as an only rule, never a
+# preference, so a faithful reply cannot cite a domain the
+# validator then quarantines. A test pins the two lists equal.
+TEAM_SOURCE_DOMAINS = (
+    "besoccer.com", "fbref.com", "flashscore.com",
+    "footystats.org", "fotmob.com", "futbol24.com",
+    "livescore.com", "playmakerstats.com", "soccerstats.com",
+    "soccerway.com", "sofascore.com", "sportradar.com",
+    "statbunker.com", "transfermarkt.co.uk", "transfermarkt.com",
+    "understat.com", "whoscored.com", "worldfootball.net",
+    "xg.football", "zerozero.pt")
+PREFERRED = ", ".join(TEAM_SOURCE_DOMAINS)
 
 # Canonical record shape per field, identical to the shapes the
 # existing per-field queries already request and validators read.
@@ -62,8 +73,26 @@ SCHEMAS = {
                         "ht_against": "number or null",
                         "source": "url"}],
            "status": "measured or unavailable",
-           "source_urls": ["urls"]},
-    "clean_sheets": None, "btts_rate": None,  # same shape as splits
+           "as_of": "YYYY-MM-DD", "source_urls": ["urls"]},
+    # Own shapes: the validator requires count beside rate, so
+    # the prompt must ask for both. Aliasing these to the
+    # splits shape guaranteed a faithful reply quarantined.
+    "clean_sheets": {"team": "exact team name",
+           "competition": "league", "season": SEASON,
+           "matches_sample": "number or null",
+           "clean_sheets": "number or null",
+           "clean_sheet_rate": "number 0 to 1 or null",
+           "basis": "measured or unavailable",
+           "as_of": "YYYY-MM-DD",
+           "source_urls": ["team page urls"]},
+    "btts_rate": {"team": "exact team name",
+           "competition": "league", "season": SEASON,
+           "matches_sample": "number or null",
+           "btts_count": "number or null",
+           "btts_rate": "number 0 to 1 or null",
+           "basis": "measured or unavailable",
+           "as_of": "YYYY-MM-DD",
+           "source_urls": ["team page urls"]},
     "injuries": {"status": "measured or unavailable",
            "season": SEASON,
            "referee": "name or null",
@@ -92,20 +121,89 @@ for _f in RATE_FIELDS:
                    "basis": "measured or unavailable",
                    "as_of": "YYYY-MM-DD",
                    "source_urls": ["team page urls"]}
-SCHEMAS["clean_sheets"] = SCHEMAS["btts_rate"] = SCHEMAS["home_away_splits"]
 SCHEMAS["rest_congestion"] = SCHEMAS["lineups_availability"]
+
+
+def _cutoff_as_of(fixture, pending_items):
+    """Exact as_of date every record must state, or None.
+
+    Data must sit before kickoff and exclude this fixture. A
+    date alone cannot separate before kickoff from after it on
+    the kickoff day, so when kickoff falls on or before the
+    board date the cutoff is the day before kickoff. When
+    kickoff is after the board date, the board date itself is
+    before kickoff and is the cutoff. With no board date, the
+    day before kickoff is used. With neither date stated, no
+    exact cutoff can be named and the prompt says so by rule
+    instead of inventing a date.
+    """
+    from datetime import date, timedelta
+    def parse(value):
+        try:
+            return date.fromisoformat(str(value or "")[:10])
+        except ValueError:
+            return None
+    board = parse(fixture.get("board_date")
+                  or fixture.get("as_of"))
+    if board is None:
+        for item in pending_items:
+            board = parse(item.get("board_date")
+                          or item.get("as_of"))
+            if board is not None:
+                break
+    kickoff = parse(fixture.get("kickoff_wat")
+                    or fixture.get("kickoff"))
+    if kickoff is None:
+        for item in pending_items:
+            kickoff = parse(item.get("kickoff_wat")
+                            or item.get("kickoff"))
+            if kickoff is not None:
+                break
+    if kickoff is not None and (board is None or kickoff <= board):
+        return (kickoff - timedelta(days=1)).isoformat()
+    if board is not None:
+        return board.isoformat()
+    return None
 
 
 def build_bundle_prompt(fixture, pending_items):
     """Exact ready-to-send prompt for one fixture.
 
-    fixture: dict with event_id, home, away, league, kickoff_wat.
-    pending_items: queue rows (dedupe_key, field, team or None)
-    already filtered to quarantined or missing only.
+    fixture: dict with event_id, home, away, league,
+    kickoff_wat and board_date. pending_items: queue rows
+    (dedupe_key, field, team or None) already filtered to
+    quarantined or missing only.
+
+    The prompt states the validator bars exactly, so a
+    faithful reply accepts: team fields cite only https team
+    pages on the allowlisted domains with the team named in
+    the path; event fields (injuries, lineups, rest) cite any
+    https page; every record states season and the exact
+    cutoff as_of, data before kickoff excluding this fixture.
     """
     wanted = [{"dedupe_key": i["dedupe_key"], "field": i["field"],
                "team": i.get("team")} for i in pending_items]
     shapes = {i["field"]: SCHEMAS[i["field"]] for i in pending_items}
+    cutoff = _cutoff_as_of(fixture, pending_items)
+    if cutoff is not None:
+        # State the exact date in every shape, not a placeholder
+        # the model must guess.
+        shapes = {field: dict(shape, as_of=cutoff)
+                  if isinstance(shape, dict) and "as_of" in shape
+                  else shape
+                  for field, shape in shapes.items()}
+        as_of_rule = (
+            'Every record must state "as_of": "%s" exactly. '
+            "All figures are as of that date, before kickoff, "
+            "and must exclude this fixture and every match "
+            "played on or after kickoff. Sample counts count "
+            "pre-kickoff matches only. " % cutoff)
+    else:
+        as_of_rule = (
+            "Every record must state as_of as a YYYY-MM-DD date "
+            "before kickoff, and all figures must exclude this "
+            "fixture and every match played on or after "
+            "kickoff. ")
     return (
         "Football data request for one fixture. Reply with only one "
         "JSON object, no prose, no markdown fences.\n"
@@ -113,19 +211,32 @@ def build_bundle_prompt(fixture, pending_items):
         "Return exactly this shape: {\"event_id\": \"%s\", \"records\": "
         "{\"<dedupe_key>\": <record>, ...}} with exactly the %d "
         "dedupe_keys listed below, no extra keys, none omitted.\n"
-        "Rules for every record: current season %s only, to date. "
+        "Rules for every record: current season %s only, and "
+        "every record states \"season\": \"%s\". "
         "Never use a previous season, never estimate, never use "
         "goals scored as expected goals. Expected goals and rate "
         "figures are each team's own league scope this season, "
         "even if this fixture is a cup match, and must state "
-        "matches_sample and source_urls. Cite team pages, "
-        "preferring %s. If a figure does not exist or cannot be "
+        "matches_sample and source_urls. "
+        "%s"
+        "Source rule for team fields (expected goals, rates, "
+        "splits, halves, clean sheets, both-teams-to-score, "
+        "recent results): source_urls must be only https team "
+        "pages on these domains only: %s. The URL path must "
+        "name that exact team. A bare domain, a generic page, "
+        "the wrong team's page, an http address or any other "
+        "domain is not acceptable. "
+        "Source rule for event fields (injuries, lineups, "
+        "rest): source_urls may be any https page naming the "
+        "fixture, referee or teams, never a bare domain. "
+        "If a figure does not exist or cannot be "
         "sourced, return that record with basis or status "
         "\"unavailable\" and every figure null. Do not invent.\n"
         "Record shape per field:\n%s\nRecords wanted:\n%s"
         % (fixture["home"], fixture["away"], fixture["league"],
            fixture["kickoff_wat"], fixture["event_id"],
-           fixture["event_id"], len(wanted), SEASON, PREFERRED,
+           fixture["event_id"], len(wanted), SEASON, SEASON,
+           as_of_rule, PREFERRED,
            json.dumps(shapes, indent=1), json.dumps(wanted, indent=1)))
 
 
@@ -1040,6 +1151,47 @@ def _structural_status(field, record, item=None):
     return "accepted", []
 
 
+def _as_of_problems(record, item):
+    """As-of fence for every field, structural and event too.
+
+    Every record must state a parseable as_of date before the
+    kickoff date. A date on the kickoff day cannot prove the
+    figures exclude this fixture, so kickoff-day and later
+    dates quarantine for a re-ask with the prompt cutoff (the
+    day before kickoff, or the board date when kickoff is
+    after it). A stated as_of after the board date also
+    quarantines. Nothing is filled or repaired here.
+    """
+    from datetime import date
+    if not isinstance(record, dict):
+        return []
+    raw = record.get("as_of") or record.get("data_as_of")
+    if not raw:
+        return ["as_of_missing"]
+    try:
+        as_of = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return ["as_of_invalid"]
+    problems = []
+    kickoff_raw = item.get("kickoff_wat") or item.get("kickoff")
+    try:
+        kickoff = date.fromisoformat(str(kickoff_raw)[:10]) \
+            if kickoff_raw else None
+    except ValueError:
+        kickoff = None
+    if kickoff is not None and as_of >= kickoff:
+        problems.append("as_of_not_before_kickoff")
+    board_raw = item.get("board_date") or item.get("as_of")
+    try:
+        board = date.fromisoformat(str(board_raw)[:10]) \
+            if board_raw else None
+    except ValueError:
+        board = None
+    if board is not None and as_of > board:
+        problems.append("as_of_after_board_date")
+    return problems
+
+
 def validate_split_detail(records, pending_items):
     """Status plus named problems per dedupe_key, adapter applied.
 
@@ -1094,6 +1246,11 @@ def validate_split_detail(records, pending_items):
         else:
             status, extra = _structural_status(field, record, item)
             problems = problems + extra
+        if key in records:
+            fence = _as_of_problems(record, item)
+            if fence:
+                problems = sorted(set(list(problems) + fence))
+                status = "quarantined"
         out[key] = {"status": status, "problems": problems,
                     "record": record}
     return out

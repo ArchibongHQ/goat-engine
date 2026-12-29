@@ -206,7 +206,7 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
     ordered = sorted(tasks, key=lambda t: (
         FIELD_RANK.get(t.get("field"), 3), t.get("field") or "",
         t.get("event_id") or "", t.get("query") or ""))
-    bundles = _fixture_bundles(ordered)
+    bundles = _fixture_bundles(ordered, board_date)
     count = max(1, min(shard_count, len(bundles) or 1))
     shards = [{"shard": index + 1, "queries": [], "bundles": [],
                "evidence_file": _bundle_evidence_name(index + 1)}
@@ -278,7 +278,7 @@ def _kickoff_wat(task):
         return raw or "kickoff not stated in pack"
 
 
-def _fixture_bundles(tasks):
+def _fixture_bundles(tasks, board_date=None):
     """One bundle request per fixture from pending tasks only.
 
     Accepted and unavailable tasks never reach here: the caller
@@ -302,7 +302,10 @@ def _fixture_bundles(tasks):
             if field in SCHEMAS:
                 items.append({"dedupe_key": task["task_id"],
                               "field": field,
-                              "team": task.get("team")})
+                              "team": task.get("team"),
+                              "league": task.get("league"),
+                              "board_date": board_date,
+                              "kickoff_wat": _kickoff_wat(task)})
             else:
                 unsupported.append({"task_id": task["task_id"],
                                     "field": task.get("field"),
@@ -312,6 +315,7 @@ def _fixture_bundles(tasks):
                    "home": first.get("home") or "home team not stated",
                    "away": first.get("away") or "away team not stated",
                    "league": first.get("league") or "league not stated",
+                   "board_date": board_date,
                    "kickoff_wat": _kickoff_wat(first)}
         bundles.append({
             "event_id": event_id, "home": fixture["home"],
@@ -400,6 +404,7 @@ def _bundle_evidence(run_dir, pack, board_date=None,
                                              t.get("field")),
                   "team": t.get("team"), "league": t.get("league"),
                   "home": t.get("home"), "away": t.get("away"),
+                  "board_date": board_date,
                   "kickoff_wat": _kickoff_wat(t)} for t in group]
         records, split_problems = split_bundle(
             reply, items, expected_event_id=str(event_id))

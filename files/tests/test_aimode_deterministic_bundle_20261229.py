@@ -82,7 +82,7 @@ class DeterministicBundleTest(unittest.TestCase):
                     "xg_against_per_match": 1.1,
                     "xg_for_total": 30.0, "xg_against_total": 22.0,
                     "xg_basis": "expected_goals",
-                    "as_of": "2026-12-29",
+                    "as_of": "2026-12-28",
                     "source_urls": ["https://footystats.org/clubs/team-a"]}
             else:
                 records[task["task_id"]] = {
@@ -91,7 +91,7 @@ class DeterministicBundleTest(unittest.TestCase):
                     "referee_yellow_cards_per_match": None,
                     "home_unavailable": None,
                     "away_unavailable": None,
-                    "as_of": "2026-12-29", "source_urls": []}
+                    "as_of": "2026-12-28", "source_urls": []}
         with tempfile.TemporaryDirectory() as run_dir:
             with open(os.path.join(
                     run_dir, "aimode_bundle_evidence_shard1.json"),
@@ -154,10 +154,11 @@ class BundleAdapterTest(unittest.TestCase):
                   "first_half_goals_against_per_match": None,
                   "second_half_goals_for_per_match": None,
                   "second_half_goals_against_per_match": None,
-                  "source_urls": []},
+                  "as_of": "2026-12-28", "source_urls": []},
             "s": {"team": "Team A", "competition": "League",
                   "season": "2026/27", "matches_sample": 20,
                   "basis": "measured", "home_goals_for_per_match": 1.0,
+                  "as_of": "2026-12-28",
                   "source_urls": ["https://footystats.org",
                                   "https://footystats.org"]}}
         verdicts = validate_split_detail(records, items)
@@ -180,10 +181,12 @@ class BundleAdapterTest(unittest.TestCase):
                   "home_matches_last_14_days": 2,
                   "away_matches_last_14_days": 3,
                   "home_lineup_news": None, "away_lineup_news": None,
+                  "as_of": "2026-12-28",
                   "source_urls": ["https://thenpl.co.uk/fixtures"]},
             "r": {"status": "unavailable", "season": "2026/27",
                   "referee": None,
                   "home_unavailable": None, "away_unavailable": None,
+                  "as_of": "2026-12-28",
                   "source_urls": [
                       "https://besoccer.com/competition/league",
                       "https://besoccer.com/competition/league"]}}
@@ -239,11 +242,13 @@ class BundleShapeCensusTest(unittest.TestCase):
                 "team": "Burnley", "competition": "Championship",
                 "season": "2026/27",
                 "sample": 23, "basis": "measured",
+                "as_of": "2026-12-28",
                 "source": "https://footystats.org/clubs/burnley",
                 "data": {"home": "0-8-3 GF14 GA18",
                          "away": "2-3-7 GF17 GA27"}},
             "referee_injuries|event": {
                 "basis": "measured", "season": "2026/27",
+                "as_of": "2026-12-28",
                 "source": "https://efl.com/referees/appointments",
                 "data": {"referee": "James Bell",
                          "norwich_city_out": ["Josh Sargent:groin"],
@@ -328,7 +333,7 @@ class SecurityBlockerTest(unittest.TestCase):
         from aimode_fixture_bundle import validate_split_detail
         base = {"team": "Hull City", "competition": "Championship",
                 "season": "2026/27", "basis": "measured",
-                "as_of": "2026-12-29",
+                "as_of": "2026-12-28",
                 "source_urls": [
                     "https://footystats.org/clubs/hull-city-fc"]}
         cases = [
@@ -421,7 +426,7 @@ class SecurityBlockerTest(unittest.TestCase):
         from aimode_fixture_bundle import validate_split_detail
         base = {"team": "Hull City", "competition": "Championship",
                 "season": "2026/27", "basis": "measured",
-                "as_of": "2026-12-29",
+                "as_of": "2026-12-28",
                 "source_urls": [
                     "https://footystats.org/clubs/hull-city-fc"]}
         listed = [
@@ -568,3 +573,133 @@ class SecurityBlockerTest(unittest.TestCase):
         files = [s["evidence_file"] for s in manifest["shards"]]
         self.assertEqual(len(set(files)), len(files))
         self.assertNotIn("aimode_bundle_evidence.json", files)
+
+
+class PromptValidatorDriftTest(unittest.TestCase):
+    """Prompt shape and validator must not drift, lane 6085 fix.
+
+    Packet verification on head 7a5fb020: clean_sheets and
+    btts_rate shared the splits shape, which never asks for
+    clean_sheet_rate or btts_count, so a faithful reply was
+    guaranteed to quarantine. The prompt source rule said
+    preferring eight domains with no https, team-path or only
+    rule, and omitted fbref and understat. The prompt never
+    stated the as_of value, and structural and event fields
+    had no as_of-before-kickoff fence.
+    """
+
+    FIXTURE = {"event_id": "sr:match:1", "home": "Hull City",
+               "away": "Leeds United", "league": "Championship",
+               "kickoff_wat": "2026-12-29 20:30",
+               "board_date": "2026-12-29"}
+
+    def _item(self, field, team="Hull City"):
+        return {"dedupe_key": "k", "field": field, "team": team,
+                "league": "Championship", "home": "Hull City",
+                "away": "Leeds United",
+                "kickoff_wat": "2026-12-29 20:30",
+                "as_of": "2026-12-29"}
+
+    def test_clean_and_btts_own_schemas_faithful_accept(self):
+        """Own schemas ask count plus rate; faithful reply accepts."""
+        from aimode_fixture_bundle import SCHEMAS, validate_split_detail
+        self.assertIn("clean_sheets", SCHEMAS["clean_sheets"])
+        self.assertIn("clean_sheet_rate", SCHEMAS["clean_sheets"])
+        self.assertIn("btts_count", SCHEMAS["btts_rate"])
+        self.assertIn("btts_rate", SCHEMAS["btts_rate"])
+        self.assertIn("as_of", SCHEMAS["recent_results"])
+        self.assertIn("season", SCHEMAS["recent_results"])
+        base = {"team": "Hull City", "competition": "Championship",
+                "season": "2026/27", "matches_sample": 23,
+                "basis": "measured", "as_of": "2026-12-28",
+                "source_urls": [
+                    "https://footystats.org/clubs/hull-city-fc"]}
+        cases = [
+            ("clean_sheets", dict(base, clean_sheets=7,
+                                  clean_sheet_rate=0.3)),
+            ("btts_rate", dict(base, btts_count=12, btts_rate=0.52)),
+            ("recent_results", dict(base, matches_sample=2, matches=[
+                {"date": "2026-12-26", "opponent": "Leeds United",
+                 "venue": "H", "goals_for": 2, "goals_against": 1},
+                {"date": "2026-12-20", "opponent": "Derby County",
+                 "venue": "A", "goals_for": 0, "goals_against": 0}])),
+        ]
+        for field, record in cases:
+            verdict = validate_split_detail(
+                {"k": record}, [self._item(field)])["k"]
+            self.assertEqual(verdict["status"], "accepted",
+                             (field, verdict))
+
+    def test_prompt_source_rule_split_and_cutoff(self):
+        """Full allowlist for team fields, https page for events."""
+        from aimode_fixture_bundle import build_bundle_prompt
+        from aimode_validation import ALLOWED_SOURCE_DOMAINS
+        items = [dict(self._item("xg"), dedupe_key="xg|hull"),
+                 dict(self._item("clean_sheets"),
+                      dedupe_key="clean_sheets|hull"),
+                 dict(self._item("injuries", team=None),
+                      dedupe_key="referee_injuries|sr:match:1")]
+        prompt = build_bundle_prompt(self.FIXTURE, items)
+        for domain in ALLOWED_SOURCE_DOMAINS:
+            self.assertIn(domain, prompt)
+        self.assertIn("fbref.com", prompt)
+        self.assertIn("understat.com", prompt)
+        self.assertIn("only https", prompt)
+        self.assertIn("path must name that exact team", prompt)
+        self.assertIn("bare domain", prompt)
+        self.assertIn("any https page", prompt)
+        self.assertNotIn("preferring", prompt)
+        # Cutoff: day before kickoff, exclude this fixture.
+        self.assertIn('"as_of": "2026-12-28"', prompt)
+        self.assertIn("exclude this fixture", prompt)
+        self.assertIn("before kickoff", prompt)
+        self.assertIn("clean_sheet_rate", prompt)
+
+    def test_as_of_fence_structural_and_event(self):
+        """Missing, kickoff-day and after-kickoff as_of quarantine."""
+        from aimode_fixture_bundle import validate_split_detail
+        halves = {"team": "Hull City", "competition": "Championship",
+                  "season": "2026/27", "matches_sample": 23,
+                  "basis": "measured",
+                  "first_half_goals_for_per_match": 0.48,
+                  "first_half_goals_against_per_match": 0.83,
+                  "second_half_goals_for_per_match": 0.61,
+                  "second_half_goals_against_per_match": 0.91,
+                  "source_urls": [
+                      "https://footystats.org/clubs/hull-city-fc"]}
+        injuries = {"status": "measured", "season": "2026/27",
+                    "referee": "Example Referee",
+                    "referee_yellow_cards_per_match": 4.1,
+                    "home_unavailable": [], "away_unavailable": [],
+                    "source_urls": [
+                        "https://www.bbc.co.uk/sport/football/123"]}
+        lineups = {"status": "measured", "season": "2026/27",
+                   "home_days_rest": 3, "away_days_rest": 4,
+                   "home_matches_last_14_days": 2,
+                   "away_matches_last_14_days": 2,
+                   "home_lineup_news": "News text here",
+                   "away_lineup_news": "Other news text",
+                   "source_urls": [
+                       "https://www.bbc.co.uk/sport/football/123"]}
+        for field, record in (("halves", halves),
+                              ("injuries", injuries),
+                              ("lineups_availability", lineups)):
+            for as_of in (None, "2026-12-29", "2026-12-30",
+                          "not-a-date"):
+                bad = dict(record)
+                if as_of is None:
+                    bad.pop("as_of", None)
+                else:
+                    bad["as_of"] = as_of
+                verdict = validate_split_detail(
+                    {"k": bad}, [self._item(field)])["k"]
+                self.assertEqual(verdict["status"], "quarantined",
+                                 (field, as_of, verdict))
+                self.assertTrue(any("as_of" in p for p in
+                                    verdict["problems"]),
+                                (field, as_of, verdict))
+            good = dict(record, as_of="2026-12-28")
+            verdict = validate_split_detail(
+                {"k": good}, [self._item(field)])["k"]
+            self.assertEqual(verdict["status"], "accepted",
+                             (field, verdict))
