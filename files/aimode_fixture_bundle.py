@@ -362,6 +362,18 @@ WAVE2_FIELD_ALIASES = {
 }
 WAVE2_EVENT_FIELDS = ("injuries", "referee",
                       "lineups_availability", "rest_congestion")
+# Per-team event entry groups. Alias and canonical spellings
+# merge into one group so duplicate detection cannot be
+# dodged by spelling the same entry two ways.
+WAVE2_EVENT_GROUPS = {
+    "injuries": "injuries",
+    "referee": "referee",
+    "lineups": "lineups",
+    "lineups_availability": "lineups",
+    "rest": "rest",
+    "rest_days": "rest",
+    "rest_congestion": "rest",
+}
 
 
 def _wave2_sample(value):
@@ -432,11 +444,18 @@ def _wave2_entry_record(field, entry, envelope):
         return record
     record["basis"] = "measured"
     record["status"] = "measured"
+    if field == "xg" and entry.get("xg_basis"):
+        # Stated basis transcribes; unstated basis is never
+        # invented here and quarantines in the validator.
+        record["xg_basis"] = entry["xg_basis"]
     if isinstance(value, dict):
         for key, item in value.items():
             record[key] = item
-        if field == "xg":
-            record.setdefault("xg_basis", "expected_goals")
+        if field == "xg" and record.get("basis") in (
+                "expected_goals", "unavailable") \
+                and not record.get("xg_basis"):
+            record["xg_basis"] = record["basis"]
+            record["basis"] = "measured"
         if field == "halves":
             for short, canonical in (
                     ("1h_gf", "first_half_goals_for"),
@@ -459,8 +478,6 @@ def _wave2_entry_record(field, entry, envelope):
         # stated value named and let figures-missing quarantine
         # it; the adapter never guesses the missing half.
         record["stated_value"] = value
-        if field == "xg":
-            record["xg_basis"] = "expected_goals"
     return record
 
 
@@ -470,11 +487,14 @@ def _wave2_records(bundle, pending_items):
     Returns None when the reply carries neither shape, so a
     summary-only return stays bundle_records_missing. Per-team
     injuries, lineups and rest entries merge into the fixture
-    event records; rest values fill both the lineups and rest
-    records when both are pending, because the canonical shape
-    for both carries days rest. Duplicate entries for one task
-    are kept as a list marker the split then blocks by name,
-    never first-wins.
+    event records; rest values enrich a stated lineups record
+    and fill the rest record, because the canonical shape for
+    both carries days rest, but rest alone never creates a
+    lineups answer. Duplicate entries for one task are kept
+    as a list marker the split then blocks by name, never
+    first-wins. Duplicate, wrong-team or season-conflicting
+    event entries quarantine the merged event record by name,
+    never last-wins and never silently dropped.
     """
     if not isinstance(bundle, dict):
         return None
@@ -534,11 +554,11 @@ def _wave2_records(bundle, pending_items):
             entry = dict(entry, team=team,
                          league=entry.get("league")
                          or (parts[2] if len(parts) > 2 else None))
-        if field in WAVE2_EVENT_FIELDS or raw_field in (
-                "injuries", "referee", "lineups", "rest",
-                "rest_days"):
-            event_parts.setdefault(raw_field, []).append(
-                (team, entry))
+        group = WAVE2_EVENT_GROUPS.get(raw_field) \
+            or WAVE2_EVENT_GROUPS.get(field)
+        if group:
+            event_parts.setdefault(group, []).append(
+                (group, team, entry))
             continue
         record = _wave2_entry_record(field, entry, bundle)
         league = record.get("competition") or ""
@@ -546,18 +566,42 @@ def _wave2_records(bundle, pending_items):
                            _norm_team(league)), record)
 
     def event_record(parts):
-        """Merged event record identity from the reply envelope."""
+        """Merged event record identity from the reply envelope.
+
+        Conflicting stated seasons or as_of dates, duplicate
+        per-team entries and named third-team entries are
+        carried as named conflicts for the validator; the
+        merge never picks a winner and never drops an entry.
+        """
         record = {"season": bundle.get("season"),
                   "as_of": bundle.get("as_of"),
                   "source_urls": []}
-        for _team, entry in parts:
-            record["season"] = entry.get("season") \
-                or record["season"]
-            record["as_of"] = entry.get("as_of") or record["as_of"]
+        conflicts = []
+        for stamp in ("season", "as_of"):
+            stated = sorted({str(entry[stamp]) for _g, _t, entry
+                             in parts if entry.get(stamp)})
+            if len(stated) > 1:
+                conflicts.append("%s_conflict:%s"
+                                 % (stamp, ",".join(stated)))
+            elif stated:
+                record[stamp] = stated[0]
+        seen = set()
+        for group, team, entry in parts:
+            identity = (group, _norm_team(team) or "both")
+            if identity in seen:
+                conflicts.append("duplicate_wave2_event:%s:%s"
+                                 % (group, team))
+            seen.add(identity)
+            if team and str(team).lower() != "both" \
+                    and not _side_for(team, home, away):
+                conflicts.append("wrong_team_event_entry:%s:%s"
+                                 % (group, team))
             for url in _wave2_sources(
                     entry.get("source", entry.get("source_urls"))):
                 if url not in record["source_urls"]:
                     record["source_urls"].append(url)
+        if conflicts:
+            record["_wave2_conflicts"] = sorted(set(conflicts))
         return {k: v for k, v in record.items() if v is not None}
 
     injuries = event_parts.get("injuries", [])
@@ -565,14 +609,14 @@ def _wave2_records(bundle, pending_items):
     if injuries or referee:
         record = event_record(injuries + referee)
         stated = False
-        for team, entry in referee:
+        for _group, team, entry in referee:
             if entry.get("value"):
                 record["referee"] = entry["value"] \
                     if isinstance(entry["value"], str) else \
                     entry["value"].get("name") \
                     if isinstance(entry["value"], dict) else None
                 stated = stated or bool(record["referee"])
-        for team, entry in injuries:
+        for _group, team, entry in injuries:
             side = _side_for(team, home, away)
             value = entry.get("value")
             if side and isinstance(value, list):
@@ -588,18 +632,19 @@ def _wave2_records(bundle, pending_items):
             record["source_urls"] = []
         put("referee_injuries|event", record)
     lineups = event_parts.get("lineups", [])
-    rest = event_parts.get("rest", []) \
-        + event_parts.get("rest_days", [])
+    rest = event_parts.get("rest", [])
     if lineups or rest:
-        targets = [f for f in ("lineups_availability",
-                               "rest_congestion")
-                   if f in pending_fields] \
-            or ["lineups_availability"]
+        # Rest enriches a stated lineups record; rest alone
+        # answers only rest_congestion, never lineups.
+        wanted = ("lineups_availability", "rest_congestion") \
+            if lineups else ("rest_congestion",)
+        targets = [f for f in wanted if f in pending_fields] \
+            or [wanted[0]]
         for target in targets:
             record = event_record(lineups + rest)
             stated = False
             if target == "lineups_availability":
-                for team, entry in lineups:
+                for _group, team, entry in lineups:
                     side = _side_for(team, home, away)
                     value = entry.get("value")
                     if not side or not value:
@@ -615,7 +660,7 @@ def _wave2_records(bundle, pending_items):
                         record["%s_lineup_news" % side] = value
                     stated = stated or bool(
                         record.get("%s_lineup_news" % side))
-            for team, entry in rest:
+            for _group, team, entry in rest:
                 side = _side_for(team, home, away)
                 value = entry.get("value")
                 days = None
@@ -934,6 +979,10 @@ def normalise_record(field, record, item=None):
     out = dict(record)
     out["_raw"] = record
     problems = []
+    # Wave2 merge conflicts (duplicate, wrong-team or
+    # season-conflicting event entries) quarantine by name.
+    for conflict in out.pop("_wave2_conflicts", None) or []:
+        problems.append(str(conflict))
     # data wrapper: dict merges, list is recent matches, null with
     # unavailable status stays unavailable.
     data = out.pop("data", None)
