@@ -316,6 +316,7 @@ def _fixture_bundles(tasks, board_date=None):
                               "field": field,
                               "team": task.get("team"),
                               "league": task.get("league"),
+                              "data_league": task.get("data_league"),
                               "board_date": board_date,
                               "kickoff_wat": _kickoff_wat(task)})
             else:
@@ -415,6 +416,7 @@ def _bundle_evidence(run_dir, pack, board_date=None,
                   "field": BUNDLE_FIELDS.get(t.get("field"),
                                              t.get("field")),
                   "team": t.get("team"), "league": t.get("league"),
+                  "data_league": t.get("data_league"),
                   "home": t.get("home"), "away": t.get("away"),
                   "board_date": board_date,
                   "kickoff_wat": _kickoff_wat(t)} for t in group]
@@ -733,6 +735,13 @@ def _task_verdict(task, entry, event, raw, board_date=None):
             or event.get(task.get("side")),
             "league": (entry or {}).get("league")
             or task.get("league") or event.get("league"),
+            "data_league": ((entry or {}).get("data_league")
+                            or (entry or {}).get("league_scope")
+                            or task.get("data_league")
+                            or event.get(
+                                str(task.get("side")) + "_league")
+                            or event.get("league_scope")
+                            or event.get("team_league")),
             "home": task.get("home") or event.get("home"),
             "away": task.get("away") or event.get("away"),
             "board_date": board_date,
