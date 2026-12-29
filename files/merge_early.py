@@ -746,6 +746,34 @@ def eligible(v):
         return False, f"swap_target_{tv}"
     return False, f"unknown_action:{action}"
 
+def _fixture_coverage(selections, legs, reasons=None):
+    """Fixture coverage census for the early slips document.
+
+    Every selected fixture is covered by a slip leg or named
+    uncovered with its reason, so the checklist can prove no
+    selected fixture was silently dropped. A selection with no
+    recorded reason is named as dropped by the early clean gate
+    or cap, never left blank.
+    """
+    reasons = reasons or {}
+    covered_ids = {lg.get("eventId") for lg in legs or []}
+    uncovered = []
+    covered = 0
+    for v in selections or []:
+        eid = v.get("eventId")
+        if eid in covered_ids:
+            covered += 1
+        else:
+            uncovered.append({
+                "eventId": eid,
+                "reason": str(reasons.get(eid) or
+                              "early clean gate or cap "
+                              "removed the leg")})
+    return {"selected": len(selections or []),
+            "covered": covered,
+            "uncovered": uncovered}
+
+
 def _early_gate_record(eligible_count):
     if _empty_gate is None:
         raise SystemExit(
@@ -830,6 +858,9 @@ def main():
                       "pool": "arbiter_final_picks_only",
                       "empty_majority_gate": _early_gate_record(
                           len(selections)),
+                      "fixture_coverage": _fixture_coverage(
+                          selections,
+                          senior_legs + nonsenior_legs),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         # Lane 112: this write is the final early slips for
@@ -925,6 +956,11 @@ def main():
                       "pool": "arbiter_final_picks_only",
                       "empty_majority_gate": _early_gate_record(
                           len(elig)),
+                      "fixture_coverage": _fixture_coverage(
+                          [v for v, _r in elig + inelig
+                           if v.get("verdict") == "SELECTION"],
+                          legs + ns_legs,
+                          {v["eventId"]: r for v, r in inelig}),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         report = {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),

@@ -1229,7 +1229,7 @@ def run_date_for(run):
 
 
 def scored_share_for_run(run, board_fixtures=None, verdicts=None,
-                         events=None):
+                         events=None, early=False):
     """Scored share status, deriving the census when missing.
 
     The census was written only by the report render, so a
@@ -1260,8 +1260,20 @@ def scored_share_for_run(run, board_fixtures=None, verdicts=None,
         # below fails it as stale with the fresh counts.
         try:
             import scored_share as _ss
-            census = _ss.compute_scored_share(
-                run, events=events, verdicts=verdicts)
+            if early:
+                # An early board carries early file names and its
+                # priced lines in early_candidates.json. Deriving
+                # with main board names failed the 29 Dec 2026
+                # early board on a missing events.json.
+                import early_artifacts as _ea
+                census = _ss.compute_scored_share(
+                    run, events=events, verdicts=verdicts,
+                    verdicts_name="early_verdicts.json",
+                    events_name="early_events.json",
+                    scored_lines=_ea._priced_lines(run))
+            else:
+                census = _ss.compute_scored_share(
+                    run, events=events, verdicts=verdicts)
             if not census.get("unavailable"):
                 _ss.write_scored_share(run, census)
         except Exception as exc:  # noqa: BLE001
@@ -3832,7 +3844,8 @@ def main():
         # written by build_report.py; the floor is read from the census
         # itself (scored_share.SCORED_SHARE_FLOOR is the single source).
         _ss_status, _ss_ev = scored_share_for_run(
-            run, board_fixtures=len(vs) or None, verdicts=vs)
+            run, board_fixtures=len(vs) or None, verdicts=vs,
+            early=_early_board)
         set_("an-scored-share", _ss_status, _ss_ev)
     else:
         if verdicts_exists:
