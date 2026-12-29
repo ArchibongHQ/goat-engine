@@ -217,7 +217,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Bundle/native notes kept; featured12 recounts 54 plus 364."""
+        """Bundle/native/featured notes kept; halt recounts 55 plus 364."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
@@ -232,11 +232,16 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(native_notes)
         self.assertIn("54 core plus 363 import closure equals 417",
                       native_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("featured12_builder.py", note)
+        featured_notes = [note for note in manifest["notes"]
+                          if note.startswith("Featured 12")]
+        self.assertTrue(featured_notes)
         self.assertIn("54 core plus 364 import closure equals 418",
+                      featured_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("halt_body.py", note)
+        self.assertIn("55 core plus 364 import closure equals 419",
                       note)
-        self.assertEqual(len(manifest["modules"]), 54)
+        self.assertEqual(len(manifest["modules"]), 55)
         self.assertEqual(len(manifest["import_closure"]), 364)
 
 
