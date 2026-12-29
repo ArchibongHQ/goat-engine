@@ -127,6 +127,13 @@ def tasks_from_tiers(pack):
                 "field": str(field),
                 "side": entry.get("side"),
                 "query": str(entry["query"]),
+                # Fixture identity for the deterministic bundle
+                # prompt, preserved exactly as the pack states it.
+                "team": entry.get("team"),
+                "home": entry.get("home"),
+                "away": entry.get("away"),
+                "league": entry.get("league"),
+                "kickoff_utc": entry.get("kickoff_utc"),
             })
     return tasks
 
