@@ -31,11 +31,12 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-23', verdicts: [] }));
 
 let server, base;
+let clockMs = Date.parse('2026-12-23T10:00:00+01:00');
 before(async () => {
   // Lane759: pin the app clock to the fixture board date; the
   // date guard correctly refuses a stale coded reveal.
   server = createApp({ env: {}, boardDir: dir,
-    now: () => new Date(Date.parse('2026-12-23T10:00:00+01:00')) });
+    now: () => new Date(clockMs) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -176,9 +177,13 @@ test('referral farming: rewarded claims are velocity capped per day', async () =
 
 test('SEC-015: delete and rejoin cannot reset the one-time trial', async () => {
   const email = `w0-rejoin-${Date.now()}@example.com`;
+  clockMs = Date.parse('2026-12-22T23:00:00+01:00');
   const first = await register(email);
   const start = await call('/api/trial/start', { method: 'POST', token: first.token, body: {} });
   assert.equal(start.status, 201);
+  clockMs = Date.parse('2026-12-23T10:00:00+01:00');
+  first.token = (await call('/api/auth/login', { method: 'POST',
+    body: { email, password: 'password123' } })).body.token;
   const board = await call('/api/board', { token: first.token });
   assert.deepEqual(board.body.slips.map((s) => s.code), ['TEST03']);
   const del = await call('/api/dashboard/account', { method: 'DELETE', token: first.token });

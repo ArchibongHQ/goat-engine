@@ -13,7 +13,7 @@ const board = (over = {}) => boardFromCodes(
 
 test('inherited enumerable flood refuses by name, fast', () => {
   const proto = {};
-  for (let i = 0; i < 200000; i++) proto['inh_' + i] = 'ZZZ999';
+  for (let i = 0; i < 200000; i++) proto['inh_' + i] = 'TEST20';
   const codes = Object.create(proto);
   codes.steady_5 = 'ABC123';
   const start = Date.now();
@@ -23,7 +23,7 @@ test('inherited enumerable flood refuses by name, fast', () => {
 });
 
 test('few inherited keys beside honest codes still serve', () => {
-  const codes = Object.create({ inherited_note: 'ZZZ999' });
+  const codes = Object.create({ inherited_note: 'TEST20' });
   codes.steady_5 = 'ABC123';
   const r = board({ codes }).categories
     .find((x) => x.category === 'steady_5');

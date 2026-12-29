@@ -70,7 +70,7 @@ test('Q46 user data is escaped before innerHTML, never interpolated into handler
   // Code Hub entries and dashboard slips are user or board data.
   assert.match(page, /esc\(e\.bookmaker\)/);
   assert.match(page, /esc\(e\.code\)/);
-  assert.match(page, /esc\(s\.code\)/);
+  assert.match(page, /esc\(validCode\)/);
   assert.ok(!page.includes("reportCode('${"), 'no id interpolated into onclick');
   assert.ok(!page.includes("writeText('${"), 'no code interpolated into onclick');
   assert.match(page, /data-report=/);

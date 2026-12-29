@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanServedRow, recordedLinkSources } from '../board-product/src/index.js';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=STDY05';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST45';
 const FORGED = 'javascript:alert(1)';
 
 const lyingLength = (entries, claimed) => new Proxy(entries, {
@@ -16,7 +16,7 @@ const lyingLength = (entries, claimed) => new Proxy(entries, {
 });
 
 const status = (recordedLinks) => cleanServedRow(
-  { code: 'STDY05', loadUrl: CANON, recordedLinks },
+  { code: 'TEST45', loadUrl: CANON, recordedLinks },
   { category: 'steady_5' });
 
 test('low length lie cannot hide a forged source inside the bound', () => {

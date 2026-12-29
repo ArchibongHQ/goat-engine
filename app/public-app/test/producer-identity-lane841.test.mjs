@@ -13,7 +13,8 @@ import { createLocalDb } from '../local-services.mjs';
 import { buildBoardIdentity, publishBoardIdentity }
   from '../publish-board-identity.mjs';
 
-const synthetic = () => randomBytes(4).toString('hex').toUpperCase();
+const synthetic = () => 'Q7' + randomBytes(2).toString('hex')
+  .toUpperCase().slice(0, 4);
 const hash = (kind, value) => createHash('sha256')
   .update(`free-trial-b8:${kind}:${value}`).digest('hex');
 const legs = () => [
@@ -46,7 +47,7 @@ function rig(board, db = createLocalDb({})) {
   const product = createProduct({ db, prices: {}, now: () => nowMs,
     getBoard: () => current });
   return { db, product,
-    setClock(date) { nowMs = at(date); },
+    setClock(date) { nowMs = date.includes('T') ? Date.parse(date) : at(date); },
     setBoard(b) { current = b; } };
 }
 
@@ -196,7 +197,9 @@ test('leg tuples prove stripped slip, claim journals proven hash', () => {
   assert.deepEqual([pub.ok, pub.recorded], [true, true]);
   assert.equal(r.db.data.codedDayRegistry[0].legIdentityHash,
     identity.legIdentityHash);
+  r.setClock('2026-12-25T23:00:00+01:00');
   assert.equal(r.product.startTrial('u1').ok, true);
+  r.setClock('2026-12-26');
   const claim = r.product.claimFreeTrialCode('u1', stripped);
   assert.equal(claim.state, 'revealed');
   assert.ok(claim.slip.code === code);
@@ -315,7 +318,7 @@ test('internal route auth, records identity, response has no code', async () => 
       { 'x-board-identity-secret': 'wrong' })).status, 401);
     const ok = await post(
       { 'x-board-identity-secret': 'route-secret-test' });
-    assert.equal(ok.status, 200);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.deepEqual([ok.body.ok, ok.body.recorded], [true, true]);
     assert.equal(JSON.stringify(ok.body).includes(code), false);
     const again = await post(

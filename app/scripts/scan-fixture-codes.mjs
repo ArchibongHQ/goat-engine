@@ -9,9 +9,12 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Underscore is a wrapper, not a boundary: slip_CODE_today still leaks.
+// But a segment of an uppercase identifier is a category id, not a code:
+// LADDER_OVER15 and STATS_ODDS100 name categories, so a match directly
+// after an uppercase letter and underscore is identifier text.
 // A split code (three chars, separator, three chars) counts only when both halves mix letters
 // and digits, which keeps queue ids and dates out.
-const CODE = /(?<![A-Z0-9])(?=[A-Z0-9]{6}(?![A-Z0-9]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
+const CODE = /(?<![A-Z0-9])(?<![A-Z]_)(?=[A-Z0-9]{6}(?![A-Z0-9]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
 const SPLIT = /(?<![A-Z0-9_])([A-Z0-9]{3})[-. _]([A-Z0-9]{3})(?![A-Z0-9_])/g;
 const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512)$/;
 const mixed = (s) => /[A-Z]/.test(s) && /[0-9]/.test(s);

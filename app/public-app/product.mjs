@@ -1175,7 +1175,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           const claim = { claimId: `ftc-${randomBytes(8).toString('hex')}`,
             userId, category: 'three_odds', boardDate,
             generationId: board.generationId || board.generation_id || null,
-            legIdentityHash: legIdentityHash(slip),
+            legIdentityHash: legIdentityHash(slip)
+              ?? (claimIdentity(board, slip)?.boundLegIdentityHash ?? null),
+            legIdentityHashLimit: null,
             codeHash: b8Hash('code', String(slip.code)),
             legCount: Array.isArray(slip.legs) ? slip.legs.length
               : (Number.isInteger(slip.legs) ? slip.legs : null),
