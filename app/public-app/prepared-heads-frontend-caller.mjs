@@ -1462,6 +1462,196 @@ function reachableRanges(code, ranges) {
           }
         }
       };
+      // Structural collection for shapes regex enumeration
+      // kept missing: a callback on either side of the target
+      // in one call, a property-stored alias, and a default
+      // parameter bound to the target. Balanced scanning of
+      // argument, parameter and object-literal lists replaces
+      // a regex per spelling. A computed storage slot cannot
+      // be named, so any write through its holder fails
+      // closed. Parser-based scope analysis remains the
+      // long-term replacement; it needs a parser dependency
+      // decision in its own slot, named in the plan.
+      const uncertainAny = new Set();
+      const balancedEnd = (text, openAt) => {
+        const pairs = { '(': ')', '[': ']', '{': '}' };
+        const stack = [pairs[text[openAt]]];
+        for (let i = openAt + 1; i < text.length; i += 1) {
+          if (pairs[text[i]]) stack.push(pairs[text[i]]);
+          else if (text[i] === stack[stack.length - 1]) {
+            stack.pop();
+            if (!stack.length) return i;
+          }
+        }
+        return -1;
+      };
+      const normPath = (path) => path.replace(/\s+/g, '');
+      const collectStructural = (source, canonical, force,
+        addExact) => {
+        const sourcePath = source.split('.').map(esc)
+          .join('(?:\\s*\\.\\s*|\\s*\\?\\.\\s*)');
+        const containsSource = new RegExp(
+          `(?<![\\w$.])${sourcePath}(?![\\w$.])`);
+        const classify = (expr) => {
+          let value = expr.trim()
+            .replace(/^(?:await|yield)\s+/, '');
+          while (value.startsWith('(')
+            && balancedEnd(value, 0) === value.length - 1) {
+            value = value.slice(1, -1).trim();
+          }
+          if (normPath(value) === source) return 'exact';
+          return containsSource.test(value) ? 'contains' : null;
+        };
+        const bindValue = (path, expr) => {
+          const kind = classify(expr);
+          if (!kind || path === fullTarget
+            || path.startsWith(`${fullTarget}.`)) return;
+          if (kind === 'exact' && !force) addAlias(path, canonical);
+          else addUncertain(path);
+        };
+        const collectObject = (base, inner) => {
+          for (const raw of splitTop(inner)) {
+            const entry = raw.trim();
+            if (!entry || entry.startsWith('...')) continue;
+            let depth = 0;
+            let colon = -1;
+            for (let i = 0; i < entry.length; i += 1) {
+              if ('([{'.includes(entry[i])) depth += 1;
+              else if (')]}'.includes(entry[i])) depth -= 1;
+              else if (entry[i] === ':' && depth === 0) {
+                colon = i;
+                break;
+              }
+            }
+            if (colon < 0) continue;
+            const key = entry.slice(0, colon).trim();
+            const value = entry.slice(colon + 1).trim();
+            if (key.startsWith('[')) {
+              if (classify(value)) uncertainAny.add(base);
+            } else if (/^[A-Za-z_$][\w$]*$/.test(key)) {
+              if (value.startsWith('{')
+                && balancedEnd(value, 0) === value.length - 1) {
+                collectObject(`${base}.${key}`,
+                  value.slice(1, -1));
+              } else {
+                bindValue(`${base}.${key}`, value);
+              }
+            }
+          }
+        };
+        // Property-stored aliases, by assignment and by
+        // object literal, nested holders included.
+        const stored = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*)(?:\s*\.\s*[A-Za-z_$][\w$]*)+)\s*=(?![=>])\s*([^;]+)/g;
+        for (const match of beforeRef.matchAll(stored)) {
+          bindValue(normPath(match[1]), match[2]);
+        }
+        const objectAssign = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*)(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*=(?![=>])\s*\{/g;
+        for (const match of beforeRef.matchAll(objectAssign)) {
+          const openAt = match.index + match[0].length - 1;
+          const closeAt = balancedEnd(beforeRef, openAt);
+          if (closeAt > openAt) {
+            collectObject(normPath(match[1]),
+              beforeRef.slice(openAt + 1, closeAt));
+          }
+        }
+        const computedStored = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*)(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\[[^\]]*\]\s*=(?![=>])\s*([^;]+)/g;
+        for (const match of beforeRef.matchAll(computedStored)) {
+          if (classify(match[2])) {
+            uncertainAny.add(normPath(match[1]));
+          }
+        }
+        const paramsOf = (arg) => {
+          const value = arg.trim().replace(/^async\s+/, '');
+          const fn = value.match(
+            /^function\s*[A-Za-z_$][\w$]*\s*\(/)
+            || value.match(/^function\s*\(/);
+          if (fn) {
+            const openAt = value.indexOf('(', fn[0].length - 1);
+            const closeAt = balancedEnd(value, openAt);
+            return closeAt > openAt
+              ? value.slice(openAt + 1, closeAt) : null;
+          }
+          if (value.startsWith('(')) {
+            const closeAt = balancedEnd(value, 0);
+            if (closeAt > 0
+              && value.slice(closeAt + 1).trim()
+                .startsWith('=>')) {
+              return value.slice(1, closeAt);
+            }
+            return null;
+          }
+          const single = value.match(
+            /^([A-Za-z_$][\w$]*)\s*=>/);
+          return single ? single[1] : null;
+        };
+        // Every parenthesised list: a parameter list binds
+        // defaults, a call argument list binds a callback
+        // parameter on either side of the target.
+        for (let at = 0; at < beforeRef.length; at += 1) {
+          if (beforeRef[at] !== '(') continue;
+          const closeAt = balancedEnd(beforeRef, at);
+          if (closeAt < 0) continue;
+          const inner = beforeRef.slice(at + 1, closeAt);
+          const after = beforeRef.slice(closeAt + 1)
+            .trimStart();
+          const before = beforeRef.slice(0, at).trimEnd();
+          const word = before.match(/([A-Za-z_$][\w$]*)$/)?.[1];
+          const keyword = ['if', 'for', 'while', 'switch',
+            'catch', 'with', 'return', 'typeof'].includes(word);
+          if (!keyword && (after.startsWith('=>')
+            || (after.startsWith('{') && word))) {
+            for (const raw of splitTop(inner)) {
+              const entry = raw.trim();
+              let depth = 0;
+              let eq = -1;
+              for (let i = 0; i < entry.length; i += 1) {
+                if ('([{'.includes(entry[i])) depth += 1;
+                else if (')]}'.includes(entry[i])) depth -= 1;
+                else if (entry[i] === '=' && depth === 0
+                  && entry[i + 1] !== '='
+                  && entry[i + 1] !== '>') {
+                  eq = i;
+                  break;
+                }
+              }
+              if (eq < 0) continue;
+              const lhs = entry.slice(0, eq).trim()
+                .replace(/^\.\.\./, '');
+              const kind = classify(entry.slice(eq + 1));
+              if (!kind) continue;
+              if (kind === 'exact' && !force
+                && /^[A-Za-z_$][\w$]*$/.test(lhs)) {
+                addExact(lhs);
+              } else if (kind === 'exact' && !force
+                && (lhs.startsWith('{') || lhs.startsWith('['))) {
+                collectPattern(lhs, canonical, false);
+              } else {
+                for (const name of boundNames(lhs)) {
+                  addUncertain(name);
+                }
+              }
+            }
+            continue;
+          }
+          if (keyword || word === 'function'
+            || !/[\w$)\]]$/.test(before)) continue;
+          const args = splitTop(inner);
+          let kind = null;
+          for (const arg of args) {
+            const found = classify(arg);
+            if (found === 'exact') kind = 'exact';
+            else if (found && !kind) kind = 'contains';
+          }
+          if (!kind) continue;
+          for (const arg of args) {
+            const params = paramsOf(arg);
+            if (params !== null) {
+              addParams(params, canonical,
+                force || kind !== 'exact');
+            }
+          }
+        }
+      };
       for (let pass = 0; pass < 4; pass += 1) {
         const known = [...targets, ...aliasOf.keys(),
           ...uncertain];
@@ -1490,8 +1680,9 @@ function reachableRanges(code, ranges) {
             // Logical branches and a comma sequence.
             `${assign}[^;]*?(?:\\|\\||&&|\\?\\?)\\s*\\(*\\s*`
               + `${sourcePath}\\s*\\)*${end}`,
-            `${assign}\\(\\s*${sourcePath}\\s*\\)*\\s*`
-              + `(?:\\|\\||&&|\\?\\?)`,
+            // Bare or parenthesised first logical branch.
+            `${assign}(?:await\\s+|yield\\s+)?\\(*\\s*`
+              + `${sourcePath}\\s*\\)*\\s*(?:\\|\\||&&|\\?\\?)`,
             `${assign}\\([^;]*?,\\s*${sourcePath}\\s*\\)${end}`,
           ];
           for (const form of exactForms) {
@@ -1631,15 +1822,18 @@ function reachableRanges(code, ranges) {
               break;
             }
           }
+          collectStructural(source, canonical, force, addExact);
         }
       }
       for (const [alias, canonical] of aliasOf) {
         const suffix = fullTarget.slice(canonical.length)
           .replace(/^\./, '');
-        if (writeThrough(esc(alias), suffix, true)) return true;
+        if (writeThrough(alias.split('.').map(esc)
+          .join('\\s*\\.\\s*'), suffix, true)) return true;
       }
       for (const alias of uncertain) {
-        const base = esc(alias);
+        const base = alias.split('.').map(esc)
+          .join('\\s*\\.\\s*');
         // An uncertain alias may hold any target prefix, so
         // a write along any remaining segment path, named or
         // computed, may replace an intermediate or the
@@ -1662,6 +1856,22 @@ function reachableRanges(code, ranges) {
               `\\bdelete\\s+${base}${tail}\\b`, 'g'));
           }
         }
+        if (patterns.some((pattern) =>
+          [...segment.matchAll(pattern)]
+            .some((match) => outsideRange(match.index)))) {
+          return true;
+        }
+      }
+      for (const holder of uncertainAny) {
+        const base = holder.split('.').map(esc)
+          .join('\\s*\\.\\s*');
+        const patterns = [
+          new RegExp(`(?:^|[^\\w$.])${base}${anySeg}*`
+            + writeTail, 'g'),
+          new RegExp(`\\bdelete\\s+${base}${anySeg}*`, 'g'),
+          new RegExp(`${reflective}${base}${anySeg}*`
+            + '\\s*[,)]', 'g'),
+        ];
         if (patterns.some((pattern) =>
           [...segment.matchAll(pattern)]
             .some((match) => outsideRange(match.index)))) {
