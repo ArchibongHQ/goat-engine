@@ -76,7 +76,7 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # scored_record.py to closure: recount 367 closure, 423 unique.
         # Halt body joined core (57); endpoints reattach, census caller
         # and reasons producer joined core (60) with sixteen closure
-        # modules: recount 383 closure, 443 unique.
+        # modules: recount 383 closure, 444 unique.
         self.assertEqual(len(closure), 383)
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
