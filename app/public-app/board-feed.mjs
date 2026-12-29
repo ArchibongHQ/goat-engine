@@ -285,20 +285,31 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
     }
     const statusRaw = field(slip, 'status');
-    const status = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
-    const legs = snapshotRows(field(slip, 'legs'), 50)
-      .map(cleanFeaturedLeg).filter(Boolean);
-    const code = status === 'BOOKED' || status === 'SHORT_SHIPPED'
-      ? validBookingCode(field(slip, 'booking_code')
-        ?? field(slip, 'code')) : null;
+    const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const rawCode = field(slip, 'booking_code') ?? field(slip, 'code');
+    const code = claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED'
+      ? validBookingCode(rawCode) : null;
+    // Legs and combined odds are a pick only when the slip booked
+    // with a valid code. An empty, unavailable or refused-code row
+    // serves no legs, so subscribers never see selections with no
+    // code to load, and a refused code downgrades the status with
+    // the same invalid-code label the adopted surface uses.
+    const status = code ? claimed : claimed === 'UNAVAILABLE'
+      ? 'UNAVAILABLE' : 'EMPTY';
+    const legs = code ? snapshotRows(field(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const shortfallReason = !code && rawCode
+      && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+      ? INVALID_CODE_LABEL
+      : boundTextOrNull(field(slip, 'shortfall_reason')
+        ?? field(slip, 'shortfall')
+        ?? field(slip, 'shortfallReason'), 240);
     return { key, name, status, code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
-      combinedOdds: boundOdds(field(slip, 'combined_odds')
-        ?? field(slip, 'combinedOdds')),
-      shortfallReason: boundTextOrNull(
-        field(slip, 'shortfall_reason')
-        ?? field(slip, 'shortfall'), 240) };
+      combinedOdds: code ? boundOdds(field(slip, 'combined_odds')
+        ?? field(slip, 'combinedOdds')) : null,
+      shortfallReason };
   });
   const booked = slips.filter((x) => x.code).length;
   return { status: booked ? 'published' : 'empty', slips,

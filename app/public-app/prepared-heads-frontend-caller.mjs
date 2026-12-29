@@ -137,6 +137,26 @@ export function adoptedRendererBound(js) {
 // Observe the subscriber files on disk. Featured proof needs the
 // visible container order and a bound renderer in app.js. Motion
 // code presence is recorded separately and never counts alone.
+
+// Featured renderer call shape in app.js. A dead string naming
+// featured12 earns nothing: the live code must define the cards
+// function and assign its output, fed from the board featured
+// section, into the featured container before the adopted board
+// slips container is assigned. Exported pure for regression tests.
+export function parseFeaturedRenderer(js) {
+  const text = typeof js === 'string'
+    ? js.replace(/\/\*[\s\S]*?\*\//g, '') : '';
+  const featuredAt = text.search(
+    /\$\(\s*['"]featured12['"]\s*\)\.innerHTML\s*=\s*featured12Cards\(\s*b\.featured12\s*\)/);
+  const adoptedAt = text.search(
+    /\$\(\s*['"]boardSlips['"]\s*\)\.innerHTML\s*=/);
+  return /function\s+featured12Cards\s*\(/.test(text)
+    && featuredAt >= 0 && adoptedAt > featuredAt;
+}
+
+// Observe the subscriber files on disk. Featured proof needs both
+// the container order and the renderer call shape in app.js.
+// Motion code presence is recorded separately, never counts alone.
 function observeSubscriberFiles() {
   const read = (name) => {
     try { return readFileSync(join(HERE, name), 'utf8'); }
@@ -147,7 +167,8 @@ function observeSubscriberFiles() {
   const css = read('app.css');
   return {
     sections: parseRenderedSections(html),
-    featured_renderer_present: featuredRendererBound(js),
+    featured_renderer_present: featuredRendererBound(js)
+      && parseFeaturedRenderer(js),
     adopted_renderer_present: adoptedRendererBound(js),
     motion_code_present: css.includes('prefers-reduced-motion')
       && js.includes('motionPause'),
