@@ -181,3 +181,35 @@ test('dead call shape earns no featured renderer proof', () => {
     + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
     + "$('boardSlips').innerHTML='';"), true, 'live code');
 });
+
+// A regex literal in statement position after a block close or a
+// control head close is still dead text: the slash opens a regex,
+// not division, so its contents earn nothing. Division after a
+// value parenthesis, bracket or object brace stays division and
+// must not mask the live shape beside it.
+test('statement-position regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `function f(){} /${shape}/.test(x);`),
+  false, 'regex after function block close');
+  assert.equal(parseFeaturedRenderer(
+    `if (x) /${shape}/.test(x);`),
+  false, 'regex as if statement body');
+  assert.equal(parseFeaturedRenderer(
+    `while (x) /${shape}/.test(x);`),
+  false, 'regex as while statement body');
+  assert.equal(parseFeaturedRenderer(
+    `{ } /${shape}/.test(x);`),
+  false, 'regex after bare block close');
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `const y = (a + b) / 2;\n${live}`), true, 'paren division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = arr[0] / 2;\n${live}`), true, 'bracket division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = ({ a: 4 }).a / 2;\n${live}`), true, 'object division');
+});

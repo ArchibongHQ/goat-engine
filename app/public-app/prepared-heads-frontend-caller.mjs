@@ -101,8 +101,21 @@ function maskJsLiterals(text) {
   let i = 0;
   // Whether a slash here can open a regex literal: true after an
   // operator, opener or keyword, false after a value (division).
+  // Statement position matters after a closer: a slash after the
+  // closing parenthesis of an if, for, while, with, switch or
+  // catch head, or after a block closing brace, starts a new
+  // statement and can open a regex, while a slash after a value
+  // parenthesis, a bracket or an object literal brace is
+  // division. The stacks below track that distinction, because
+  // treating every closer as a value leaked regex contents in
+  // statement position as if they were live code.
   let regexAllowed = true;
   const stack = []; // template expression brace depths
+  const parenStack = []; // true where a paren is a control head
+  const braceStack = []; // true where a brace opens a block
+  let lastWord = '';
+  let lastToken = '';
+  let controlParenNext = false;
   while (i < src.length) {
     const ch = src[i];
     const next = src[i + 1] || '';
@@ -129,6 +142,7 @@ function maskJsLiterals(text) {
       else out += ch + ch;
       i = j + 1;
       regexAllowed = false;
+      lastWord = ''; lastToken = ch; controlParenNext = false;
       continue;
     }
     if (ch === '`') {
@@ -149,6 +163,7 @@ function maskJsLiterals(text) {
         else out += '``';
         i = closed ? j + 1 : j;
         regexAllowed = false;
+        lastWord = ''; lastToken = '`'; controlParenNext = false;
         continue;
       }
       // Template with expressions: mask the text part, then read
@@ -157,39 +172,68 @@ function maskJsLiterals(text) {
       stack.push(1);
       i = j + 2;
       regexAllowed = true;
+      lastWord = ''; lastToken = '('; controlParenNext = false;
       continue;
     }
-    if (ch === '{' && stack.length) stack[stack.length - 1] += 1;
-    if (ch === '}' && stack.length) {
-      stack[stack.length - 1] -= 1;
-      if (stack[stack.length - 1] === 0) {
-        stack.pop();
-        out += ')';
-        i += 1;
-        // Resume the template text after the expression.
-        let j = i;
-        let content = '';
-        let hasExpr = false;
-        let closed = false;
-        while (j < src.length) {
-          if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
-          if (src[j] === '`') { closed = true; break; }
-          if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
-          content += src[j];
-          j += 1;
+    if (ch === '{') {
+      if (stack.length) stack[stack.length - 1] += 1;
+      // Object literal only in clear value position; every other
+      // brace is a block, biased that way so a block close fails
+      // closed into statement position rather than leaking.
+      const objectBrace = ['=', '(', ',', '[', '?', '!', '&', '|',
+        '+', '-', '*', '/', '%', '<', '^', '~'].includes(lastToken)
+        || /^(?:return|typeof|case|delete|void|in|of|new|yield|await)$/
+          .test(lastWord);
+      braceStack.push(!objectBrace);
+      out += ch;
+      i += 1;
+      regexAllowed = true;
+      lastWord = ''; lastToken = '{'; controlParenNext = false;
+      continue;
+    }
+    if (ch === '}') {
+      if (stack.length) {
+        stack[stack.length - 1] -= 1;
+        if (stack[stack.length - 1] === 0) {
+          stack.pop();
+          out += ')';
+          i += 1;
+          // Resume the template text after the expression.
+          let j = i;
+          let content = '';
+          let hasExpr = false;
+          let closed = false;
+          while (j < src.length) {
+            if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+            if (src[j] === '`') { closed = true; break; }
+            if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
+            content += src[j];
+            j += 1;
+          }
+          if (EMPTY_STATE_TEXT.test(content)) out += "+'featured12-empty'";
+          if (hasExpr) {
+            out += '+(';
+            stack.push(1);
+            i = j + 2;
+            regexAllowed = true;
+            lastWord = ''; lastToken = '('; controlParenNext = false;
+          } else {
+            i = closed ? j + 1 : j;
+            regexAllowed = false;
+            lastWord = ''; lastToken = '`'; controlParenNext = false;
+          }
+          continue;
         }
-        if (EMPTY_STATE_TEXT.test(content)) out += "+'featured12-empty'";
-        if (hasExpr) {
-          out += '+(';
-          stack.push(1);
-          i = j + 2;
-          regexAllowed = true;
-        } else {
-          i = closed ? j + 1 : j;
-          regexAllowed = false;
-        }
-        continue;
       }
+      const blockBrace = braceStack.pop();
+      out += ch;
+      i += 1;
+      // A block close starts a new statement, so a regex may
+      // follow; an object close is a value, so a slash divides.
+      // An unmatched brace fails closed as statement position.
+      regexAllowed = blockBrace !== false;
+      lastWord = ''; lastToken = '}'; controlParenNext = false;
+      continue;
     }
     if (ch === '/' && regexAllowed) {
       let j = i + 1;
@@ -208,22 +252,46 @@ function maskJsLiterals(text) {
         out += '/x/';
         i = j;
         regexAllowed = false;
+        lastWord = ''; lastToken = '/'; controlParenNext = false;
         continue;
       }
     }
     out += ch;
     if (/[\w$]/.test(ch)) {
       // A word: regex may follow only after a keyword such as
-      // return; read the whole word to decide.
+      // return; read the whole word to decide. A control keyword
+      // also marks the next parenthesis as a control head, unless
+      // it is a property name after a dot.
       let j = i;
       while (j < src.length && /[\w$]/.test(src[j])) j += 1;
       const word = src.slice(i, j);
       out = out.slice(0, -1) + word;
       regexAllowed = /^(?:return|typeof|case|delete|void|in|of|new|yield|await|else|do)$/.test(word);
+      controlParenNext = lastToken !== '.'
+        && /^(?:if|for|while|with|switch|catch)$/.test(word);
+      lastWord = word;
+      lastToken = 'word';
       i = j;
       continue;
     }
-    if (!/\s/.test(ch)) regexAllowed = !')]}'.includes(ch);
+    if (ch === '(') {
+      parenStack.push(controlParenNext);
+      regexAllowed = true;
+    } else if (ch === ')') {
+      // A control head close starts its statement, so a regex
+      // may follow; a value close divides. An unmatched close
+      // is a value, matching the division reading.
+      regexAllowed = parenStack.pop() === true;
+    } else if (ch === ']') {
+      regexAllowed = false;
+    } else if (!/\s/.test(ch)) {
+      regexAllowed = true;
+    }
+    if (!/\s/.test(ch)) {
+      lastWord = '';
+      lastToken = ch;
+      controlParenNext = false;
+    }
     i += 1;
   }
   return out;
