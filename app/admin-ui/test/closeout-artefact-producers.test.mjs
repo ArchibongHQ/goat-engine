@@ -32,6 +32,7 @@ const board = {
   ],
   slips: [{ category: 'steady_2', code: 'RETNXD' }],
   board51: [{ category: 'steady_2', code: 'RETNXD' }],
+  featured12: { slips: [] },
 };
 const capture = {
   head: 'abc1234',
@@ -324,10 +325,6 @@ test('malformed slip rows refuse booking receipts by name', () => {
         slips: [{ key: 'value_six', status: 'SHORT_SHIPPED', code: null }],
       },
     },
-    { slips: 'not-a-list' },
-    { board51: { category: 'steady_2' } },
-    { featured12: 'not-a-list' },
-    { featured12: {} },
   ]) {
     assert.equal(
       produceBookingReceipts({ ...board, ...broken }, reload).reason,
@@ -345,6 +342,76 @@ test('malformed slip rows refuse booking receipts by name', () => {
     ...board,
     slips: [...board.slips, { status: 'empty', code: null }],
     featured12: { slips: [{ status: 'EMPTY', code: null }] },
+  }, reload);
+  assert.equal(produced.ok, true);
+  assert.equal(produced.artefact.receipts.length, 1);
+});
+
+test('booking receipts require all three board surfaces as lists', () => {
+  const { slips, board51, featured12, ...withoutSurfaces } = board;
+  for (const broken of [
+    withoutSurfaces,
+    { ...board, slips: undefined },
+    { ...board, slips: null },
+    { ...board, slips: 'not-a-list' },
+    { ...board, board51: undefined },
+    { ...board, board51: null },
+    { ...board, board51: { category: 'steady_2' } },
+    { ...board, featured12: undefined },
+    { ...board, featured12: null },
+    { ...board, featured12: 'not-a-list' },
+    { ...board, featured12: {} },
+    { ...board, featured12: { slips: null } },
+  ]) {
+    assert.equal(
+      produceBookingReceipts(broken, reload).reason,
+      'booking_receipts_board_surface_missing');
+  }
+  // The featured surface may also ride as a bare list.
+  assert.equal(
+    produceBookingReceipts({ ...board, featured12: [] }, reload).ok,
+    true);
+});
+
+test('codeless rows need a recognised status and empty rows no legs', () => {
+  for (const broken of [
+    { slips: [...board.slips,
+      { category: 'value_six', status: 'watchlist', code: null }] },
+    { slips: [...board.slips, { category: 'value_six', code: null }] },
+    { board51: [...board.board51,
+      { category: 'value_six', status: 'PENDING', code: null }] },
+    { featured12: { slips: [
+      { key: 'value_six', status: 'queued', code: null }] } },
+    { slips: [...board.slips,
+      { category: 'value_six', status: 'empty', code: null, legs: 3 }] },
+    { slips: [...board.slips,
+      { status: 'empty', code: null, legs: [{ fixture: 'A vs B' }] }] },
+    { featured12: { slips: [
+      { key: 'goal_rush', status: 'EMPTY', code: null,
+        legs: [{ fixture: 'A vs B' }] }] } },
+    { featured12: { slips: [
+      { status: 'UNAVAILABLE', code: null, legs: 1 }] } },
+    { slips: [...board.slips,
+      { category: 'value_six', status: 'empty', code: null,
+        legs: 'three' }] },
+  ]) {
+    assert.equal(
+      produceBookingReceipts({ ...board, ...broken }, reload).reason,
+      'booking_receipts_board_row_malformed');
+  }
+  // Recognised codeless statuses from the real surfaces stay out.
+  const produced = produceBookingReceipts({
+    ...board,
+    board51: [...board.board51,
+      { category: 'benchmark_row', status: 'benchmark', code: null,
+        legs: 0 },
+      { category: 'shadow_row', status: 'shadow-stripped', code: null,
+        legs: 0 },
+      { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
+    featured12: { slips: [
+      { key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
+      { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+        code: null, legs: [] }] },
   }, reload);
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.receipts.length, 1);
