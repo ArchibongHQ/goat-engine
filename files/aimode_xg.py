@@ -272,9 +272,6 @@ def parse_answer(text, expected_team):
     if not isinstance(obj, dict):
         return None, ["no JSON object in answer"]
     basis_kinds = _stated_basis_kinds(obj)
-    if basis_kinds and set(basis_kinds) == {"unavailable"}:
-        return None, ["unavailable: answer states no expected goals "
-                      "data exists for this team"]
     # Identity quarantine: a source slug or page that does not
     # match the listed team (batch 1, 24 Dec 2026: Zed FC figures
     # sourced from an fc-masr page) never enters until identity
@@ -310,10 +307,24 @@ def parse_answer(text, expected_team):
         "xga", "xg_for_total", "xgf_total", "total_xg_for",
         "xg_for_season_total", "xg_against_total", "xga_total",
         "total_xg_against", "xg_against_season_total")
-    if basis_kind == "goals_estimate" and _same_team(
-            expected_team, named) and all(
-                obj.get(field) is None
-                for field in _rate_total_fields):
+    # Lane 6058: no unavailable close, plain or goals estimate,
+    # before team identity, every recorded flag and every
+    # stated rate or total spelling are judged. A wrong team,
+    # a flag, or a stated figure quarantines on this route
+    # exactly as at the boundary.
+    _flagged = any(obj.get(flag) for flag in (
+        "identity_flag", "source_flag", "matches_flag",
+        "conflict", "xg_conflict", "flag", "note"))
+    _null_figures = all(
+        obj.get(field) is None for field in _rate_total_fields)
+    if basis_kind == "unavailable" and not _flagged \
+            and _same_team(expected_team, named) \
+            and _null_figures:
+        return None, ["unavailable: answer states no expected goals "
+                      "data exists for this team"]
+    if basis_kind == "goals_estimate" and not _flagged \
+            and _same_team(expected_team, named) \
+            and _null_figures:
         return None, ["unavailable: goals_estimate states no "
                       "measured expected goals data exists for "
                       "this team"]
