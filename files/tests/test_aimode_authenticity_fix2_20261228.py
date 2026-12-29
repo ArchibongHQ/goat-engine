@@ -16,12 +16,16 @@ fail. Failure behaviour: any contract drift fails by name.
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Dummy test fixture only; real secret lives in Secure Vault.
+os.environ.setdefault("GOAT_AIMODE_HMAC_SECRET",
+                      "test-only-hmac-secret-value-0123456789")
 
 from aimode_consumed_producer import produce_consumed  # noqa: E402
 from aimode_owner_caller import main as caller_main  # noqa: E402
@@ -53,7 +57,9 @@ class AuthenticityFix2Test(unittest.TestCase):
     def produce(self, record):
         (self.run / "aimode_apply_records.json").write_text(
             json.dumps({"records": [record]}))
-        return produce_consumed(str(self.run), str(self.pack_path))
+        return produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
 
     def cron_call(self):
         return caller_main([
@@ -93,11 +99,11 @@ class AuthenticityFix2Test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "consumed_verdict"):
             self.produce(dict(BASE, consumed_verdict=0))
 
-    def test_honest_record_still_opens_and_names_limit(self):
+    def test_honest_record_still_opens_and_names_signing(self):
         result = self.produce(dict(BASE, still_missing=0,
                                    consumed_verdict=1))
         self.assertEqual(self.cron_call(), 0)
-        self.assertIn("trusted", result["authenticity_limit"])
+        self.assertIn("HMAC-SHA256", result["authenticity"])
 
     def test_proven_empty_duplicate_event_ids_refuse(self):
         events_raw = json.dumps(
@@ -112,7 +118,9 @@ class AuthenticityFix2Test(unittest.TestCase):
                 events_raw).hexdigest()}}
         self.pack_path.write_text(json.dumps(pack))
         (self.run / "aimode_owner_evidence.json").write_text("{}")
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         with self.assertRaisesRegex(
                 ValueError, "fixture_count|unique"):
             self.cron_call()

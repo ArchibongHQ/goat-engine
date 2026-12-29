@@ -21,6 +21,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Dummy test fixture only; real secret lives in Secure Vault.
+os.environ.setdefault("GOAT_AIMODE_HMAC_SECRET",
+                      "test-only-hmac-secret-value-0123456789")
 
 from aimode_consumed_producer import produce_consumed  # noqa: E402
 from aimode_owner_pipeline import tasks_from_tiers  # noqa: E402
@@ -56,7 +59,9 @@ class ConsumedProducerTest(unittest.TestCase):
 
     def produce(self):
         return produce_consumed(str(self.run),
-                                str(self.run / "pack.json"))
+                                str(self.run / "pack.json"),
+                                board_date="2026-12-28",
+                                generation_id="main")
 
     def consumed_ids(self):
         return json.loads(

@@ -15,12 +15,16 @@ Failure behaviour: any contract drift fails by name.
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Dummy test fixture only; real secret lives in Secure Vault.
+os.environ.setdefault("GOAT_AIMODE_HMAC_SECRET",
+                      "test-only-hmac-secret-value-0123456789")
 
 from aimode_consumed_producer import produce_consumed  # noqa: E402
 from aimode_owner_caller import main as caller_main  # noqa: E402
@@ -64,7 +68,9 @@ class CronSeamHybridTest(unittest.TestCase):
                 {"field": "expected_goals", "eventId": "e1",
                  "side": "home", "accepted": 1,
                  "joined_bucket": 1, "consumed": 1}]}))
-        return produce_consumed(str(self.run), str(self.pack_path))
+        return produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
 
     def test_cron_shape_producer_record_opens_gate(self):
         self.produce_full()
@@ -126,7 +132,9 @@ class CronSeamHybridTest(unittest.TestCase):
                 events_raw).hexdigest()}}
         self.pack_path.write_text(json.dumps(pack))
         (self.run / "aimode_owner_evidence.json").write_text("{}")
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         self.assertEqual(self.cron_call(), 0)
 
 

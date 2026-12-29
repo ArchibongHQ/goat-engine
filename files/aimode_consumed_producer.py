@@ -26,14 +26,20 @@ match, a stage value that is not exact 0 or 1, a funnel that
 does not nest (joined without accepted, consumed without
 joined), and a consumed record still claiming still_missing
 refuse by name and write nothing.
-Authenticity limit, lane 4742 round 7: no signing secret exists
-for these records, so a writer who can replace every file in
-the run folder with a fully consistent forged apply trace,
-evidence, record and sidecar can still open the gate. That is a
-trusted run folder producer limit, named here as a decision.
-What this module enforces is that no single file, and no
-inconsistent set of files, opens the gate, and that every claim
-re-derives from the bound apply and evidence bytes. Absent apply
+Authenticity, HMAC Option B approved by Peter 29 Dec 2026: the
+producer signs the provenance record, binding board date,
+generation, acquired fixture identities, required field
+universe, pack, evidence and apply digests, the consumed record
+digest and the census counts, with a secret held in Secure
+Vault and injected at run time as the GOAT_AIMODE_HMAC_SECRET
+environment value on this machine only. The secret never lives
+in the run folder, the repo, a plan, a log or chat, and there
+is no sign-anything entry: this module signs only a record it
+derived from validated files. A missing or short secret
+refuses by name and writes nothing. The caller verifies before
+opening the gate, so a fully consistent forged set without the
+secret fails. Trust narrows to processes allowed to run this
+producer with the secret; it does not disappear. Absent apply
 records write empty consumed with provenance naming zero; the
 caller gate then waits, never ready by absence. Answered is never
 consumed. No agent product or model name is baked in.
@@ -41,6 +47,7 @@ consumed. No agent product or model name is baked in.
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -53,6 +60,8 @@ EVIDENCE_NAME = "aimode_owner_evidence.json"
 APPLY_NAME = "aimode_apply_records.json"
 # Apply record field to owner task field. Records stamp the
 # collector names, tasks carry the pack names.
+SECRET_ENV = "GOAT_AIMODE_HMAC_SECRET"
+MIN_SECRET_CHARS = 32
 FIELD_ALIASES = {
     "expected_goals": "xg",
     "recent_results": "stats",
@@ -126,6 +135,69 @@ def _matches(record, task):
     return True
 
 
+def _load_secret():
+    """Signing secret from the runtime environment, fail closed.
+
+    Secure Vault is the store; the launcher injects the value
+    into this process environment only. Missing or short
+    refuses by name, never a default, never printed.
+    """
+    secret = os.environ.get(SECRET_ENV) or ""
+    if len(secret) < MIN_SECRET_CHARS:
+        raise ValueError(
+            "%s missing or shorter than %d characters: signing "
+            "secret must be set in Secure Vault and injected at "
+            "run time, gate waits" % (SECRET_ENV, MIN_SECRET_CHARS))
+    return secret.encode("utf-8")
+
+
+def _canonical(payload):
+    """Canonical bytes the signature binds, key sorted."""
+    return json.dumps(payload, sort_keys=True,
+                      separators=(",", ":")).encode("utf-8")
+
+
+def sign_provenance(provenance):
+    """HMAC-SHA256 hex over provenance without its signature."""
+    body = {k: v for k, v in provenance.items() if k != "hmac"}
+    return hmac.new(_load_secret(), _canonical(body),
+                    hashlib.sha256).hexdigest()
+
+
+def verify_provenance(provenance, board_date, generation_id):
+    """Refuse unless the signed record matches date, generation.
+
+    Missing signature, wrong secret, or any changed bound field
+    (counts, digests, fixture identities, field universe)
+    refuses by name. Constant time comparison.
+    """
+    stamp = provenance.get("hmac")
+    if not isinstance(stamp, dict) or stamp.get(
+            "algorithm") != "HMAC-SHA256" or not isinstance(
+            stamp.get("signature"), str):
+        raise ValueError(
+            "consumed record provenance carries no HMAC-SHA256 "
+            "signature: an unsigned record cannot open the "
+            "analysis gate")
+    if provenance.get("board_date") != board_date:
+        raise ValueError(
+            "signed consumed record board date %r does not match "
+            "%r: signature does not cover this board"
+            % (provenance.get("board_date"), board_date))
+    if provenance.get("generation_id") != generation_id:
+        raise ValueError(
+            "signed consumed record generation %r does not match "
+            "%r: signature does not cover this generation"
+            % (provenance.get("generation_id"), generation_id))
+    expected = sign_provenance(provenance)
+    if not hmac.compare_digest(expected, stamp["signature"]):
+        raise ValueError(
+            "consumed record HMAC signature does not verify: "
+            "forged, changed or wrong-secret record cannot open "
+            "the analysis gate")
+
+
+
 def derive_consumed(tasks, evidence, records):
     """Accepted, joined, consumed ids derived from apply records.
 
@@ -135,8 +207,8 @@ def derive_consumed(tasks, evidence, records):
     so a forged record with a forged sidecar alone cannot open
     the gate. Lane 4742: stage values must be the exact 0 or 1
     the apply path stamps, never merely truthy, and the funnel
-    must nest. A fully consistent forged set remains the trusted
-    run folder producer limit named in the module header.
+    must nest. A fully consistent forged set still needs the
+    HMAC signature the caller verifies.
     Consumed needs accepted, joined and consumed all 1 on a record
     matching the task and a verbatim answer for its exact query in
     evidence. Refusals raise ValueError naming the fault.
@@ -246,7 +318,8 @@ def derive_consumed(tasks, evidence, records):
 
 
 def produce_consumed(run_dir, pack_path, evidence_path=None,
-                     apply_path=None, out_path=None):
+                     apply_path=None, out_path=None,
+                     board_date=None, generation_id=None):
     """Prove consumption from apply records, write the record.
 
     Returns the provenance record plus exit_code 0. Every refusal
@@ -254,6 +327,13 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
     cron step stops by name instead of opening the gate on
     consumption analysis never received.
     """
+    # Fail closed before any write when the secret is absent.
+    _load_secret()
+    if not board_date or not generation_id:
+        raise ValueError(
+            "board_date and generation_id are required to sign "
+            "the consumed record: an unbound record cannot open "
+            "the analysis gate")
     pack, pack_digest = _load_json(pack_path, "pack file")
     tasks = tasks_from_tiers(pack)
     if evidence_path is None:
@@ -303,12 +383,17 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
         "joined_not_consumed": joined_not_consumed,
         "pending_tasks": len(tasks) - len(consumed),
         "duplicates_deduped": duplicates,
-        # Lane 4742: the limit rides in the record itself, so a
-        # reader never mistakes consistency for authenticity.
-        "authenticity_limit": (
-            "trusted run folder producers: a fully consistent "
-            "forged apply, evidence, record and sidecar set is "
-            "not distinguishable without a signing secret"),
+        "board_date": board_date,
+        "generation_id": generation_id,
+        "fixture_ids": sorted({t["event_id"] for t in tasks}),
+        "field_universe": sorted({t["field"] for t in tasks}),
+        "authenticity": (
+            "HMAC-SHA256 signed by the consumed producer; "
+            "caller verifies before the gate opens"),
+    }
+    provenance["hmac"] = {
+        "algorithm": "HMAC-SHA256",
+        "signature": sign_provenance(provenance),
     }
     if out_path is None:
         out_path = os.path.join(run_dir, CONSUMED_NAME)
@@ -327,12 +412,16 @@ def main(argv=None):
     parser.add_argument("--evidence")
     parser.add_argument("--apply-records")
     parser.add_argument("--out")
+    parser.add_argument("--date", required=True)
+    parser.add_argument("--generation", required=True)
     args = parser.parse_args(argv)
     try:
         result = produce_consumed(args.run_dir, args.pack,
                                   evidence_path=args.evidence,
                                   apply_path=args.apply_records,
-                                  out_path=args.out)
+                                  out_path=args.out,
+                                  board_date=args.date,
+                                  generation_id=args.generation)
     except ValueError as error:
         print("consumed producer refused: %s" % (error,))
         return 2

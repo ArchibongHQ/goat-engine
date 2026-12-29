@@ -14,12 +14,16 @@ Failure behaviour: any contract drift fails by name.
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Dummy test fixture only; real secret lives in Secure Vault.
+os.environ.setdefault("GOAT_AIMODE_HMAC_SECRET",
+                      "test-only-hmac-secret-value-0123456789")
 
 from aimode_consumed_producer import produce_consumed  # noqa: E402
 from aimode_owner_caller import main as caller_main  # noqa: E402
@@ -82,12 +86,12 @@ class AuthenticityTest(unittest.TestCase):
 
     def test_forged_record_and_sidecar_no_apply_refuses(self):
         self.forge(self.full())
-        with self.assertRaisesRegex(ValueError, "apply|authentic"):
+        with self.assertRaisesRegex(ValueError, "signature"):
             self.cron_call()
 
     def test_consumed_claimed_empty_evidence_refuses(self):
         self.forge(self.full(), evidence={})
-        with self.assertRaisesRegex(ValueError, "apply|evidence"):
+        with self.assertRaisesRegex(ValueError, "signature"):
             self.cron_call()
 
     def test_forged_sidecar_digests_but_apply_disagrees(self):
@@ -105,7 +109,7 @@ class AuthenticityTest(unittest.TestCase):
             "evidence_sha256": hashlib.sha256(
                 evidence_raw).hexdigest(),
         })
-        with self.assertRaisesRegex(ValueError, "re-derived|apply"):
+        with self.assertRaisesRegex(ValueError, "signature"):
             self.cron_call()
 
     def test_real_producer_record_still_opens(self):
@@ -114,11 +118,15 @@ class AuthenticityTest(unittest.TestCase):
                 {"field": "expected_goals", "eventId": "e1",
                  "side": "home", "accepted": 1,
                  "joined_bucket": 1, "consumed": 1}]}))
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         self.assertEqual(self.cron_call(), 0)
 
     def test_empty_record_no_apply_waits_not_refuses(self):
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         self.assertEqual(self.cron_call(), 2)
 
     def test_consistent_forged_proven_empty_refuses(self):
@@ -129,7 +137,9 @@ class AuthenticityTest(unittest.TestCase):
         self.pack_raw = json.dumps(pack).encode()
         self.pack_path.write_bytes(self.pack_raw)
         self.evidence_path.write_text("{}")
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         with self.assertRaisesRegex(ValueError, "events|proven"):
             self.cron_call()
 
@@ -148,7 +158,9 @@ class AuthenticityTest(unittest.TestCase):
         self.pack_raw = json.dumps(pack).encode()
         self.pack_path.write_bytes(self.pack_raw)
         self.evidence_path.write_text("{}")
-        produce_consumed(str(self.run), str(self.pack_path))
+        produce_consumed(str(self.run), str(self.pack_path),
+                                board_date="2026-12-28",
+                                generation_id="main")
         self.assertEqual(self.cron_call(), 0)
 
 

@@ -457,12 +457,10 @@ def _rederive(consumed_path, sidecar, pack, lists):
     the exact same accepted, joined and consumed lists. Answered
     therefore comes from evidence only, never invented from an
     accepted claim. Empty lists with no apply file stay lawful:
-    the gate waits, it never opens by absence. Lane 4742 limit:
-    a fully consistent forged apply, evidence, record and
-    sidecar set still opens, because no signing secret exists
-    for these records. That trusted run folder producer limit
-    is named in the consumed producer header and provenance;
-    consistency and strict trace shape are what is enforced.
+    the gate waits, it never opens by absence. HMAC Option B,
+    Peter 29 Dec 2026: a fully consistent forged set without
+    the signing secret fails signature verification in
+    _bound_consumed_record before this re-derivation runs.
     """
     if not any(lists.values()):
         return
@@ -570,7 +568,8 @@ def _verify_proven_empty(pack, run_dir, pack_path):
             % (stamp.get("fixture_count"), len(fixture_ids)))
 
 
-def _bound_consumed_record(consumed_path, pack_raw, pack=None):
+def _bound_consumed_record(consumed_path, pack_raw, pack=None,
+                           board_date=None, generation_id=None):
     """Accepted, joined, consumed ids from the producer record.
 
     Lane 4708 cron seam: both cron bodies pass only --consumed,
@@ -601,7 +600,23 @@ def _bound_consumed_record(consumed_path, pack_raw, pack=None):
             % (consumed_path, sidecar_path))
     with open(sidecar_path, encoding="utf-8") as handle:
         sidecar = json.load(handle)
-    if not isinstance(sidecar, dict) or sidecar.get(
+    if not isinstance(sidecar, dict):
+        raise ValueError(
+            "consumed record provenance sidecar holds no dict: "
+            "an unsigned record cannot open the analysis gate")
+    # HMAC Option B: verify before trusting any bound field.
+    from aimode_consumed_producer import verify_provenance
+    verify_provenance(sidecar, board_date, generation_id)
+    if pack is not None:
+        tasks = tasks_from_tiers(pack)
+        if sidecar.get("fixture_ids") != sorted(
+                {t["event_id"] for t in tasks}) or sidecar.get(
+                "field_universe") != sorted(
+                {t["field"] for t in tasks}):
+            raise ValueError(
+                "signed consumed record fixture identities or "
+                "field universe do not match the pack tasks")
+    if sidecar.get(
             "consumed_sha256") != hashlib.sha256(raw).hexdigest():
         raise ValueError(
             "consumed record provenance digest does not match "
@@ -678,8 +693,9 @@ def main(argv=None):
     # supplied, must agree with that record or refuse by name.
     bound = {"accepted": None, "joined": None, "consumed": None}
     if args.consumed:
-        bound = _bound_consumed_record(args.consumed, pack_raw,
-                                       pack)
+        bound = _bound_consumed_record(
+            args.consumed, pack_raw, pack,
+            board_date=args.date, generation_id=args.generation)
     elif args.accepted or args.joined:
         raise ValueError(
             "accepted or joined record without the provenance "

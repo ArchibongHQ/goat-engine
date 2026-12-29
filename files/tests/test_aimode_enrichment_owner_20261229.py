@@ -14,6 +14,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+# Dummy test fixture only; real secret lives in Secure Vault.
+os.environ.setdefault("GOAT_AIMODE_HMAC_SECRET",
+                      "test-only-hmac-secret-value-0123456789")
 
 from aimode_enrichment_owner import build_dispatch, run_enrichment_owner
 

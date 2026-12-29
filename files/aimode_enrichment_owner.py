@@ -41,8 +41,10 @@ partial fixture set. Structured present fields are named not
 queried in the census. The analysis entry and the board entry
 both enforce hard_gate before any output.
 Captcha and usage limit stop a shard with pending named. HMAC
-signing stays a named limit until Peter decides; no secret is
-created on silence. Oracle code is never edited here.
+Option B, Peter 29 Dec 2026: the consumed producer signs and
+the caller verifies, secret in Secure Vault injected at run
+time only, missing or wrong secret waits named. Oracle code is
+never edited here.
 """
 
 import argparse
@@ -228,8 +230,9 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
         "page_reuse": "one page per shard, many queries in sequence",
         "stop_reasons": ["captcha", "usage_limit"],
         "evidence_rule": "verbatim answers keyed by exact query",
-        "hmac_limit": "signing pending Peter decision, no secret "
-                      "created on silence",
+        "hmac": "HMAC-SHA256 producer sign, caller verify, "
+                "secret in Secure Vault injected at run time, "
+                "missing or wrong secret waits named",
         "shards": shards,
     }
 
@@ -485,7 +488,8 @@ def _evidence_from_shards(run_dir, pack):
     return evidence
 
 
-def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
+def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None,
+                    generation_id=None):
     """Validator, apply and consumed route inside the entry.
 
     Answered evidence is validated per field, applied where
@@ -588,14 +592,19 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
     if pack_path is None:
         pack_path = canonical_pack
     from aimode_consumed_producer import produce_consumed
-    produce_consumed(run_dir, pack_path)
-    with open(os.path.join(
-            run_dir, "aimode_owner_consumed.json"),
-            encoding="utf-8") as handle:
-        consumed_record = json.load(handle)
-    return (consumed_record["accepted_task_ids"],
-            consumed_record["joined_task_ids"],
-            consumed_record["consumed_task_ids"])
+    produce_consumed(run_dir, pack_path, board_date=board_date,
+                     generation_id=generation_id)
+    # Caller verify on the same bound record before any list
+    # reaches run_caller, so the in-process path enforces the
+    # signature exactly as the caller command line does.
+    from aimode_owner_caller import _bound_consumed_record
+    with open(pack_path, "rb") as handle:
+        pack_raw = handle.read()
+    bound = _bound_consumed_record(
+        os.path.join(run_dir, "aimode_owner_consumed.json"),
+        pack_raw, pack, board_date=board_date,
+        generation_id=generation_id)
+    return bound["accepted"], bound["joined"], bound["consumed"]
 
 
 def _live_lease(run_dir, agent_id, now):
@@ -1461,7 +1470,8 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                 consumed_ids is None:
             accepted_ids, joined_ids, consumed_ids = \
                 _validate_apply(run_dir, pack, evidence, board_date,
-                                pack_path=pack_path)
+                                pack_path=pack_path,
+                                generation_id=generation_id)
     except ValueError as error:
         census = _census_view(
             {"board_date": board_date,
