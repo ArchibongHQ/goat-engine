@@ -410,6 +410,59 @@ class SecurityBlockerTest(unittest.TestCase):
             self.assertEqual(verdict["status"], "accepted",
                              (field, record, verdict))
 
+    def test_recent_results_coherence_quarantines(self):
+        """Previous season, W+D+L over sample, aggregate goals.
+
+        Fresh re-review residual on head 6db37dc4: each shape
+        below was accepted with stated identity, season, sample
+        and an allowlisted team-page source. Quarantine and
+        re-ask, never clamp or repair.
+        """
+        from aimode_fixture_bundle import validate_split_detail
+        base = {"team": "Hull City", "competition": "Championship",
+                "season": "2026/27", "basis": "measured",
+                "as_of": "2026-12-29",
+                "source_urls": [
+                    "https://footystats.org/clubs/hull-city-fc"]}
+        listed = [
+            {"date": "2026-12-26", "opponent": "Leeds United",
+             "venue": "H", "goals_for": 2, "goals_against": 1},
+            {"date": "2026-12-20", "opponent": "Derby County",
+             "venue": "A", "goals_for": 0, "goals_against": 0}]
+        cases = [
+            # Previous-season match inside the old window.
+            dict(base, matches_sample=2, matches=[
+                dict(listed[0], date="2026-02-01"), listed[1]]),
+            # Six results stated on a two-match sample.
+            dict(base, matches_sample=2, matches=listed,
+                 wins=2, draws=2, losses=2),
+            # Same overflow through the short alias keys.
+            dict(base, matches_sample=2, matches=listed,
+                 W=2, D=2, L=2),
+            # Impossible aggregate goals beside coherent matches.
+            dict(base, matches_sample=2, matches=listed,
+                 goals_for=999, goals_against=-5),
+            # Aggregate goals above sample times one-match bound.
+            dict(base, matches_sample=2, matches=listed,
+                 goals_for=41, goals_against=3),
+        ]
+        item = {"dedupe_key": "k", "field": "recent_results",
+                "team": "Hull City", "league": "Championship",
+                "kickoff_wat": "2026-12-29 20:45",
+                "as_of": "2026-12-29"}
+        for record in cases:
+            verdict = validate_split_detail({"k": record}, [item])["k"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             (record, verdict))
+            self.assertTrue(verdict["problems"], verdict)
+        # Coherent recent form still accepts.
+        good = dict(base, matches_sample=10, matches=listed,
+                    wins=4, draws=3, losses=3,
+                    goals_for=15, goals_against=11)
+        verdict = validate_split_detail({"k": good}, [item])["k"]
+        self.assertEqual(verdict["status"], "accepted",
+                         (good, verdict))
+
     def test_contradictory_unavailable_quarantines(self):
         """Wrong team or figures beside unavailable never terminal."""
         from aimode_fixture_bundle import validate_split_detail

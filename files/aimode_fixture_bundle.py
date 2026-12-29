@@ -743,6 +743,10 @@ def _unavailable_problems(field, record, item):
 MAX_SAMPLE_MATCHES = 80
 MAX_GOALS_PER_MATCH = 10
 MAX_GOALS_ONE_MATCH = 20
+# The 2026/27 season starts 1 July 2026. A recent match dated
+# before that is previous-season data, which never merges into
+# current-season recent form, however coherent its goals look.
+SEASON_WINDOW = ((2026, 7, 1), (2027, 6, 30))
 # Rates are stated to one, two or four decimal places live, so
 # count over sample may differ by one-decimal rounding (0.05).
 RATE_ROUNDING_TOLERANCE = 0.051
@@ -792,17 +796,22 @@ def _recent_problems(record, sample, item):
     The sample is the listed count or the wider season sample
     the list is drawn from, so it must cover every listed
     match and stay inside the plausible season bound. Dates
-    must fall in the 2026/27 season window and before kickoff
-    (or on or before the stated as-of date), never a previous
-    season or a future result. Goals are whole numbers inside
-    a plausible one-match bound, half-time never above full
-    time. Nothing is clamped or repaired.
+    must fall in the 2026/27 season window (from 1 July 2026)
+    and before kickoff (or on or before the stated as-of
+    date), never a previous season or a future result. Goals
+    are whole numbers inside a plausible one-match bound,
+    half-time never above full time. Win, draw and loss counts
+    summed must not pass the sample, and aggregate goals must
+    sit inside sample times the one-match bound; both checks
+    run whether or not a match list is stated, so an
+    impossible aggregate cannot hide behind a missing list.
+    Nothing is clamped or repaired.
     """
     from datetime import date
     problems = []
     matches = record.get("matches")
-    if not isinstance(matches, list) or not matches:
-        return problems
+    if not isinstance(matches, list):
+        matches = []
     if _is_count(sample) and sample < len(matches):
         problems.append("recent_sample_below_listed")
     if len(matches) > 20:
@@ -830,7 +839,8 @@ def _recent_problems(record, sample, item):
         except ValueError:
             problems.append("recent_date_invalid")
             continue
-        if day < date(2026, 1, 1) or day > date(2027, 6, 30):
+        if day < date(*SEASON_WINDOW[0]) \
+                or day > date(*SEASON_WINDOW[1]):
             problems.append("recent_date_outside_season")
         if kickoff and text >= kickoff:
             problems.append("recent_date_not_before_kickoff")
@@ -842,6 +852,24 @@ def _recent_problems(record, sample, item):
                                   or (_is_count(sample)
                                       and value > sample)):
             problems.append("recent_count_out_of_range:%s" % key)
+    # Each stated alias set is summed on its own: six results
+    # on a two-match sample quarantine even though every count
+    # alone sits inside the sample, and a coherent long-name
+    # set cannot mask an impossible short-name set beside it.
+    for keys in (("wins", "draws", "losses"), ("W", "D", "L")):
+        stated = [record.get(key) for key in keys
+                  if _is_count(record.get(key))]
+        if stated and _is_count(sample) \
+                and sum(stated) > sample:
+            problems.append("recent_wdl_above_sample")
+    for key in ("goals_for", "goals_against"):
+        value = record.get(key)
+        if value is not None and (not _is_count(value) or value < 0
+                                  or (_is_count(sample)
+                                      and value > sample
+                                      * MAX_GOALS_ONE_MATCH)):
+            problems.append(
+                "recent_aggregate_goals_out_of_range:%s" % key)
     return problems
 
 
