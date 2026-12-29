@@ -48,7 +48,7 @@ class OneFixtureProofTest(unittest.TestCase):
     def test_no_bet_with_reason_passes_codes_zero(self):
         out = proof.run_one_fixture_proof(
             FIXTURE, CENSUS,
-            {"no_bet": True, "reason": "market gone"})
+            {"eventId": "sr:match:78154050", "no_bet": True, "reason": "market gone"})
         self.assertTrue(out["ok"])
         self.assertTrue(out["no_bet"])
         self.assertEqual(out["codes_count"], 0)
@@ -59,12 +59,12 @@ class OneFixtureProofTest(unittest.TestCase):
             (FIXTURE, {}, FINAL, "enrichment_census_missing"),
             (FIXTURE, {"eventId": "sr:match:1"}, FINAL,
              "census_fixture_mismatch"),
-            (FIXTURE, CENSUS, {"market": "Totals Over 1.5"},
+            (FIXTURE, CENSUS, {"eventId": "sr:match:78154050", "market": "Totals Over 1.5"},
              "final_not_signed"),
             (FIXTURE, CENSUS,
-             {"signed": True, "market": "Under 2.5"},
+             {"eventId": "sr:match:78154050", "signed": True, "market": "Under 2.5"},
              "banned_market:under 2.5"),
-            (FIXTURE, CENSUS, {"no_bet": True},
+            (FIXTURE, CENSUS, {"eventId": "sr:match:78154050", "no_bet": True},
              "no_bet_reason_missing"),
             (dict(FIXTURE, simulated=True), CENSUS, FINAL,
              "simulated_fixture_banned"),
@@ -84,3 +84,18 @@ class OneFixtureProofTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlockersTest(unittest.TestCase):
+    def test_final_in_rows_and_identity_required(self):
+        out=proof.run_one_fixture_proof(FIXTURE,CENSUS,FINAL)
+        self.assertEqual(out["adopted_51"][0]["legs"][0]["market"],"Totals Over 1.5")
+        for c,f,r in [({ "enrichment_ran":True},FINAL,"census_event_id_missing"),(CENSUS,{"signed":True,"market":"Over 1.5"},"final_event_id_missing")]:
+            o=proof.run_one_fixture_proof(FIXTURE,c,f); self.assertIn(r,o["reasons"])
+    def test_gap_states_and_banned_forms(self):
+        c=dict(CENSUS,fields={k:{"state":k} for k in ("claimed","answered","expired","weird","accepted")})
+        out=proof.run_one_fixture_proof(FIXTURE,c,FINAL)
+        self.assertEqual({g["field"] for g in out["gaps"]},{"claimed","answered","expired","weird"})
+        for m in ("GG-No","BTTS - No","Both Halves Under 1.5 Yes","Totals UNDER 3.5"):
+            o=proof.run_one_fixture_proof(FIXTURE,CENSUS,dict(FINAL,market=m)); self.assertFalse(o["ok"],m)
+        o=proof.run_one_fixture_proof(FIXTURE,CENSUS,dict(FINAL,market="Both Halves Under 1.5 No")); self.assertTrue(o["ok"])
