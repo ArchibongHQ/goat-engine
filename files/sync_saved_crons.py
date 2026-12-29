@@ -31,9 +31,10 @@ only when kind, time, timezone, interval and anchor all match.
 The nested schedule block is read whole, past blank and comment
 lines and at any indent, so no stated time is truncated away.
 The main pipeline body must carry
-every required step in order (batch split, merge, Arbiter
-producer, validation gate, suite gate, booking, Telegram and
-WhatsApp delivery, Feeling Lucky guard); a repo body that drops
+every required step in order (endpoint re-attach, batch split,
+merge, Arbiter producer, endpoint census, validation gate,
+suite gate, booking, Telegram and WhatsApp delivery, Feeling
+Lucky guard); a repo body that drops
 a step the saved body carries is refused, never synced over it.
 Dry-run by default; --apply writes atomically, then re-reads the
 saved file and proves frontmatter, enabled state, schedule and
@@ -544,10 +545,19 @@ def _sha(text):
 # body has them, because summary prose mentions later steps early.
 MAIN_PIPELINE_PREFIX = "daily-oracle-pipeline__"
 REQUIRED_MAIN_STEPS = (
+    # Re-attach runs after the last producer and before analysis,
+    # so late producer records reach the bucket the reader marks.
+    ("endpoint_reattach",
+     ("ENDPOINT RE-ATTACH STEP", "endpoint_reattach.py")),
     ("batch_split", ("BATCH SPLIT STEP", "main_split_batches.py")),
     ("merge_main", ("merge_main.py",)),
     ("arbiter_producer",
      ("ARBITER PRODUCER STEP", "arbiter_producer.py")),
+    # Census runs on the promoted finals, bound to the generation
+    # from an independent record, before slips, report or booking.
+    ("endpoint_census",
+     ("ENDPOINT CENSUS STEP", "endpoint_census_caller.py",
+      "--generation-id")),
     ("validation_gate", ("VALIDATION GATE", "validate_board.py")),
     ("suite_gate", ("suite_gate.py", "--suite-gate")),
     ("booking", ("book_slips_api.py", "--book")),
@@ -555,7 +565,8 @@ REQUIRED_MAIN_STEPS = (
     ("whatsapp_delivery", ("WhatsApp",)),
     ("feeling_lucky_guard", ("Feeling Lucky", "WhatsApp-only")),
 )
-REQUIRED_STEP_ORDER = ("BATCH SPLIT STEP", "ARBITER PRODUCER STEP",
+REQUIRED_STEP_ORDER = ("ENDPOINT RE-ATTACH STEP", "BATCH SPLIT STEP",
+                       "ARBITER PRODUCER STEP", "ENDPOINT CENSUS STEP",
                        "VALIDATION GATE")
 
 
