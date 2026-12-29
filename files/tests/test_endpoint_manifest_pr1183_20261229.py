@@ -67,9 +67,9 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertNotIn(REASONS_NAME, closure)
         self.assertTrue((FILES / REASONS_NAME).is_file())
         self.assertEqual(len(core), 60)
-        self.assertEqual(len(closure), 383)
+        self.assertEqual(len(closure), 384)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 443)
+        self.assertEqual(len(set(core + closure)), 444)
 
 
 if __name__ == "__main__":

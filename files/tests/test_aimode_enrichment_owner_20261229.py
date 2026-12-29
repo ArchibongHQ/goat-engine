@@ -264,13 +264,13 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       scored_notes[-1])
         note = manifest["notes"][-1]
         self.assertIn("endpoint_unavailable_reasons.py", note)
-        self.assertIn("60 core plus 383 import closure equals 443",
+        self.assertIn("60 core plus 384 import closure equals 444",
                       note)
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 60)
-        self.assertEqual(len(manifest["import_closure"]), 383)
+        self.assertEqual(len(manifest["import_closure"]), 384)
 
 
 if __name__ == "__main__":

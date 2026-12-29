@@ -665,9 +665,9 @@ class SignedFinalBoardProofTests(unittest.TestCase):
         self.assertIn("arbiter_signed_final_proof.py",
                       manifest["modules"])
         self.assertEqual(len(manifest["modules"]), 60)
-        self.assertEqual(len(manifest["import_closure"]), 383)
+        self.assertEqual(len(manifest["import_closure"]), 384)
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 443)
+        self.assertEqual(len(unique), 444)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),
