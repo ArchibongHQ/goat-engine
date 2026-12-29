@@ -1,7 +1,7 @@
 ---
 id: goat-all-fixtures-builder
 title: GOAT AI — all-fixtures file builder (separate job)
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

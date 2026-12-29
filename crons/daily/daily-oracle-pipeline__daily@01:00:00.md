@@ -1,7 +1,7 @@
 ---
 id: daily-oracle-pipeline
 title: GOAT AI — daily pipeline, 01:00 run, 06:00 delivery
-enabled: false
+enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

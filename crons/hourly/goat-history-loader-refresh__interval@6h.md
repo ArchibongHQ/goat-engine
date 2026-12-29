@@ -1,7 +1,7 @@
 ---
 id: goat-history-loader-refresh
 title: GOAT AI history DB refresh: re-run the loader as backfill lands
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

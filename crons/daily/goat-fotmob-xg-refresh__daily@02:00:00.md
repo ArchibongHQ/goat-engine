@@ -1,7 +1,7 @@
 ---
 id: goat-fotmob-xg-refresh
 title: GOAT AI — FotMob live xG refresh, 02:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

@@ -1,7 +1,7 @@
 ---
 id: daily-oracle-nightly-scorecard
 title: GOAT AI — Nightly Scorecard, 23:59 run
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

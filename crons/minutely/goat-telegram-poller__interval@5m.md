@@ -1,7 +1,7 @@
 ---
 id: goat-telegram-poller
 title: GOAT AI — Telegram poller, every 5 min
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

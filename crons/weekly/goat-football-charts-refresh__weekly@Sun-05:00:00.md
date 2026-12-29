@@ -1,7 +1,7 @@
 ---
 id: goat-football-charts-refresh
 title: GOAT AI — Football Charts weekly refresh, Sundays 05:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:
