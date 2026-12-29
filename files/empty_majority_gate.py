@@ -307,7 +307,8 @@ def _pool_legs(raw):
                str(leg.get("outcome") or ""),
                leg.get("arbiter_final"), str(leg.get("source") or ""),
                bool(leg.get("thin_data")),
-               leg.get("slip_eligible"), leg.get("gate_blocked"),
+               leg.get("slip_eligible"), leg.get("board_slip_eligible"),
+               leg.get("gate_blocked"), leg.get("audit_blocked"),
                str(leg.get("audit_verdict") or ""),
                _num(leg.get("blend")), _num(leg.get("shadow_score")))
         if key in seen:
