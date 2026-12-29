@@ -56,13 +56,17 @@ def _tree(td, repo_text=FLAT_OWNER, saved_text=NESTED_OWNER,
     return repo, saved, name
 
 
-def _allowlist(kind, path, enabled, review="2027-01-12"):
+def _allowlist(kind, path, enabled, review="2027-01-12",
+               job_id="oddxg-aimode-acquisition-owner",
+               schedule="kind=daily;time=00:05:00;"
+                        "timezone=Africa/Lagos"):
     return (
         "<!-- cron-sync-allowlist:start -->\n"
-        "- %s | %s | enabled=%s | owner=coordinator | "
-        "review=%s | reason=named test reason\n"
+        "- %s | %s | enabled=%s | id=%s | schedule=%s | "
+        "owner=coordinator | review=%s | "
+        "reason=named test reason\n"
         "<!-- cron-sync-allowlist:end -->\n"
-        % (kind, path, enabled, review))
+        % (kind, path, enabled, job_id, schedule, review))
 
 
 class ScheduleCanonicalisationTest(unittest.TestCase):
@@ -149,6 +153,107 @@ class AllowlistTest(unittest.TestCase):
             repo, saved, _ = _tree(td, None, NESTED_OWNER)
             plan = sync.plan_sync(repo, saved, today=TODAY)
             self.assertEqual(plan[0]["action"], "refuse-saved-only")
+
+
+class DuplicateAndBindingTest(unittest.TestCase):
+    """Reviewer probes: duplicates and unbound allowlist entries
+    must never hide an enabled job."""
+
+    PATH = ("daily/oddxg-aimode-acquisition-owner__"
+            "daily@00:05:00.md")
+
+    def test_duplicate_enabled_key_refuses_repo_only(self):
+        repo_text = FLAT_OWNER.replace(
+            "enabled: true", "enabled: false\nenabled: true")
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(
+                td, repo_text, None,
+                _allowlist("repo-only", self.PATH, "false"))
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertTrue(
+                plan[0]["action"].startswith("refuse-"),
+                plan[0]["action"])
+
+    def test_duplicate_enabled_key_refuses_saved_only(self):
+        saved_text = NESTED_OWNER.replace(
+            "enabled: true", "enabled: false\nenabled: true")
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(
+                td, None, saved_text,
+                _allowlist("saved-only", self.PATH, "false"))
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertTrue(
+                plan[0]["action"].startswith("refuse-"),
+                plan[0]["action"])
+
+    def test_duplicate_schedule_key_refuses_both_sides(self):
+        saved_text = NESTED_OWNER.replace(
+            "  time: 00:05:00",
+            "  time: 00:05:00\n  time: 00:06:00")
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, saved_text=saved_text)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertTrue(
+                plan[0]["action"].startswith("refuse-"),
+                plan[0]["action"])
+
+    def test_allowlist_duplicate_keys_refuse(self):
+        allowlist = (
+            "<!-- cron-sync-allowlist:start -->\n"
+            "- saved-only | %s | enabled=false | "
+            "id=oddxg-aimode-acquisition-owner | "
+            "schedule=kind=daily;time=00:05:00;"
+            "timezone=Africa/Lagos | owner=coordinator | "
+            "review=2026-01-01 | reason=stale | enabled=true | "
+            "review=2027-01-12\n"
+            "<!-- cron-sync-allowlist:end -->\n" % self.PATH)
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, None, NESTED_OWNER,
+                                   allowlist)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertEqual(plan[0]["action"],
+                             "refuse-saved-only")
+
+    def test_malformed_allowlist_line_voids_entry(self):
+        allowlist = _allowlist(
+            "saved-only", self.PATH, "true").replace(
+                "<!-- cron-sync-allowlist:end -->",
+                "- saved-only | %s\n"
+                "<!-- cron-sync-allowlist:end -->" % self.PATH)
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, None, NESTED_OWNER,
+                                   allowlist)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertEqual(plan[0]["action"],
+                             "refuse-saved-only")
+
+    def test_saved_only_binds_id_and_schedule(self):
+        for saved_text in (
+                NESTED_OWNER.replace(
+                    "id: oddxg-aimode-acquisition-owner",
+                    "id: some-other-job"),
+                NESTED_OWNER.replace("00:05:00", "00:06:00")):
+            with tempfile.TemporaryDirectory() as td:
+                repo, saved, _ = _tree(
+                    td, None, saved_text,
+                    _allowlist("saved-only", self.PATH, "true"))
+                plan = sync.plan_sync(repo, saved, today=TODAY)
+                self.assertEqual(plan[0]["action"],
+                                 "refuse-saved-only")
+
+    def test_enabled_mismatch_both_sides_refuses(self):
+        for repo_text, saved_text in (
+                (FLAT_OWNER.replace("enabled: true",
+                                    "enabled: false"),
+                 NESTED_OWNER),
+                (FLAT_OWNER,
+                 NESTED_OWNER.replace("enabled: true",
+                                      "enabled: false"))):
+            with tempfile.TemporaryDirectory() as td:
+                repo, saved, _ = _tree(td, repo_text, saved_text)
+                plan = sync.plan_sync(repo, saved, today=TODAY)
+                self.assertEqual(plan[0]["action"],
+                                 "refuse-enabled-mismatch")
 
 
 if __name__ == "__main__":

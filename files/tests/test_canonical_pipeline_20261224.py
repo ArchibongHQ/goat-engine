@@ -54,7 +54,10 @@ class SavedCronSync(unittest.TestCase):
         repo = os.path.join(td, "repo")
         saved = os.path.join(td, "saved")
         name = "daily-oracle-pipeline__daily@01:00:00.md"
-        for root, body, enabled in ((repo, repo_body, "false"),
+        # Enabled states must match: a differing pair now refuses
+        # as refuse-enabled-mismatch instead of syncing the body
+        # over a hidden live enabled state.
+        for root, body, enabled in ((repo, repo_body, "true"),
                                     (saved, saved_body, "true")):
             path = os.path.join(root, "daily", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
