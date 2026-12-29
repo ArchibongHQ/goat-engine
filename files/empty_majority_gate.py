@@ -308,6 +308,7 @@ def _pool_legs(raw):
                leg.get("arbiter_final"), str(leg.get("source") or ""),
                bool(leg.get("thin_data")),
                leg.get("slip_eligible"), leg.get("board_slip_eligible"),
+               # rule-map: D25 effect=eligibility
                leg.get("gate_blocked"), leg.get("audit_blocked"),
                str(leg.get("audit_verdict") or ""),
                _num(leg.get("blend")), _num(leg.get("shadow_score")))
@@ -354,6 +355,7 @@ def _three_odds_feasible(legs, build=None):
         odds = _num(leg.get("odds"))
         if odds is None:
             odds = _num(leg.get("ft_over15_odds"))
+        # rule-map: D25 effect=eligibility
         if odds is None or odds <= 1.0:
             continue
         # Carry the frozen fields exactly as recorded: c_hat,
@@ -369,8 +371,11 @@ def _three_odds_feasible(legs, build=None):
         return True, result.get("product")
     build = build or {}
     opt_cfg = build.get("optimizer") or {}
+    # rule-map: D25 effect=eligibility
     minimum = int(opt_cfg.get("min_legs") or build.get("min_legs") or 2)
+    # rule-map: D25 effect=eligibility
     maximum = int(build.get("cap") or opt_cfg.get("cap") or 5)
+    # rule-map: D25 effect=eligibility
     return False, _best_product(legs, minimum, maximum)
 
 def _feasibility(category, raw_pool, config):
@@ -786,6 +791,7 @@ def frozen_record(board_type, eligible_count, lawful_pool,
             for field in (
                     "c_hat", "p_model", "p_implied", "p_market_pct",
                     "thin_data", "slip_eligible",
+                    # rule-map: D25 effect=eligibility
                     "board_slip_eligible", "gate_blocked",
                     "audit_verdict", "audit_blocked",
                     "tier1_penalty_pts", "tier1_labels",

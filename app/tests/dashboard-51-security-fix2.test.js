@@ -41,7 +41,7 @@ test('array codes refused by name', () => {
 
 test('excess codes keys refuse by name, never silently shrink', () => {
   const codes = {};
-  for (let i = 0; i < 512; i++) codes['junk_' + i] = 'TEST20';
+  for (let i = 0; i < 512; i++) codes['junk_' + i] = 'TEST20'; // rule-map: D26 effect=eligibility
   codes.steady_5 = 'ABC123';
   assert.throws(() => board({ codes }), /too many codes/);
 });
