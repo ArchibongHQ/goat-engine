@@ -17,6 +17,9 @@ const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 // incident status is carried, so an open incident fails by name while
 // a clean queue can pass through the registered acknowledgement route
 // mechanism the server passes in from its own route manifest.
+// Acknowledgement proof comes only from who acknowledged and when,
+// never from the status word alone, so an acknowledged row with no
+// acknowledgement record still fails the allowlist in adminEvidence.
 export function adminPreparedSource({
   auditEntries, auditChainVerified, boardRuns, incidents,
   incidentAckMechanism, stepUpWindowMs,
@@ -35,8 +38,7 @@ export function adminPreparedSource({
     board_runs: arr(boardRuns).map((run) => ({ status: obj(run).status })),
     incidents: arr(incidents).map((incident) => ({
       status: obj(incident).status,
-      acknowledged: obj(incident).status === 'acknowledged'
-        || nonEmpty(obj(incident).acknowledgedBy)
+      acknowledged: nonEmpty(obj(incident).acknowledgedBy)
         || nonEmpty(obj(incident).acknowledgedAt),
     })),
     incident_ack_mechanism: {
