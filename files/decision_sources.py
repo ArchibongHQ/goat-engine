@@ -33,10 +33,10 @@ import math
 FAMILY_WEIGHTS = {
     "betfair_exchange": 0.12,
     "live_odds_consensus": 0.10,
-    "perplexity_platform_predictions": 0.06,
+    "perplexity_platform_predictions": 0.0,
     "fixture_intel_panel": 0.06,
     "google_ai_mode": 0.05,
-    "gemini_odds_gap_fill": 0.05,
+    "gemini_odds_gap_fill": 0.0,
 }
 TOTAL_WEIGHT_CAP = 0.35
 BLEND_W = 0.20
