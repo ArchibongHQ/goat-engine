@@ -856,7 +856,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // never sees the full board. Anonymous and expired reads see
         // no code.
         const board = boardViewFor(entitlement ? entitlement.tier : 'free-trial',
-          entitlement ? null : user?.id || null);
+          !entitlement || entitlement.tier === 'free-trial'
+            ? user?.id || null : null);
         if (!entitlement && user) board.trial = product.trialStatus(user.id).trial;
         if (path === '/api/board/slips') return json(res, 200, { status: board.status, date: board.date, access: board.access, slips: board.slips });
         if (path === '/api/board/fixtures') return json(res, 200, { status: board.status, date: board.date, access: board.access, counts: board.counts, fixtures: board.fixtures });
