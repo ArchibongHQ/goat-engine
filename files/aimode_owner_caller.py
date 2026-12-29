@@ -172,7 +172,7 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
-               affected_ids=None):
+               affected_ids=None, unavailable_ids=None):
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
@@ -275,6 +275,8 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                              accepted_ids, joined_ids)
         if affected_ids:
             _record_stage(job, agent_id, affected_ids, "affected", now)
+        if unavailable_ids:
+            _record_unavailable(job, agent_id, unavailable_ids, now)
     finally:
         # Answered state and verbatim answers are truth even when a
         # consumed record is refused, so persist before raising.
@@ -293,6 +295,31 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
             "answers": result["answers"],
             "refused_unknown_queries": refused,
             "census": job.census(), "gate": gate}
+
+
+
+def _record_unavailable(job, agent_id, task_ids, now):
+    """Name answered unavailable tasks terminal, all or none.
+
+    Only an answered task can become unavailable_named: the
+    verbatim evidence exists and says unavailable. A pending
+    task can never be terminalised here, so absent evidence
+    still blocks the hard gate by name.
+    """
+    for task_id in task_ids:
+        task = job.tasks.get(task_id)
+        if task is None:
+            raise ValueError(
+                "unavailable record names unknown task_id: %r"
+                % (task_id,))
+        if task["state"] not in ("answered", "unavailable_named"):
+            raise ValueError(
+                "unavailable record names task %r in state %r, "
+                "not answered" % (task_id, task["state"]))
+    for task_id in task_ids:
+        if job.tasks[task_id]["state"] == "answered":
+            job.record(agent_id, task_id, "unavailable_named", now,
+                       reason="verbatim_evidence_unavailable")
 
 
 def _record_consumed(job, agent_id, consumed_ids, now,
