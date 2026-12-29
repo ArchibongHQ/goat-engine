@@ -3,13 +3,15 @@
 The census caller and the re-attach stage exist and are in the
 synced manifest, but no saved job body ran them, so consumption
 could stay silent zero in production. These tests pin the repo
-pipeline body carrying both steps in lawful order (re-attach
+pipeline body carrying the steps in lawful order (re-attach
 and its enrichment refresh before slim, preflight, split and
-analysis, census on the promoted finals immediately after
-promotion and before self-check, slips, report or booking)
-and the saved-cron sync refusing a repo body that drops or
-reorders either step. Branch preparation only:
-applying the body through the sync gates is the serial slot.
+analysis, the unavailable-reasons producer after re-attach and
+immediately after Arbiter promotion, census immediately after
+the producer on the promoted finals and before self-check,
+slips, report or booking) and the saved-cron sync refusing a
+repo body that drops or reorders any of those steps. Branch
+preparation only: applying the body through the sync gates is
+the serial slot.
 """
 import os
 import sys
@@ -50,6 +52,7 @@ class RepoBodyCarriesSteps(unittest.TestCase):
                 MAIN_NAME, body), [])
         order = ("ENDPOINT RE-ATTACH STEP", "ENRICHMENT REFRESH",
                  "BATCH SPLIT STEP", "ARBITER PRODUCER STEP",
+                 "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP",
                  "ENDPOINT CENSUS STEP", "ENGINE SELF-CHECK",
                  "VALIDATION GATE")
         positions = [body.index(marker) for marker in order]
@@ -126,6 +129,39 @@ class RepoBodyCarriesSteps(unittest.TestCase):
         self.assertIn("never book", section)
 
 
+    def test_reasons_producer_immediately_before_census(self):
+        body = repo_body()
+        item4 = body[body.index("4. Pipeline in order"):
+                     body.index("5. ETA LOG")]
+        sequence = ("endpoint re-attach step below",
+                    "Arbiter producer step below",
+                    "endpoint unavailable-reasons producer step "
+                    "below immediately after promotion",
+                    "endpoint census step below immediately after "
+                    "the unavailable-reasons producer")
+        positions = [item4.index(marker) for marker in sequence]
+        self.assertEqual(positions, sorted(positions))
+        start = body.index(
+            "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP")
+        section = body[start:body.index("ENDPOINT CENSUS STEP")]
+        self.assertIn("after the ENDPOINT RE-ATTACH STEP above",
+                      section)
+        self.assertIn("immediately before the endpoint census "
+                      "step below", section)
+        self.assertIn("endpoint_unavailable_reasons.py "
+                      "<run folder>", section)
+        self.assertIn("endpoint_unavailable_reasons.json", section)
+        self.assertIn("endpoint_unavailable_reasons_report.json",
+                      section)
+        self.assertIn("never inventing a reason", section)
+        self.assertIn("Exit 2", section)
+        self.assertIn("WITHHELD", section)
+        self.assertIn("never run the census on a stale or "
+                      "hand-written reasons file", section)
+        self.assertIn("never book", section)
+        self.assertLess(body.index("ARBITER PRODUCER STEP"), start)
+
+
 class SyncRefusesDroppedSteps(unittest.TestCase):
     def _plan(self, td, repo_text, saved_text):
         repo = os.path.join(td, "repo")
@@ -175,6 +211,9 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
                 "slim_events.py events_story.json preflight-story\n"
                 "BATCH SPLIT STEP main_split_batches.py\n"
                 "merge_main.py\n"
+                "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+                "endpoint_unavailable_reasons.py "
+                "endpoint_unavailable_reasons.json\n"
                 "ENDPOINT CENSUS STEP endpoint_census_caller.py "
                 "--generation-id <generation>\n"
                 "ARBITER PRODUCER STEP arbiter_producer.py\n"
@@ -203,6 +242,9 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
                 "BATCH SPLIT STEP main_split_batches.py\n"
                 "merge_main.py\n"
                 "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+                "endpoint_unavailable_reasons.py "
+                "endpoint_unavailable_reasons.json\n"
                 "ENDPOINT CENSUS STEP endpoint_census_caller.py "
                 "--generation-id <generation>\n"
                 "ENGINE SELF-CHECK engine_selfcheck.py\n"
@@ -230,6 +272,9 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
                 "merge_main.py\n"
                 "ARBITER PRODUCER STEP arbiter_producer.py\n"
                 "ENGINE SELF-CHECK engine_selfcheck.py\n"
+                "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+                "endpoint_unavailable_reasons.py "
+                "endpoint_unavailable_reasons.json\n"
                 "ENDPOINT CENSUS STEP endpoint_census_caller.py "
                 "--generation-id <generation>\n"
                 "VALIDATION GATE validate_board.py\n"
@@ -241,6 +286,76 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
         self.assertIn(
             "ENDPOINT CENSUS STEP after ENGINE SELF-CHECK",
             errors)
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, body, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+
+
+    def test_dropping_reasons_producer_is_refused_by_name(self):
+        body = repo_body()
+        dropped = body.replace("endpoint_unavailable_reasons.py",
+                               "reasons.py")
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, dropped, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+        self.assertIn("endpoint_unavailable_reasons",
+                      row["missing_required_steps"])
+
+    def test_reasons_producer_after_census_is_an_order_error(self):
+        body = ("ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+                "ENRICHMENT REFRESH enrichment_v2.json "
+                "restored_endpoint_context "
+                "restored_decision_signal\n"
+                "slim_events.py events_story.json preflight-story\n"
+                "BATCH SPLIT STEP main_split_batches.py\n"
+                "merge_main.py\n"
+                "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+                "--generation-id <generation>\n"
+                "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+                "endpoint_unavailable_reasons.py "
+                "endpoint_unavailable_reasons.json\n"
+                "ENGINE SELF-CHECK engine_selfcheck.py\n"
+                "VALIDATION GATE validate_board.py\n"
+                "suite_gate.py --suite-gate\n"
+                "book_slips_api.py --book\n"
+                "Telegram WhatsApp Feeling Lucky WhatsApp-only\n")
+        errors = sync_saved_crons.required_step_order_errors(
+            MAIN_NAME, body)
+        self.assertIn(
+            "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP after "
+            "ENDPOINT CENSUS STEP", errors)
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, body, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+
+    def test_reasons_producer_before_arbiter_is_an_order_error(self):
+        body = ("ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+                "ENRICHMENT REFRESH enrichment_v2.json "
+                "restored_endpoint_context "
+                "restored_decision_signal\n"
+                "slim_events.py events_story.json preflight-story\n"
+                "BATCH SPLIT STEP main_split_batches.py\n"
+                "merge_main.py\n"
+                "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+                "endpoint_unavailable_reasons.py "
+                "endpoint_unavailable_reasons.json\n"
+                "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+                "--generation-id <generation>\n"
+                "ENGINE SELF-CHECK engine_selfcheck.py\n"
+                "VALIDATION GATE validate_board.py\n"
+                "suite_gate.py --suite-gate\n"
+                "book_slips_api.py --book\n"
+                "Telegram WhatsApp Feeling Lucky WhatsApp-only\n")
+        errors = sync_saved_crons.required_step_order_errors(
+            MAIN_NAME, body)
+        self.assertIn(
+            "ARBITER PRODUCER STEP after "
+            "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP", errors)
         with tempfile.TemporaryDirectory() as td:
             row = self._plan(td, body, body)
         self.assertEqual(row["action"],

@@ -33,7 +33,8 @@ lines and at any indent, so no stated time is truncated away.
 The main pipeline body must carry
 every required step in order (endpoint re-attach, enrichment
 refresh, story slim, preflight-story, batch split, merge,
-Arbiter producer, endpoint census, engine self-check,
+Arbiter producer, endpoint unavailable-reasons producer,
+endpoint census, engine self-check,
 validation gate,
 suite gate, booking, Telegram and WhatsApp delivery, Feeling
 Lucky guard); a repo body that drops
@@ -564,6 +565,14 @@ REQUIRED_MAIN_STEPS = (
     ("merge_main", ("merge_main.py",)),
     ("arbiter_producer",
      ("ARBITER PRODUCER STEP", "arbiter_producer.py")),
+    # The unavailable-reasons producer runs after re-attach and
+    # immediately before the census, so the census reads reasons
+    # derived from the re-attached events of this run, never a
+    # stale or hand-written reasons file.
+    ("endpoint_unavailable_reasons",
+     ("ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP",
+      "endpoint_unavailable_reasons.py",
+      "endpoint_unavailable_reasons.json")),
     # Census runs on the promoted finals, bound to the generation
     # from an independent record, before slips, report or booking.
     ("endpoint_census",
@@ -580,7 +589,9 @@ REQUIRED_MAIN_STEPS = (
 )
 REQUIRED_STEP_ORDER = ("ENDPOINT RE-ATTACH STEP",
                        "ENRICHMENT REFRESH", "BATCH SPLIT STEP",
-                       "ARBITER PRODUCER STEP", "ENDPOINT CENSUS STEP",
+                       "ARBITER PRODUCER STEP",
+                       "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP",
+                       "ENDPOINT CENSUS STEP",
                        "ENGINE SELF-CHECK", "VALIDATION GATE")
 
 

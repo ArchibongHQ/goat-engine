@@ -1,8 +1,11 @@
 """Guard: endpoint census modules ride the gate manifest exactly once.
 
 Purpose: PR1183 adds a re-attach stage entry point and sixteen census
-closure modules. A module a production caller imports but the manifest
-omits is a module live sync and run folder sync never carry, so the
+closure modules, the census caller joins core beside it, and the
+unavailable-reasons producer joins core as the stage entry point the
+pipeline body runs immediately before the census. A module a
+production caller imports but the manifest omits is a module live
+sync and run folder sync never carry, so the
 caller would fail on import or run stale code in the run folder.
 Inputs: files/gate_modules_manifest.json beside this test tree.
 Outputs: pass or fail only. Nothing is written.
@@ -18,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "files"
 CORE_NAME = "endpoint_reattach.py"
 CALLER_NAME = "endpoint_census_caller.py"
+REASONS_NAME = "endpoint_unavailable_reasons.py"
 CLOSURE_NAMES = (
     "bbc_sport_consumption.py",
     "betfair_exchange_consumption.py",
@@ -39,10 +43,10 @@ CLOSURE_NAMES = (
 
 
 class EndpointManifestPr1183Test(unittest.TestCase):
-    """The eighteen endpoint names are synced exactly once."""
+    """The nineteen endpoint names are synced exactly once."""
 
     def test_endpoint_names_present_exactly_once(self):
-        """Core holds both entry points, closure holds sixteen modules."""
+        """Core holds three entry points, closure holds sixteen modules."""
         manifest = json.loads(
             (FILES / "gate_modules_manifest.json").read_text(
                 encoding="utf-8"))
@@ -59,10 +63,13 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertEqual(core.count(CALLER_NAME), 1)
         self.assertNotIn(CALLER_NAME, closure)
         self.assertTrue((FILES / CALLER_NAME).is_file())
-        self.assertEqual(len(core), 56)
+        self.assertEqual(core.count(REASONS_NAME), 1)
+        self.assertNotIn(REASONS_NAME, closure)
+        self.assertTrue((FILES / REASONS_NAME).is_file())
+        self.assertEqual(len(core), 57)
         self.assertEqual(len(closure), 380)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 436)
+        self.assertEqual(len(set(core + closure)), 437)
 
 
 if __name__ == "__main__":
