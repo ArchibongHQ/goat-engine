@@ -29,6 +29,7 @@ const fullSources = () => ({
   backend: {
     health: {
       status: 'ok', build_id: 'head-abc', expected_build_id: 'head-abc',
+      expected_build_source: 'operator-record',
       checkout_head: 'head-abc', build_binding: 'bound',
       build_source: 'checkout-clean',
       database_mode: 'local-file', money: false,

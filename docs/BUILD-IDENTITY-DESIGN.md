@@ -41,24 +41,77 @@ Binding needs two independent sides. The server reports the
 artefact identity. The closeout supplies the expected commit from
 an independent operator record, for example the merged main head
 recorded at merge time. `api_health` counts only when a bound
-eligible source reports exactly that commit. No expectation, no
-binding, named missing. The checkout head is recorded beside the
-expectation, never used as its own expectation.
+eligible source reports exactly that commit and the expectation
+source is `operator-record`. No valid record, no binding, named
+missing with the record refusal reason. The checkout head is
+recorded beside the expectation, never used as its own
+expectation. A direct caller-supplied commit is named
+`caller-supplied` for diagnosis and never binds. Supplying both a
+record and a direct commit is a named conflict.
 
-## Packaging step owed at the serial slot
+## Operator record
 
-Before packaging a deployed artefact, write
-`app/build-identity.json` from the merged commit:
+The merge coordinator writes the record outside the artefact from
+merge evidence, never by deriving it from the checkout being
+proved. The production commands accept only its absolute path.
+There is no default path and no environment, checkout, manifest,
+or direct-commit fallback. The exact shape is:
+
+```json
+{
+  "kind": "expected-build",
+  "expected_commit": "<40 hex merged commit>",
+  "recorded_at": "<ISO time>",
+  "recorded_by": "<operator or coordinator name>",
+  "source_ref": "<independent merge evidence reference>"
+}
+```
+
+The reader refuses a relative path, a missing, symlinked,
+oversized, future-dated, or wrongly shaped record, any file named
+`build-identity.json`, and any record inside the artefact tree,
+so the artefact can never supply its own expectation.
+
+## Packaging and closeout commands
+
+Before packaging a deployed artefact, from a clean checkout at
+exactly the recorded merged commit, run:
+
+```sh
+npm --prefix app run package:build-identity -- \
+  --expected-build-record /absolute/path/expected-build.json
+```
+
+The writer first removes any previous manifest, then reads the
+operator record, verifies the checkout head equals the recorded
+commit and the tree is clean, writes `app/build-identity.json`
+atomically, and reads it back field by field. A dirty tree, wrong
+head, invalid record, or failed write refuses by name and leaves
+no usable stale manifest. The manifest shape is:
 
 ```json
 { "commit": "<40 hex merged commit>", "built_at": "<ISO time>" }
 ```
 
 The file is gitignored and must never be committed, because a
-committed manifest goes stale on the next commit. The deploy
-proof must show the manifest commit equals the merged head it
-claims to ship, and rollback must restore the previous artefact
-with its own manifest, never edit a manifest in place.
+committed manifest goes stale on the next commit. It is not
+dockerignored, so an image build from the packaged tree carries
+it. Rollback must restore the previous artefact with its own
+manifest, never edit a manifest in place.
+
+Backend closeout uses the same record:
+
+```sh
+npm --prefix app run closeout:backend -- \
+  --expected-build-record /absolute/path/expected-build.json
+```
+
+Exit 0 means `api_health` bound honestly. Backend readiness can
+still be false by name, for example without board pipeline proof,
+and spend stays false in the printed verdict. The combined owner
+closeout must pass the same record path into the backend caller
+when the stacks reconcile; it must not echo a commit from the
+artefact, the checkout, or the request body.
 
 ## Limits, named plainly
 
@@ -67,6 +120,15 @@ with its own manifest, never edit a manifest in place.
   same trust boundary as the code itself. The independent
   expectation catches a stale or wrong artefact, not a hostile
   one.
+- The operator record is only as independent as the coordinator
+  process that writes it. Code enforces its shape and refuses
+  artefact, environment, checkout, and direct-commit fallbacks; it
+  cannot prove a human or coordinator did not copy the commit from
+  the artefact into the record. The serial slot must show the
+  record beside the merge evidence it names.
+- Packaging directory fsync is best effort on platforms that
+  refuse it. The atomic rename and readback prove the manifest in
+  the packaged tree; crash durability there stays platform-bound.
 - A clean checkout check covers tracked and untracked files at
   resolution time. It does not prove files were not changed after
   the server started. Identity resolves once per process.
