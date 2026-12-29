@@ -1747,29 +1747,45 @@ def _proof_spin_checker(checker, environ=None):
                 transport_attempts=0, attempted=False)
         return checker(packet, feedback=feedback, route=route)
 
-    bounded.judge_route = getattr(
-        checker, "judge_route", "gemini_testing")
-    bounded.judge_provider = getattr(
-        checker, "judge_provider", "gemini_testing")
-    bounded.intended_judge_model = getattr(
-        checker, "intended_judge_model", None)
-    bounded.registry_problems = getattr(
-        checker, "registry_problems", ())
-    # Gate metadata names avoid identity alias stems for the
-    # reason recorded in _sender_checker. Inner keys are short
-    # for the same reason: authorised_by reads as a provider.
-    bounded.gate_fields = {
+    _stamp_gate_metadata(bounded, checker)
+    return bounded
+
+
+def _stamp_gate_metadata(checker, source=None):
+    """Stamp proof spin gate metadata without claiming a row.
+
+    Unavailable Gemini checkers carry the booking off gate so
+    enforce_booking_authority still applies, but they never
+    route a row, so they must not burn the persistent cap:
+    one board run with no connector configured would
+    otherwise exhaust the 100 row authority with no model
+    call. Only the real configured checker is wrapped by
+    _proof_spin_checker and claims rows. Gate metadata names
+    avoid identity alias stems for the reason recorded in
+    _sender_checker; inner keys are short for the same
+    reason, authorised_by reads as a provider.
+    """
+    source = checker if source is None else source
+    checker.judge_route = getattr(
+        source, "judge_route", "gemini_testing")
+    checker.judge_provider = getattr(
+        source, "judge_provider", "gemini_testing")
+    checker.intended_judge_model = getattr(
+        source, "intended_judge_model", None)
+    checker.registry_problems = getattr(
+        source, "registry_problems", ())
+    checker.gate_fields = {
         "by": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_by"],
         "on": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_on"],
         "reference": _GEMINI_PROOF_AUTHORITY_FIELDS[
             "approval_reference"]}
-    bounded.gate_scope = PROOF_SPIN_SCOPE
-    bounded.proof_spin_id = PROOF_SPIN_ID
-    bounded.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
-    bounded.cap_scope = "persistent_proof_spin_total"
-    bounded.booking_allowed = False
-    bounded.proof_spin_only = True
-    return bounded
+    checker.gate_scope = PROOF_SPIN_SCOPE
+    checker.proof_spin_id = PROOF_SPIN_ID
+    checker.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
+    checker.cap_scope = "persistent_proof_spin_total"
+    checker.booking_allowed = False
+    checker.proof_spin_only = True
+    return checker
 
 
 def default_judge_checker(environ=None):
@@ -1834,11 +1850,11 @@ def default_judge_checker(environ=None):
             timeout_s = 0
         if not math.isfinite(timeout_s) or timeout_s <= 0 \
                 or timeout_s > 180:
-            return _proof_spin_checker(_sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "judge_route_misconfigured",
                 "judge_route_misconfigured",
-                None, max_transport_attempts=1), environ=environ)
+                None, max_transport_attempts=1))
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
         model = str(environ.get("GOAT_JUDGE_GEMINI_MODEL")
@@ -1847,16 +1863,16 @@ def default_judge_checker(environ=None):
             safe_model = (model if _MODEL_RE.match(model)
                           and _model_in_family(model, "gemini")
                           else None)
-            return _proof_spin_checker(_sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
-                max_transport_attempts=1), environ=environ)
+                max_transport_attempts=1))
         if not _MODEL_RE.match(model) \
                 or not _model_in_family(model, "gemini"):
-            return _proof_spin_checker(_sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1), environ=environ)
+                max_transport_attempts=1))
         try:
             sender = GeminiTestingTransport(
                 model=model,
@@ -1866,10 +1882,10 @@ def default_judge_checker(environ=None):
                 thinking_level=str(environ.get(
                     "GOAT_JUDGE_GEMINI_THINKING_LEVEL") or "MINIMAL"))
         except ValueError:
-            return _proof_spin_checker(_sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1), environ=environ)
+                max_transport_attempts=1))
         return _proof_spin_checker(make_judge_checker(
             sender=sender, provider="gemini_testing",
             route_name="gemini_testing", intended_model=model),

@@ -209,6 +209,33 @@ class JudgeAuthorityRegistryTests(
             self.assertEqual(
                 declared["provider"], [checker.judge_provider])
 
+    def test_unavailable_checker_burns_no_cap_row(self):
+        # Regression: unavailable Gemini checkers were wrapped
+        # in the cap, so a board run with no connector
+        # configured burned persistent proof rows with no
+        # model call. They keep the booking off gate metadata
+        # and their error kind, and claim nothing.
+        for environ, kind in (
+                (dict(self.environ),
+                 "credential_route_not_configured"),
+                (dict(self.environ, GOAT_JUDGE_TIMEOUT_S="0"),
+                 "judge_route_misconfigured"),
+                (dict(self.environ,
+                      GOAT_JUDGE_GEMINI_CONNECTOR="named",
+                      GOAT_JUDGE_GEMINI_MODEL="not-a-model"),
+                 "judge_route_misconfigured")):
+            checker = judge.default_judge_checker(
+                environ=environ)
+            self.assertIs(checker.booking_allowed, False)
+            self.assertIs(checker.proof_spin_only, True)
+            with self.assertRaises(
+                    judge.JudgeUnavailable) as caught:
+                checker(_packet())
+            self.assertEqual(caught.exception.kind, kind)
+            self.assertFalse(
+                os.path.exists(self.state_path),
+                "unavailable checker claimed a cap row")
+
     def test_proof_spin_cap_refuses_row_101_by_name(self):
         calls = []
 
