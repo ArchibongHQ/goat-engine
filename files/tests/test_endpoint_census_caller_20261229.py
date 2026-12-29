@@ -22,7 +22,7 @@ import endpoint_census_caller as caller  # noqa: E402
 
 EVENT = {"eventId": "sr:match:900001", "home": "Synthetic Home",
          "away": "Synthetic Away", "league": "Synthetic League"}
-VERDICT = {"eventId": "sr:match:900001",
+VERDICT = {"eventId": "sr:match:900001", "generation_id": "gen-test-1",
            "selection": {"market": "1X2", "outcome": "Home"}}
 
 
@@ -41,12 +41,19 @@ class EndpointCensusCallerTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def seed(self, verdicts=None, events=None):
+    def seed(self, verdicts=None, events=None, envelope=None):
+        # The real verdicts envelope shape: no top level generation
+        # field, generation identity lives on the verdict rows.
+        rows = [VERDICT] if verdicts is None else verdicts
         write(self.folder, "events.json",
               [EVENT] if events is None else events)
-        write(self.folder, "verdicts.json",
-              {"generation_id": "gen-test-1", "board_date": "2026-12-29",
-               "verdicts": [VERDICT] if verdicts is None else verdicts})
+        doc = {"date": "2026-12-29", "run": "main",
+               "generated_at_utc": "2026-12-29T00:00:00Z",
+               "fixture_universe_event_ids": [EVENT["eventId"]],
+               "verdicts": rows}
+        if envelope:
+            doc.update(envelope)
+        write(self.folder, "verdicts.json", doc)
 
     def test_missing_artefacts_refuse_and_write_nothing(self):
         result = caller.run_endpoint_census(self.folder)
@@ -110,6 +117,93 @@ class EndpointCensusCallerTest(unittest.TestCase):
         self.assertTrue(all(
             row["unavailable_reason"] for row in result["payload"]
             ["families"]))
+
+    def test_real_envelope_without_expected_generation_refuses(self):
+        self.seed()
+        result = caller.run_endpoint_census(self.folder)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("expected generation identity" in r
+                            for r in result["refusals"]))
+        self.assertFalse(
+            Path(self.folder, "endpoint_consumption_census.json").exists())
+
+    def test_row_without_generation_refuses_by_name(self):
+        row = {k: v for k, v in VERDICT.items() if k != "generation_id"}
+        self.seed(verdicts=[row])
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("verdict rows carry no" in r
+                            for r in result["refusals"]))
+
+    def test_rows_disagreeing_on_generation_refuse(self):
+        other = dict(EVENT, eventId="sr:match:900002")
+        row2 = dict(VERDICT, eventId="sr:match:900002",
+                    generation_id="gen-test-2")
+        self.seed(verdicts=[VERDICT, row2], events=[EVENT, other],
+                  envelope={"fixture_universe_event_ids":
+                            [EVENT["eventId"], "sr:match:900002"]})
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("generation binding conflict" in r
+                            for r in result["refusals"]))
+
+    def test_envelope_generation_disagreeing_with_rows_refuses(self):
+        self.seed(envelope={"generation_id": "gen-other"})
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("envelope" in r for r in result["refusals"]))
+
+    def test_duplicate_events_refuse_by_name(self):
+        self.seed(events=[EVENT, dict(EVENT)])
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("event identity duplicate" in r
+                            for r in result["refusals"]))
+        self.assertFalse(
+            Path(self.folder, "endpoint_consumption_census.json").exists())
+
+    def test_malformed_and_missing_event_identity_refuse(self):
+        self.seed(events=["not-a-record", {"home": "No identity"}])
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("event row malformed" in r
+                            for r in result["refusals"]))
+        self.assertTrue(any("event identity missing" in r
+                            for r in result["refusals"]))
+
+    def test_verdict_outside_events_refuses_by_name(self):
+        row = dict(VERDICT, eventId="sr:match:999999")
+        self.seed(verdicts=[row])
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("fixture population mismatch" in r
+                            for r in result["refusals"]))
+
+    def test_universe_mismatch_refuses_by_name(self):
+        self.seed(envelope={"fixture_universe_event_ids":
+                            ["sr:match:900001", "sr:match:900777"]})
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("fixture universe" in r
+                            for r in result["refusals"]))
+
+    def test_malformed_unavailable_family_shape_refuses(self):
+        self.seed()
+        write(self.folder, "endpoint_unavailable_reasons.json",
+              {caller.FAMILY_WRAPPERS[0].FAMILY: ["not-a-mapping"]})
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("unavailable reasons artefact shape" in r
+                            for r in result["refusals"]))
+
 
     def test_cli_exits_nonzero_on_refusal(self):
         self.assertEqual(caller.main([self.folder]), 2)
