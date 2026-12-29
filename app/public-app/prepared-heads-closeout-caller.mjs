@@ -57,7 +57,12 @@ export async function combinedCloseoutPreparedHeads({
     || dashboard.expectedBoard || null;
   const nowMs = Number.isFinite(frontend.nowMs) ? frontend.nowMs
     : Number.isFinite(dashboard.nowMs) ? dashboard.nowMs : Date.now();
-  const adminSource = adminPreparedSource(admin);
+  // Admin artefacts are wrapped like every other surface: a throw
+  // while reading server state names admin missing with observer
+  // failed instead of rejecting the combined call, so the owner
+  // route still returns a verdict and writes its audit entry.
+  const adminObserved = await observeReal(
+    () => ({ source: adminPreparedSource(admin) }));
   const chatsObserved = await observeReal(() => observeChatsSource(chats));
   const dashboardObserved = await observeReal(() => observeDashboardSource({
     ...dashboard, board, expectedBoard, nowMs,
@@ -71,8 +76,13 @@ export async function combinedCloseoutPreparedHeads({
     expectedMobileSource: frontend.expectedMobileSource || null,
     nowMs,
   }));
+  // The pipeline always judges the one loaded board with the loaded
+  // receipts and the expected board generation. A caller-supplied
+  // pipelineArtefacts bundle is never read, so the backend cannot
+  // prove its pipeline against a different board than dashboard
+  // and frontend judged.
   const backendObserved = await observeReal(() => observeBackendSource({
-    pipelineArtefacts: backend.pipelineArtefacts || {
+    pipelineArtefacts: {
       board,
       receipts: backend.receipts || [],
       expected_generation_id: expectedBoard?.generation_id || null,
@@ -80,7 +90,7 @@ export async function combinedCloseoutPreparedHeads({
     now: () => nowMs,
   }));
   const verdict = preparedHeadsFromSources({
-    admin_god_mode: adminSource,
+    admin_god_mode: adminObserved.source,
     frontend: frontendObserved.source,
     backend: backendObserved.source,
     user_dashboard: dashboardObserved.source,
@@ -94,12 +104,14 @@ export async function combinedCloseoutPreparedHeads({
     missing: Object.fromEntries(Object.entries(verdict.surfaces)
       .map(([name, surface]) => [name, surface.missing])),
     observers: {
+      admin: adminObserved.observer,
       chats: chatsObserved.observer,
       dashboard: dashboardObserved.observer,
       frontend: frontendObserved.observer,
       backend: backendObserved.observer,
     },
     checks: {
+      admin: adminObserved.checks,
       chats: chatsObserved.checks,
       dashboard: dashboardObserved.checks,
       frontend: frontendObserved.checks,
