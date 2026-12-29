@@ -11395,6 +11395,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         if flags:
             flagged_slips[name] = list(flags)
     return {
+        # Featured 12 view first; adopted slips remain unchanged below.
+        "featured12": _featured12.build_featured12(verdicts, now=_parse_time(regen_time)),
         # D3 (19 Dec 2026): config hash printed with the board
         # record, so the recorded orders are checkable.
         "config_hash": hashlib.sha256(json.dumps(
@@ -11425,7 +11427,6 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
              if isinstance(info, dict)
              and info.get("funnel_census")), None),
         "board_type": board_type,
-        "featured12": _featured12.build_featured12(verdicts, now=_parse_time(regen_time)),
         "empty_majority_gate": next(
             (info.get("empty_majority_gate")
              for info in slips.values()
