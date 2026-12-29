@@ -72,21 +72,214 @@ function boardBinding(board, expected, nowMs) {
 // Comments never count as proof. Markup and script are read with
 // comments stripped, and a hidden container earns no section.
 const stripHtmlComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
-const stripJsComments = (text) => text
-  .replace(/\/\*[\s\S]*?\*\//g, '')
-  .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-function visibleContainerAt(html, idPattern) {
+// Dead text never counts as proof either. Renderer proof is read
+// from code with comments removed and every string, template and
+// regex literal masked, so renderer-shaped text sitting inside a
+// literal earns nothing. Two literal shapes survive masking
+// because live renderer code needs them and neither can smuggle
+// code: a literal whose whole content is exactly a container id
+// (the $('featured12') argument), and a literal carrying the
+// named featured empty-state words, which only counts beside a
+// live assignment and a live board featured read. Template
+// expressions are code and stay readable; their text parts mask.
+const CONTAINER_IDS = new Set(['featured12', 'featuredSlips', 'boardSlips']);
+const EMPTY_STATE_TEXT = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i;
+
+function maskJsLiterals(text) {
+  const src = typeof text === 'string' ? text : '';
+  let out = '';
+  let i = 0;
+  // Whether a slash here can open a regex literal: true after an
+  // operator, opener or keyword, false after a value (division).
+  let regexAllowed = true;
+  const stack = []; // template expression brace depths
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1] || '';
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      let content = '';
+      while (j < src.length && src[j] !== ch && src[j] !== '\n') {
+        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; }
+        else { content += src[j]; j += 1; }
+      }
+      if (CONTAINER_IDS.has(content)) out += ch + content + ch;
+      else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
+      else out += ch + ch;
+      i = j + 1;
+      regexAllowed = false;
+      continue;
+    }
+    if (ch === '`') {
+      let j = i + 1;
+      let content = '';
+      let hasExpr = false;
+      let closed = false;
+      while (j < src.length) {
+        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+        if (src[j] === '`') { closed = true; break; }
+        if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
+        content += src[j];
+        j += 1;
+      }
+      if (!hasExpr) {
+        if (CONTAINER_IDS.has(content)) out += '`' + content + '`';
+        else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
+        else out += '``';
+        i = closed ? j + 1 : j;
+        regexAllowed = false;
+        continue;
+      }
+      // Template with expressions: mask the text part, then read
+      // the expression as code until its closing brace.
+      out += EMPTY_STATE_TEXT.test(content) ? "'featured12-empty'+(" : '``+(';
+      stack.push(1);
+      i = j + 2;
+      regexAllowed = true;
+      continue;
+    }
+    if (ch === '{' && stack.length) stack[stack.length - 1] += 1;
+    if (ch === '}' && stack.length) {
+      stack[stack.length - 1] -= 1;
+      if (stack[stack.length - 1] === 0) {
+        stack.pop();
+        out += ')';
+        i += 1;
+        // Resume the template text after the expression.
+        let j = i;
+        let content = '';
+        let hasExpr = false;
+        let closed = false;
+        while (j < src.length) {
+          if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+          if (src[j] === '`') { closed = true; break; }
+          if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
+          content += src[j];
+          j += 1;
+        }
+        if (EMPTY_STATE_TEXT.test(content)) out += "+'featured12-empty'";
+        if (hasExpr) {
+          out += '+(';
+          stack.push(1);
+          i = j + 2;
+          regexAllowed = true;
+        } else {
+          i = closed ? j + 1 : j;
+          regexAllowed = false;
+        }
+        continue;
+      }
+    }
+    if (ch === '/' && regexAllowed) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < src.length && src[j] !== '\n') {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === '[') inClass = true;
+        else if (src[j] === ']') inClass = false;
+        else if (src[j] === '/' && !inClass) { closed = true; break; }
+        j += 1;
+      }
+      if (closed) {
+        j += 1;
+        while (j < src.length && /[a-z]/i.test(src[j])) j += 1;
+        out += '/x/';
+        i = j;
+        regexAllowed = false;
+        continue;
+      }
+    }
+    out += ch;
+    if (/[\w$]/.test(ch)) {
+      // A word: regex may follow only after a keyword such as
+      // return; read the whole word to decide.
+      let j = i;
+      while (j < src.length && /[\w$]/.test(src[j])) j += 1;
+      const word = src.slice(i, j);
+      out = out.slice(0, -1) + word;
+      regexAllowed = /^(?:return|typeof|case|delete|void|in|of|new|yield|await|else|do)$/.test(word);
+      i = j;
+      continue;
+    }
+    if (!/\s/.test(ch)) regexAllowed = !')]}'.includes(ch);
+    i += 1;
+  }
+  return out;
+}
+
+// A container hidden by class or stylesheet earns no section,
+// the same as one hidden by attribute or inline style. The class
+// names below are the hiding utilities this app and common
+// frameworks use; refusing them fails closed by name.
+const HIDDEN_CLASSES = new Set([
+  'hidden', 'visually-hidden', 'sr-only', 'invisible', 'hide',
+  'is-hidden', 'd-none', 'display-none', 'opacity-0',
+]);
+
+function tagAttribute(tag, name) {
+  const match = new RegExp(`\\s${name}=["']([^"']*)["']`, 'i').exec(tag);
+  return match ? match[1] : null;
+}
+
+// Stylesheet rules that hide the container: a rule whose last
+// compound selector names the container id, its data-section or
+// one of its classes, with display none or visibility hidden in
+// the body. Descendant rules such as '#featured12 .card' target
+// the card, not the container, and do not hide the section.
+function stylesheetHides(css, tag) {
+  const id = tagAttribute(tag, 'id');
+  const section = tagAttribute(tag, 'data-section');
+  const classes = (tagAttribute(tag, 'class') || '').split(/\s+/).filter(Boolean);
+  const targets = [
+    ...(id ? [`#${id}`] : []),
+    ...(section ? [`[data-section="${section}"]`, `[data-section='${section}']`] : []),
+    ...classes.map((name) => `.${name}`),
+  ];
+  if (!targets.length) return false;
+  const rules = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/display\s*:\s*none|visibility\s*:\s*hidden/i.test(rule[2])) continue;
+    for (const selector of rule[1].split(',')) {
+      const compounds = selector.trim().split(/[\s>+~]+/).filter(Boolean);
+      const last = compounds[compounds.length - 1] || '';
+      if (targets.some((target) => last === target
+        || last.startsWith(`${target}.`) || last.startsWith(`${target}#`)
+        || last.startsWith(`${target}[`) || last.startsWith(`${target}:`))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function visibleContainerAt(html, idPattern, css) {
   const tagPattern = new RegExp(
     `<[^>]+(?:id=["'](?:${idPattern})["']`
     + `|data-section=["'](?:${idPattern})["'])[^>]*>`, 'i');
   const match = tagPattern.exec(html);
   if (!match) return -1;
   const tag = match[0];
+  const classes = (tagAttribute(tag, 'class') || '')
+    .split(/\s+/).filter(Boolean);
   if (/\shidden(?:\s|=|>)/i.test(tag)
     || /aria-hidden=["']true["']/i.test(tag)
     || /style=["'][^"']*display\s*:\s*none/i.test(tag)
-    || /style=["'][^"']*visibility\s*:\s*hidden/i.test(tag)) {
+    || /style=["'][^"']*visibility\s*:\s*hidden/i.test(tag)
+    || classes.some((name) => HIDDEN_CLASSES.has(name.toLowerCase()))
+    || stylesheetHides(css, tag)) {
     return -1;
   }
   return match.index;
@@ -97,10 +290,15 @@ function visibleContainerAt(html, idPattern) {
 // board slips container. Exported pure so the order rule is
 // testable without pretending the current markup has a featured
 // section it does not have.
-export function parseRenderedSections(html) {
+export function parseRenderedSections(html, css = '') {
   const text = stripHtmlComments(typeof html === 'string' ? html : '');
-  const featuredAt = visibleContainerAt(text, 'featured12|featuredSlips');
-  const adoptedAt = visibleContainerAt(text, 'boardSlips');
+  // Inline style blocks hide a container the same way the app
+  // stylesheet does, so both are read before a section is earned.
+  const inlineCss = [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((match) => match[1]).join('\n');
+  const allCss = `${inlineCss}\n${typeof css === 'string' ? css : ''}`;
+  const featuredAt = visibleContainerAt(text, 'featured12|featuredSlips', allCss);
+  const adoptedAt = visibleContainerAt(text, 'boardSlips', allCss);
   const sections = [];
   if (featuredAt >= 0 && adoptedAt >= 0) {
     sections.push(...(featuredAt < adoptedAt
@@ -118,7 +316,7 @@ export function parseRenderedSections(html) {
 // featured section, with a named empty state. A comment, a dead
 // string or a bare featured word earns nothing.
 export function featuredRendererBound(js) {
-  const code = stripJsComments(typeof js === 'string' ? js : '');
+  const code = maskJsLiterals(js);
   const assigns = /(?:\$\(\s*['"](?:featured12|featuredSlips)['"]\s*\)|getElementById\(\s*['"](?:featured12|featuredSlips)['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*/.test(code);
   const consumes = /\b\w+\.(?:featured12|featuredSlips)\b/.test(code);
   const emptyState = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i
@@ -129,7 +327,7 @@ export function featuredRendererBound(js) {
 // The adopted renderer is bound only when live code assigns the
 // board51 rows into the board slips container.
 export function adoptedRendererBound(js) {
-  const code = stripJsComments(typeof js === 'string' ? js : '');
+  const code = maskJsLiterals(js);
   return /(?:\$\(\s*['"]boardSlips['"]\s*\)|getElementById\(\s*['"]boardSlips['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*\bboard51\b/
     .test(code);
 }
@@ -146,7 +344,7 @@ function observeSubscriberFiles() {
   const js = read('app.js');
   const css = read('app.css');
   return {
-    sections: parseRenderedSections(html),
+    sections: parseRenderedSections(html, css),
     featured_renderer_present: featuredRendererBound(js),
     adopted_renderer_present: adoptedRendererBound(js),
     motion_code_present: css.includes('prefers-reduced-motion')
