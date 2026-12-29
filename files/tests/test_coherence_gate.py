@@ -156,6 +156,26 @@ class TestCoherence(unittest.TestCase):
             self.assertIsNone(v[field], field)
         self.assertFalse(v["slip_eligible"])
 
+    def test_normalise_suppressed_dc_no_claim_leak(self):
+        # Review of 167b5117: suppression cleared six fields, then
+        # later restamps revived dc_basis EV text, lb_ev, signed
+        # mirrors and the returned ev_value.
+        v = sel(market="Double Chance", outcome="1X",
+                market_family="double_chance", odds=1.2,
+                raw_prob=85.0, implied_prob=80.0,
+                edge_suppressed=True,
+                edge_suppressed_reason="dc_no_actual_triple",
+                slip_eligible=True, lb_ev=0.05,
+                dc_basis="unconditional EV: EV=9.9 pts")
+        out = coherence_gate.normalise(v)
+        self.assertIsNone(out["ev_value"])
+        self.assertIsNone(v["lb_ev"])
+        self.assertEqual(v["lb_ev_presuppression"], 0.05)
+        self.assertNotIn("EV=", v.get("dc_basis") or "")
+        self.assertEqual(v["ev_basis"], "suppressed")
+        self.assertEqual(v["edge_basis"], "suppressed")
+        self.assertFalse(v["slip_eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()
