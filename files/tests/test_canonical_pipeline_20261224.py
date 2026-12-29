@@ -40,9 +40,12 @@ def cron_text(body, enabled="true", name="daily-oracle-pipeline"):
 
 
 FULL_BODY = (
+    "ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
     "BATCH SPLIT STEP main_split_batches.py\n"
     "merge_main.py\n"
     "ARBITER PRODUCER STEP arbiter_producer.py\n"
+    "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+    "--generation-id <generation>\n"
     "VALIDATION GATE validate_board.py\n"
     "suite_gate.py --suite-gate\n"
     "booking book_slips_api.py --run-dir <run folder> --book\n"
