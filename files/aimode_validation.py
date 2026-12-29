@@ -312,10 +312,19 @@ def validate_xg_record(record, *, expected_team, competition=None,
         "goals_estimate", "goals", "goals_scored"} or \
         "goals scored" in _basis or "goals conceded" in _basis
     if requested_kind == "measured_xg" and _goals_basis \
-            and not reasons and all(
+            and not reasons and not any(
+                record.get(flag) for flag in (
+                    "identity_flag", "source_flag", "matches_flag",
+                    "conflict", "xg_conflict", "flag", "note")) \
+            and all(
                 record.get(field) is None for field in (
-                    "xg_for", "xgf", "xg_against", "xga",
-                    "xg_for_total", "xg_against_total")):
+                    "xg_for", "xgf", "xg_for_per_match",
+                    "xgf_per_match", "xg_against", "xga",
+                    "xg_against_per_match", "xga_per_match",
+                    "xg_for_total", "xgf_total", "total_xg_for",
+                    "xg_for_season_total", "xg_against_total",
+                    "xga_total", "total_xg_against",
+                    "xg_against_season_total")):
         return {
             "status": "unavailable",
             "reasons": [
