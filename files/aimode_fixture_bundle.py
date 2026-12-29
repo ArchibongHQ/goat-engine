@@ -734,14 +734,173 @@ def _unavailable_problems(field, record, item):
     return sorted(set(problems))
 
 
+# Plausible bounds for structural figures. A season sample above
+# 80 matches is implausible, the same bound the rate validator
+# applies. A team averaging above 10 goals for or against per
+# match over a season sample does not exist; 20 goals in one
+# match is beyond any league result in scope. Figures outside
+# these bounds quarantine for a re-ask, never clamped.
+MAX_SAMPLE_MATCHES = 80
+MAX_GOALS_PER_MATCH = 10
+MAX_GOALS_ONE_MATCH = 20
+# Rates are stated to one, two or four decimal places live, so
+# count over sample may differ by one-decimal rounding (0.05).
+RATE_ROUNDING_TOLERANCE = 0.051
+
+
+def _is_count(value):
+    """Whole-number count stated as a number, never a boolean."""
+    return _is_number(value) and float(value).is_integer()
+
+
+def _count_rate_problems(record, sample, count_key, rate_keys):
+    """Count inside sample and rate coherent with count/sample."""
+    problems = []
+    count = record.get(count_key)
+    if count is not None:
+        if not _is_count(count) or count < 0 or (
+                _is_count(sample) and count > sample):
+            problems.append("count_out_of_range:%s" % count_key)
+    for rate_key in rate_keys:
+        rate = record.get(rate_key)
+        if rate is None:
+            continue
+        if not _is_number(rate) or rate < 0 or rate > 1:
+            problems.append("rate_out_of_range:%s" % rate_key)
+        elif _is_count(count) and _is_count(sample) and sample > 0 \
+                and abs(rate - count / sample) > \
+                RATE_ROUNDING_TOLERANCE:
+            problems.append("rate_incoherent:%s" % rate_key)
+    return problems
+
+
+def _per_match_problems(record, keys):
+    """Per-match goal figures non-negative and plausible."""
+    problems = []
+    for key in keys:
+        value = record.get(key)
+        if value is not None and (not _is_number(value)
+                                  or value < 0
+                                  or value > MAX_GOALS_PER_MATCH):
+            problems.append("per_match_out_of_range:%s" % key)
+    return problems
+
+
+def _recent_problems(record, sample, item):
+    """Recent matches coherent in sample, dates and goals.
+
+    The sample is the listed count or the wider season sample
+    the list is drawn from, so it must cover every listed
+    match and stay inside the plausible season bound. Dates
+    must fall in the 2026/27 season window and before kickoff
+    (or on or before the stated as-of date), never a previous
+    season or a future result. Goals are whole numbers inside
+    a plausible one-match bound, half-time never above full
+    time. Nothing is clamped or repaired.
+    """
+    from datetime import date
+    problems = []
+    matches = record.get("matches")
+    if not isinstance(matches, list) or not matches:
+        return problems
+    if _is_count(sample) and sample < len(matches):
+        problems.append("recent_sample_below_listed")
+    if len(matches) > 20:
+        problems.append("recent_list_implausible")
+    kickoff = str(item.get("kickoff_wat") or "")[:10]
+    as_of = str(item.get("as_of") or record.get("as_of") or "")[:10]
+    for match in matches:
+        if not isinstance(match, dict):
+            continue
+        for key in ("goals_for", "goals_against"):
+            value = match.get(key)
+            if not _is_count(value) or value < 0 \
+                    or value > MAX_GOALS_ONE_MATCH:
+                problems.append("recent_goals_out_of_range")
+        for ht_key, ft_key in (("ht_for", "goals_for"),
+                               ("ht_against", "goals_against")):
+            ht = match.get(ht_key)
+            if ht is not None and (not _is_count(ht) or ht < 0
+                                   or (_is_count(match.get(ft_key))
+                                       and ht > match[ft_key])):
+                problems.append("recent_goals_out_of_range")
+        text = str(match.get("date") or "")[:10]
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            problems.append("recent_date_invalid")
+            continue
+        if day < date(2026, 1, 1) or day > date(2027, 6, 30):
+            problems.append("recent_date_outside_season")
+        if kickoff and text >= kickoff:
+            problems.append("recent_date_not_before_kickoff")
+        elif not kickoff and as_of and text > as_of:
+            problems.append("recent_date_after_as_of")
+    for key in ("wins", "draws", "losses", "W", "D", "L"):
+        value = record.get(key)
+        if value is not None and (not _is_count(value) or value < 0
+                                  or (_is_count(sample)
+                                      and value > sample)):
+            problems.append("recent_count_out_of_range:%s" % key)
+    return problems
+
+
+def _structural_figure_problems(field, record, sample, item):
+    """Range and coherence of every stated structural figure.
+
+    Applies to the field figures and to any sibling figures the
+    record also states (splits records carry clean sheets and
+    BTTS rate in the shared schema), so an impossible value
+    cannot ride in beside a coherent one and reach consumed.
+    """
+    problems = []
+    if not _is_count(sample) or sample <= 0 \
+            or sample > MAX_SAMPLE_MATCHES:
+        problems.append("sample_size_implausible")
+    problems.extend(_count_rate_problems(
+        record, sample, "clean_sheets", ("clean_sheet_rate",)))
+    problems.extend(_count_rate_problems(
+        record, sample, "btts_count", ("btts_rate",)))
+    problems.extend(_per_match_problems(
+        record, FIGURE_KEYS["home_away_splits"]
+        + FIGURE_KEYS["halves"]))
+    for half in ("first", "second"):
+        for side in ("for", "against"):
+            total = record.get("%s_half_goals_%s" % (half, side))
+            if total is None:
+                continue
+            if not _is_number(total) or total < 0 or (
+                    _is_count(sample)
+                    and total > sample * MAX_GOALS_PER_MATCH):
+                problems.append(
+                    "halves_total_out_of_range:%s_%s" % (half, side))
+                continue
+            per_match = record.get(
+                "%s_half_goals_%s_per_match" % (half, side))
+            if _is_number(per_match) and _is_count(sample) \
+                    and sample > 0 and abs(
+                        total / sample - per_match) > max(
+                            0.06, 1.0 / sample):
+                problems.append(
+                    "halves_total_incoherent:%s_%s" % (half, side))
+    if field == "recent_results":
+        problems.extend(_recent_problems(record, sample, item))
+    return problems
+
+
 def _structural_status(field, record, item=None):
     """Structural verdict with figures, identity and source proof.
 
     Measured halves, splits, clean sheets, BTTS rate and recent
     results need stated figures, sample, season, team identity
     and an allowlisted team-page source, the same bar as rate
-    fields. An empty measured record from any source
-    quarantines. Injuries measured needs a referee, named
+    fields. Stated figures must also sit inside plausible
+    ranges and cohere: counts inside the sample, rates 0 to 1
+    matching count over sample within rounding, per-match
+    goals non-negative and plausible, recent dates inside the
+    season and before kickoff with plausible goals. An empty
+    or impossible measured record quarantines, never clamped.
+    Injuries measured needs a referee, named
     unavailable players with a stated status, or an explicit
     none-reported statement, each with a stated source.
     Unavailable needs identity stated and every figure null.
@@ -769,6 +928,16 @@ def _structural_status(field, record, item=None):
                 record.get("home_lineup_news")
                 or record.get("away_lineup_news")):
             problems.append("lineups_content_missing")
+        for side in ("home", "away"):
+            rest = record.get("%s_days_rest" % side)
+            if rest is not None and (not _is_number(rest)
+                                     or rest < 0 or rest > 60):
+                problems.append("days_rest_out_of_range:%s" % side)
+            played = record.get("%s_matches_last_14_days" % side)
+            if played is not None and (not _is_count(played)
+                                       or played < 0 or played > 14):
+                problems.append(
+                    "matches_last_14_days_out_of_range:%s" % side)
         if problems:
             return "quarantined", sorted(set(problems))
         missing = [k for k in ("home_lineup_news",
@@ -798,6 +967,12 @@ def _structural_status(field, record, item=None):
         if not record.get("referee") and not valid_named \
                 and not none_reported:
             problems.append("injuries_content_missing")
+        for key in ("referee_yellow_cards_per_match",
+                    "referee_red_cards_per_match"):
+            value = record.get(key)
+            if value is not None and (not _is_number(value)
+                                      or value < 0 or value > 10):
+                problems.append("referee_cards_out_of_range:%s" % key)
         if problems:
             return "quarantined", sorted(set(problems))
         return "accepted", []
@@ -829,6 +1004,8 @@ def _structural_status(field, record, item=None):
     elif any(not _is_number(record.get(k))
              for k in FIGURE_KEYS.get(field, ())):
         problems.append("figures_missing")
+    problems.extend(_structural_figure_problems(
+        field, record, sample, item))
     problems.extend(_source_problems(record, item))
     if problems:
         return "quarantined", sorted(set(problems))
