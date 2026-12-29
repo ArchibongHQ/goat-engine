@@ -890,12 +890,16 @@ function functionRanges(code) {
       + '([A-Za-z_$][\\w$]*)?\\s*\\(', 'g')],
     // Method. The separator before it may be a newline alone,
     // because a class field needs no semicolon before the next
-    // method. An async generator may be written async*name with
-    // no space. A computed, private or string name records no
-    // name and fails closed.
+    // method. A prefix such as static, async, get or set binds
+    // to the method name only on the same line: a field named
+    // static separated by a newline from the next method is a
+    // field, and that method is an instance method, so it
+    // fails closed for a class call. An async generator may be
+    // written async*name with no space. A computed, private or
+    // string name records no name and fails closed.
     [2, new RegExp(
-      '(?:^|[{,;}\\n])\\s*(?:static\\s+)?'
-      + '(?:(?:async\\s*)?\\*\\s*|async\\s+|(?:get|set)\\s+)?'
+      '(?:^|[{,;}\\n])\\s*(?:static[ \\t]+)?'
+      + '(?:(?:async[ \\t]*)?\\*\\s*|async[ \\t]+|(?:get|set)[ \\t]+)?'
       + '(?:([A-Za-z_$][\\w$]*)|#[A-Za-z_$][\\w$]*'
       + "|'[^'\\n]*'|\"[^\"\\n]*\"|\\d+(?:\\.\\d+)?"
       + '|\\[(?:[^\\[\\]]|\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\])*\\])'
@@ -1032,18 +1036,18 @@ function functionRanges(code) {
         generator: (kind === 0
           && /^(?:async\s+)?function\s*\*/.test(headText))
           || (kind === 2 && new RegExp(
-            '(?:^|[{,;}\\n])\\s*(?:static\\s+)?(?:async\\s*)?\\*\\s*'
+            '(?:^|[{,;}\\n])\\s*(?:static[ \\t]+)?(?:async[ \\t]*)?\\*\\s*'
             + "(?:[A-Za-z_$#\\['\"])").test(headText)),
         declared,
         staticMethod: kind === 2
           && new RegExp(
-            '(?:^|[{,;}\\n])\\s*static\\s+'
-            + '(?:async\\s*\\*\\s*|async\\s+|get\\s+|set\\s+|\\*\\s*)?'
+            '(?:^|[{,;}\\n])\\s*static[ \\t]+'
+            + '(?:async[ \\t]*\\*\\s*|async[ \\t]+|get[ \\t]+|set[ \\t]+|\\*\\s*)?'
             + "(?:[A-Za-z_$#\\['\"])").test(headText)
           && !/(?:^|[{,;}\n])\s*static\s*\(/.test(headText),
         accessor: kind === 2
           && new RegExp(
-            '(?:^|[{,;}\\n])\\s*(?:static\\s+)?(?:get|set)\\s+'
+            '(?:^|[{,;}\\n])\\s*(?:static[ \\t]+)?(?:get|set)[ \\t]+'
             + "(?:[A-Za-z_$#\\['\"])").test(headText),
         inline: kind !== 2 && /[(,?]\s*(?:async\s*)?$/.test(before),
         stored,
@@ -1209,11 +1213,15 @@ function reachableRanges(code, ranges) {
       // or the method itself, and the masked key or the alias
       // name hides which one. Every such write before the
       // reference refuses credit, wrong in the safe direction.
-      // An alias is a plain binding of a target prefix, a
-      // destructured field of an intermediate, or a chain of
-      // those; writing the remaining path, any computed
-      // segment, a delete or a reflective write through it
-      // counts as writing the target.
+      // An alias is a binding of a target prefix in any of
+      // the forms collected below, or a chain of those;
+      // writing the remaining path, any computed segment, a
+      // delete or a reflective write through it counts as
+      // writing the target. A binding whose value cannot be
+      // named exactly, from a computed source or a call
+      // return, fails closed on a write along any
+      // remaining target segment path through it, while a
+      // read and a plain rebind still pass.
       const computedSeg = '\\s*\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]';
       const anySeg = `(?:${computedSeg}|\\s*\\.\\s*[A-Za-z_$][\\w$]*)`;
       const writeTail = `(?:\\s*(?:${COMPOUND_OPS}|=(?![=>])`
@@ -1226,13 +1234,25 @@ function reachableRanges(code, ranges) {
           ? suffix.split('.').map((part) =>
             `(?:\\s*\\.\\s*${esc(part)}|${computedSeg})`).join('')
           : '';
-        const patterns = [
+        // A bare alias is checked computed-only: its own
+        // declaration and a plain rebind write nothing on the
+        // target and must not refuse, while a computed write,
+        // a computed delete or a reflective write through it
+        // may name the method and still refuses.
+        const patterns = computedOnly ? [
+          new RegExp(`(?:^|[^\\w$.])${base}${computedSeg}`
+            + `${anySeg}*${writeTail}`, 'g'),
+          new RegExp(`\\bdelete\\s+${base}${computedSeg}`
+            + `${anySeg}*`, 'g'),
+          new RegExp(`${reflective}${base}(?:${anySeg})*`
+            + '\\s*[,)]', 'g'),
+        ] : [
           new RegExp(`(?:^|[^\\w$.])${base}${tail}`
-            + `${computedOnly ? '' : ''}${writeTail}`, 'g'),
+            + `${writeTail}`, 'g'),
           new RegExp(`\\bdelete\\s+${base}${tail}\\b`, 'g'),
           new RegExp(`${reflective}${base}(?:\\s*[,)])`, 'g'),
         ];
-        if (!suffix) {
+        if (!suffix && !computedOnly) {
           patterns.push(new RegExp(
             `(?:^|[^\\w$.])${base}${computedSeg}${anySeg}*`
             + writeTail, 'g'));
@@ -1276,43 +1296,339 @@ function reachableRanges(code, ranges) {
             fullTarget.slice(target.length).replace(/^\./, ''))) {
             return true;
           }
-          if (pathWrite(`${holder}${computedSeg}`, '', false)) {
+          // A computed global base may name the root, so any
+          // segment path after it, ending in a write, a
+          // delete or a reflective write, may replace an
+          // intermediate or the method and refuses. A read
+          // through the same path writes nothing.
+          const computedBase = `${holder}${computedSeg}`;
+          const globalPatterns = [
+            new RegExp(`(?:^|[^\\w$.])${computedBase}`
+              + `${anySeg}*${writeTail}`, 'g'),
+            new RegExp(`\\bdelete\\s+${computedBase}`
+              + `${anySeg}*`, 'g'),
+            new RegExp(`${reflective}${computedBase}`
+              + `${anySeg}*\\s*[,)]`, 'g'),
+          ];
+          if (globalPatterns.some((pattern) =>
+            [...segment.matchAll(pattern)]
+              .some((match) => outsideRange(match.index)))) {
             return true;
           }
         }
       }
       // Aliases, collected from every binding before the
-      // reference and followed through chains.
+      // reference and followed through chains. Exact forms
+      // name the canonical target prefix they bind:
+      // parenthesised, ternary and logical branches,
+      // destructuring with or without defaults at any depth,
+      // array destructuring, and a callback or loop parameter
+      // the target is passed to. Computed-source and
+      // call-return bindings cannot be named exactly, so
+      // they are uncertain and fail closed on a write
+      // along any remaining target segment path through them. A read, a declaration and a plain
+      // rebind of any alias write nothing and pass.
       const aliasOf = new Map();
+      const uncertain = new Set();
       const beforeRef = text.slice(0, index);
-      for (let pass = 0; pass < 4; pass += 1) {
-        const known = [...targets, ...aliasOf.keys()];
-        for (const source of known) {
-          const canonical = aliasOf.get(source) || source;
-          const sourcePath = source.split('.').map(esc)
-            .join('\\s*\\.\\s*');
-          const plain = new RegExp(
-            '(?:^|[^\\w$.])(?:const|let|var)?\\s*'
-            + `([A-Za-z_$][\\w$]*)\\s*=(?![=>])\\s*${sourcePath}`
-            + '\\s*(?=[;,)\\n])', 'g');
-          for (const match of beforeRef.matchAll(plain)) {
-            if (!aliasOf.has(match[1])
-              && !targets.includes(match[1])) {
-              aliasOf.set(match[1], canonical);
+      const rootName = targets[0].split('.')[0];
+      const addAlias = (name, canonical) => {
+        if (name && name !== rootName && !targets.includes(name)
+          && !aliasOf.has(name) && !uncertain.has(name)) {
+          aliasOf.set(name, canonical);
+        }
+      };
+      const addUncertain = (name) => {
+        if (name && name !== rootName && !targets.includes(name)
+          && !aliasOf.has(name)) uncertain.add(name);
+      };
+      const splitTop = (inner) => {
+        const parts = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < inner.length; i += 1) {
+          if ('([{'.includes(inner[i])) depth += 1;
+          else if (')]}'.includes(inner[i])) depth -= 1;
+          else if (inner[i] === ',' && depth === 0) {
+            parts.push(inner.slice(start, i));
+            start = i + 1;
+          }
+        }
+        parts.push(inner.slice(start));
+        return parts;
+      };
+      const stripDefault = (entry) => {
+        let depth = 0;
+        for (let i = 0; i < entry.length; i += 1) {
+          if ('([{'.includes(entry[i])) depth += 1;
+          else if (')]}'.includes(entry[i])) depth -= 1;
+          else if (entry[i] === '=' && depth === 0
+            && entry[i + 1] !== '=' && entry[i + 1] !== '>') {
+            return entry.slice(0, i);
+          }
+        }
+        return entry;
+      };
+      const boundNames = (pattern) => [...pattern.matchAll(
+        /[A-Za-z_$][\w$]*/g)].map((match) => match[0])
+        .filter((name) => !['const', 'let', 'var'].includes(name));
+      const collectPattern = (pattern, canonical, force) => {
+        const trimmed = stripDefault(pattern.trim()).trim();
+        if (force) {
+          for (const name of boundNames(trimmed)) {
+            addUncertain(name);
+          }
+          return;
+        }
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          for (const raw of splitTop(trimmed.slice(1, -1))) {
+            const entry = raw.trim();
+            if (!entry) continue;
+            if (entry.startsWith('...')) {
+              addUncertain(entry.slice(3).trim()
+                .match(/^[A-Za-z_$][\w$]*/)?.[0]);
+              continue;
+            }
+            const bare = stripDefault(entry).trim();
+            const colon = bare.indexOf(':');
+            if (colon < 0) {
+              const name = bare.match(/^[A-Za-z_$][\w$]*/)?.[0];
+              const path = `${canonical}.${name}`;
+              if (name && (fullTarget === path
+                || fullTarget.startsWith(`${path}.`))) {
+                addAlias(name, path);
+              }
+              continue;
+            }
+            const field = bare.slice(0, colon).trim();
+            const rest = bare.slice(colon + 1).trim();
+            if (!/^[A-Za-z_$][\w$]*$/.test(field)) {
+              for (const name of boundNames(rest)) {
+                addUncertain(name);
+              }
+              continue;
+            }
+            const path = `${canonical}.${field}`;
+            const onPath = fullTarget === path
+              || fullTarget.startsWith(`${path}.`);
+            if (/^[A-Za-z_$][\w$]*$/.test(rest)) {
+              if (onPath) addAlias(rest, path);
+            } else if (rest.startsWith('{')
+              || rest.startsWith('[')) {
+              collectPattern(rest, path, !onPath);
             }
           }
-          const parts = canonical.split('.');
-          if (parts.length < fullTarget.split('.').length) {
-            const field = fullTarget.split('.')[parts.length];
-            const destructured = new RegExp(
-              `\\{[^}]*\\b${esc(field)}\\s*:\\s*`
-              + '([A-Za-z_$][\\w$]*)[^}]*\\}\\s*=(?![=>])\\s*'
-              + `${sourcePath}\\b`, 'g');
-            for (const match of beforeRef.matchAll(destructured)) {
-              if (!aliasOf.has(match[1])) {
-                aliasOf.set(match[1],
-                  `${canonical}.${field}`);
+          return;
+        }
+        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+          for (const raw of splitTop(trimmed.slice(1, -1))) {
+            const entry = stripDefault(raw.trim()).trim();
+            if (!entry) continue;
+            if (entry.startsWith('...')) {
+              addUncertain(entry.slice(3).trim()
+                .match(/^[A-Za-z_$][\w$]*/)?.[0]);
+            } else if (/^[A-Za-z_$][\w$]*$/.test(entry)) {
+              addAlias(entry, canonical);
+            } else if (entry.startsWith('{')
+              || entry.startsWith('[')) {
+              collectPattern(entry, canonical, false);
+            }
+          }
+        }
+      };
+      const patternBefore = (closeAt) => {
+        const close = beforeRef[closeAt];
+        const open = close === '}' ? '{' : '[';
+        let depth = 0;
+        for (let i = closeAt; i >= 0; i -= 1) {
+          if (beforeRef[i] === close) depth += 1;
+          else if (beforeRef[i] === open) {
+            depth -= 1;
+            if (depth === 0) return beforeRef.slice(i, closeAt + 1);
+          }
+        }
+        return null;
+      };
+      const addParams = (params, canonical, force) => {
+        for (const raw of splitTop(params || '')) {
+          const entry = stripDefault(raw.trim()).trim()
+            .replace(/^\.\.\./, '');
+          if (/^[A-Za-z_$][\w$]*$/.test(entry)) {
+            if (force) addUncertain(entry);
+            else addAlias(entry, canonical);
+          } else if (entry.startsWith('{')
+            || entry.startsWith('[')) {
+            collectPattern(entry, canonical, force);
+          }
+        }
+      };
+      for (let pass = 0; pass < 4; pass += 1) {
+        const known = [...targets, ...aliasOf.keys(),
+          ...uncertain];
+        for (const source of known) {
+          const force = uncertain.has(source);
+          const canonical = aliasOf.get(source) || source;
+          const addExact = (name) => {
+            if (force) addUncertain(name);
+            else addAlias(name, canonical);
+          };
+          const sourcePath = source.split('.').map(esc)
+            .join('(?:\\s*\\.\\s*|\\s*\\?\\.\\s*)');
+          const lhs = '([A-Za-z_$][\\w$]*)';
+          const assign = '(?:^|[^\\w$.])(?:const|let|var)?\\s*'
+            + `${lhs}\\s*=(?![=>])\\s*`;
+          const end = '\\s*(?=[;,)\\n\\]}])';
+          const exactForms = [
+            // Plain and parenthesised, awaited or yielded.
+            `${assign}(?:await\\s+|yield\\s+)?\\(*\\s*`
+              + `${sourcePath}\\s*\\)*${end}`,
+            // Ternary branches, either side.
+            `${assign}[^;]*?\\?\\s*\\(*\\s*${sourcePath}`
+              + '\\s*\\)*\\s*:',
+            `${assign}[^;]*?\\?[^;:]*:\\s*\\(*\\s*`
+              + `${sourcePath}\\s*\\)*${end}`,
+            // Logical branches and a comma sequence.
+            `${assign}[^;]*?(?:\\|\\||&&|\\?\\?)\\s*\\(*\\s*`
+              + `${sourcePath}\\s*\\)*${end}`,
+            `${assign}\\(\\s*${sourcePath}\\s*\\)*\\s*`
+              + `(?:\\|\\||&&|\\?\\?)`,
+            `${assign}\\([^;]*?,\\s*${sourcePath}\\s*\\)${end}`,
+          ];
+          for (const form of exactForms) {
+            for (const match of beforeRef.matchAll(
+              new RegExp(form, 'g'))) addExact(match[1]);
+          }
+          const computedSegOpt = '\\s*(?:\\?\\.)?'
+            + '\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]';
+          const uncertainForms = [
+            // Computed source, with any path after it.
+            `${assign}\\(*\\s*${sourcePath}${computedSegOpt}`
+              + `${anySeg}*\\)*${end}`,
+            // A call return the target was passed to, an
+            // identity call included, and a container holding
+            // the target.
+            `${assign}(?:await\\s+)?(?:new\\s+)?`
+              + '(?:\\((?:[^()]|\\([^()]*\\))*\\)'
+              + '|[A-Za-z_$][\\w$.]*)\\s*\\([^;]*?'
+              + `(?<![\\w$.])${sourcePath}(?![\\w$.])`
+              + `[^;]*?\\)${end}`,
+            `${assign}[\\[{][^;]*?(?<![\\w$.])${sourcePath}`
+              + `(?![\\w$.])[^;]*?[\\]}]${end}`,
+          ];
+          for (const form of uncertainForms) {
+            for (const match of beforeRef.matchAll(
+              new RegExp(form, 'g'))) addUncertain(match[1]);
+          }
+          // Destructuring an exact right-hand side, defaults
+          // and nesting included, and array destructuring of
+          // an array literal holding the target.
+          const exactRhs = new RegExp(
+            `=\\s*\\(*\\s*${sourcePath}\\s*\\)*${end}`, 'g');
+          for (const match of beforeRef.matchAll(exactRhs)) {
+            let at = match.index - 1;
+            while (at >= 0 && /\s/.test(beforeRef[at])) at -= 1;
+            if (beforeRef[at] === '}' || beforeRef[at] === ']') {
+              const pattern = patternBefore(at);
+              if (pattern) collectPattern(pattern, canonical, force);
+            }
+          }
+          const arrayRhs = new RegExp(
+            `([\\]}])\\s*=\\s*\\[([^;]*?(?<![\\w$.])`
+            + `${sourcePath}(?![\\w$.])[^;]*?)\\]`, 'g');
+          for (const match of beforeRef.matchAll(arrayRhs)) {
+            const pattern = patternBefore(match.index);
+            if (pattern) collectPattern(pattern, canonical, force);
+          }
+          // Destructuring any other right-hand side holding
+          // the target, a ternary, call or computed source,
+          // binds names that cannot be named exactly.
+          const otherRhs = new RegExp(
+            `([\\]}])\\s*=(?![=>])\\s*([^;]*?)`
+            + `(?<![\\w$.])${sourcePath}(?![\\w$.])`, 'g');
+          for (const match of beforeRef.matchAll(otherRhs)) {
+            const rhs = match[2].trim();
+            if (!rhs || /^\(+$/.test(rhs) || rhs.startsWith('[')) {
+              continue;
+            }
+            const pattern = patternBefore(match.index);
+            if (pattern) {
+              for (const name of boundNames(pattern)) {
+                addUncertain(name);
               }
+            }
+          }
+          // Callback and loop parameters the target is passed
+          // to: array iteration, a loop over an array literal,
+          // a promise then, a callback beside the target in
+          // one call, and an immediately invoked function.
+          const paramList = '(?:\\(([^)]*)\\)'
+            + '|([A-Za-z_$][\\w$]*)\\s*=>)';
+          const callbackForms = [
+            `\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}\\b[^\\]]*\\]`
+              + `\\s*\\.\\s*[A-Za-z_$][\\w$]*\\s*\\(\\s*`
+              + `(?:async\\s*)?(?:function\\s*\\w*\\s*)?${paramList}`,
+            `\\bPromise\\s*\\.\\s*resolve\\s*\\(\\s*${sourcePath}`
+              + `\\s*\\)\\s*\\.\\s*then\\s*\\(\\s*(?:async\\s*)?`
+              + paramList,
+            `\\([^;]*?(?<![\\w$.])${sourcePath}(?![\\w$.])`
+              + `[^;]*?(?:\\(([^)]*)\\)`
+              + '|([A-Za-z_$][\\w$]*))\\s*=>',
+            `\\(([^)]*)\\)\\s*=>[\\s\\S]*?\\}\\s*\\)\\s*\\(\\s*`
+              + `(?:[^)]*,\\s*)?${sourcePath}\\b`,
+            `\\(\\s*(?:async\\s*)?function\\s*\\w*\\s*`
+              + `\\(([^)]*)\\)[\\s\\S]*?\\}\\s*\\)\\s*\\(\\s*`
+              + `(?:[^)]*,\\s*)?${sourcePath}\\b`,
+          ];
+          for (const form of callbackForms) {
+            for (const match of beforeRef.matchAll(
+              new RegExp(form, 'g'))) {
+              addParams(match[1] || match[2] || '', canonical, force);
+            }
+          }
+          const loopForm = new RegExp(
+            '\\bfor\\s*\\(\\s*(?:const|let|var)?\\s*'
+            + '([A-Za-z_$][\\w$]*|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])'
+            + `\\s+of\\s+\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}\\b`,
+          'g');
+          for (const match of beforeRef.matchAll(loopForm)) {
+            addParams(match[1], canonical, force);
+          }
+          // A named function whose call, or whose passing
+          // beside the target in one call, binds its
+          // parameters to the target.
+          const definitions = new RegExp(
+            '(?:function\\s+([A-Za-z_$][\\w$]*)\\s*\\(([^)]*)\\)'
+            + '|(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*'
+            + '(?:async\\s*)?(?:function\\s*\\w*\\s*)?\\(([^)]*)\\)'
+            + '|(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*'
+            + '(?:async\\s*)?([A-Za-z_$][\\w$]*)\\s*=>'
+            + '|(?:^|[{,;\\n])\\s*(?:static[ \\t]+)?'
+            + '(?:async[ \\t]+)?([A-Za-z_$][\\w$]*)\\s*'
+            + '\\(([^)]*)\\)\\s*\\{)', 'g');
+          for (const match of beforeRef.matchAll(definitions)) {
+            const fname = match[1] || match[3] || match[5]
+              || match[7];
+            const params = match[2] || match[4] || match[6]
+              || match[8] || '';
+            if (!fname || fname === rootName
+              || ['if', 'for', 'while', 'switch', 'catch',
+                'with', 'return', 'function'].includes(fname)) {
+              continue;
+            }
+            const call = new RegExp(
+              `(?:^|[^\\w$])${esc(fname)}\\s*\\([^;]*?`
+              + `(?<![\\w$.])${sourcePath}(?![\\w$.])[^;]*?\\)`
+              + '|\\([^;]*?(?<![\\w$.])'
+              + `${sourcePath}(?![\\w$.])[^;]*?\\b${esc(fname)}\\b`
+              + '|\\([^;]*?\\b' + esc(fname)
+              + `\\b[^;]*?(?<![\\w$.])${sourcePath}`
+              + '(?![\\w$.])[^;]*?\\)', 'g');
+            for (const found of beforeRef.matchAll(call)) {
+              const before = beforeRef.slice(
+                Math.max(0, found.index - 12), found.index + 1);
+              if (/function\s*$/.test(before)) continue;
+              addParams(params, canonical, force);
+              break;
             }
           }
         }
@@ -1321,6 +1637,36 @@ function reachableRanges(code, ranges) {
         const suffix = fullTarget.slice(canonical.length)
           .replace(/^\./, '');
         if (writeThrough(esc(alias), suffix, true)) return true;
+      }
+      for (const alias of uncertain) {
+        const base = esc(alias);
+        // An uncertain alias may hold any target prefix, so
+        // a write along any remaining segment path, named or
+        // computed, may replace an intermediate or the
+        // method. A named segment off that path, a read and
+        // a plain rebind write nothing on the target.
+        const patterns = [
+          new RegExp(`${reflective}${base}(?:${anySeg})*`
+            + '\\s*[,)]', 'g'),
+        ];
+        const parts = fullTarget.split('.');
+        for (let offset = 0; offset < parts.length; offset += 1) {
+          const rest = parts.slice(offset);
+          for (let at = 1; at <= rest.length; at += 1) {
+            const tail = rest.slice(0, at).map((part) =>
+              `(?:\\s*\\.\\s*${esc(part)}|${computedSeg})`)
+              .join('');
+            patterns.push(new RegExp(
+              `(?:^|[^\\w$.])${base}${tail}${writeTail}`, 'g'));
+            patterns.push(new RegExp(
+              `\\bdelete\\s+${base}${tail}\\b`, 'g'));
+          }
+        }
+        if (patterns.some((pattern) =>
+          [...segment.matchAll(pattern)]
+            .some((match) => outsideRange(match.index)))) {
+          return true;
+        }
       }
       const root = targets[0].split('.')[0];
       if (destructuringAssigns(segment, root)) return true;
