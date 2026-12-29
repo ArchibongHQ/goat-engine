@@ -340,6 +340,303 @@ def _key_parts(key):
     return field, token
 
 
+# Wave2 reply shapes, observed live 29 Dec 2026: a records list
+# with alias field names and per-team injuries, lineups and rest
+# entries, and a flat data map with a separate sources map.
+# Normalisation transcribes only what the reply states. Team,
+# competition, season and as_of come from the entry or the reply
+# envelope, never from the pending item, so a reply that states
+# no identity still quarantines. A summary claiming completion
+# carries no records and never terminalises.
+WAVE2_FIELD_ALIASES = {
+    "recent_form": "recent_results",
+    "shots_on_target": "shots_on_target_for_against",
+    "shots": "shots_for_against",
+    "big_chances": "big_chances_for_against",
+    "corners": "corners_for_against",
+    "splits": "home_away_splits",
+    "btts": "btts_rate",
+    "lineups": "lineups_availability",
+    "rest": "rest_congestion",
+    "rest_days": "rest_congestion",
+}
+WAVE2_EVENT_FIELDS = ("injuries", "referee",
+                      "lineups_availability", "rest_congestion")
+
+
+def _wave2_sample(value):
+    """Stated sample count from a number or an n= sample string."""
+    if isinstance(value, (int, float)) \
+            and not isinstance(value, bool):
+        return value
+    match = re.search(r"\bn\s*=\s*(\d+)", str(value or ""))
+    return int(match.group(1)) if match else None
+
+
+def _wave2_sources(value):
+    """Source urls exactly as stated, bare domains kept named.
+
+    A bare domain stays in source_urls so the validator names
+    it bare or generic instead of the adapter silently dropping
+    it into a missing-source problem.
+    """
+    if value is None:
+        return []
+    if isinstance(value, list):
+        urls = []
+        for entry in value:
+            urls.extend(_wave2_sources(entry))
+        return urls
+    text = str(value).strip()
+    found = re.findall(r"https?://[^\s;,]+", text)
+    if found:
+        return found
+    return [text] if text else []
+
+
+def _wave2_entry_record(field, entry, envelope):
+    """Canonical team record from one wave2 entry, stated only."""
+    record = {}
+    team = entry.get("team")
+    if team and str(team).lower() != "both":
+        record["team"] = team
+    competition = entry.get("competition") or entry.get("league") \
+        or envelope.get("league")
+    if competition:
+        record["competition"] = competition
+    season = entry.get("season") or envelope.get("season")
+    if season:
+        record["season"] = season
+    as_of = entry.get("as_of") or envelope.get("as_of")
+    if as_of:
+        record["as_of"] = as_of
+    sample = _wave2_sample(entry.get("sample"))
+    if sample is None:
+        sample = _wave2_sample(entry.get("matches_sample"))
+    if sample is not None:
+        record["matches_sample"] = sample
+    record["source_urls"] = _wave2_sources(
+        entry.get("source", entry.get("source_urls")))
+    value = entry.get("value")
+    if value is None:
+        # A stated null beside stated identity is an unavailable
+        # answer. Figures stay null; nothing is estimated.
+        record["basis"] = "unavailable"
+        record["status"] = "unavailable"
+        if field == "xg":
+            record["xg_basis"] = "unavailable"
+        for key in FIGURE_KEYS.get(field, ()):
+            record.setdefault(key, None)
+        if field == "recent_results":
+            record["matches"] = None
+        return record
+    record["basis"] = "measured"
+    record["status"] = "measured"
+    if isinstance(value, dict):
+        for key, item in value.items():
+            record[key] = item
+        if field == "xg":
+            record.setdefault("xg_basis", "expected_goals")
+        if field == "halves":
+            for short, canonical in (
+                    ("1h_gf", "first_half_goals_for"),
+                    ("1h_ga", "first_half_goals_against"),
+                    ("2h_gf", "second_half_goals_for"),
+                    ("2h_ga", "second_half_goals_against")):
+                if short in record:
+                    record.setdefault(canonical, record.pop(short))
+    elif field == "clean_sheets" and isinstance(
+            value, (int, float)) and not isinstance(value, bool):
+        record["clean_sheets"] = value
+    elif field == "btts_rate" and isinstance(
+            value, (int, float)) and not isinstance(value, bool):
+        record["btts_count"] = value
+    elif field == "recent_results" and isinstance(value, list):
+        record["matches"] = value
+    else:
+        # Scalar rate, xg or form-string values do not state
+        # for/against, per-match or dated matches. Keep the
+        # stated value named and let figures-missing quarantine
+        # it; the adapter never guesses the missing half.
+        record["stated_value"] = value
+        if field == "xg":
+            record["xg_basis"] = "expected_goals"
+    return record
+
+
+def _wave2_records(bundle, pending_items):
+    """Canonical records dict from wave2 list or data-map reply.
+
+    Returns None when the reply carries neither shape, so a
+    summary-only return stays bundle_records_missing. Per-team
+    injuries, lineups and rest entries merge into the fixture
+    event records; rest values fill both the lineups and rest
+    records when both are pending, because the canonical shape
+    for both carries days rest. Duplicate entries for one task
+    are kept as a list marker the split then blocks by name,
+    never first-wins.
+    """
+    if not isinstance(bundle, dict):
+        return None
+    entries = []
+    listed = bundle.get("records")
+    if isinstance(listed, list):
+        for entry in listed:
+            if isinstance(entry, dict):
+                entries.append(entry)
+    data = bundle.get("data")
+    if isinstance(data, dict):
+        sources = bundle.get("sources") \
+            if isinstance(bundle.get("sources"), dict) else {}
+        sample_map = bundle.get("sample") \
+            if isinstance(bundle.get("sample"), dict) else {}
+        for key, value in data.items():
+            parts = str(key).split("|")
+            if len(parts) < 2:
+                continue
+            team = parts[1]
+            side = _side_for(team, bundle.get("home"),
+                             bundle.get("away"))
+            sample = None
+            if side and isinstance(sample_map.get(side), dict):
+                sample = sample_map[side].get("matches")
+            entries.append({
+                "key": key, "field": parts[0], "team": team,
+                "league": parts[2] if len(parts) > 2 else None,
+                "season": parts[3] if len(parts) > 3 else None,
+                "value": value, "sample": sample,
+                "source": sources.get(key)})
+    if not entries:
+        return None
+    home = bundle.get("home")
+    away = bundle.get("away")
+    for item in pending_items:
+        home = home or item.get("home")
+        away = away or item.get("away")
+    pending_fields = {i["field"] for i in pending_items}
+    records, event_parts = {}, {}
+
+    def put(key, record):
+        if key in records:
+            records[key] = {"_duplicate_wave2": True}
+        else:
+            records[key] = record
+
+    for entry in entries:
+        raw_field = str(entry.get("field") or "")
+        if not raw_field and entry.get("key"):
+            raw_field = str(entry["key"]).split("|")[0]
+        field = WAVE2_FIELD_ALIASES.get(raw_field, raw_field)
+        team = entry.get("team")
+        if not team and entry.get("key"):
+            parts = str(entry["key"]).split("|")
+            team = parts[1] if len(parts) > 1 else None
+            entry = dict(entry, team=team,
+                         league=entry.get("league")
+                         or (parts[2] if len(parts) > 2 else None))
+        if field in WAVE2_EVENT_FIELDS or raw_field in (
+                "injuries", "referee", "lineups", "rest",
+                "rest_days"):
+            event_parts.setdefault(raw_field, []).append(
+                (team, entry))
+            continue
+        record = _wave2_entry_record(field, entry, bundle)
+        league = record.get("competition") or ""
+        put("%s|%s|%s|" % (field, _norm_team(team),
+                           _norm_team(league)), record)
+
+    def event_record(parts):
+        """Merged event record identity from the reply envelope."""
+        record = {"season": bundle.get("season"),
+                  "as_of": bundle.get("as_of"),
+                  "source_urls": []}
+        for _team, entry in parts:
+            record["season"] = entry.get("season") \
+                or record["season"]
+            record["as_of"] = entry.get("as_of") or record["as_of"]
+            for url in _wave2_sources(
+                    entry.get("source", entry.get("source_urls"))):
+                if url not in record["source_urls"]:
+                    record["source_urls"].append(url)
+        return {k: v for k, v in record.items() if v is not None}
+
+    injuries = event_parts.get("injuries", [])
+    referee = event_parts.get("referee", [])
+    if injuries or referee:
+        record = event_record(injuries + referee)
+        stated = False
+        for team, entry in referee:
+            if entry.get("value"):
+                record["referee"] = entry["value"] \
+                    if isinstance(entry["value"], str) else \
+                    entry["value"].get("name") \
+                    if isinstance(entry["value"], dict) else None
+                stated = stated or bool(record["referee"])
+        for team, entry in injuries:
+            side = _side_for(team, home, away)
+            value = entry.get("value")
+            if side and isinstance(value, list):
+                record["%s_unavailable" % side] = value
+                stated = stated or bool(value)
+            elif side and value is None:
+                record.setdefault("%s_unavailable" % side, None)
+        record.setdefault("referee", None)
+        record.setdefault("home_unavailable", None)
+        record.setdefault("away_unavailable", None)
+        record["status"] = "measured" if stated else "unavailable"
+        if not stated:
+            record["source_urls"] = []
+        put("referee_injuries|event", record)
+    lineups = event_parts.get("lineups", [])
+    rest = event_parts.get("rest", []) \
+        + event_parts.get("rest_days", [])
+    if lineups or rest:
+        targets = [f for f in ("lineups_availability",
+                               "rest_congestion")
+                   if f in pending_fields] \
+            or ["lineups_availability"]
+        for target in targets:
+            record = event_record(lineups + rest)
+            stated = False
+            if target == "lineups_availability":
+                for team, entry in lineups:
+                    side = _side_for(team, home, away)
+                    value = entry.get("value")
+                    if not side or not value:
+                        continue
+                    if isinstance(value, dict) \
+                            and isinstance(value.get("players"), list):
+                        record["%s_lineup_news" % side] = \
+                            ", ".join(str(p) for p in value["players"])
+                    elif isinstance(value, list):
+                        record["%s_lineup_news" % side] = \
+                            ", ".join(str(p) for p in value)
+                    elif isinstance(value, str):
+                        record["%s_lineup_news" % side] = value
+                    stated = stated or bool(
+                        record.get("%s_lineup_news" % side))
+            for team, entry in rest:
+                side = _side_for(team, home, away)
+                value = entry.get("value")
+                days = None
+                if isinstance(value, dict):
+                    days = value.get("rest_days",
+                                     value.get("days_rest"))
+                elif isinstance(value, (int, float)) \
+                        and not isinstance(value, bool):
+                    days = value
+                if side and days is not None:
+                    record["%s_days_rest" % side] = days
+                    stated = True
+            record["status"] = "measured" if stated \
+                else "unavailable"
+            record["basis"] = record["status"]
+            if not stated:
+                record["source_urls"] = []
+            put("%s|event" % target, record)
+    return records
+
+
 def split_bundle(bundle, pending_items, expected_event_id=None):
     """Split a bundle reply into canonical records by dedupe_key.
 
@@ -384,6 +681,9 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
     if isinstance(bundle, dict):
         records = bundle.get("records")
         if not isinstance(records, dict):
+            # Wave2 records list or data map, normalised first.
+            records = _wave2_records(bundle, pending_items)
+        if not isinstance(records, dict):
             # Flat bundle: record keys beside event_id, no wrapper.
             records = {k: v for k, v in bundle.items()
                        if k != "event_id" and "|" in str(k)}
@@ -399,13 +699,20 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
 
     for key, value in records.items():
         item = by_exact.get(key)
+        if item is not None and isinstance(value, dict) \
+                and value.get("_duplicate_wave2"):
+            block(item, "duplicate:%s:%s"
+                  % (item["dedupe_key"], key))
+            continue
         if item is not None:
             if item["dedupe_key"] in matched or \
                     item["dedupe_key"] in blocked:
                 block(item, "duplicate:%s:%s"
                       % (item["dedupe_key"], key))
             else:
-                matched[item["dedupe_key"]] = value
+                matched[item["dedupe_key"]] = dict(
+                    value, _reply_key=key) \
+                    if isinstance(value, dict) else value
             continue
         field, token = _key_parts(key)
         parts = str(key).split("|")
@@ -440,16 +747,42 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
                 candidates.append(pending)
         if len(candidates) == 1:
             item = candidates[0]
+            if isinstance(value, dict) \
+                    and value.get("_duplicate_wave2"):
+                block(item, "duplicate:%s:%s"
+                      % (item["dedupe_key"], key))
+                continue
             if item["dedupe_key"] in matched or \
                     item["dedupe_key"] in blocked:
                 block(item, "duplicate:%s:%s"
                       % (item["dedupe_key"], key))
             else:
-                matched[item["dedupe_key"]] = value
+                matched[item["dedupe_key"]] = dict(
+                    value, _reply_key=key) \
+                    if isinstance(value, dict) else value
         elif len(candidates) > 1:
             for candidate in candidates:
                 block(candidate, "ambiguous:%s:%s"
                       % (candidate["dedupe_key"], key))
+        elif len(related) == 1:
+            # One field and team match with a differing league
+            # token is that task's answer: the validator names
+            # competition_mismatch instead of the split hiding
+            # it as extra plus missing. A second record for the
+            # same task still blocks as duplicate.
+            item = related[0]
+            if isinstance(value, dict) \
+                    and value.get("_duplicate_wave2"):
+                block(item, "duplicate:%s:%s"
+                      % (item["dedupe_key"], key))
+            elif item["dedupe_key"] in matched or \
+                    item["dedupe_key"] in blocked:
+                block(item, "duplicate:%s:%s"
+                      % (item["dedupe_key"], key))
+            else:
+                matched[item["dedupe_key"]] = dict(
+                    value, _reply_key=key) \
+                    if isinstance(value, dict) else value
         elif related:
             for candidate in related:
                 block(candidate, "extra:%s:%s"
@@ -506,7 +839,10 @@ def _merge(out, key, value, problems):
 def _player(entry):
     """Player object from object or 'Name (out - reason)' string."""
     if isinstance(entry, dict):
-        return entry
+        player = dict(entry)
+        if isinstance(player.get("status"), str):
+            player["status"] = player["status"].strip().lower()
+        return player
     text = str(entry)
     match = re.match(r"(.+?)\s*\(([^)]*)\)\s*$", text)
     if match:
@@ -606,6 +942,22 @@ def normalise_record(field, record, item=None):
             _merge(out, key, value, problems)
     elif isinstance(data, list):
         _merge(out, "matches", data, problems)
+    # figures wrapper: dict merges, null beside unavailable
+    # status stays unavailable with every figure null.
+    figures = out.pop("figures", None)
+    if isinstance(figures, dict):
+        for key, value in figures.items():
+            _merge(out, key, value, problems)
+    # Identity stated in the reply key itself transcribes;
+    # identity is still never filled from the pending item.
+    reply_key = out.get("_reply_key")
+    if reply_key:
+        parts = str(reply_key).split("|")
+        if len(parts) > 1 and parts[1] and not parts[1].startswith(
+                "sr:") and parts[1] != "event":
+            out.setdefault("team", parts[1])
+        if len(parts) > 2 and parts[2]:
+            out.setdefault("competition", parts[2])
     # sample and source wrappers.
     if "sample" in out:
         _merge(out, "matches_sample", out.pop("sample"), problems)
@@ -663,7 +1015,10 @@ def normalise_record(field, record, item=None):
                 _merge(out, canonical, out[alias], problems)
         if out.get("xg_basis") not in ("expected_goals",
                                        "unavailable"):
-            problems.append("xg_basis_missing_or_unrecognised")
+            if marker == "unavailable":
+                out["xg_basis"] = "unavailable"
+            else:
+                problems.append("xg_basis_missing_or_unrecognised")
     prefix = RATE_ALIASES.get(field)
     if prefix:
         for side in ("for", "against"):
@@ -784,6 +1139,36 @@ def normalise_record(field, record, item=None):
                 if side and len(value) > 20:
                     _merge(out, "%s_lineup_news" % side, value,
                            problems)
+    # Deterministic derivations from stated count and sample:
+    # rate is count over sample, halves per-match is total over
+    # sample, splits sample is home played plus away played.
+    # Nothing is derived when count, total or sample is unstated.
+    sample = out.get("matches_sample")
+    if field in ("home_away_splits", "clean_sheets", "btts_rate") \
+            and not _is_number(sample):
+        played = []
+        for side in ("home", "away"):
+            side_played, _gf, _ga = _split_side(out.get(side))
+            played.append(side_played)
+        if all(_is_number(p) for p in played):
+            out["matches_sample"] = sample = sum(played)
+    if _is_number(sample) and sample > 0:
+        for count_key, rate_key in (
+                ("clean_sheets", "clean_sheet_rate"),
+                ("btts_count", "btts_rate")):
+            if _is_number(out.get(count_key)) \
+                    and not _is_number(out.get(rate_key)):
+                out[rate_key] = round(out[count_key] / sample, 4)
+        if field == "halves":
+            for half in ("first", "second"):
+                for side in ("for", "against"):
+                    total = out.get(
+                        "%s_half_goals_%s" % (half, side))
+                    per_match = "%s_half_goals_%s_per_match" % (
+                        half, side)
+                    if _is_number(total) and not _is_number(
+                            out.get(per_match)):
+                        out[per_match] = round(total / sample, 4)
     urls = out.get("source_urls")
     if isinstance(urls, list):
         seen, deduped = set(), []
@@ -907,7 +1292,9 @@ def _source_problems(record, item, allow_bare=False):
         path = str(url).split("://", 1)[-1]
         path = path.split("/", 1)[1] if "/" in path else ""
         path_tokens = set(_norm_team(path).split())
-        if team_tokens & path_tokens:
+        # Every team token must name the page: a shared generic
+        # token such as city never proves the right team page.
+        if team_tokens and team_tokens <= path_tokens:
             return []
         if competition_tokens and len(
                 competition_tokens & path_tokens) >= min(

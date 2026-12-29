@@ -912,3 +912,342 @@ class CupScopeAlignmentTest(unittest.TestCase):
         manifest = build_dispatch(tasks, "2026-12-29", "gen1", None)
         bundle = manifest["shards"][0]["bundles"][0]
         self.assertIn("Bangladesh Football League", bundle["prompt"])
+
+
+class Wave2ShapeTest(unittest.TestCase):
+    """Wave2 records-list and data-map shapes, 29 Dec 2026.
+
+    Browser groups returned alias fields as a records list with
+    per-team injuries, lineups and rest, and as a flat data map
+    with a separate sources map. Split matched zero and every
+    field quarantined. Normalisation may transcribe only what
+    the reply states: identity, season and as_of come from the
+    entry or the reply envelope, never from the pending item.
+    Summary-only returns never terminalise.
+    """
+
+    def items(self):
+        """Pending tasks for one Hull City v Leeds United fixture."""
+        base = {"event_id": "sr:match:1", "home": "Hull City",
+                "away": "Leeds United", "league": "Championship",
+                "kickoff_wat": "2026-12-29 20:30",
+                "board_date": "2026-12-29"}
+        rows = [
+            ("xg|hull city|championship|", "xg", "Hull City"),
+            ("corners_for_against|hull city|championship|",
+             "corners_for_against", "Hull City"),
+            ("clean_sheets|hull city|championship|",
+             "clean_sheets", "Hull City"),
+            ("btts_rate|hull city|championship|",
+             "btts_rate", "Hull City"),
+            ("home_away_splits|hull city|championship|",
+             "home_away_splits", "Hull City"),
+            ("halves|hull city|championship|", "halves", "Hull City"),
+            ("recent_results|hull city|championship|",
+             "recent_results", "Hull City"),
+            ("referee_injuries|sr:match:1", "injuries", None),
+            ("lineups_availability|sr:match:1",
+             "lineups_availability", None),
+            ("rest_congestion|sr:match:1", "rest_congestion", None),
+        ]
+        return [dict(base, dedupe_key=k, field=f, team=t)
+                for k, f, t in rows]
+
+    def verdicts(self, bundle):
+        """Split then validate a wave2 bundle reply."""
+        from aimode_fixture_bundle import (
+            split_bundle, validate_split_detail)
+        items = self.items()
+        records, problems = split_bundle(
+            bundle, items, expected_event_id="sr:match:1")
+        return records, problems, validate_split_detail(records, items)
+
+    def test_records_list_alias_and_per_team_event(self):
+        """Alias list entries merge into canonical dedupe records."""
+        bundle = {
+            "event_id": "sr:match:1", "fixture": "Hull City v Leeds",
+            "league": "Championship", "season": "2026/27",
+            "as_of": "2026-12-28",
+            "records": [
+                {"key": "xg|Hull City|Championship", "field": "xg",
+                 "team": "Hull City", "league": "Championship",
+                 "value": None, "sample": None, "source": None},
+                {"key": "corners|Hull City|Championship",
+                 "field": "corners", "team": "Hull City",
+                 "league": "Championship", "value": None,
+                 "sample": None, "source": None},
+                {"key": "clean_sheets|Hull City|Championship",
+                 "field": "clean_sheets", "team": "Hull City",
+                 "league": "Championship", "value": 7,
+                 "sample": "Championship 2026/27, n=20, all",
+                 "source": "https://footystats.org/clubs/hull-city"},
+                {"key": "btts|Hull City|Championship",
+                 "field": "btts", "team": "Hull City",
+                 "league": "Championship", "value": 11,
+                 "sample": "Championship 2026/27, n=20, all",
+                 "source": "https://footystats.org/clubs/hull-city"},
+                {"key": "splits|Hull City|Championship",
+                 "field": "splits", "team": "Hull City",
+                 "league": "Championship",
+                 "value": {"home": {"played": 10, "wins": 5,
+                                    "draws": 2, "losses": 3,
+                                    "goals_for": 15,
+                                    "goals_against": 10},
+                           "away": {"played": 10, "wins": 3,
+                                    "draws": 3, "losses": 4,
+                                    "goals_for": 10,
+                                    "goals_against": 12}},
+                 "sample": "Championship 2026/27, n=20, home/away",
+                 "source": "https://footystats.org/clubs/hull-city"},
+                {"key": "halves|Hull City|Championship",
+                 "field": "halves", "team": "Hull City",
+                 "league": "Championship",
+                 "value": {"first_half_goals_for": 10,
+                           "first_half_goals_against": 8,
+                           "second_half_goals_for": 15,
+                           "second_half_goals_against": 14},
+                 "sample": "Championship 2026/27, n=20, all",
+                 "source": "https://footystats.org/clubs/hull-city"},
+                {"key": "recent_form|Hull City|Championship",
+                 "field": "recent_form", "team": "Hull City",
+                 "league": "Championship", "value": "WWDLW",
+                 "sample": "last 5, n=5",
+                 "source": "https://footystats.org/clubs/hull-city"},
+                {"key": "injuries|Hull City|Championship",
+                 "field": "injuries", "team": "Hull City",
+                 "value": [{"player": "A Player", "status": "Injured"}],
+                 "sample": "as of 2026-12-28",
+                 "source": "https://example.com/hull-leeds-news"},
+                {"key": "injuries|Leeds United|Championship",
+                 "field": "injuries", "team": "Leeds United",
+                 "value": [], "sample": "as of 2026-12-28",
+                 "source": "https://example.com/hull-leeds-news"},
+                {"key": "referee|both|Championship",
+                 "field": "referee", "team": "both", "value": None,
+                 "sample": None, "source": None},
+                {"key": "lineups|Hull City|Championship",
+                 "field": "lineups", "team": "Hull City",
+                 "value": {"status": "predicted",
+                           "players": ["Keeper", "Back"]},
+                 "source": "https://example.com/hull-leeds-news"},
+                {"key": "lineups|Leeds United|Championship",
+                 "field": "lineups", "team": "Leeds United",
+                 "value": None, "source": None},
+                {"key": "rest|Hull City|Championship",
+                 "field": "rest", "team": "Hull City",
+                 "value": {"last_match_date": "2026-12-26",
+                           "rest_days": 3},
+                 "source": "https://example.com/hull-leeds-news"},
+                {"key": "rest|Leeds United|Championship",
+                 "field": "rest", "team": "Leeds United",
+                 "value": {"last_match_date": "2026-12-26",
+                           "rest_days": 3},
+                 "source": "https://example.com/hull-leeds-news"},
+            ]}
+        records, problems, verdicts = self.verdicts(bundle)
+        self.assertEqual(problems, [], problems)
+        status = {k: v["status"] for k, v in verdicts.items()}
+        self.assertEqual(status["xg|hull city|championship|"],
+                         "unavailable", verdicts)
+        self.assertEqual(
+            status["corners_for_against|hull city|championship|"],
+            "unavailable", verdicts)
+        self.assertEqual(status["clean_sheets|hull city|championship|"],
+                         "accepted", verdicts)
+        self.assertEqual(status["btts_rate|hull city|championship|"],
+                         "accepted", verdicts)
+        self.assertEqual(
+            status["home_away_splits|hull city|championship|"],
+            "accepted", verdicts)
+        self.assertEqual(status["halves|hull city|championship|"],
+                         "accepted", verdicts)
+        # A form string states no dated matches: never fabricated.
+        self.assertEqual(
+            status["recent_results|hull city|championship|"],
+            "quarantined", verdicts)
+        self.assertEqual(status["referee_injuries|sr:match:1"],
+                         "accepted", verdicts)
+        self.assertEqual(status["lineups_availability|sr:match:1"],
+                         "accepted", verdicts)
+        self.assertEqual(status["rest_congestion|sr:match:1"],
+                         "accepted", verdicts)
+        self.assertEqual(
+            records["referee_injuries|sr:match:1"]["home_unavailable"],
+            [{"player": "A Player", "status": "Injured"}])
+
+    def test_data_map_sources_map(self):
+        """Flat data map plus sources map splits and validates."""
+        bundle = {
+            "event_id": "sr:match:1", "as_of": "2026-12-28",
+            "season": "2026/27", "league": "Championship",
+            "home": "Hull City", "away": "Leeds United",
+            "sample": {"home": {"matches": 20,
+                                "dates": ["2026-12-26"]},
+                       "away": {"matches": 20, "dates": []}},
+            "data": {
+                "xg|Hull City|Championship|2026/27": None,
+                "corners|Hull City|Championship|2026/27": 3,
+                "clean_sheets|Hull City|Championship|2026/27": 7,
+                "btts|Hull City|Championship|2026/27": 11,
+                "halves|Hull City|Championship|2026/27": {
+                    "1h_gf": 10, "1h_ga": 8, "2h_gf": 15,
+                    "2h_ga": 14},
+                "injuries|Hull City|Championship|2026/27": None,
+                "injuries|Leeds United|Championship|2026/27": None,
+                "referee|Hull City|Championship|2026/27": None,
+                "lineups|Hull City|Championship|2026/27": None,
+                "lineups|Leeds United|Championship|2026/27": None,
+                "rest_days|Hull City|Championship|2026/27": 3,
+                "rest_days|Leeds United|Championship|2026/27": 3,
+            },
+            "sources": {
+                "clean_sheets|Hull City|Championship|2026/27":
+                    "https://footystats.org/clubs/hull-city",
+                "btts|Hull City|Championship|2026/27":
+                    "https://footystats.org/clubs/hull-city",
+                "halves|Hull City|Championship|2026/27":
+                    "https://footystats.org/clubs/hull-city",
+                "rest_days|Hull City|Championship|2026/27":
+                    "https://example.com/hull-leeds-news",
+            }}
+        _records, _problems, verdicts = self.verdicts(bundle)
+        status = {k: v["status"] for k, v in verdicts.items()}
+        self.assertEqual(status["xg|hull city|championship|"],
+                         "unavailable", verdicts)
+        # A bare scalar corners value does not state for/against
+        # or per-match: ambiguous, quarantines, never guessed.
+        self.assertEqual(
+            status["corners_for_against|hull city|championship|"],
+            "quarantined", verdicts)
+        self.assertEqual(status["clean_sheets|hull city|championship|"],
+                         "accepted", verdicts)
+        self.assertEqual(status["btts_rate|hull city|championship|"],
+                         "accepted", verdicts)
+        self.assertEqual(status["halves|hull city|championship|"],
+                         "accepted", verdicts)
+        self.assertEqual(status["referee_injuries|sr:match:1"],
+                         "unavailable", verdicts)
+        self.assertEqual(status["lineups_availability|sr:match:1"],
+                         "accepted", verdicts)
+        self.assertEqual(status["rest_congestion|sr:match:1"],
+                         "accepted", verdicts)
+
+    def test_wave2_truth_quarantines(self):
+        """Wrong identity, season, as_of and source never accept."""
+        def bundle(**changes):
+            base = {
+                "event_id": "sr:match:1", "league": "Championship",
+                "season": "2026/27", "as_of": "2026-12-28",
+                "records": [
+                    {"key": "clean_sheets|Hull City|Championship",
+                     "field": "clean_sheets", "team": "Hull City",
+                     "league": "Championship", "value": 7,
+                     "sample": "n=20",
+                     "source":
+                         "https://footystats.org/clubs/hull-city"}]}
+            base.update(changes)
+            return base
+        key = "clean_sheets|hull city|championship|"
+        for bad, why in (
+                (bundle(season="2025/26"), "season"),
+                (bundle(as_of="2026-12-29"), "kickoff as_of"),
+                (bundle(as_of=None), "missing as_of"),
+                (bundle(season=None), "missing season")):
+            _r, _p, verdicts = self.verdicts(bad)
+            self.assertEqual(verdicts[key]["status"], "quarantined",
+                             (why, verdicts[key]))
+        wrong_team = bundle()
+        wrong_team["records"][0]["team"] = "Norwich City"
+        wrong_team["records"][0]["key"] = \
+            "clean_sheets|Norwich City|Championship"
+        _r, _p, verdicts = self.verdicts(wrong_team)
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        bare = bundle()
+        bare["records"][0]["source"] = "footystats.org"
+        _r, _p, verdicts = self.verdicts(bare)
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        wrong_page = bundle()
+        wrong_page["records"][0]["source"] = \
+            "https://footystats.org/clubs/norwich-city"
+        _r, _p, verdicts = self.verdicts(wrong_page)
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        # Identity stated nowhere: pending item never fills it.
+        anonymous = {"event_id": "sr:match:1", "records": [
+            {"field": "clean_sheets", "value": None}]}
+        _r, _p, verdicts = self.verdicts(anonymous)
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+
+    def test_summary_only_never_terminalises(self):
+        """A claimed-completed summary is missing, never an answer."""
+        for summary in (
+                {"event_id": "sr:match:1",
+                 "completed": ["sr:match:1"], "pending": []},
+                {"event_id": "sr:match:1",
+                 "summary": "8 of 8 completed, pending none"},
+                "Completed 8/8 bundles. Pending: none."):
+            records, problems, verdicts = self.verdicts(summary)
+            self.assertEqual(records, {}, summary)
+            self.assertTrue(problems, summary)
+            self.assertTrue(all(
+                v["status"] == "quarantined"
+                for v in verdicts.values()), verdicts)
+    def test_canonical_key_figures_wrapper(self):
+        """Identity stated in the reply key, figures wrapper unwrap."""
+        bundle = {"event_id": "sr:match:1", "records": {
+            "clean_sheets|Hull City|Championship|": {
+                "season": "2026/27", "as_of": "2026-12-28",
+                "status": "measured", "sample": 20,
+                "figures": {"clean_sheets": 7,
+                            "clean_sheet_rate": 0.35},
+                "source_urls": [
+                    "https://footystats.org/clubs/hull-city"]},
+            "xg|Hull City|Championship|": {
+                "season": "2026/27", "as_of": "2026-12-28",
+                "status": "unavailable", "sample": None,
+                "figures": None, "source_urls": []}}}
+        _r, _p, verdicts = self.verdicts(bundle)
+        self.assertEqual(
+            verdicts["clean_sheets|hull city|championship|"]["status"],
+            "accepted", verdicts)
+        self.assertEqual(
+            verdicts["xg|hull city|championship|"]["status"],
+            "unavailable", verdicts)
+    def test_league_qualifier_named_mismatch_not_missing(self):
+        """Country-qualified league reaches validator by name."""
+        bundle = {"event_id": "sr:match:1", "league": "Championship",
+                  "season": "2026/27", "as_of": "2026-12-28",
+                  "records": [
+                      {"key": "clean_sheets|Hull City|"
+                              "English Championship",
+                       "field": "clean_sheets", "team": "Hull City",
+                       "league": "English Championship", "value": 7,
+                       "sample": "n=20",
+                       "source":
+                           "https://footystats.org/clubs/hull-city"}]}
+        _r, problems, verdicts = self.verdicts(bundle)
+        key = "clean_sheets|hull city|championship|"
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        self.assertIn("competition_mismatch",
+                      verdicts[key]["problems"], verdicts[key])
+        self.assertNotIn("missing:%s" % key, problems)
+    def test_duplicate_wave2_entries_block(self):
+        """Two entries for one task block, never first-wins."""
+        entry = {"key": "clean_sheets|Hull City|Championship",
+                 "field": "clean_sheets", "team": "Hull City",
+                 "league": "Championship", "value": 7,
+                 "sample": "n=20",
+                 "source": "https://footystats.org/clubs/hull-city"}
+        bundle = {"event_id": "sr:match:1", "season": "2026/27",
+                  "as_of": "2026-12-28",
+                  "records": [entry, dict(entry, value=9)]}
+        _r, problems, verdicts = self.verdicts(bundle)
+        key = "clean_sheets|hull city|championship|"
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        self.assertTrue(any(p.startswith("duplicate:")
+                            for p in problems), problems)
