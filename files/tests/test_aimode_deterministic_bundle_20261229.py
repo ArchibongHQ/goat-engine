@@ -1251,3 +1251,165 @@ class Wave2ShapeTest(unittest.TestCase):
                          verdicts[key])
         self.assertTrue(any(p.startswith("duplicate:")
                             for p in problems), problems)
+
+    def _event_bundle(self, records, **envelope):
+        """Wave2 bundle envelope for event-entry blocker probes."""
+        bundle = {"event_id": "sr:match:1", "league": "Championship",
+                  "season": "2026/27", "as_of": "2026-12-28",
+                  "records": records}
+        bundle.update(envelope)
+        return bundle
+
+    def test_duplicate_event_entries_block(self):
+        """Duplicate per-team event entries never last-wins.
+
+        Fresh security review of a091ee22: two Hull City
+        injuries entries merged with the second silently
+        replacing the first, and two rest entries accepted
+        with the second days value. Both event tasks must
+        quarantine by name.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "injuries", "team": "Hull City",
+             "value": [{"player": "A Player", "status": "Injured"}],
+             "source": src},
+            {"field": "injuries", "team": "Hull City",
+             "value": [{"player": "B Player", "status": "Injured"}],
+             "source": src},
+            {"field": "injuries", "team": "Leeds United",
+             "value": [], "source": src},
+            {"field": "rest", "team": "Hull City",
+             "value": {"rest_days": 3}, "source": src},
+            {"field": "rest", "team": "Hull City",
+             "value": {"rest_days": 9}, "source": src},
+            {"field": "rest", "team": "Leeds United",
+             "value": {"rest_days": 3}, "source": src},
+        ])
+        _r, _p, verdicts = self.verdicts(bundle)
+        for key in ("referee_injuries|sr:match:1",
+                    "rest_congestion|sr:match:1"):
+            self.assertEqual(verdicts[key]["status"], "quarantined",
+                             verdicts[key])
+            self.assertTrue(any(
+                p.startswith("duplicate_wave2_event:")
+                for p in verdicts[key]["problems"]), verdicts[key])
+
+    def test_rest_only_never_terminalises_lineups(self):
+        """Rest entries alone create no lineups answer.
+
+        Fresh security review of a091ee22: a rest-only reply
+        produced accepted lineups_availability carrying only
+        days rest, closing a task never answered.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "rest", "team": "Hull City",
+             "value": {"rest_days": 3}, "source": src},
+            {"field": "rest", "team": "Leeds United",
+             "value": {"rest_days": 4}, "source": src},
+        ])
+        records, _p, verdicts = self.verdicts(bundle)
+        self.assertNotIn("lineups_availability|sr:match:1", records)
+        self.assertEqual(
+            verdicts["lineups_availability|sr:match:1"]["status"],
+            "quarantined", verdicts)
+        self.assertEqual(
+            verdicts["rest_congestion|sr:match:1"]["status"],
+            "accepted", verdicts)
+
+    def test_mixed_season_event_entries_quarantine(self):
+        """Merged event entries never overwrite season or as_of.
+
+        Fresh security review of a091ee22: home injuries
+        stated 2025/26 beside away 2026/27 merged into one
+        accepted record stamped 2026/27, later season wins.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "injuries", "team": "Hull City",
+             "season": "2025/26", "as_of": "2026-12-27",
+             "value": [{"player": "A Player", "status": "Injured"}],
+             "source": src},
+            {"field": "injuries", "team": "Leeds United",
+             "season": "2026/27", "as_of": "2026-12-28",
+             "value": [], "source": src},
+        ])
+        _r, _p, verdicts = self.verdicts(bundle)
+        verdict = verdicts["referee_injuries|sr:match:1"]
+        self.assertEqual(verdict["status"], "quarantined", verdict)
+        self.assertTrue(any(p.startswith("season_conflict:")
+                            for p in verdict["problems"]), verdict)
+        self.assertTrue(any(p.startswith("as_of_conflict:")
+                            for p in verdict["problems"]), verdict)
+
+    def test_xg_basis_never_invented(self):
+        """Unstated expected-goals basis quarantines by name.
+
+        Fresh security review of a091ee22: the adapter set
+        xg_basis expected_goals by default on dict and scalar
+        routes, accepting figures whose basis was never
+        stated. A stated basis still transcribes.
+        """
+        entry = {"field": "xg", "team": "Hull City",
+                 "league": "Championship",
+                 "value": {"xg_for_per_match": 1.2,
+                           "xg_against_per_match": 0.9},
+                 "sample": "n=20",
+                 "source": "https://footystats.org/clubs/hull-city"}
+        key = "xg|hull city|championship|"
+        _r, _p, verdicts = self.verdicts(
+            self._event_bundle([entry]))
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        self.assertIn("xg_basis_missing_or_unrecognised",
+                      verdicts[key]["problems"], verdicts[key])
+        stated = dict(entry, value=dict(
+            entry["value"], xg_basis="expected_goals"))
+        _r, _p, verdicts = self.verdicts(
+            self._event_bundle([stated]))
+        self.assertNotIn("xg_basis_missing_or_unrecognised",
+                         verdicts[key]["problems"], verdicts[key])
+
+    def test_wrong_team_event_entry_named(self):
+        """A third-team event entry is never silently dropped.
+
+        Fresh security review of a091ee22: an Arsenal
+        injuries entry beside Hull City and Leeds United
+        empty entries terminalised unavailable, ignored.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "injuries", "team": "Hull City",
+             "value": [], "source": src},
+            {"field": "injuries", "team": "Leeds United",
+             "value": [], "source": src},
+            {"field": "injuries", "team": "Arsenal",
+             "value": [{"player": "C Player", "status": "Injured"}],
+             "source": src},
+        ])
+        _r, _p, verdicts = self.verdicts(bundle)
+        verdict = verdicts["referee_injuries|sr:match:1"]
+        self.assertEqual(verdict["status"], "quarantined", verdict)
+        self.assertTrue(any(
+            p.startswith("wrong_team_event_entry:")
+            for p in verdict["problems"]), verdict)
+
+    def test_stale_as_of_unavailable_never_terminalises(self):
+        """Restack proof: pre-season as_of quarantines.
+
+        The wave2 branch was based on ee70cf21, where an
+        unavailable record with as_of 2020-01-01 still
+        terminalised. Restacked on fb1bc4f1 the as-of fence
+        from 21a9b9be must quarantine it.
+        """
+        bundle = self._event_bundle([
+            {"field": "xg", "team": "Hull City",
+             "league": "Championship", "value": None,
+             "sample": None, "source": None},
+        ], as_of="2020-01-01")
+        _r, _p, verdicts = self.verdicts(bundle)
+        verdict = verdicts["xg|hull city|championship|"]
+        self.assertEqual(verdict["status"], "quarantined", verdict)
+        self.assertIn("as_of_before_season_window",
+                      verdict["problems"], verdict)
