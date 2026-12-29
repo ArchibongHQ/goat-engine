@@ -173,6 +173,13 @@ def _context_row(container, family):
 
 
 def _verdict_reads_row(event_row, verdict, family):
+    # A copied context block is not read evidence: the selector stamp
+    # in PR1154 manufactured consumption from attachment. Require an
+    # explicit reader marker naming this family, written by the code
+    # path that actually read the row, beside exact provenance match.
+    reads = verdict.get("endpoint_family_reads") if type(verdict) is dict else None
+    if type(reads) not in (list, tuple) or family not in reads:
+        return False
     verdict_row = _context_row(verdict, family)
     if not _row_present(event_row) or not _row_present(verdict_row):
         return False
