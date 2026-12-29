@@ -118,7 +118,7 @@ $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.not
 $('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
 $('dashLimit').value=d.settings.dailySpendLimitNaira??'';
 if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
-$('dashSlips').innerHTML=slipCards(d.board51&&d.board51.length?d.board51:d.slips);bindCopy($('dashSlips'))}
+$('dashFeatured').innerHTML=featured12Cards(d.featured12);bindCopy($('dashFeatured'));$('dashSlips').innerHTML=slipCards(d.board51&&d.board51.length?d.board51:d.slips);bindCopy($('dashSlips'))}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
