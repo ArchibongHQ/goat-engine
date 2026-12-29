@@ -146,3 +146,38 @@ test('featured proof needs the renderer call shape, not a string', () => {
   const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
   assert.equal(parseFeaturedRenderer(js), true);
 });
+
+// The exact call shape as dead text earns nothing, wherever the
+// dead text sits: string, template or regex literal, or a line
+// or block comment. Only the same shape as live code counts.
+test('dead call shape earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `const dead = "${shape}";`), false, 'string literal');
+  assert.equal(parseFeaturedRenderer(
+    'const dead = `' + shape + '`;'), false, 'template literal');
+  assert.equal(parseFeaturedRenderer(
+    `const dead = /${shape}/;`), false, 'regex literal');
+  assert.equal(parseFeaturedRenderer(
+    shape.split('; ').map((line) => `// ${line}`).join('\n')),
+  false, 'line comments');
+  assert.equal(parseFeaturedRenderer(
+    `/* ${shape} */`), false, 'block comment');
+  // A live definition beside a dead assignment, and a dead
+  // definition beside live assignments, both still fail.
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f){return "";}\n'
+    + `const dead = "${shape}";`), false, 'dead assignment');
+  assert.equal(parseFeaturedRenderer(
+    `const dead = "function featured12Cards(f){}";\n`
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';"),
+  false, 'dead definition');
+  // The same shape as live code is the positive control.
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';"), true, 'live code');
+});
