@@ -287,8 +287,12 @@ def _persisted_engine_leg(clean, core, fixture):
     """One full engine leg for the board record, or None.
 
     Best 40 slice 1. A pick card persists its exact identity,
-    market identifier, frozen odds, engine probability, kickoff
-    and engine name. An Oracle leg also persists its rank fields
+    market identifier, frozen odds, engine probability, the
+    de-vigged fair implied probability slip admission judges
+    coherence against, kickoff and engine name. Without the
+    implied probability coherence reads unproven and admission
+    fails closed on every Best 40 leg, as on 29 Dec 2026. An
+    Oracle leg also persists its rank fields
     and names itself unrankable, with each missing field named,
     when any rank field is absent. It is never ranked on
     probability as a quiet fallback. A no bet card persists
@@ -310,6 +314,11 @@ def _persisted_engine_leg(clean, core, fixture):
         "booking_identity_fault": identity_fault,
         "odds": clean.get("odds"),
         "probability": clean.get("probability"),
+        # Same fair price source the core card and the arm
+        # record use. Absent stays absent, never invented from
+        # the odds inverse, and admission then fails closed.
+        "implied_prob": (core or {}).get("fair_probability")
+        or _fair_probability(fixture, leg),
         "kickoff": fixture.get("kickoff"),
     }
     if clean.get("engine") == "oracle":
@@ -447,6 +456,12 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
         "market_id": market_id,
         "booking_identity_fault": identity_fault,
         "probability": clean["probability"],
+        # Fair implied probability for slip admission coherence,
+        # same source as the persisted engine leg. Arbiter Best
+        # 40 builds from final picks on one path, so the stamp
+        # must ride here too, never invented from the odds.
+        "implied_prob": core.get("fair_probability")
+        or _fair_probability(fixture, leg),
         "lower_bound_ev": core.get("lower_bound_ev"),
         "slip_score": score,
         "tags": _tags(clean, core, record),

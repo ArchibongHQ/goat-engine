@@ -10248,7 +10248,18 @@ def _best40_rows_from_verdicts(verdicts):
                 finals.append(final)
     if not engine_legs:
         return None, {}
-    return _best40.build_best40(engine_legs, finals), by_event
+    # Admission judged before the take, lane 5996 child B:
+    # the same parity admission the final guard in _record
+    # applies to the generic leg, judged here on the ranked
+    # pool so lawful removals refill in rank order instead of
+    # shipping empty. The gate itself is unchanged.
+    admit = None
+    if _parity is not None:
+        def admit(category, leg):
+            return _parity.slip_admission_ok(
+                category, _best40_generic_leg(leg, by_event))
+    return _best40.build_best40(
+        engine_legs, finals, admit=admit), by_event
 
 
 def _best40_generic_leg(leg, by_event):
@@ -10256,6 +10267,10 @@ def _best40_generic_leg(leg, by_event):
 
     Engine origin stamps on the leg and prints on the report card.
     Identity, odds and probability carry exactly as persisted.
+    The de-vigged implied probability carries as a percent, the
+    verdict leg convention, so slip admission can judge
+    coherence. Without it coherence read unproven and every
+    Best 40 leg failed admission on 29 Dec 2026.
     """
     v = by_event.get(str(leg["event_id"])) or {}
     out = {
@@ -10274,6 +10289,10 @@ def _best40_generic_leg(leg, by_event):
         "sourced_from": "best40:%s" % leg["engine"],
         "early_pass_done": False,
     }
+    if isinstance(leg.get("implied_prob"), (int, float)) \
+            and not isinstance(leg.get("implied_prob"), bool):
+        out["implied_prob"] = round(
+            float(leg["implied_prob"]) * 100.0, 4)
     if leg.get("market_id"):
         out["market_id"] = str(leg["market_id"])
         out["bookAs"] = {"market_id": str(leg["market_id"]),
