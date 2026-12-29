@@ -146,6 +146,48 @@ function maskJsLiterals(text) {
     && (f.braceKind === 'class-decl' || f.braceKind === 'class-expr');
   const isKeyFrame = (f) => Boolean(f)
     && (f.braceKind === 'object' || isClassFrame(f));
+  // A class field needs no semicolon before the next member
+  // when a line terminator separates them: automatic semicolon
+  // insertion ends the field. Without restoring member-key
+  // expectation the next member reads as plain values, its body
+  // as a plain block, and await or yield inside it as plain
+  // identifiers, so a regex after them reads as division and
+  // leaks. Restoration fires only at class level (looking
+  // through expression arrow scopes a field initializer opened,
+  // which the inserted semicolon also closes), only across a
+  // line terminator, and only where the previous token can end
+  // a bare field (the member name itself) or a field
+  // initializer (a value). Continuation shapes never restore:
+  // an operator, member access, call, index, tagged template
+  // or the instanceof and in words on the next line continue
+  // the initializer, and a computed name or generator star
+  // after an initializer is index or multiplication
+  // continuation in the grammar, so those restore only after
+  // a bare field. Anything else the parser gate already
+  // refused, so no shape here needs a fail-closed refusal.
+  const restoreClassMember = (startsMember, bareOnly = false) => {
+    if (!startsMember || !prev || line <= prev.endLine) return false;
+    let depth = stack.length - 1;
+    while (depth >= 0 && stack[depth].kind === 'arrow-scope') {
+      if (stack[depth].ternary > 0) return false;
+      depth -= 1;
+    }
+    const frame = stack[depth];
+    if (!isClassFrame(frame) || frame.expectKey || !frame.afterKey
+      || frame.ternary > 0) return false;
+    const bare = Boolean(prev.wasKey);
+    if (bareOnly && !bare) return false;
+    if (!bare && !(frame.fieldInit && prev.kind === 'value')) {
+      return false;
+    }
+    stack.length = depth + 1;
+    frame.expectKey = true;
+    frame.afterKey = false;
+    frame.fieldInit = false;
+    frame.keyPrefix = null;
+    frame.keyAsync = false;
+    return true;
+  };
   const emit = (value, kind, regexAfter, shown) => {
     out += shown === undefined ? value : shown;
     const token = {
@@ -210,7 +252,9 @@ function maskJsLiterals(text) {
   while (i < src.length && !failed) {
     const ch = src[i];
     const next = src[i + 1] || '';
-    if (ch === '\n') { line += 1; i += 1; out += '\n'; continue; }
+    if (ch === '\n' || ch === '\u2028' || ch === '\u2029') {
+      line += 1; i += 1; out += ch; continue;
+    }
     if (/\s/.test(ch)) { i += 1; out += ch; continue; }
     if (ch === '/' && next === '/') {
       while (i < src.length && src[i] !== '\n') i += 1;
@@ -250,9 +294,11 @@ function maskJsLiterals(text) {
       });
       pendingArrow = null;
     }
-    const frame = top();
+    let frame = top();
 
     if (ch === "'" || ch === '"') {
+      restoreClassMember(true);
+      frame = top();
       let j = i + 1;
       let content = '';
       let closed = false;
@@ -321,6 +367,8 @@ function maskJsLiterals(text) {
       continue;
     }
     if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(next))) {
+      restoreClassMember(true);
+      frame = top();
       let j = i;
       while (j < src.length && /[\w.]/.test(src[j])) {
         if ((src[j] === 'e' || src[j] === 'E')
@@ -353,6 +401,8 @@ function maskJsLiterals(text) {
         j += char.length;
       }
       const word = src.slice(i, j);
+      restoreClassMember(word !== 'instanceof' && word !== 'in');
+      frame = top();
       const isProperty = prev
         && (prev.value === '.' || prev.value === '?.');
       const inKeyFrame = frame && isKeyFrame(frame);
@@ -531,6 +581,7 @@ function maskJsLiterals(text) {
       continue;
     }
     if (punct === '[') {
+      restoreClassMember(true, true);
       stack.push({ kind: 'bracket', ternary: 0 });
       emit('[', 'punct', true);
       i += 1;
@@ -690,6 +741,7 @@ function maskJsLiterals(text) {
         && brace.braceKind === 'method-body') {
         parent.expectKey = true;
         parent.afterKey = false;
+        parent.fieldInit = false;
       }
       i += 1;
       continue;
@@ -707,6 +759,7 @@ function maskJsLiterals(text) {
         if (isClassFrame(current) && punct === ';') {
           current.expectKey = true;
           current.afterKey = false;
+          current.fieldInit = false;
           current.keyPrefix = null;
         }
         if (current.kind === 'paren' && current.forHead
@@ -770,12 +823,18 @@ function maskJsLiterals(text) {
       i += 2;
       continue;
     }
+    restoreClassMember(punct === '*', true);
+    frame = top();
     if (punct === '*' && frame
       && isKeyFrame(frame) && frame.expectKey) {
       frame.keyPrefix = '*';
       emit('*', 'punct', false);
       i += 1;
       continue;
+    }
+    if (punct === '=' && frame && isClassFrame(frame)
+      && frame.afterKey) {
+      frame.fieldInit = true;
     }
     const regexAfter = !(punct === '.' || punct === '?.');
     emit(punct, 'punct', regexAfter);
