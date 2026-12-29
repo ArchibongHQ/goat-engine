@@ -90,18 +90,6 @@ export function parseCloseoutRequest(body) {
   };
 }
 
-// Load one server-registered artefact, failing closed to null when
-// no loader is registered or the loader throws, so a broken loader
-// names its artefact missing instead of crashing the closeout.
-async function loadArtefact(loader) {
-  if (typeof loader !== 'function') return null;
-  try {
-    return await loader();
-  } catch {
-    return null;
-  }
-}
-
 // Run one owner closeout. Inputs: the session, the clock reading,
 // admin artefacts from server state, the parsed body, and the
 // server-registered artefact loaders (all optional; absent means
@@ -111,7 +99,7 @@ async function loadArtefact(loader) {
 // explicit here because the server gate exempts the owner from both.
 export async function runOwnerCloseout({
   session = null, nowMs = Date.now(), admin = {}, body = {},
-  loadChatsBundle = null, loadBoard = null,
+  loadChatsBundle = null, loadBoard = null, loadDashboardBoard = null,
   loadMobileProof = null, loadBookingReceipts = null,
 } = {}) {
   if (!session?.account) {
@@ -123,7 +111,7 @@ export async function runOwnerCloseout({
       body: { ok: false, error: 'owner_only', need: 'owner', have: session.account.role },
     };
   }
-  const stepUpAgeMs = typeof session.steppedUpAt === 'number'
+  const stepUpAgeMs = Number.isFinite(session.steppedUpAt)
     ? nowMs - session.steppedUpAt : null;
   if (stepUpAgeMs === null || stepUpAgeMs < 0
     || stepUpAgeMs > CLOSEOUT_STEP_UP_WINDOW_MS) {
@@ -152,7 +140,7 @@ export async function runOwnerCloseout({
     }
   };
   const chatsLoad = await load(loadChatsBundle);
-  const boardLoad = await load(loadBoard);
+  const boardLoad = await load(loadBoard || loadDashboardBoard);
   const mobileLoad = await load(loadMobileProof);
   const receiptsLoad = await load(loadBookingReceipts);
   const bundle = chatsLoad.value;

@@ -103,7 +103,7 @@ test('owner route names absent artefacts missing', async () => {
   });
   assert.equal(result.status, 200);
   assert.deepEqual(result.body.loaders, {
-    chats_bundle: 'missing', board: 'missing',
+    chats_bundle: 'missing', board: 'missing', dashboard_board: 'missing',
     mobile_proof: 'missing', booking_receipts: 'missing',
   });
   assert.equal(result.body.ready, false);

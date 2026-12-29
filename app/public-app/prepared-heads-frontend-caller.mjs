@@ -332,10 +332,6 @@ export function adoptedRendererBound(js) {
     .test(code);
 }
 
-// Observe the subscriber files on disk. Featured proof needs the
-// visible container order and a bound renderer in app.js. Motion
-// code presence is recorded separately and never counts alone.
-
 // Featured renderer call shape in app.js. A dead string naming
 // featured12 earns nothing: the live code must define the cards
 // function and assign its output, fed from the board featured
