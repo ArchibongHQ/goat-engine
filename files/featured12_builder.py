@@ -5,6 +5,7 @@ Deterministic pre-take admission, devig, coherence, diversification,
 overlap cap 2 featured accumulators, lifecycle, rejected audit log.
 Probability is judgement until calibration proof; never claim edge proven.
 """
+import html
 import itertools
 import math
 from copy import deepcopy
@@ -73,13 +74,13 @@ def support_score(pick):
     """Arbiter defined-parameter support (Item10), auditable parts."""
     if not pick or pick.get("no_bet"): return -1e9,{}
     parts={}
-    parts["data"]=20*_f(pick.get("data_completeness") or 0)
+    parts["data"]=20*max(0,min(1,_f(pick.get("data_completeness")) or 0))
     parts["audit"]={"SUPPORTED":20,"WEAK":5,"UNVERIFIABLE":0,"NOT_SUPPORTED":-20}.get(str(pick.get("audit_status") or "").upper(),0)
     gap=_f(pick.get("coherence_gap")); parts["coherence"]=0 if gap is None else max(-20,20-100*gap)
     e=_f(pick.get("calibrated_ev")); parts["ev"]=0 if e is None else max(-20,min(20,200*e))
-    parts["story"]=10*_f(pick.get("story_strength") or 0)
+    parts["story"]=10*max(0,min(1,_f(pick.get("story_strength")) or 0))
     parts["identity"]=10 if pick.get("exact_identity") else 0
-    parts["prob"]=10*(_f(pick.get("model_prob")) or 0)
+    parts["prob"]=10*max(0,min(1,_f(pick.get("model_prob")) or 0))
     return sum(parts.values()),parts
 
 def arbiter_choose(oracle,goat):
@@ -89,7 +90,7 @@ def arbiter_choose(oracle,goat):
         return {"winner":"GOAT","pick":deepcopy(goat),"reason":"Oracle No bet, GOAT selection signed","scores":{}}
     if (not goat or goat.get("no_bet")) and oracle and not oracle.get("no_bet"):
         return {"winner":"Oracle","pick":deepcopy(oracle),"reason":"GOAT No bet, Oracle selection signed","scores":{}}
-    if not oracle and not goat: return {"winner":None,"pick":None,"reason":"both No bet","scores":{}}
+    if (not oracle or oracle.get("no_bet")) and (not goat or goat.get("no_bet")): return {"winner":None,"pick":None,"reason":"both No bet","scores":{}}
     os_,op=support_score(oracle); gs,gp=support_score(goat)
     winner="Oracle" if os_>=gs else "GOAT"
     return {"winner":winner,"pick":deepcopy(oracle if winner=="Oracle" else goat),
@@ -106,8 +107,19 @@ def _parse_dt(v):
 
 def normalize(raw):
     """Preserve all fields, add canonical featured fields (Item8/28)."""
-    leg=deepcopy(raw or {})
+    leg=deepcopy(raw or {}) if isinstance(raw,dict) else {}
+    # Arbiter wiring: nested engine picks -> stronger supported signed final.
+    if isinstance(leg.get("oracle_pick"),dict) or isinstance(leg.get("goat_pick"),dict):
+        chosen=arbiter_choose(leg.get("oracle_pick"),leg.get("goat_pick"))
+        if chosen.get("pick"):
+            keep={k:leg.get(k) for k in ("event_id","eventId","fixture","home","away","league","kickoff_iso","kickoff_wat","kickoff","level")}
+            leg.update(deepcopy(chosen["pick"])); leg.update({k:v for k,v in keep.items() if v is not None})
+            leg["arbiter_winner"]=chosen["winner"]; leg["arbiter_scores"]=chosen.get("scores")
+            leg["arbiter_reason"]=chosen.get("reason"); leg["is_signed_arbiter"]=True
+            leg["source"]="arbiter_final"
     prob=_f(leg.get("model_prob"))
+    if prob is not None and prob>1: prob=prob/100 if prob<=100 else None
+    if prob is not None and not (0<=prob<=1): prob=None
     if prob is None:
         for k in ("confidence_calibrated","confidence","c_hat","raw_prob"):
             prob=_f(leg.get(k))
@@ -127,9 +139,10 @@ def normalize(raw):
     leg["thin_data"]=bool(leg.get("thin_data"))
     tier=leg.get("data_tier")
     if tier is None: tier=0 if leg.get("level")=="Senior" and not leg["thin_data"] else 2
-    leg["data_tier"]=int(tier)
-    leg["is_senior"]=leg.get("is_senior", leg.get("level","Senior")=="Senior")
-    leg["is_main_run"]=leg.get("is_main_run",True)
+    try: leg["data_tier"]=int(tier)
+    except Exception: leg["data_tier"]=2
+    leg["is_senior"]=leg.get("is_senior") is True or (leg.get("is_senior") is None and leg.get("level","Senior")=="Senior")
+    leg["is_main_run"]=leg.get("is_main_run") is not False
     leg["is_simulated"]=bool(leg.get("is_simulated") or leg.get("simulated"))
     leg["is_signed_arbiter"]=bool(leg.get("is_signed_arbiter") or leg.get("signed_arbiter") or leg.get("arbiter_final"))
     sharp=leg.get("sharp_market_odds") or leg.get("sharp_odds_list")
@@ -137,7 +150,7 @@ def normalize(raw):
     if isinstance(sharp,(int,float)): sharp=[sharp]
     p,valid,method=devig(target,sharp,leg.get("devig_method"))
     leg["devig_prob"]=p; leg["devig_valid"]=valid; leg["devig_method"]=method
-    leg["sharp_source"]=leg.get("sharp_source") or ("Not publicly available" if not valid else "named sharp source")
+    leg["sharp_source"]=str(leg.get("sharp_source") or "Not publicly available")
     leg["calibrated_ev"]=ev(prob,leg["bookie_odds"])
     leg["fair_odds"]=(1/prob if prob else None)
     leg["coherence_gap"]=(abs(prob-p) if prob is not None and p is not None else None)
@@ -264,13 +277,15 @@ def build_featured12(raw_legs,now=None):
         cat_pool=[l for l in pool if not _global_reject(l,now,spec[-1].get("buffer",30))]
         slips.append(_compile(spec,cat_pool,usage,rejected))
     booked=sum(1 for s in slips if s["status"] in ("BOOKED","SHORT_SHIPPED"))
-    return {"schema_version":"2.0.0","engine":"OddxG_EV_Board_Compiler",
+    board={"schema_version":"2.0.0","engine":"OddxG_EV_Board_Compiler",
       "build_timestamp_wat":now.astimezone(timezone(timedelta(hours=1))).isoformat(),
       "board_status":"ACTIVE" if booked>=4 else "PARTIAL",
       "pool_audit":{"total_evaluated":len(legs),"admitted_count":len(pool),"rejected_count":len(rejected)},
       "slips":slips,"rejected_audit_log":rejected,"overlap_usage":usage,
       "presentation_order":[s["key"] for s in slips],
       "probability_label":"judgement, calibration proof pending"}
+    board["presentation_html"]=render_featured12_html(board)
+    return board
 
 def rebind_featured(slip,live,now=None):
     """Featured drift: drop kickoff<10/suspended/live EV<=0, re-evaluate."""
@@ -289,3 +304,53 @@ def rebind_featured(slip,live,now=None):
     return {**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
             "joint_hit_prob":joint,"slip_ev":sev,
             "status":"BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"}
+
+def render_featured12_html(board):
+    """Featured-first presentation, all dynamic text escaped."""
+    slips=(board or {}).get("slips") or []
+    out=['<section class="featured12"><h2>Featured 12</h2>']
+    for slip in slips:
+        out.append('<article class="featured-slip"><h3>%s</h3>'%html.escape(str(slip.get("name") or "")))
+        out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
+          html.escape(str(slip.get("status") or "")),slip.get("legs_count",0),
+          slip.get("combined_odds"),slip.get("joint_hit_prob"),slip.get("slip_ev")))
+        if slip.get("shortfall_reason"): out.append('<p>%s</p>'%html.escape(str(slip["shortfall_reason"])))
+        if slip.get("booking_code"): out.append('<p>Code %s</p>'%html.escape(str(slip["booking_code"])))
+        if slip.get("sportybet_link"): out.append('<p><a href="%s">SportyBet slip</a></p>'%html.escape(str(slip["sportybet_link"]),quote=True))
+        out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th></tr></thead><tbody>')
+        for leg in slip.get("legs") or []:
+            out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
+              html.escape(str(leg.get("fixture") or "")),html.escape(str(leg.get("market") or "")),
+              leg.get("bookie_odds"),leg.get("devig_prob"),leg.get("model_prob"),leg.get("calibrated_ev")))
+        out.append('</tbody></table></article>')
+    rejected=(board or {}).get("rejected_audit_log") or []
+    out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))
+    return "".join(out)
+
+def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
+    """Book eligible featured slips via injected seams; alias identical sets.
+    Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
+    result=deepcopy(board or {}); minted={}; codes=[]
+    for slip in result.get("slips") or []:
+        if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
+            slip["booking_code"]=None; continue
+        rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
+        slip.update(rebound)
+        if not slip.get("booking_eligible"): continue
+        chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
+        slip_codes=[]
+        for chunk in chunks:
+            identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("outcome") or "")) for l in chunk))
+            if identity in minted:
+                code=minted[identity]
+            else:
+                code=mint_code(deepcopy(chunk)); minted[identity]=code; codes.append(code)
+            slip_codes.append(code)
+        slip["booking_codes"]=slip_codes
+        slip["booking_code"]=slip_codes[0] if slip_codes else None
+        if link_builder and slip["booking_code"]:
+            try: slip["sportybet_link"]=link_builder(slip["booking_code"])
+            except Exception: slip["sportybet_link"]=None
+    result["booking_codes"]=codes
+    result["presentation_html"]=render_featured12_html(result)
+    return result
