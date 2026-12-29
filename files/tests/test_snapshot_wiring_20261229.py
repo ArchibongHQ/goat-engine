@@ -255,58 +255,44 @@ class SnapshotWiringTest(unittest.TestCase):
         # Either field naming Double Chance routes to Option E,
         # whatever label the other field carries, and an
         # incomplete triple refuses by name in every shape.
+        def dc_row(market, family):
+            return self.dc_verdict(
+                market=market, market_family=family,
+                bookAs={"market_id": "10", "market_name": market,
+                        "selection_desc": "Home or Draw",
+                        "specifier": ""})
+
         rows = [
-            verdict(market="Double Chance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="double_chance"),
-            verdict(market="Double Chance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine_label"),
-            verdict(market="1X2", specifier="",
-                    outcome="Home or Draw",
-                    market_family="double_chance"),
+            dc_row("Double Chance", "double_chance"),
+            dc_row("Double Chance", "engine_label"),
+            dc_row("1X2", "double_chance"),
             # Separator variants name the same market family.
-            # They must not bypass the pending pricing decision.
-            verdict(market="Double-Chance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine_label"),
-            verdict(market="Double_Chance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine_label"),
-            verdict(market="Double/Chance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine_label"),
-            verdict(market="DoubleChance", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine_label"),
-            verdict(market="1X2", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine-double-chance"),
-            verdict(market="1X2", specifier="",
-                    outcome="Home or Draw",
-                    market_family="engine/double chance/label"),
-            verdict(market="1X2", specifier="",
-                    outcome="Home or Draw",
-                    market_family="doublechance"),
+            # They must not bypass Option E pricing.
+            dc_row("Double-Chance", "engine_label"),
+            dc_row("Double_Chance", "engine_label"),
+            dc_row("Double/Chance", "engine_label"),
+            dc_row("DoubleChance", "engine_label"),
+            dc_row("1X2", "engine-double-chance"),
+            dc_row("1X2", "engine/double chance/label"),
+            dc_row("1X2", "doublechance"),
             self.dc_verdict(),
             self.dc_verdict(market_family="engine_label"),
-            self.dc_verdict(
-                market="1X2",
-                bookAs={"market_id": "10", "market_name": "1X2",
-                        "selection_desc": "Home or Draw",
-                        "specifier": ""}),
+            dc_row("1X2", "double_chance"),
         ]
         payloads = self.dc_payload(dc_outcomes=[
             {"desc": "Home or Draw", "odds": 1.30},
             {"desc": "Home or Away", "odds": 1.22},
         ])
-        # The 1X2-named row prices from a market of that name.
-        payloads["sr:match:1"][0]["data"]["markets"].append({
-            "id": "10", "name": "1X2", "specifier": "",
-            "outcomes": [
-                {"desc": "Home or Draw", "odds": 1.30},
-                {"desc": "Home or Away", "odds": 1.22},
-            ]})
+        # Rows naming another market price from a market of
+        # that exact name, carrying the same incomplete triple.
+        for name in ("1X2", "Double-Chance", "Double_Chance",
+                     "Double/Chance", "DoubleChance"):
+            payloads["sr:match:1"][0]["data"]["markets"].append({
+                "id": "10", "name": name, "specifier": "",
+                "outcomes": [
+                    {"desc": "Home or Draw", "odds": 1.30},
+                    {"desc": "Home or Away", "odds": 1.22},
+                ]})
         for row in rows:
             with self.subTest(market=row["market"],
                               family=row.get("market_family")):
