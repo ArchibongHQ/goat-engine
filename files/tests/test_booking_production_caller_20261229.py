@@ -3,6 +3,8 @@
 Every artefact here is synthetic and local. No bookmaker call,
 no code, no send, no journal write may happen in check mode.
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -68,7 +70,8 @@ def goat_entry():
 
 
 class ProductionCallerCheckTest(unittest.TestCase):
-    def run_dir(self, with_census=True, with_native=True):
+    def run_dir(self, with_census=True, with_native=True,
+                with_verdicts=True):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         if with_census:
@@ -76,6 +79,18 @@ class ProductionCallerCheckTest(unittest.TestCase):
                 td.name, "aimode_enrichment_census.json"), census())
         write_json(os.path.join(td.name, "slips.json"),
                    {"slips": [goat_entry()]})
+        if with_verdicts:
+            write_json(os.path.join(td.name, "verdicts.json"), {
+                "board_date": DATE,
+                "generation_id": GEN,
+                "fixture_universe_event_ids": [
+                    "sr:match:1", "sr:match:2"],
+                "verdicts": [{
+                    "eventId": "sr:match:1",
+                    "market": "Draw No Bet",
+                    "specifier": "",
+                    "outcome": "Home",
+                    "arbiter_final": True}]})
         if with_native:
             write_json(os.path.join(
                 td.name, "oracle_native_categories.json"),
@@ -132,6 +147,86 @@ class ProductionCallerCheckTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(os.path.exists(
             os.path.join(run_dir, prod.JOURNAL_NAME)))
+
+    def cli(self, run_dir):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return prod.main([
+                "--run-dir", run_dir, "--board-date", DATE,
+                "--generation-id", GEN])
+
+    def test_empty_population_refuses_and_cli_exits_nonzero(self):
+        run_dir = self.run_dir(with_native=False)
+        write_json(os.path.join(run_dir, "slips.json"),
+                   {"slips": []})
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(plan["refused"])
+        self.assertTrue(any("population is empty" in reason
+                            for reason in plan["reasons"]),
+                        plan["reasons"])
+        self.assertEqual(self.cli(run_dir), 2)
+        self.assertFalse(os.path.exists(plan["journal_path"]))
+
+    def test_cli_exits_nonzero_on_every_refusal(self):
+        for run_dir in (self.run_dir(with_census=False),
+                        self.run_dir(with_native=False),
+                        self.run_dir()):
+            self.assertEqual(self.cli(run_dir), 2)
+
+    def test_unmintable_entries_refuse_by_name_not_crash(self):
+        for slips in ([{"category": "three_odds", "legs": []}],
+                      ["not-a-record"],
+                      [{"category": "three_odds",
+                        "legs": ["not-a-record"]}]):
+            run_dir = self.run_dir()
+            write_json(os.path.join(run_dir, "slips.json"),
+                       {"slips": slips})
+            plan = prod.check_production_booking(
+                run_dir, board_date=DATE, generation_id=GEN)
+            self.assertTrue(plan["refused"], slips)
+            self.assertEqual(plan["minted"], 0)
+            self.assertFalse(os.path.exists(plan["journal_path"]))
+
+    def test_absent_verdicts_signed_guard_refuses_by_name(self):
+        run_dir = self.run_dir(with_verdicts=False)
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(plan["refused"])
+        self.assertTrue(any("signed-final guard" in reason
+                            for reason in plan["reasons"]),
+                        plan["reasons"])
+        self.assertEqual(self.cli(run_dir), 2)
+
+    def test_signed_final_erased_from_entries_refuses(self):
+        run_dir = self.run_dir()
+        write_json(os.path.join(run_dir, "verdicts.json"), {
+            "board_date": DATE, "generation_id": GEN,
+            "fixture_universe_event_ids": ["sr:match:1"],
+            "verdicts": [{
+                "eventId": "sr:match:1",
+                "market": "Draw No Bet", "specifier": "",
+                "outcome": "Away", "arbiter_final": True}]})
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(plan["refused"])
+        self.assertTrue(any("signed final" in reason
+                            for reason in plan["reasons"]),
+                        plan["reasons"])
+        self.assertFalse(any("mint seam" in reason
+                             for reason in plan["reasons"]))
+
+    def test_native_both_shapes_refuse_ambiguous(self):
+        run_dir = self.run_dir()
+        write_json(os.path.join(
+            run_dir, "oracle_native_categories.json"),
+            {"entries": [], "categories": [
+                {"category": "STATS_GOALS",
+                 "legs": goat_entry()["legs"]}]})
+        with self.assertRaises(prod.ArtefactRefused) as caught:
+            prod.load_native_entries(run_dir)
+        self.assertIn("both entries and categories",
+                      str(caught.exception))
+
 
     def test_manifest_carries_production_caller_recounted(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),
