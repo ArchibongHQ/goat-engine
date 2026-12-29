@@ -1,0 +1,11 @@
+#!/bin/sh
+# Pre-push: targeted/affected tests for changed files only.
+# Never the exact suite; that stays the CI/serial merge gate.
+# Install: scripts/install-hooks.sh
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 2
+# Base is the merge base with origin/main when it resolves, else the
+# remote ref being pushed to. Fail closed if neither resolves.
+BASE="origin/main"
+git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || BASE="HEAD~1"
+exec python3 scripts/prepush_affected.py "$BASE"
