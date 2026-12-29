@@ -58,6 +58,24 @@ class RepoBodyCarriesSteps(unittest.TestCase):
         positions = [body.index(marker) for marker in order]
         self.assertEqual(positions, sorted(positions))
 
+    def test_corrected_gate_wording_and_no_chat_id_contamination(self):
+        body = repo_body()
+        self.assertIn("CORRECTED GATE", body)
+        self.assertIn(
+            "enrichment must run for every acquired fixture", body)
+        self.assertIn(
+            "analysis proceeds with whatever data was acquired",
+            body)
+        self.assertIn(
+            "Not publicly available at weight zero", body)
+        self.assertIn("named gaps, not blockers", body)
+        self.assertIn("Never claim pending zero or consumed", body)
+        self.assertNotIn("HARD GATE", body)
+        self.assertNotIn("No degraded proceed", body)
+        self.assertFalse(
+            sync_saved_crons.chat_id_contamination(
+                MAIN_NAME, body))
+
     def test_reader_path_order_in_item4_and_pinned_steps(self):
         body = repo_body()
         item4 = body[body.index("4. Pipeline in order"):
@@ -182,6 +200,27 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
                          "refuse-required-step-regression")
         self.assertIn("endpoint_census",
                       row["missing_required_steps"])
+
+    def test_dropping_corrected_gate_is_refused_by_name(self):
+        body = repo_body()
+        dropped = body.replace("CORRECTED GATE", "GATE")
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, dropped, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+        self.assertIn("aimode_corrected_gate",
+                      row["missing_required_steps"])
+
+    def test_chat_id_contamination_is_refused(self):
+        body = repo_body()
+        contaminated = body + (
+            "\ndelivery chat_id: "
+            "123e4567-e89b-12d3-a456-426614174000\n")
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, contaminated, body)
+        self.assertEqual(
+            row["action"], "refuse-chat-id-contamination-repo")
+        self.assertTrue(row["repo_chat_id_contamination"])
 
     def test_dropping_reattach_step_is_refused_by_name(self):
         body = repo_body()
