@@ -690,6 +690,17 @@ def _wave2_rest_days(value):
     return None
 
 
+def _wave2_matches14(value):
+    """Stated matches in the last 14 days, else None."""
+    if isinstance(value, dict):
+        for key in ("matches_last_14_days",
+                    "league_matches_last_14_days",
+                    "matches_prior_14_days"):
+            if value.get(key) is not None:
+                return value[key]
+    return None
+
+
 def _wave2_records(bundle, pending_items):
     """Canonical records dict from wave2 list or data-map reply.
 
@@ -1058,11 +1069,33 @@ def _wave2_records(bundle, pending_items):
         targets = [f for f in wanted if f in pending_fields] \
             or wanted[:1]
         for target in targets:
-            parts = lineups if target == \
-                "lineups_availability" else rest
+            if target == "lineups_availability":
+                # Rest enriches only a lineups record that
+                # states lineup news, and the enriching rest
+                # entries are then judged with it: identity,
+                # season, as_of, league, markers and sources
+                # all travel, so a conflicting rest fact can
+                # never launder into an accepted lineups
+                # record while the rest target quarantines.
+                # Null lineups beside rest answers from its
+                # own entries alone and stays unavailable.
+                stated_news = any(
+                    _side_for(team, home, away) and (
+                        (isinstance(entry.get("value"), dict)
+                         and entry["value"].get("players"))
+                        or (isinstance(entry.get("value"), list)
+                            and entry["value"])
+                        or (isinstance(entry.get("value"), str)
+                            and entry["value"].strip()))
+                    for _group, team, entry in lineups)
+                parts = lineups + rest if stated_news else lineups
+            else:
+                parts = rest
             record = event_record(parts)
+            conflicts = list(record.get("_wave2_conflicts") or [])
             stated = False
             if target == "lineups_availability":
+                own_figures = {}
                 for _group, team, entry in lineups:
                     side = _side_for(team, home, away)
                     value = entry.get("value")
@@ -1081,20 +1114,59 @@ def _wave2_records(bundle, pending_items):
                         record["%s_lineup_news" % side] = value
                     stated = stated or bool(
                         record.get("%s_lineup_news" % side))
+                    # A rest figure stated inside the lineups
+                    # value is transcribed, never silently
+                    # replaced by the rest entry beside it.
+                    for figure, stated_figure in (
+                            ("days_rest",
+                             _wave2_rest_days(value)),
+                            ("matches_last_14_days",
+                             _wave2_matches14(value))):
+                        if stated_figure is not None:
+                            record["%s_%s" % (side, figure)] = \
+                                stated_figure
+                            own_figures[(side, figure)] = \
+                                stated_figure
                 if stated:
                     for _group, team, entry in rest:
                         side = _side_for(team, home, away)
-                        days = _wave2_rest_days(
-                            entry.get("value"))
-                        if side and days is not None:
-                            record["%s_days_rest" % side] = days
+                        if not side:
+                            continue
+                        for figure, stated_figure in (
+                                ("days_rest", _wave2_rest_days(
+                                    entry.get("value"))),
+                                ("matches_last_14_days",
+                                 _wave2_matches14(
+                                     entry.get("value")))):
+                            if stated_figure is None:
+                                continue
+                            own = own_figures.get((side, figure))
+                            if own is not None and \
+                                    own != stated_figure:
+                                conflicts.append(
+                                    "%s_conflict:%s:%s,%s" % (
+                                        figure, side, own,
+                                        stated_figure))
+                            else:
+                                record["%s_%s" % (
+                                    side, figure)] = stated_figure
             else:
                 for _group, team, entry in rest:
                     side = _side_for(team, home, away)
+                    if not side:
+                        continue
                     days = _wave2_rest_days(entry.get("value"))
-                    if side and days is not None:
+                    if days is not None:
                         record["%s_days_rest" % side] = days
                         stated = True
+                    matches14 = _wave2_matches14(
+                        entry.get("value"))
+                    if matches14 is not None:
+                        record["%s_matches_last_14_days"
+                               % side] = matches14
+                        stated = True
+            if conflicts:
+                record["_wave2_conflicts"] = sorted(set(conflicts))
             record["status"] = "measured" if stated \
                 else "unavailable"
             record["basis"] = record["status"]
