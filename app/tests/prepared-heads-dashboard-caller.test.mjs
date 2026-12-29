@@ -21,7 +21,8 @@ const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
 function loadedBoard(date) {
   const dir = mkdtempSync(join(tmpdir(), 'prepared-heads-board-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-    date, generated_at_utc: new Date().toISOString(),
+    date, generation_id: 'gen-dashboard',
+    generated_at_utc: new Date().toISOString(),
     slips: [
       { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4 },
       { category: 'three_odds', display_name: '3 odds', code: 'TEST03', status: 'booked', legs: 3, combined_odds: 3.1 },
@@ -42,7 +43,10 @@ test('dashboard surface proves from bound board and isolated store', () => {
   assert.equal(board.status, 'published');
   const result = dashboardPreparedHeads({
     board,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.equal(result.user_dashboard.ready, true);
@@ -79,7 +83,10 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
   const stale = loadedBoard('2026-12-15');
   const staleResult = dashboardPreparedHeads({
     board: stale,
-    expectedBoard: { board_date: stale.date, source_id: stale.source },
+    expectedBoard: {
+      board_date: stale.date, source_id: stale.source,
+      generation_id: stale.generationId,
+    },
     nowMs,
   });
   assert.equal(staleResult.board_binding.reason, 'board_date_stale');
@@ -90,7 +97,10 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
   const withheld = { ...board, status: 'withheld' };
   const withheldResult = observeDashboardSource({
     board: withheld,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.equal(withheldResult.board_binding.reason, 'board_not_published');
@@ -98,7 +108,10 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
 
   const mismatch = observeDashboardSource({
     board,
-    expectedBoard: { board_date: board.date, source_id: 'somewhere-else' },
+    expectedBoard: {
+      board_date: board.date, source_id: 'somewhere-else',
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.equal(mismatch.board_binding.reason, 'board_binding_mismatch');

@@ -6,7 +6,8 @@
 // so a clean install proves the mechanism without a real user row
 // and the update return value alone is never proof. The board must
 // be the real loaded board for today in Nigerian time, bound by
-// date and source to what the closeout caller expected; a withheld,
+// date, source and generation to what the closeout caller expected;
+// a withheld,
 // stale or hand-made board fails closed by name. No real subscriber
 // data is touched, nothing is sent, and no spend is allowed from
 // this caller alone. Other surfaces stay missing and named.
@@ -26,8 +27,10 @@ const BOARD_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Board binding: the fence proof is only as real as the board it
 // fences. Date must be today in Africa/Lagos, status must be
-// published, source must be named, and both must match the binding
-// the closeout caller expected from the real loaded board.
+// published, source and generation must be named, and all must
+// match the binding the closeout caller expected from an
+// independent operator record. Date and source alone cannot tell
+// a same-day republished board from the expected one.
 function boardBinding(board, expected, nowMs) {
   const b = obj(board);
   const e = obj(expected);
@@ -39,6 +42,8 @@ function boardBinding(board, expected, nowMs) {
     board_date: typeof b.date === 'string' ? b.date : null,
     board_status: typeof b.status === 'string' ? b.status : null,
     source_id: nonEmpty(b.source) ? b.source : null,
+    generation_id: nonEmpty(b.generationId || b.generation_id)
+      ? (b.generationId || b.generation_id) : null,
     expected_date: today,
     bound: false,
     reason: null,
@@ -51,8 +56,11 @@ function boardBinding(board, expected, nowMs) {
     binding.reason = 'board_not_published';
   } else if (!binding.source_id) {
     binding.reason = 'board_source_missing';
+  } else if (!binding.generation_id) {
+    binding.reason = 'board_generation_missing';
   } else if (e.board_date !== binding.board_date
-    || e.source_id !== binding.source_id) {
+    || e.source_id !== binding.source_id
+    || e.generation_id !== binding.generation_id) {
     binding.reason = 'board_binding_mismatch';
   } else {
     binding.bound = true;
