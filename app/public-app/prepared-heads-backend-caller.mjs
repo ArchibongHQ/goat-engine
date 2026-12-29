@@ -4,9 +4,12 @@
 // never from real subscriber data. Health proof is local server
 // mechanics only: the caller never injects a build identity into the
 // server environment, so an echoed identity can never bind itself.
-// Build binding stays missing by name until the server derives its
-// identity from the running artefact. Board pipeline proof requires
-// board and booking receipt artefacts bound to an independently
+// The server derives identity from the running artefact, and binding
+// counts only when a bound-eligible source reports the expected
+// commit the closeout supplied from an independent operator record.
+// Without that expectation, binding stays missing by name.
+// Board pipeline proof requires board and booking receipt
+// artefacts bound to an independently
 // supplied generation; an asserted summary record fails closed.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -17,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { createApp } from './server.mjs';
 import { createLocalAuth, createLocalDb, LEGAL_VERSION } from './local-services.mjs';
 import { backendEvidence, preparedHeadsFromSources } from './prepared-heads.mjs';
+import { BOUND_BUILD_SOURCES, gitHeadFromFiles } from '../build-identity.mjs';
 
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -25,6 +29,11 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 // this module lives in. Null when git or the checkout is unavailable;
 // a null head can never bind a build identity.
 function checkoutHead() {
+  // Git files first: a git process can time out under load and a
+  // null head would look like missing identity, not slow git.
+  const fromFiles = gitHeadFromFiles(
+    join(dirname(fileURLToPath(import.meta.url)), '..'));
+  if (fromFiles) return fromFiles;
   try {
     const dir = dirname(fileURLToPath(import.meta.url));
     const head = execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -93,6 +102,7 @@ function pipelineSource(artefacts, nowMs) {
 // caller could mistake for readiness.
 export async function observeBackendSource({
   pipelineArtefacts = null, now = () => Date.now(),
+  expectedBuildId = null, buildIdentityRoot = undefined,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'goat-backend-prepared-'));
   const checks = {
@@ -102,8 +112,12 @@ export async function observeBackendSource({
     persistence_reloaded: false,
   };
   const head = checkoutHead();
+  const expected = typeof expectedBuildId === 'string'
+    && /^[0-9a-f]{40}$/.test(expectedBuildId.trim())
+    ? expectedBuildId.trim() : null;
   let health = {
-    status: 'unavailable', build_id: null, checkout_head: head,
+    status: 'unavailable', build_id: null, build_source: null,
+    checkout_head: head, expected_build_id: expected,
     build_binding: 'missing', database_mode: null, money: false,
   };
   try {
@@ -111,6 +125,9 @@ export async function observeBackendSource({
       now: () => new Date(now()),
       dbPath: join(dir, 'health-db.json'),
       env: {},
+      // Test seam only. A real closeout never sets this, so the
+      // server resolves identity from its own artefact tree.
+      ...(buildIdentityRoot ? { buildIdentityRoot } : {}),
     });
     try {
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -120,14 +137,19 @@ export async function observeBackendSource({
       );
       const body = await res.json().catch(() => ({}));
       const reported = nonEmpty(body.buildId) ? body.buildId : null;
-      // Bound only when the server itself reports the exact checkout
-      // head. local-unversioned or any other string stays missing.
-      const bound = Boolean(head) && reported === head;
+      const source = nonEmpty(body.buildSource) ? body.buildSource : null;
+      // Bound only when a bound-eligible artefact source reports
+      // the independently supplied expected commit. Environment,
+      // dirty, invalid and unversioned sources stay missing, and
+      // so does a run with no independent expectation at all.
+      const bound = Boolean(expected) && reported === expected
+        && BOUND_BUILD_SOURCES.includes(source);
       health = {
         status: res.ok && body.ok === true ? 'ok' : 'unavailable',
         build_id: reported,
+        build_source: source,
         checkout_head: head,
-        expected_build_id: head,
+        expected_build_id: expected,
         build_binding: bound ? 'bound' : 'missing',
         database_mode: body.database || null,
         money: body.money === true,
@@ -203,7 +225,9 @@ export async function backendPreparedHeads(options = {}) {
     evidence: backendEvidence(source),
     checks,
     build_id: source.health.build_id || null,
+    build_source: source.health.build_source || null,
     checkout_head: source.health.checkout_head || null,
+    expected_build_id: source.health.expected_build_id || null,
     build_binding: source.health.build_binding,
     generation_id: source.pipeline.generation_id,
   };

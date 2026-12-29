@@ -1,0 +1,149 @@
+// Build identity for every health surface.
+// Purpose: the server derives its identity from the running
+// artefact itself, never from a caller expectation, so a health
+// identity can bind to an independently supplied expected commit.
+// Precedence: artefact manifest written at packaging, then a clean
+// git checkout head, then environment values for display only, then
+// honest local-unversioned. Only the first two sources are bound
+// eligible. An environment string, a dirty checkout and an invalid
+// manifest report their source by name and never bind, because any
+// caller or deploy step could assert them without running the code
+// they name. Failure behaviour: every failure degrades to a named
+// unbound source, never a throw and never an invented identity.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const BOUND_BUILD_SOURCES = Object.freeze([
+  'artefact-manifest', 'checkout-clean',
+]);
+
+const COMMIT = /^[0-9a-f]{40}$/;
+const APP_DIR = dirname(fileURLToPath(import.meta.url));
+
+// Git status on a large tree is slow, and identity cannot change
+// while a process runs, so real resolutions cache per root and
+// environment pair. Injected test seams bypass the cache.
+const cache = new Map();
+
+function unbound(buildId, source) {
+  return { buildId, source, boundEligible: false };
+}
+
+function bound(buildId, source) {
+  return { buildId, source, boundEligible: true };
+}
+
+// Artefact manifest: app/build-identity.json, written by the
+// packaging step from the merged commit and never committed. A
+// present but invalid manifest fails closed by name instead of
+// falling through, so a stale or tampered manifest cannot be
+// masked by a weaker source.
+function fromManifest(rootDir, read) {
+  let text;
+  try {
+    text = read(join(rootDir, 'build-identity.json'), 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const manifest = JSON.parse(text);
+    const commit = typeof manifest?.commit === 'string'
+      ? manifest.commit.trim() : '';
+    const builtAt = manifest?.built_at;
+    if (!COMMIT.test(commit)
+      || (builtAt !== undefined
+        && Number.isNaN(Date.parse(String(builtAt))))) {
+      return unbound('local-unversioned', 'artefact-manifest-invalid');
+    }
+    return bound(commit, 'artefact-manifest');
+  } catch {
+    return unbound('local-unversioned', 'artefact-manifest-invalid');
+  }
+}
+
+// Head commit from git files where possible: a worktree .git file
+// points at its git directory, HEAD names the branch or a detached
+// commit, and refs live in the common directory. Reading files is
+// fast and cannot time out the way a git process can under load.
+// Any shape this cannot read falls back to git rev-parse.
+export function gitHeadFromFiles(rootDir = APP_DIR, read = readFileSync) {
+  for (const candidate of [join(rootDir, '..', '.git'), join(rootDir, '.git')]) {
+    try {
+      let gitDir = candidate;
+      const marker = read(candidate, 'utf8').trim();
+      if (marker.startsWith('gitdir:')) {
+        gitDir = marker.slice('gitdir:'.length).trim();
+        if (!gitDir.startsWith('/')) gitDir = join(rootDir, '..', gitDir);
+      }
+      const head = read(join(gitDir, 'HEAD'), 'utf8').trim();
+      if (COMMIT.test(head)) return head;
+      if (!head.startsWith('ref:')) continue;
+      const ref = head.slice('ref:'.length).trim();
+      let common = gitDir;
+      try {
+        const named = read(join(gitDir, 'commondir'), 'utf8').trim();
+        common = named.startsWith('/') ? named : join(gitDir, named);
+      } catch { /* a plain checkout has no commondir file */ }
+      try {
+        const sha = read(join(common, ref), 'utf8').trim();
+        if (COMMIT.test(sha)) return sha;
+      } catch { /* fall through to packed refs */ }
+      for (const line of read(join(common, 'packed-refs'), 'utf8').split('\n')) {
+        const [sha, name] = line.trim().split(/\s+/);
+        if (name === ref && COMMIT.test(sha || '')) return sha;
+      }
+    } catch { /* try the next candidate, then git itself */ }
+  }
+  return null;
+}
+
+// Clean checkout: the head commit binds only when the whole tree
+// is clean, because dirty or untracked files may be the code that
+// is actually running. A dirty tree still reports its head for
+// diagnosis, named checkout-dirty and never bound eligible.
+function fromCheckout(rootDir, read, exec) {
+  let head = gitHeadFromFiles(rootDir, read);
+  if (!head) {
+    try {
+      head = exec('git', ['rev-parse', 'HEAD'], {
+        cwd: rootDir, encoding: 'utf8', timeout: 5000,
+      }).trim();
+    } catch {
+      return null;
+    }
+  }
+  if (!COMMIT.test(head)) return null;
+  try {
+    const status = exec('git', ['status', '--porcelain=v1'], {
+      cwd: rootDir, encoding: 'utf8', timeout: 10000,
+    });
+    return status.trim() === ''
+      ? bound(head, 'checkout-clean')
+      : unbound(head, 'checkout-dirty');
+  } catch {
+    return unbound(head, 'checkout-dirty');
+  }
+}
+
+// Resolve the running artefact identity. Inputs: environment for
+// the display-only fallback, the app root holding the manifest,
+// and test seams for file and git reads. Output: buildId, its
+// source by name, and whether that source may bind to an
+// independently supplied expected commit.
+export function resolveBuildIdentity({
+  env = {}, rootDir = APP_DIR, read = readFileSync, exec = execFileSync,
+} = {}) {
+  const envId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '')
+    .trim().slice(0, 128);
+  const injected = read !== readFileSync || exec !== execFileSync;
+  const key = `${rootDir}|${envId}`;
+  if (!injected && cache.has(key)) return cache.get(key);
+  const identity = fromManifest(rootDir, read)
+    || fromCheckout(rootDir, read, exec)
+    || (envId ? unbound(envId, 'env')
+      : unbound('local-unversioned', 'none'));
+  if (!injected) cache.set(key, identity);
+  return identity;
+}

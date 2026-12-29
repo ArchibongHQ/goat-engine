@@ -26,6 +26,7 @@ import { homedir, loadavg } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
@@ -481,7 +482,7 @@ const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue',
 // happened and a silent revert would contradict that record.
 const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, buildIdentityRoot = undefined } = {}) {
   const state = createState(seed);
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
@@ -1107,7 +1108,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     throw new Error('deployed admin has no credential configured: '
       + 'the placeholder first run setup panel is unreachable deployed');
   }
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only; closeout never sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot } : {}) });
+  const buildId = buildIdentity.buildId;
 
   const json = (res, code, body) => {
     res.writeHead(code, {
@@ -2158,7 +2162,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/health') {
         // Setup mode reports nothing beyond "waiting for first run".
-        if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId });
+        if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId, buildSource: buildIdentity.source });
         const records = safeAccountRecords();
         return json(res, 200, {
           ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
@@ -2166,7 +2170,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
           recordsStore: recordsStatus, accessStore: accessStatus,
           auditStore: auditRetention,
-          buildId, counts: counts(),
+          buildId, buildSource: buildIdentity.source, counts: counts(),
           incidentQueue: { store: incidentDispatcher.storeStatus(),
             mode: incidentDispatcher.mode(),
             open: incidentDispatcher.queue()
@@ -2425,7 +2429,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             res.end();
             return;
           }
-          res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
+          res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, buildSource: buildIdentity.source, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
         };
         const timer = setInterval(tick, 1000);
         tick();
