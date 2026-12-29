@@ -142,24 +142,25 @@ test('producer rejects unbound health and unreconciled pipeline shapes', () => {
   });
 });
 
-test('manifest identity binds only to the independent expectation', async (t) => {
+test('fabricated seam manifest never binds, even when expected matches', async (t) => {
   const commit = 'c'.repeat(40);
   const dir = mkdtempSync(join(tmpdir(), 'build-identity-caller-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'build-identity.json'),
     JSON.stringify({ commit, built_at: '2026-12-29T18:00:00Z' }));
-  const bound = await backendPreparedHeads({
+  // The caller chose this folder, so its manifest is asserted, not
+  // artefact-derived. Matching the expectation cannot bind it.
+  const seam = await backendPreparedHeads({
     now, expectedBuildId: commit, buildIdentityRoot: dir,
   });
-  assert.equal(bound.build_id, commit);
-  assert.equal(bound.build_source, 'artefact-manifest');
-  assert.equal(bound.build_binding, 'bound');
-  assert.equal(bound.checks.health_build_bound, true);
-  assert.equal(bound.evidence.api_health, true);
-  // Pipeline is still missing, so ready and spend stay false.
-  assert.deepEqual(bound.backend.missing, ['board_pipeline']);
-  assert.equal(bound.ready, false);
-  assert.equal(bound.spend_allowed, false);
+  assert.equal(seam.build_id, commit);
+  assert.equal(seam.build_source, 'artefact-manifest-seam');
+  assert.equal(seam.build_binding, 'missing');
+  assert.equal(seam.checks.health_build_bound, false);
+  assert.equal(seam.evidence.api_health, false);
+  assert.deepEqual(seam.backend.missing, ['api_health', 'board_pipeline']);
+  assert.equal(seam.ready, false);
+  assert.equal(seam.spend_allowed, false);
 
   const wrong = await backendPreparedHeads({
     now, expectedBuildId: 'd'.repeat(40), buildIdentityRoot: dir,
