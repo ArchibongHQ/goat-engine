@@ -173,14 +173,16 @@ export function backendEvidence(source = {}) {
     // Health ok alone is a constant in the handler, and an identity
     // the caller injected into the server environment proves nothing.
     // It counts only when a bound-eligible artefact source reports
-    // the independently supplied expected commit, build binding is
-    // bound, the store mode is a named local mode, and money
-    // movement is off. A checkout-clean identity must also equal
-    // the derived checkout head. Environment, dirty, invalid and
+    // the expected commit from an independent operator record, build
+    // binding is bound, the store mode is a named local mode, and
+    // money movement is off. A direct caller-supplied expectation
+    // never counts. A checkout-clean identity must also equal the
+    // derived checkout head. Environment, dirty, invalid and
     // local-unversioned identities stay missing by name.
     api_health: health.status === 'ok'
       && health.build_binding === 'bound'
       && ['artefact-manifest', 'checkout-clean'].includes(health.build_source)
+      && health.expected_build_source === 'operator-record'
       && nonEmptyString(health.build_id)
       && health.build_id === health.expected_build_id
       && (health.build_source !== 'checkout-clean'
