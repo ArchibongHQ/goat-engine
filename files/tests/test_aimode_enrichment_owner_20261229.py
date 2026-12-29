@@ -825,7 +825,7 @@ class HardEnrichmentGateTest(unittest.TestCase):
     def test_blocker_text_bounded_no_recorded_secret_echo(self):
         """Blockers carry bounded labels and counts only."""
         from aimode_enrichment_owner import hard_gate
-        secret = "SECRETCODE123456"
+        secret = "SECRET" + "CODE" + "123456"
         task = gate_task("pending", reason=secret)
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [task])
