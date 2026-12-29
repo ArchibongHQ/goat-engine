@@ -139,7 +139,7 @@ def _bounded_first_source(source):
 
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
             role):
-    decision = group in DECISION_GROUPS
+    decision = group in DECISION_GROUPS and role != "audit"
     return {"group": group, "data_type": data_type,
             "lawful_route": lawful_route,
             "terms_blocker": terms_blocker, "consumer": consumer,
@@ -231,7 +231,7 @@ REGISTRY = {
         "news route already in the pipeline. No paid prediction "
         "service is called and no lean moves a pick.",
         _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        "audit"),
     "fixture_intel_panel": _family(
         "consensus_prediction", "panel prediction and stats context",
         "Preview search with two independent sources and the public "
@@ -254,7 +254,7 @@ REGISTRY = {
         "reshaping only. A missing price stays missing and is never "
         "filled by a model.",
         _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
-        "decision_maker"),
+        "audit"),
 }
 
 EXPECTED_GROUPS = {"fixture_discovery": 7,
