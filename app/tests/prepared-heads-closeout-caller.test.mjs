@@ -100,7 +100,8 @@ test('real observers run, unproven proof stays missing by name', async () => {
   // build binding and pipeline stay missing by name.
   assert.deepEqual(r.missing.backend, ['api_health', 'board_pipeline']);
   assert.deepEqual(r.observers, {
-    chats: 'ran', dashboard: 'ran', frontend: 'ran', backend: 'ran',
+    admin: 'ran', chats: 'ran', dashboard: 'ran',
+    frontend: 'ran', backend: 'ran',
   });
   assert.equal(r.ok, false);
   assert.equal(r.ready, false);
@@ -219,6 +220,51 @@ test('loaded mobile proof and receipts reach the real observers', async () => {
   // Pipeline artefacts prove; build binding alone keeps backend
   // not ready, so overall ready and spend stay false.
   assert.deepEqual(r.missing.backend, ['api_health']);
+  assert.equal(r.ready, false);
+  assert.equal(r.spend_allowed, false);
+});
+
+test('caller pipeline artefacts cannot prove a different board', async () => {
+  const nowMs = Date.now();
+  const date = lagosToday(nowMs);
+  const r = await combinedCloseoutPreparedHeads({
+    ...closeoutInputs(nowMs),
+    backend: {
+      // A complete, self-consistent bundle for another board and
+      // generation. The combined caller must ignore it and judge
+      // the loaded board with the loaded receipts, of which there
+      // are none, so the pipeline stays missing by name.
+      pipelineArtefacts: {
+        board: {
+          date, status: 'published', generation_id: 'gen-other',
+        },
+        receipts: [{
+          category: 'steady_2', code: 'OTHER1',
+          generation_id: 'gen-other', booking_reload_exact: true,
+        }],
+        expected_generation_id: 'gen-other',
+      },
+    },
+  });
+  assert.deepEqual(r.missing.backend, ['api_health', 'board_pipeline']);
+  assert.equal(r.ready, false);
+  assert.equal(r.spend_allowed, false);
+});
+
+test('throwing admin artefacts fail closed by name', async () => {
+  const inputs = closeoutInputs(Date.now());
+  const r = await combinedCloseoutPreparedHeads({
+    ...inputs,
+    admin: {
+      get auditEntries() { throw new Error('store unavailable'); },
+    },
+  });
+  // No rejection: admin is named missing with its observer failed,
+  // so the owner route returns this verdict and audits the run.
+  assert.equal(r.observers.admin, 'failed');
+  assert.equal(r.surfaces.admin_god_mode.ready, false);
+  assert.ok(r.missing.admin_god_mode.length > 0);
+  assert.equal(r.ok, false);
   assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
 });
