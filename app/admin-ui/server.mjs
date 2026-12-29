@@ -33,6 +33,7 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { adminPreparedHeads } from './prepared-heads-caller.mjs';
 import { runOwnerCloseout } from './prepared-heads-closeout-route.mjs';
+import { closeoutArtefactLoaders } from './closeout-artefact-loaders.mjs';
 import { findBoardDir, loadBoard } from '../public-app/board-feed.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
@@ -2549,9 +2550,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // step-up itself. Admin artefacts come from this server and
         // the loaded board comes from the real daily run folder;
         // frontend and backend run their real observers inside the
-        // combined caller. No chats bundle, mobile proof or booking
-        // receipt loader is registered on this server yet, so those
-        // artefacts stay missing by name and spend stays false.
+        // combined caller. The chats bundle, mobile proof and
+        // booking receipts load only from named artefact files in
+        // that same run folder; an absent or unreadable artefact
+        // stays missing by name and spend stays false.
         let auditChainVerified = false;
         try { auditChainVerified = auditLog.verify().ok === true; }
         catch { auditChainVerified = false; }
@@ -2570,6 +2572,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             dir: findBoardDir(env, defaultDailyRunsDir(env)),
             env, now: now(),
           }),
+          ...closeoutArtefactLoaders(
+            () => findBoardDir(env, defaultDailyRunsDir(env))),
         });
         audit(session, 'operations.prepared_heads_closeout', 'prepared-heads',
           'Ran owner prepared-heads closeout',
