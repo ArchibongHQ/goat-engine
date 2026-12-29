@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GATE = "aimode_owner_caller.py --run-dir <run folder> --gate-only"
+GATE = "aimode_enrichment_owner.py --run-dir <run folder> --gate-only"
 
 
 def pinned_paragraph(name):
