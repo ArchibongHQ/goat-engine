@@ -16,12 +16,24 @@ Failure behaviour: never raises on bad input, never books, never
 mints a code, never touches the network.
 """
 from copy import deepcopy
+import re
 
 import build_report
 import featured12_builder
 
 GAP_DISPLAY = "Not publicly available"
 BANNED_MARKETS = ("under", "gg no", "btts no", "both teams to score no")
+GAP_STATES = ("unavailable","quarantined","pending","claimed","answered","expired","missing","malformed","unknown","not publicly available","")
+ACCEPTED_STATES = ("accepted","joined","consumed","measured","available","ok")
+
+def _norm_market(m):
+    return re.sub(r"[^a-z0-9.]+"," ",str(m).lower()).strip()
+
+def _is_banned(market):
+    m=_norm_market(market)
+    if "both halves under 1.5 no" in m: return False
+    if "both halves under 1.5 yes" in m: return True
+    return any(b in m for b in BANNED_MARKETS)
 
 
 def _refusal(reasons):
@@ -69,8 +81,7 @@ def _census_gaps(census):
                          "weight": 0, "state": "malformed"})
             continue
         state = str(field.get("state") or field.get("basis") or "")
-        if state.lower() in ("unavailable", "quarantined", "pending",
-                             "missing", ""):
+        if state.lower() not in ACCEPTED_STATES:
             gaps.append({
                 "field": str(field.get("field") or name),
                 "display": GAP_DISPLAY,
@@ -109,7 +120,9 @@ def run_one_fixture_proof(fixture, census, final):
         census = {}
     census_event = str(census.get("eventId")
                        or census.get("event_id") or "")
-    if census_event and event_id and census_event != event_id:
+    if census and not census_event:
+        reasons.append("census_event_id_missing")
+    elif census_event and event_id and census_event != event_id:
         reasons.append("census_fixture_mismatch")
     if census and not census.get("enrichment_ran", True):
         reasons.append("enrichment_not_run")
@@ -118,20 +131,20 @@ def run_one_fixture_proof(fixture, census, final):
         reasons.append("signed_final_missing")
         final = {}
     no_bet = bool(final.get("no_bet"))
+    final_event_all = str(final.get("eventId") or final.get("event_id") or "")
+    if final and not final_event_all:
+        reasons.append("final_event_id_missing")
+    elif final_event_all and event_id and final_event_all != event_id:
+        reasons.append("final_fixture_mismatch")
     if no_bet and not str(final.get("reason") or "").strip():
         reasons.append("no_bet_reason_missing")
     if not no_bet and final:
         if not final.get("signed"):
             reasons.append("final_not_signed")
-        final_event = str(final.get("eventId")
-                          or final.get("event_id") or "")
-        if final_event and event_id and final_event != event_id:
-            reasons.append("final_fixture_mismatch")
         market = str(final.get("market") or "").strip().lower()
         if not market:
             reasons.append("final_market_missing")
-        elif any(b in market for b in BANNED_MARKETS) and \
-                "both halves under 1.5 no" not in market:
+        elif _is_banned(market):
             reasons.append("banned_market:" + market)
 
     if reasons:
@@ -148,6 +161,14 @@ def run_one_fixture_proof(fixture, census, final):
         "code": None,
     } for cat in featured12_builder.CATS]
     adopted = build_report.ensure_report51_slips([])
+    if not no_bet:
+        leg = {"event_id": event_id, "eventId": event_id,
+               "market": final.get("market"), "odds": final.get("odds"),
+               "signed": True, "source": "signed_final"}
+        # Place signed final into rows: first adopted row carries it.
+        if adopted:
+            row = dict(adopted[0]); row["legs"]=[leg]
+            row.pop("empty_reason",None); adopted[0]=row
     if len(featured) != 12:
         return _refusal(["featured_shape_broken:%d" % len(featured)])
     if len(adopted) != 51:
