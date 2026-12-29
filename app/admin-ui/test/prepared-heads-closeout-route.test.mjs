@@ -1,7 +1,8 @@
 // Owner closeout route tests: only the owner, freshly stepped up,
 // can run the combined closeout, the body cannot supply evidence or
-// spend approval, and unregistered loaders and observers keep their
-// surfaces missing by name. No merge, deploy, payment or provider.
+// spend approval, real observers run inside the combined caller,
+// and unregistered artefact loaders keep their proof missing by
+// name. No merge, deploy, payment or provider.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -24,9 +25,16 @@ test('manifest entry is owner only with step-up', () => {
 test('body may carry only expected bindings', () => {
   const ok = parseCloseoutRequest({
     expected_bundle: { bundle_date: '2026-12-29', generation_id: 'g1', source_id: 's1' },
-    expected_board: { board_date: '2026-12-29', source_id: 's1' },
+    expected_board: {
+      board_date: '2026-12-29', generation_id: 'g1', source_id: 's1',
+    },
+    expected_mobile: {
+      head: 'abc1234', producer_id: 'p1', source_id: 's1',
+    },
   });
   assert.equal(ok.ok, true);
+  assert.equal(ok.expectedBoard.generation_id, 'g1');
+  assert.equal(ok.expectedMobile.producer_id, 'p1');
   const refused = parseCloseoutRequest({
     expected_bundle: { bundle_date: '2026-12-29', picks: [] },
     bundle: { picks: [] }, board: {}, ownerSpendApproval: true,
@@ -55,7 +63,7 @@ test('non-owner and stale step-up are refused before any verdict', async () => {
   assert.equal(anon.status, 401);
 });
 
-test('owner closeout names unregistered surfaces, spend false', async () => {
+test('owner closeout names unregistered artefacts, spend false', async () => {
   const r = await runOwnerCloseout({
     session: ownerSession(NOW), nowMs: NOW, admin: {}, body: {},
   });
@@ -63,9 +71,12 @@ test('owner closeout names unregistered surfaces, spend false', async () => {
   assert.equal(r.body.ready, false);
   assert.equal(r.body.spend_allowed, false);
   assert.equal(r.body.loaders.chats_bundle, 'missing');
-  assert.equal(r.body.loaders.dashboard_board, 'missing');
-  assert.equal(r.body.observers.frontend, 'missing');
-  assert.equal(r.body.observers.backend, 'missing');
+  assert.equal(r.body.loaders.board, 'missing');
+  assert.equal(r.body.loaders.mobile_proof, 'missing');
+  assert.equal(r.body.loaders.booking_receipts, 'missing');
+  // Real observers ran even with no artefacts loaded.
+  assert.equal(r.body.observers.frontend, 'ran');
+  assert.equal(r.body.observers.backend, 'ran');
   assert.ok(r.body.missing.user_chats.length > 0);
   assert.ok(r.body.missing.frontend.length > 0);
 });
@@ -120,7 +131,12 @@ test('live route: anon 401, admin 403, owner needs step-up', async () => {
       expected_bundle: {
         bundle_date: '2026-12-29', generation_id: 'g1', source_id: 's1',
       },
-      expected_board: { board_date: '2026-12-29', source_id: 's1' },
+      expected_board: {
+        board_date: '2026-12-29', generation_id: 'g1', source_id: 's1',
+      },
+      expected_mobile: {
+        head: 'abc1234', producer_id: 'p1', source_id: 's1',
+      },
     });
     assert.equal(run.status, 200);
     assert.equal(run.body.ready, false);
