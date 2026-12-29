@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
-import { loadBoard, boardForTier } from './board-feed.mjs';
+import { loadBoard, boardForTier, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 
@@ -116,10 +116,18 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialSlip: board.freeTrialSlip || null,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          board51: board.board51 || [], note: board.note }
-          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
+          board51: board.board51 || [],
+          featured12: board.featured12
+            || emptyFeatured12('no_board_published'),
+          note: board.note }
+          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
         board51: board?.board51 || [],
+        // Featured first on the dashboard too, from the same
+        // tier-fenced board view the board section judges. Free
+        // trial and no-board states carry the empty named surface.
+        featured12: board?.featured12
+          || emptyFeatured12('no_board_published'),
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
