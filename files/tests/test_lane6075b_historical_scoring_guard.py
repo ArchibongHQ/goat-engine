@@ -195,6 +195,31 @@ class HistoricalGuardTests(unittest.TestCase):
             finally:
                 guard._scored_record_candidates = original
 
+    def test_named_missing_validator_path_refuses_without_fallthrough(self):
+        # Option A single copy: default candidate is the sibling in
+        # files. An operator named path replaces it entirely, so a
+        # typo refuses by name instead of silently using the sibling.
+        old = os.environ.get("GOAT_SCORED_RECORD_PATH")
+        try:
+            os.environ.pop("GOAT_SCORED_RECORD_PATH", None)
+            candidates = guard._scored_record_candidates()
+            self.assertEqual(1, len(candidates))
+            self.assertTrue(candidates[0].endswith(
+                os.path.join("files", "scored_record.py")))
+            self.assertTrue(os.path.isfile(candidates[0]))
+            os.environ["GOAT_SCORED_RECORD_PATH"] = (
+                "/nonexistent/operator-typo.py")
+            self.assertEqual(["/nonexistent/operator-typo.py"],
+                             guard._scored_record_candidates())
+            bundle, error = guard._validate_bundle(b"{}")
+            self.assertIsNone(bundle)
+            self.assertIn("operator-typo.py", error)
+        finally:
+            if old is None:
+                os.environ.pop("GOAT_SCORED_RECORD_PATH", None)
+            else:
+                os.environ["GOAT_SCORED_RECORD_PATH"] = old
+
     def test_all_guards_pass_for_21_to_22(self):
         self.assertEqual(21, len(TRACKER_21))
         self.assertIsNone(self.block())
