@@ -1,25 +1,102 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { preparedHeads, ADMIN_STEP_UP_MINUTES } from '../prepared-heads.mjs';
+import {
+  preparedHeads, preparedHeadsFromSources, collectEvidence,
+  ADMIN_STEP_UP_MINUTES, PREPARED_SURFACES,
+} from '../prepared-heads.mjs';
 
-test('missing evidence fails closed, spend blocked', () => {
+const REQ = {
+  admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
+  frontend: ['featured12_first', 'adopted51_rows', 'mobile_motion', 'unavailable_verbatim'],
+  backend: ['api_health', 'auth_session', 'persistence', 'board_pipeline'],
+  user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings'],
+  user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
+};
+const fullEvidence = () => Object.fromEntries(PREPARED_SURFACES
+  .map((n) => [n, Object.fromEntries(REQ[n].map((k) => [k, true]))]));
+
+const fullSources = () => ({
+  admin_god_mode: {
+    audit_entries: [{ actor: 'owner', action: 'step_up' }],
+    step_up_minutes: 5,
+    board_runs: [{ status: 'withheld' }],
+    incidents: [{ acknowledged: true }],
+  },
+  frontend: {
+    sections: ['featured12', 'adopted51'],
+    adopted_rows: 51,
+    mobile_motion: { mobile_proven: true, reduced_motion_respected: true },
+    unavailable_text: 'Not publicly available',
+  },
+  backend: {
+    health: { status: 'ok' },
+    auth: { session_verified: true },
+    persistence: { round_trip: true },
+    pipeline: { board_produced: true, booking_reload_exact: true },
+  },
+  user_dashboard: {
+    tier_fence: { enforced: true },
+    feeling_lucky_channel: 'whatsapp',
+    history_rows: [{ kind: 'board' }],
+    settings: { persisted: true },
+  },
+  user_chats: {
+    call_order: ['billing', 'model'],
+    grounded_numbers: [{ value: 51, source: 'board' }],
+    personal_data: { stripped: true, fallback_used: true },
+    quota: { limit: 100, used: 3 },
+  },
+});
+
+test('missing evidence fails closed, spend blocked, backend named', () => {
   const r = preparedHeads({});
   assert.equal(r.ready, false); assert.equal(r.spend_allowed, false);
   assert.ok(r.surfaces.admin_god_mode.missing.includes('step_up_5min'));
+  assert.deepEqual(r.surfaces.backend.missing, REQ.backend);
   assert.equal(ADMIN_STEP_UP_MINUTES, 5);
 });
-test('full evidence ready local, spend still owner gated in note', () => {
-  const full = Object.fromEntries(['admin_god_mode','frontend','user_dashboard','user_chats']
-    .map((n) => [n, Object.fromEntries(
-      {admin_god_mode:['owner_audit','step_up_5min','board_runs','incident_ack'],
-       frontend:['featured12_first','adopted51_rows','mobile_motion','unavailable_verbatim'],
-       user_dashboard:['tier_fence','feeling_lucky_whatsapp_only','history_rows','settings'],
-       user_chats:['billing_before_model','grounded_numbers','personal_data_stripped_fallback','quota']}[n]
-      .map((k) => [k, true]))]));
-  const r = preparedHeads(full);
-  assert.equal(r.ready, true); assert.match(r.note, /owner approval/);
+
+test('ready local alone never allows spend; owner approval required', () => {
+  const r = preparedHeads(fullEvidence());
+  assert.equal(r.ready, true);
+  assert.equal(r.spend_allowed, false);
+  assert.match(r.note, /owner approval/);
+  assert.equal(preparedHeads(fullEvidence(),
+    { owner_spend_approval: 'yes' }).spend_allowed, false);
+  assert.equal(preparedHeads(fullEvidence(),
+    { owner_spend_approval: true }).spend_allowed, true);
 });
+
 test('truthy non-boolean does not pass', () => {
   assert.equal(preparedHeads({ frontend: { featured12_first: 'yes' } })
     .surfaces.frontend.ready, false);
+});
+
+test('producers derive ready evidence from observed artefacts', () => {
+  const r = preparedHeadsFromSources(fullSources());
+  assert.equal(r.ready, true);
+  assert.equal(r.spend_allowed, false);
+});
+
+test('producers fail closed on malformed or reordered artefacts', () => {
+  const s = fullSources();
+  s.frontend.sections = ['adopted51', 'featured12'];
+  s.frontend.adopted_rows = 26;
+  s.user_chats.call_order = ['model', 'billing'];
+  s.backend.pipeline.booking_reload_exact = false;
+  s.admin_god_mode.step_up_minutes = 30;
+  const e = collectEvidence(s);
+  assert.equal(e.frontend.featured12_first, false);
+  assert.equal(e.frontend.adopted51_rows, false);
+  assert.equal(e.user_chats.billing_before_model, false);
+  assert.equal(e.backend.board_pipeline, false);
+  assert.equal(e.admin_god_mode.step_up_5min, false);
+  assert.equal(preparedHeadsFromSources(s).ready, false);
+});
+
+test('missing source surface is all-false, never ready', () => {
+  const e = collectEvidence({});
+  for (const name of PREPARED_SURFACES) {
+    assert.ok(Object.values(e[name]).every((v) => v === false), name);
+  }
 });
