@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "files"
 CORE_NAME = "endpoint_reattach.py"
+CALLER_NAME = "endpoint_census_caller.py"
 CLOSURE_NAMES = (
     "bbc_sport_consumption.py",
     "betfair_exchange_consumption.py",
@@ -38,10 +39,10 @@ CLOSURE_NAMES = (
 
 
 class EndpointManifestPr1183Test(unittest.TestCase):
-    """The seventeen endpoint names are synced exactly once."""
+    """The eighteen endpoint names are synced exactly once."""
 
     def test_endpoint_names_present_exactly_once(self):
-        """Core holds the entry point, closure holds sixteen modules."""
+        """Core holds both entry points, closure holds sixteen modules."""
         manifest = json.loads(
             (FILES / "gate_modules_manifest.json").read_text(
                 encoding="utf-8"))
@@ -55,10 +56,13 @@ class EndpointManifestPr1183Test(unittest.TestCase):
             self.assertNotIn(name, core)
             self.assertTrue((FILES / name).is_file(), name)
         self.assertTrue((FILES / CORE_NAME).is_file())
-        self.assertEqual(len(core), 55)
+        self.assertEqual(core.count(CALLER_NAME), 1)
+        self.assertNotIn(CALLER_NAME, closure)
+        self.assertTrue((FILES / CALLER_NAME).is_file())
+        self.assertEqual(len(core), 56)
         self.assertEqual(len(closure), 380)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 435)
+        self.assertEqual(len(set(core + closure)), 436)
 
 
 if __name__ == "__main__":
