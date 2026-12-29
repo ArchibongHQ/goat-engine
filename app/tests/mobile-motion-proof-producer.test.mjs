@@ -2,7 +2,8 @@
 // frontend caller artefact from observed capture state only. A
 // valid capture proves mobile motion through the real frontend
 // caller on a real loaded board; asserted booleans, a desktop
-// viewport, a stale capture, a wrong head, unrespected reduced
+// viewport, a non-touch or sliver viewport, a future, stale or
+// non-ISO capture stamp, a wrong head, unrespected reduced
 // motion, an unexercised pause control and a missing source each
 // refuse by name. No device run, merge, deploy or payment here.
 import { test } from 'node:test';
@@ -73,6 +74,7 @@ test('valid capture produces artefact proving mobile motion', () => {
   });
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.viewport_width, 390);
+  assert.equal(produced.artefact.viewport_touch, true);
   assert.equal(produced.artefact.reduced_motion_respected, true);
   assert.equal(produced.artefact.motion_pause_exercised, true);
 
@@ -118,7 +120,25 @@ test('each broken binding refuses by name', () => {
     [{ ...base, head: 'other999' }, 'mobile_proof_head_mismatch'],
     [{ ...base, captured_at: '2026-12-15T08:00:00.000Z' },
       'mobile_proof_stale'],
+    // Four minutes in the future refused: no skew tolerance.
+    [{ ...base,
+      captured_at: new Date(nowMs + 4 * 60 * 1000).toISOString() },
+      'mobile_proof_future'],
+    [{ ...base,
+      captured_at: new Date(nowMs + 1).toISOString() },
+      'mobile_proof_future'],
+    [{ ...base, captured_at: '29 Dec 2026 18:00:00 GMT' },
+      'mobile_proof_captured_at_invalid'],
     [{ ...base, viewport: { width: 1440, height: 900 } },
+      'mobile_proof_viewport_invalid'],
+    // A narrowed desktop window is not a mobile device.
+    [{ ...base, viewport: { width: 390, height: 844, touch: false } },
+      'mobile_proof_viewport_invalid'],
+    [{ ...base, viewport: { width: 390, height: 844 } },
+      'mobile_proof_viewport_invalid'],
+    [{ ...base, viewport: { width: 390, height: 10, touch: true } },
+      'mobile_proof_viewport_invalid'],
+    [{ ...base, viewport: { width: 390, height: 319, touch: true } },
       'mobile_proof_viewport_invalid'],
     [{ ...base, reduced_motion: {
       media_matches: false, sampled_animation_names: ['none'] } },
@@ -142,6 +162,18 @@ test('each broken binding refuses by name', () => {
     assert.equal(produced.artefact, null);
   }
 });
+
+test('boundary capture at judgement time and minimum height passes',
+  () => {
+    const nowMs = Date.now();
+    const base = capture(nowMs);
+    const produced = produceMobileMotionProof({
+      ...base,
+      viewport: { width: 240, height: 320, touch: true },
+    }, { expectedHead: 'abc1234', nowMs });
+    assert.equal(produced.ok, true);
+    assert.equal(produced.artefact.viewport_height, 320);
+  });
 
 test('capture script observes page state, never verdicts', () => {
   for (const needle of [

@@ -6,18 +6,22 @@
 //
 // How a real run works, at the serial slot: a device harness opens
 // the subscriber page in a mobile viewport (240 to 480 CSS pixels
-// wide) with prefers-reduced-motion emulated to reduce, evaluates
+// wide, at least 320 tall, touch capable) with
+// prefers-reduced-motion emulated to reduce, evaluates
 // MOBILE_MOTION_CAPTURE_SCRIPT in the page, stamps the returned
 // record with the exact head, capture time and source identity, and
-// passes it here. The artefact returned is then fed to the frontend
-// caller with the same expected head. This module itself runs no
-// browser and claims no device proof; it only refuses or derives.
+// passes it here. The harness stamps captured_at in ISO form with
+// an explicit zone, and a stamp after the judgement time refuses
+// by name with no clock skew tolerance, because the harness clock
+// is the closeout clock. The artefact returned is then fed to the
+// frontend caller with the same expected head. This module itself
+// runs no browser and claims no device proof; it only refuses or
+// derives.
 import { createHash } from 'node:crypto';
 
 // Producer identity stamped on every artefact, so the frontend
 // caller can bind the proof to this producer by name.
 export const MOBILE_MOTION_PRODUCER_ID = 'mobile-motion-proof-producer';
-
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
@@ -120,17 +124,33 @@ export function produceMobileMotionProof(capture, options = {}) {
     || c.head !== options.expectedHead) {
     return refuse('mobile_proof_head_mismatch');
   }
-  const capturedMs = typeof c.captured_at === 'string'
-    ? Date.parse(c.captured_at) : NaN;
-  if (!Number.isFinite(capturedMs)
-    || lagosDate(capturedMs) !== lagosDate(nowMs)
-    || capturedMs > nowMs + 5 * 60 * 1000) {
+  // The stamp must be ISO with an explicit zone. Any other
+  // Date.parse-able form reads with an ambiguous timezone and
+  // refuses, rather than being guessed into a Lagos date.
+  const isoStamp = typeof c.captured_at === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+      .test(c.captured_at);
+  const capturedMs = isoStamp ? Date.parse(c.captured_at) : NaN;
+  if (!Number.isFinite(capturedMs)) {
+    return refuse('mobile_proof_captured_at_invalid');
+  }
+  // No future tolerance: the harness stamps the record on the
+  // closeout clock, so a stamp after judgement time is a fabricated
+  // or mis-stamped artefact, never clock skew to allow for.
+  if (capturedMs > nowMs) {
+    return refuse('mobile_proof_future');
+  }
+  if (lagosDate(capturedMs) !== lagosDate(nowMs)) {
     return refuse('mobile_proof_stale');
   }
   const viewport = obj(c.viewport);
+  // A mobile claim needs a mobile shape: touch observed on the
+  // device and a plausible height. A narrowed desktop window, or a
+  // sliver viewport, refuses instead of proving mobile motion.
   if (!Number.isInteger(viewport.width)
     || viewport.width < 240 || viewport.width > 480
-    || !Number.isInteger(viewport.height) || viewport.height <= 0) {
+    || !Number.isInteger(viewport.height) || viewport.height < 320
+    || viewport.touch !== true) {
     return refuse('mobile_proof_viewport_invalid');
   }
   if (!reducedMotionRespected(c)) {
@@ -150,6 +170,7 @@ export function produceMobileMotionProof(capture, options = {}) {
       captured_at: c.captured_at,
       viewport_width: viewport.width,
       viewport_height: viewport.height,
+      viewport_touch: true,
       reduced_motion_respected: true,
       motion_pause_exercised: true,
       source_id: c.source_id,
