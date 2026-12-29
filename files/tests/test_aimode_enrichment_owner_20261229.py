@@ -618,6 +618,21 @@ class HardEnrichmentGateTest(unittest.TestCase):
                 "state pending" in g and "field xg" in g
                 for g in gate["gaps"]))
 
+    def test_answered_writer_census_named_gap(self):
+        """Answered task, writer-shaped census pending zero,
+        gate opens with gap named, no census mismatch."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("answered")])
+            # Writer records pending as pending plus claimed.
+            _rewrite_json(
+                run_dir, "aimode_enrichment_census.json",
+                lambda c: c.update(pending=0))
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("state answered" in g
+                                for g in gate["gaps"]))
+
     def test_quarantined_never_blocks(self):
         """Quarantined field named gap, weight zero."""
         from aimode_enrichment_owner import hard_gate
