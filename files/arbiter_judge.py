@@ -1575,10 +1575,118 @@ def _adapter_checker(environ, route, transport_class, host,
         intended_model=model)
 
 
-# One process-wide routed row count: building a fresh checker
-# must never reset the authorised 100 row proof spin cap.
+# The authorised cap is 100 routed rows for the whole proof
+# spin, not 100 per checker and not 100 per process. The count
+# therefore lives in a state file bound to this exact proof
+# spin identity, so a producer restart cannot reset it. The
+# operator may name the file with
+# GOAT_JUDGE_PROOF_SPIN_STATE; the default is under the user
+# state directory. A corrupt file, a file for another proof
+# spin, or an unwritable file refuses by name before any
+# model call, because an unprovable count must never widen
+# the authority. _PROOF_SPIN_ROUTED mirrors the persisted
+# count for records and tests; it is never the authority.
+PROOF_SPIN_ID = "gemini_testing:2026-12-29:gate-1"
+PROOF_SPIN_STATE_ENV = "GOAT_JUDGE_PROOF_SPIN_STATE"
 _PROOF_SPIN_ROUTED = {"rows": 0}
 _PROOF_SPIN_LOCK = threading.Lock()
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - non POSIX host
+    _fcntl = None
+
+
+def _proof_spin_state_path(environ=None):
+    """State file path for the persistent proof spin count."""
+    environ = os.environ if environ is None else environ
+    named = str(environ.get(PROOF_SPIN_STATE_ENV) or "").strip()
+    if named:
+        return os.path.expanduser(named)
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "state", "goat",
+        "judge_proof_spin.json")
+
+
+def _claim_proof_spin_row(state_path):
+    """Persist one routed row and return the new total.
+
+    The increment is written and synced under an exclusive
+    file lock before the wrapped checker runs, so a crash or
+    restart after the claim still counts the row. Any state
+    that cannot be read, proved to belong to this proof spin,
+    or written refuses with judge_route_misconfigured and no
+    model call is made.
+    """
+    def refuse(detail):
+        return JudgeUnavailable(
+            "judge_route_misconfigured",
+            "judge proof spin cap state unprovable: " + detail
+            + "; maximum 100 routed rows for the whole proof "
+              "spin, booking off",
+            transport_attempts=0, attempted=False)
+
+    with _PROOF_SPIN_LOCK:
+        try:
+            parent = os.path.dirname(os.path.abspath(state_path))
+            os.makedirs(parent, exist_ok=True)
+            handle = open(state_path, "a+", encoding="utf-8")
+        except OSError as exc:
+            raise refuse(
+                "state file cannot be opened (%s)"
+                % type(exc).__name__)
+        with handle:
+            try:
+                if _fcntl is not None:
+                    _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+                handle.seek(0)
+                raw = handle.read()
+                if raw.strip():
+                    try:
+                        state = json.loads(raw)
+                    except ValueError:
+                        raise refuse("state file is not valid JSON")
+                    if not isinstance(state, dict) \
+                            or state.get("proof_spin_id") \
+                            != PROOF_SPIN_ID:
+                        raise refuse(
+                            "state file belongs to another "
+                            "proof spin")
+                    rows = state.get("routed_rows")
+                    if isinstance(rows, bool) \
+                            or not isinstance(rows, int) \
+                            or rows < 0:
+                        raise refuse(
+                            "state file routed row count is "
+                            "not a non-negative integer")
+                else:
+                    rows = 0
+                rows += 1
+                handle.seek(0)
+                handle.truncate()
+                json.dump(
+                    {"proof_spin_id": PROOF_SPIN_ID,
+                     "routed_rows": rows,
+                     "max_routed_rows":
+                         PROOF_SPIN_MAX_ROUTED_ROWS},
+                    handle, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            except JudgeUnavailable:
+                raise
+            except OSError as exc:
+                raise refuse(
+                    "state file cannot be written (%s)"
+                    % type(exc).__name__)
+            finally:
+                if _fcntl is not None:
+                    try:
+                        _fcntl.flock(
+                            handle.fileno(), _fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        _PROOF_SPIN_ROUTED["rows"] = rows
+        return rows
 
 
 def enforce_booking_authority(result, checker):
@@ -1599,7 +1707,9 @@ def enforce_booking_authority(result, checker):
     result["withheld"] = True
     result["judge_booking_authority"] = {
         "authority_scope": PROOF_SPIN_SCOPE,
+        "proof_spin_id": PROOF_SPIN_ID,
         "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
+        "cap_scope": "persistent_proof_spin_total",
         "booking_allowed": False,
         "reason": "judge proof spin authority: booking off",
     }
@@ -1610,19 +1720,20 @@ def enforce_booking_authority(result, checker):
     return True
 
 
-def _proof_spin_checker(checker):
+def _proof_spin_checker(checker, environ=None):
     """Bound one Gemini checker to the authorised proof spin.
 
-    Each call is one routed row. Row 101 and later refuse by
-    name before the wrapped checker runs, so no model call is
-    made past the cap. Booking stays off under this authority:
-    the wrapper carries booking_allowed False for the caller
-    and record to honour, and a proof verdict never books.
+    Each call is one routed row, claimed in the persistent
+    proof spin state file before the wrapped checker runs.
+    Row 101 and later, in this process or any later one,
+    refuse by name before the wrapped checker runs, so no
+    model call is made past the cap. Booking stays off under
+    this authority and a proof verdict never books.
     """
+    state_path = _proof_spin_state_path(environ)
+
     def bounded(packet, feedback=None, route=None):
-        with _PROOF_SPIN_LOCK:
-            _PROOF_SPIN_ROUTED["rows"] += 1
-            rows = _PROOF_SPIN_ROUTED["rows"]
+        rows = _claim_proof_spin_row(state_path)
         if rows > PROOF_SPIN_MAX_ROUTED_ROWS:
             raise JudgeUnavailable(
                 "judge_route_misconfigured",
@@ -1642,7 +1753,9 @@ def _proof_spin_checker(checker):
     bounded.authority_fields = dict(
         _GEMINI_PROOF_AUTHORITY_FIELDS)
     bounded.authority_scope = PROOF_SPIN_SCOPE
+    bounded.proof_spin_id = PROOF_SPIN_ID
     bounded.max_routed_rows = PROOF_SPIN_MAX_ROUTED_ROWS
+    bounded.cap_scope = "persistent_proof_spin_total"
     bounded.booking_allowed = False
     bounded.proof_spin_only = True
     return bounded
@@ -1675,7 +1788,9 @@ def default_judge_checker(environ=None):
             None, max_transport_attempts=1)
         checker.authority_problems = problems
         checker.authority_scope = PROOF_SPIN_SCOPE
+        checker.proof_spin_id = PROOF_SPIN_ID
         checker.max_routed_rows = PROOF_SPIN_MAX_ROUTED_ROWS
+        checker.cap_scope = "persistent_proof_spin_total"
         checker.booking_allowed = False
         checker.proof_spin_only = True
         return checker
@@ -1712,7 +1827,7 @@ def default_judge_checker(environ=None):
                 _unavailable_sender("judge_route_misconfigured"),
                 "judge_route_misconfigured",
                 "judge_route_misconfigured",
-                None, max_transport_attempts=1))
+                None, max_transport_attempts=1), environ=environ)
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
         model = str(environ.get("GOAT_JUDGE_GEMINI_MODEL")
@@ -1724,13 +1839,13 @@ def default_judge_checker(environ=None):
             return _proof_spin_checker(_sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
-                max_transport_attempts=1))
+                max_transport_attempts=1), environ=environ)
         if not _MODEL_RE.match(model) \
                 or not _model_in_family(model, "gemini"):
             return _proof_spin_checker(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1))
+                max_transport_attempts=1), environ=environ)
         try:
             sender = GeminiTestingTransport(
                 model=model,
@@ -1743,10 +1858,11 @@ def default_judge_checker(environ=None):
             return _proof_spin_checker(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1))
+                max_transport_attempts=1), environ=environ)
         return _proof_spin_checker(make_judge_checker(
             sender=sender, provider="gemini_testing",
-            route_name="gemini_testing", intended_model=model))
+            route_name="gemini_testing", intended_model=model),
+            environ=environ)
     return _sender_checker(
         _unavailable_sender("judge_route_misconfigured"),
         "judge_route_misconfigured", "judge_route_misconfigured",

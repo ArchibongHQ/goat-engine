@@ -8,6 +8,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import arbiter_judge as judge
 import arbiter_producer as producer
 import arbiter_producers
 import oracle_adapter
@@ -15,7 +16,7 @@ import oracle_adapter
 WAT = timezone(timedelta(hours=1))
 
 
-def build(tmp):
+def build(tmp, checker=None):
     # Imported Oracle returns its own honest no pick here. The
     # real imported run through this seam is proven in
     # test_arbiter_oracle_contract.
@@ -31,7 +32,7 @@ def build(tmp):
     with mock.patch.object(
             arbiter_producers.oracle_adapter, "run_oracle_many",
             return_value=oracle_no_pick):
-        return producer.build(tmp)
+        return producer.build(tmp, checker=checker)
 
 
 def row(event="sr:1", verdict="NO_BET"):
@@ -177,6 +178,40 @@ class Producer(unittest.TestCase):
                          oracle["rationale"].lower())
         self.assertEqual(
             result["oracle_contract"]["copied_producer_cards"], 0)
+
+    def test_proof_spin_checker_build_never_promotes(self):
+        # Regression: booking off was once only a flag on the
+        # checker that the producer never read, so a proof spin
+        # verdict could promote as bookable. Through the real
+        # producer build path the result must end booking off
+        # and withheld, and the promotion decision main uses
+        # must refuse even with zero faults and built slips.
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump({"verdicts": [row()]}, fh)
+            checker = judge._proof_spin_checker(
+                lambda packet, feedback=None, route=None: {
+                    "verdict": "A_stands"},
+                environ={judge.PROOF_SPIN_STATE_ENV: os.path.join(
+                    tmp, "proof_spin.json")})
+            result, _rows, _selected = build(tmp, checker=checker)
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["withheld"], True)
+        self.assertIs(
+            result["board_verification"]["booking_allowed"],
+            False)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "proof_spin_only")
+        result["summary"]["producer_faults"] = 0
+        self.assertFalse(
+            producer.promotion_allowed(result, slips_built=True))
+        clean = {"summary": {"producer_faults": 0},
+                 "booking_allowed": True, "withheld": False}
+        self.assertTrue(
+            producer.promotion_allowed(clean, slips_built=True))
+        self.assertFalse(
+            producer.promotion_allowed(clean, slips_built=False))
 
 
 if __name__ == "__main__":

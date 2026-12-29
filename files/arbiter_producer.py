@@ -3867,6 +3867,24 @@ def _judge_environ_from_args(args, environ=None):
     return judge_environ
 
 
+def promotion_allowed(result, slips_built):
+    """Whether a built board may promote as bookable.
+
+    Promotion needs zero producer faults, built slips, and
+    booking_allowed exactly True. A judge proof spin result
+    carries booking_allowed False and withheld True after
+    enforce_booking_authority in build, so it can never
+    promote as a bookable board however clean the rest is.
+    """
+    if not isinstance(result, dict):
+        return False
+    summary = result.get("summary") or {}
+    return summary.get("producer_faults") == 0 \
+        and bool(slips_built) \
+        and result.get("booking_allowed") is True \
+        and result.get("withheld") is not True
+
+
 def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -3929,9 +3947,7 @@ def main(argv=None):
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))
-    will_promote = result["summary"]["producer_faults"] == 0 \
-        and slips_built \
-        and result.get("booking_allowed") is True
+    will_promote = promotion_allowed(result, slips_built)
     run_date = os.path.basename(os.path.abspath(args.run_dir))
     previous_generation = None
     generation_conflict = None
