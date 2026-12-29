@@ -73,8 +73,9 @@ def fresh_raw(folder, ledger=None):
     helper meets the stricter merged rule instead of weakening
     it: marker producer report, quality control producer
     bytes, generation identity on booking, codes, checklist,
-    release, suite and enrichment, and a sequencer record
-    rebuilt against the producer quality control bytes.
+    release, suite and enrichment, a sequencer record
+    rebuilt against the producer quality control bytes, and
+    the real signed final proof the acceptance gate requires.
     """
     artefacts, records = raw_rehearsal(folder)
     records = dict(records)
@@ -108,13 +109,15 @@ def fresh_raw(folder, ledger=None):
     booking, codes = LANE120.booking_document(slips)
     booking = dict(booking, generation_id=GENERATION)
     codes = dict(codes, generation_id=GENERATION)
+    verdicts = json.loads(artefacts["verdicts"].decode("utf-8"))
+    arbiter = LANE120.arbiter_record(board_rows)
     acceptance = board_acceptance_gate.assess_final_board(
-        verdicts=json.loads(artefacts["verdicts"].decode("utf-8")),
+        verdicts=verdicts,
         slips=slips, booking=booking, codes=codes,
         report_html=report.decode("utf-8"),
         checklist=records["checklist"],
         release_gate=records["release"],
-        arbiter=LANE120.arbiter_record(board_rows),
+        arbiter=arbiter,
         suite={"status": "PASS", "exit_code": 0,
                "head": CODE_HEAD, "repo_head": CODE_HEAD,
                "generation_id": GENERATION},
@@ -122,7 +125,10 @@ def fresh_raw(folder, ledger=None):
                     "coverage": {"xg": [4, 4], "weather": [4, 4],
                                  "football_data": [4, 4]}},
         file_times={"booking": 100, "report": 101},
-        expected_head=CODE_HEAD)
+        expected_head=CODE_HEAD,
+        **LANE120.signed_final_acceptance_kwargs(
+            board_rows, verdicts, arbiter, slips, booking, codes,
+            report.decode("utf-8")))
     acceptance = producers.normalise_acceptance_record(acceptance)
     acceptance["counts"] = records["acceptance"].get("counts")
     acceptance["fixture_assumptions"] = (
