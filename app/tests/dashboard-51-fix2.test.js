@@ -17,7 +17,7 @@ const SCHEME = 'javascript:alert(1)';
 test('proxy has trap on payload sanitizes without throwing', () => {
   const out = sanitizeBoardPayload(hostileHas({
     date: '2026-12-28',
-    categories: [{ category: 'steady_5', code: 'STDY05' }],
+    categories: [{ category: 'steady_5', code: 'TEST05' }],
   }));
   assert.equal(JSON.stringify(out).includes('has trap'), false);
   assert.ok(Array.isArray(out.categories));
@@ -46,7 +46,7 @@ test('script scheme in verdict rationale and leg fields never echoes', () => {
       eventId: 'ev1', rationale: SCHEME, no_bet_reason: 'data:text/html,x',
     }] },
     codes: { date: '2026-12-28', codes: {}, slips: [{
-      category: 'steady_5', code: 'STDY05',
+      category: 'steady_5', code: 'TEST05',
       legs: [{ eventId: 'ev1', market: SCHEME, specifier: SCHEME,
         outcome: 'vbscript:msgbox' }],
     }] },
@@ -80,11 +80,11 @@ test('script scheme in feed fixture rationale and coverage issue never echoes', 
 test('valid code exact link and 51 rows hold after the fence', () => {
   const board = sanitizeBoardPayload({
     date: '2026-12-28',
-    categories: [{ category: 'steady_5', code: 'STDY05' }],
+    categories: [{ category: 'steady_5', code: 'TEST05' }],
   });
   const surface = dashboard51Surface(board, 'jjc');
   assert.equal(surface.length, 51);
   const row = surface.find((r) => r.category === 'steady_5');
   assert.equal(row.loadUrl,
-    'https://www.sportybet.com/ng/?shareCode=STDY05');
+    'https://www.sportybet.com/ng/?shareCode=TEST05');
 });

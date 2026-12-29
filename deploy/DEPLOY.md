@@ -187,6 +187,7 @@ operations preparation, provider burn in, isolated stack rules,
 migration, backup, rollback and alert steps live in
 deploy/OPS-RUNBOOK-W0-06.md.
 
+Board identity producer: GOAT_BOARD_IDENTITY_URL (internal publish endpoint), GOAT_BOARD_IDENTITY_SECRET (shared secret, secret env only, never in repo or chat).
 State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
 GOAT_RUNS_DIR (daily-runs folder the public record reads scores
 from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private

@@ -12,6 +12,11 @@ test('synthetic and technical tokens are allowed', () => {
   assert.deepEqual(findBookingCodes('Lottery TEST40, NONSENIOR TEST01, demo ABC123, SHA256'), []);
 });
 
+test('uppercase category identifier segments are not booking codes', () => {
+  assert.deepEqual(findBookingCodes('LADDER_OVER15 STATS_ODDS100 LADDER_OVER25'), []);
+  assert.equal(findBookingCodes(`slip_${realLooking}_today`).length, 1);
+});
+
 test('real-looking booking code is rejected in fixture, test and README text', () => {
   for (const text of [`{"code":"${realLooking}"}`, `code: '${realLooking}'`, `Slip code ${realLooking} here`]) {
     assert.equal(findBookingCodes(text).length, 1);
