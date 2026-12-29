@@ -32,6 +32,7 @@ import {
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { adminPreparedHeads } from './prepared-heads-caller.mjs';
+import { runOwnerCloseout } from './prepared-heads-closeout-route.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
@@ -282,6 +283,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/home', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/prepared-heads', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'POST', path: '/api/operations/prepared-heads/closeout', minRole: 'owner', stepUp: true, permission: 'operations:administer' },
   { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
   { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
@@ -2537,6 +2539,37 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             && route.path === '/api/board-runs/incidents/:id/acknowledge'),
           stepUpWindowMs: STEP_UP_WINDOW_MS,
         }));
+      }
+      if (path === '/api/operations/prepared-heads/closeout' && req.method === 'POST') {
+        const session = gate(req, res, { minRole: 'owner', stepUp: true, permission: 'operations:administer' }); if (!session) return;
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        // Owner-only closeout. The gate exempts the owner, so
+        // runOwnerCloseout re-checks owner role and the 5 minute
+        // step-up itself. Admin artefacts come from this server;
+        // no bundle loader, board loader or frontend and backend
+        // observer is registered yet, so those surfaces stay
+        // missing by name and spend stays false.
+        let auditChainVerified = false;
+        try { auditChainVerified = auditLog.verify().ok === true; }
+        catch { auditChainVerified = false; }
+        const result = await runOwnerCloseout({
+          session, nowMs: now().getTime(), body,
+          admin: {
+            auditEntries: state.audit,
+            auditChainVerified,
+            boardRuns: allBoardRuns(),
+            incidents: allBoardIncidents(),
+            incidentAckMechanism: ROUTES.find((route) => route.method === 'POST'
+              && route.path === '/api/board-runs/incidents/:id/acknowledge'),
+            stepUpWindowMs: STEP_UP_WINDOW_MS,
+          },
+        });
+        audit(session, 'operations.prepared_heads_closeout', 'prepared-heads',
+          'Ran owner prepared-heads closeout',
+          { status: result.status, ready: result.body.ready === true,
+            spendAllowed: result.body.spend_allowed === true,
+            missing: result.body.missing || null });
+        return json(res, result.status, result.body);
       }
       if (path === '/api/home' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
