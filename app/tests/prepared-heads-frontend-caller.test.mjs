@@ -1118,6 +1118,84 @@ test('computed, alias and static neighbouring forms refuse', () => {
   }
 });
 
+test('logical, callback-side, property and default aliases refuse', () => {
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  const inner = `const view = { inner: { load() { ${good} } } };`;
+  const call = ' view.inner.load();';
+  // A bare logical first branch, a callback parameter on
+  // either side of the target in one call, a property-stored
+  // alias and a default parameter bound to the target all
+  // write the replacement before the credited call.
+  for (const js of [
+    inner + ' const v = view.inner || fallback;'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = view.inner && fallback;'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = view.inner ?? fallback;'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = view || fallback;'
+      + ' v.inner.load = () => {};' + call,
+    inner + ' register((v) => { v.load = () => {}; },'
+      + ' view.inner);' + call,
+    inner + ' register(function (v) { v.load = () => {}; },'
+      + ' view.inner);' + call,
+    inner + ' register(view.inner, function (v) {'
+      + ' v.load = () => {}; });' + call,
+    inner + ' register((v) => { v.inner.load = () => {}; },'
+      + ' view);' + call,
+    inner + ' const box = {}; box.v = view.inner;'
+      + ' box.v.load = () => {};' + call,
+    inner + ' const box = { v: view.inner };'
+      + ' box.v.load = () => {};' + call,
+    inner + ' const box = { holder: { v: view.inner } };'
+      + ' box.holder.v.load = () => {};' + call,
+    inner + ' const box = { v: view };'
+      + ' box.v.inner.load = () => {};' + call,
+    inner + ' const box = { v: view.inner };'
+      + ' const w = box.v; w.load = () => {};' + call,
+    inner + ' const box = {}; box[key] = view.inner;'
+      + ' box.v.load = () => {};' + call,
+    inner + ' const box = { [key]: view.inner };'
+      + ' box.v.load = () => {};' + call,
+    inner + ' function f(v = view.inner) {'
+      + ' v.load = () => {}; } f();' + call,
+    inner + ' const f = (v = view.inner) => {'
+      + ' v.load = () => {}; }; f();' + call,
+    inner + ' const o = { show(v = view.inner) {'
+      + ' v.load = () => {}; } }; o.show();' + call,
+    inner + ' function f({ inner: v } = view) {'
+      + ' v.load = () => {}; } f();' + call,
+    inner + ' function f(v = view.inner || fallback) {'
+      + ' v.load = () => {}; } f();' + call,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  // The same aliases merely read, and unrelated logical,
+  // callback, property and default writes, still earn it.
+  for (const js of [
+    inner + call,
+    inner + ' const v = view.inner || fallback;' + call,
+    inner + ' const v = other || fallback;'
+      + ' v.load = () => {};' + call,
+    inner + ' register((v) => { v.load = () => {}; },'
+      + ' other);' + call,
+    inner + ' register((v) => { v.other = 1; },'
+      + ' view.inner);' + call,
+    inner + ' const box = { v: view.inner };' + call,
+    inner + ' const box = { v: other };'
+      + ' box.v.load = () => {};' + call,
+    inner + ' const box = {}; box.v = view.inner;' + call,
+    inner + ' function f(v = view.inner) { v.other = 1; }'
+      + ' f();' + call,
+    inner + ' function f(v = other) { v.load = () => {}; }'
+      + ' f();' + call,
+  ]) {
+    assert.equal(featuredRendererBound(js), true, js);
+  }
+});
+
 test('producer exact categories match the board contract', () => {
   assert.deepEqual([...ADOPTED_51_CATEGORIES],
     BOARD_51_DEFS.map((d) => d.category));
