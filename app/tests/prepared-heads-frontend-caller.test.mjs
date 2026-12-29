@@ -11,9 +11,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadBoard } from '../public-app/board-feed.mjs';
+import { BOARD_51_DEFS } from '../board-product/src/index.js';
 import {
-  frontendPreparedHeads, observeFrontendSource,
-  parseRenderedSections,
+  ADOPTED_51_CATEGORIES, preparedHeadsFromSources,
+} from '../public-app/prepared-heads.mjs';
+import {
+  featuredRendererBound, frontendPreparedHeads,
+  observeFrontendSource, parseRenderedSections,
 } from '../public-app/prepared-heads-frontend-caller.mjs';
 
 const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
@@ -24,7 +28,8 @@ const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
 function loadedBoard(date) {
   const dir = mkdtempSync(join(tmpdir(), 'prepared-heads-frontend-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-    date, generated_at_utc: new Date().toISOString(),
+    date, generation_id: 'gen-frontend-test',
+    generated_at_utc: new Date().toISOString(),
     slips: [
       { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4 },
       { category: 'three_odds', display_name: '3 odds', code: 'TEST03', status: 'booked', legs: 3, combined_odds: 3.1 },
@@ -47,7 +52,10 @@ test('adopted 51 and unavailable prove, featured and mobile named missing', () =
   assert.equal(board.status, 'published');
   const result = frontendPreparedHeads({
     board,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.equal(result.evidence.adopted51_rows, true);
@@ -71,8 +79,13 @@ test('bound mobile artefact proves motion, stale or wrong head refuses', () => {
   const board = loadedBoard(lagosToday(nowMs));
   const base = {
     board,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     expectedHead: 'abc1234',
+    expectedMobileProducer: 'local-device-proof-producer',
+    expectedMobileSource: 'local-device-proof',
     nowMs,
   };
   const proof = {
@@ -82,6 +95,9 @@ test('bound mobile artefact proves motion, stale or wrong head refuses', () => {
     reduced_motion_respected: true,
     motion_pause_exercised: true,
     source_id: 'local-device-proof',
+    producer_id: 'local-device-proof-producer',
+    record_id: 'mobile-record-1',
+    artefact_sha256: 'a'.repeat(64),
   };
   const ok = frontendPreparedHeads({ ...base, mobileProof: proof });
   assert.equal(ok.evidence.mobile_motion, true);
@@ -106,7 +122,10 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
   const stale = loadedBoard('2026-12-15');
   const staleResult = frontendPreparedHeads({
     board: stale,
-    expectedBoard: { board_date: stale.date, source_id: stale.source },
+    expectedBoard: {
+      board_date: stale.date, source_id: stale.source,
+      generation_id: stale.generationId,
+    },
     nowMs,
   });
   assert.equal(staleResult.board_binding.reason, 'board_date_stale');
@@ -118,7 +137,10 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
   const board = loadedBoard(lagosToday(nowMs));
   const mismatch = observeFrontendSource({
     board,
-    expectedBoard: { board_date: board.date, source_id: 'elsewhere' },
+    expectedBoard: {
+      board_date: board.date, source_id: 'elsewhere',
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.equal(mismatch.board_binding.reason, 'board_binding_mismatch');
@@ -138,4 +160,78 @@ test('rendered section order rule is exact', () => {
     parseRenderedSections('<div id="boardSlips"></div>'),
     ['adopted51']);
   assert.deepEqual(parseRenderedSections(''), []);
+});
+
+test('hand-made empty board and future mobile proof earn nothing', () => {
+  const nowMs = Date.now();
+  const date = lagosToday(nowMs);
+  const handMade = frontendPreparedHeads({
+    board: {
+      date, status: 'published', source: 'hand-made',
+      generationId: 'gen-hand-made', slips: [], fixtures: [],
+    },
+    expectedBoard: {
+      board_date: date, source_id: 'hand-made',
+      generation_id: 'gen-hand-made',
+    },
+    expectedHead: 'abc1234',
+    expectedMobileProducer: 'producer-1',
+    expectedMobileSource: 'source-1',
+    mobileProof: {
+      head: 'abc1234', producer_id: 'producer-1',
+      source_id: 'source-1', record_id: 'record-1',
+      artefact_sha256: 'b'.repeat(64),
+      captured_at: new Date(nowMs + 2 * 60 * 60 * 1000).toISOString(),
+      viewport_width: 390, reduced_motion_respected: true,
+      motion_pause_exercised: true,
+    },
+    nowMs,
+  });
+  assert.equal(handMade.checks.adopted51_rows, false);
+  assert.equal(handMade.evidence.adopted51_rows, false);
+  assert.equal(handMade.mobile_binding.reason, 'mobile_proof_future');
+  assert.equal(handMade.evidence.mobile_motion, false);
+});
+
+test('hidden, commented or dead-string featured proof earns nothing', () => {
+  assert.deepEqual(parseRenderedSections(
+    '<!-- <div id="featured12"></div> -->'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12" hidden></div>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.equal(featuredRendererBound(
+    "// $('featured12').innerHTML = featuredCards(b.featured12)\n"
+    + "const label = 'featured12 empty';"), false);
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = featuredCards(b.featured12);"
+    + "const empty = 'No featured picks today';"), true);
+});
+
+test('producer exact categories match the board contract', () => {
+  assert.deepEqual([...ADOPTED_51_CATEGORIES],
+    BOARD_51_DEFS.map((d) => d.category));
+});
+
+test('asserted frontend source shapes earn no proof', () => {
+  const verdict = preparedHeadsFromSources({
+    frontend: {
+      sections: ['featured12', 'adopted51'],
+      adopted_rows: 51,
+      adopted_categories: Array.from({ length: 51 },
+        (_, i) => `adopted_${i + 1}`),
+      mobile_motion: {
+        mobile_proven: true, reduced_motion_respected: true,
+        head: 'abc1234', captured_at: '2020-01-01T00:00:00.000Z',
+        viewport_width: 390,
+      },
+      unavailable_text: 'Not publicly available: x.',
+      unavailable_missing_fields: ['x'],
+    },
+  });
+  assert.equal(verdict.surfaces.frontend.ready, false);
+  assert.deepEqual(verdict.surfaces.frontend.missing, [
+    'featured12_first', 'adopted51_rows', 'mobile_motion',
+    'unavailable_verbatim',
+  ]);
 });
