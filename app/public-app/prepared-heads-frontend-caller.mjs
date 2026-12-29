@@ -583,10 +583,15 @@ const VOID_TAGS = new Set([
 // The router toggle that activates one tab section, read from
 // masked live code so a comment or string earns nothing. It must
 // be tied to this section: either a direct lookup by this
-// section id adding or toggling the on class, or an iteration
-// over a section selector whose context can match this section
-// under its ancestors, toggling on by comparing each section id
-// to the route. An untied toggle elsewhere earns nothing.
+// section id with the classList call directly on that element,
+// no intervening member access or operator, adding the on class
+// or toggling it with no force argument or a provably true one,
+// or an iteration over a section selector whose context can
+// match this section under its ancestors, toggling on by exactly
+// comparing each section id to the route. A forced-off toggle, a
+// toggle on the parent, an untied element beside the lookup and
+// a comparison widened or narrowed by another operator all earn
+// nothing, because none of them shows this section.
 function routerToggleBound(js, tag, ancestors) {
   const id = tagAttribute(tag, 'id');
   if (!id) return false;
@@ -595,14 +600,21 @@ function routerToggleBound(js, tag, ancestors) {
   const direct = new RegExp(
     `(?:\\$\\(\\s*['"]${esc}['"]\\s*\\)`
     + `|getElementById\\(\\s*['"]${esc}['"]\\s*\\))`
-    + `[^;{}]{0,40}\\.classList\\.(?:toggle|add)\\(\\s*['"]on['"]`);
-  if (direct.test(code)) return true;
+    + `\\s*(?:\\?\\.|\\.)classList\\.(toggle|add)`
+    + `\\(\\s*['"]on['"]\\s*(?:,([^)]*))?\\)`, 'g');
+  for (const match of code.matchAll(direct)) {
+    if (match[1] === 'add') return true;
+    const force = (match[2] || '').trim();
+    if (force === '' || force === 'true') return true;
+  }
+  const route = '[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*';
   const iterate = new RegExp(
     "querySelectorAll\\(\\s*['\"]([^'\"]*\\bsection\\b[^'\"]*)['\"]\\s*\\)"
     + "\\s*\\.forEach\\(\\s*(?:function\\s*)?\\(?\\s*"
     + "([A-Za-z_$][\\w$]*)\\s*(?:,[^)]*)?\\)?\\s*(?:=>)?\\s*\\{?\\s*"
     + "\\2\\.classList\\.toggle\\(\\s*['\"]on['\"]\\s*,\\s*"
-    + "(?:\\2\\.id\\s*===|[^,)]*===\\s*\\2\\.id\\b)", 'g');
+    + `(?:\\2\\.id\\s*===\\s*${route}|${route}\\s*===\\s*\\2\\.id)`
+    + "\\s*\\)", 'g');
   for (const match of code.matchAll(iterate)) {
     if (selectorContextMatches(match[1], tag, ancestors)) return true;
   }
@@ -711,28 +723,136 @@ export function parseRenderedSections(html, css = '', js = '') {
 // assignment in the same scope overwrites an earlier one; an
 // assignment in a separate handler scope, such as the adopted
 // loading skeleton, does not overwrite the board render scope.
-// Cross-scope execution order cannot be proven statically and
-// stays a named limit of this proof.
+// Each range records how it can be reached: a name it is bound
+// to, whether it is passed inline as a callback, stored on an
+// object, exported, or immediately invoked. Cross-scope
+// execution order among reachable scopes cannot be proven
+// statically and stays a named limit of this proof, but a scope
+// nothing can reach earns no proof at all.
 function functionRanges(code) {
   const ranges = [];
   const patterns = [
-    /function\s*[A-Za-z_$]*\s*\([^)]*\)\s*\{/g,
-    /(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/g,
+    /(?:async\s+)?function\s*([A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{/g,
+    /(?:\((?:[^()]|\([^()]*\))*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/g,
+    new RegExp(
+      '(?:^|[{,;}])\\s*(?:static\\s+)?(?:async\\s+)?'
+      + '(?:get\\s+|set\\s+)?'
+      + '([A-Za-z_$][\\w$]*)\\s*\\([^()]*\\)\\s*\\{', 'g'),
   ];
-  for (const pattern of patterns) {
+  const keywords = new Set([
+    'if', 'for', 'while', 'switch', 'catch', 'with', 'return',
+    'typeof', 'function', 'else', 'do',
+  ]);
+  for (const [kind, pattern] of patterns.entries()) {
     for (const match of code.matchAll(pattern)) {
-      const start = match.index + match[0].length;
+      if (kind === 2 && keywords.has(match[1])) continue;
+      const bodyStart = match.index + match[0].length;
       let depth = 1;
-      let end = start;
+      let end = bodyStart;
       while (end < code.length && depth > 0) {
         if (code[end] === '{') depth += 1;
         else if (code[end] === '}') depth -= 1;
         end += 1;
       }
-      ranges.push({ start: match.index, end });
+      const before = code.slice(Math.max(0, match.index - 90),
+        match.index);
+      const assigned = new RegExp(
+        '(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)'
+        + '\\s*=\\s*(?:async\\s*)?$').exec(before)
+        || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?$/
+          .exec(before);
+      const stored = new RegExp(
+        '[A-Za-z_$][\\w$]*\\s*(?:\\?\\.)?\\.'
+        + '\\s*[A-Za-z_$][\\w$]*\\s*=\\s*(?:async\\s*)?$')
+        .test(before);
+      ranges.push({
+        start: match.index,
+        end,
+        name: match[1] || (assigned && assigned[1]) || null,
+        method: kind === 2,
+        inline: kind !== 2 && /[(,?]\s*(?:async\s*)?$/.test(before),
+        stored,
+        exported: /(?:^|[;{}])\s*export\s+(?:default\s+)?(?:async\s*)?$/
+          .test(before)
+          || new RegExp(
+            '(?:^|[;{}])\\s*export\\s+(?:const|let|var)'
+            + '\\s+[A-Za-z_$][\\w$]*\\s*=\\s*(?:async\\s*)?$')
+            .test(before),
+        invoked: /^\s*\)?\s*\(/.test(code.slice(end, end + 8))
+          && /[(,=!:]\s*(?:async\s*)?$/.test(before),
+      });
     }
   }
   return ranges;
+}
+
+// The scopes that can run, judged from live code only. Top
+// level runs. An inline callback, a stored function and an
+// immediately invoked function run when the scope containing
+// them runs. An exported function can be called from outside.
+// A named function runs when reachable code outside itself
+// references the name as a value, by calling it or passing it,
+// never merely by declaring it, keying an object with it or
+// reading a property of the same name. A never-called function
+// is dead: a good assignment inside it earns nothing beside a
+// live scope whose final assignment clears the container.
+function reachableRanges(code, ranges) {
+  const containing = (range) => {
+    let best = null;
+    for (const other of ranges) {
+      if (other !== range && range.start >= other.start
+        && range.start < other.end
+        && (!best || other.end - other.start < best.end - best.start)) {
+        best = other;
+      }
+    }
+    return best;
+  };
+  const reachable = new Set();
+  const referenced = (range) => {
+    if (!range.name) return false;
+    const chars = code.split('');
+    for (const other of ranges) {
+      if (other === range || !reachable.has(other)) {
+        for (let i = other.start; i < other.end; i += 1) chars[i] = ' ';
+      }
+    }
+    const text = chars.join('');
+    const esc = range.name.replace(/\$/g, '\\$');
+    const pattern = new RegExp(`\\b${esc}\\b`, 'g');
+    for (const match of text.matchAll(pattern)) {
+      const before = text.slice(Math.max(0, match.index - 24),
+        match.index);
+      const after = text.slice(match.index + range.name.length,
+        match.index + range.name.length + 8);
+      if (range.method && /\.\s*$/.test(before)
+        && /^\s*\(/.test(after)) return true;
+      if (/\.\s*$/.test(before)
+        || /function\s*$/.test(before)
+        || /(?:const|let|var)\s*$/.test(before)
+        || /^\s*:(?!:)/.test(after)
+        || /^\s*=(?![=>])/.test(after)) continue;
+      return true;
+    }
+    return false;
+  };
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const range of ranges) {
+      if (reachable.has(range)) continue;
+      const parent = containing(range);
+      const parentRuns = !parent || reachable.has(parent);
+      if (range.exported
+        || (parentRuns && (range.inline || range.stored
+          || range.invoked))
+        || referenced(range)) {
+        reachable.add(range);
+        grew = true;
+      }
+    }
+  }
+  return reachable;
 }
 
 // Every right-hand side assigned into a named container, read
@@ -742,6 +862,7 @@ function functionRanges(code) {
 // read and a dead empty label is not a renderer.
 function containerAssignments(code, ids) {
   const ranges = functionRanges(code);
+  const reachable = reachableRanges(code, ranges);
   const scopeAt = (index) => {
     let best = null;
     for (const range of ranges) {
@@ -750,7 +871,8 @@ function containerAssignments(code, ids) {
         best = range;
       }
     }
-    return best ? best.start : 0;
+    if (!best) return 0;
+    return reachable.has(best) ? best.start : -1;
   };
   const pattern = new RegExp(
     `(?:\\$\\(\\s*['"](?:${ids})['"]\\s*\\)`
@@ -775,13 +897,15 @@ function containerAssignments(code, ids) {
   return sides;
 }
 
-// The final assignment into a container in each execution
-// scope. Only that assignment stands in its scope, so a good
-// assignment overwritten by an empty string in the same scope
-// earns nothing, for featured and adopted alike.
+// The final assignment into a container in each reachable
+// execution scope. Only that assignment stands in its scope,
+// so a good assignment overwritten by an empty string in the
+// same scope earns nothing, for featured and adopted alike,
+// and an assignment in a dead scope stands nowhere.
 function finalContainerAssignments(code, ids) {
   const byScope = new Map();
   for (const entry of containerAssignments(code, ids)) {
+    if (entry.scope < 0) continue;
     byScope.set(entry.scope, entry.side);
   }
   return [...byScope.values()];
@@ -942,6 +1066,41 @@ function bodyStatements(body) {
   return statements.map((stmt) => stmt.trim()).filter(Boolean);
 }
 
+// The destructured fields that name the featured rows. Any
+// other field, however it is renamed locally, is an unrelated
+// value and earns no tied path.
+const TIED_FIELDS = new Set(['slips', 'featured12', 'featuredSlips']);
+
+// Split destructuring parts into the locals that name tied
+// fields and the locals that do not, so an unrelated field can
+// also untie a local it shadows. Nested destructuring and rest
+// locals fail closed as untied.
+function destructuredLocals(parts) {
+  const tiedLocals = [];
+  const untiedLocals = [];
+  for (const raw of String(parts).split(',')) {
+    const part = raw.trim();
+    if (!part) continue;
+    const colon = part.indexOf(':');
+    const field = (colon >= 0 ? part.slice(0, colon) : part)
+      .trim().split('=')[0].trim();
+    const local = (colon >= 0 ? part.slice(colon + 1) : part)
+      .trim().split('=')[0].trim();
+    if (!/^[A-Za-z_$][\w$]*$/.test(local)) continue;
+    if (TIED_FIELDS.has(field)) tiedLocals.push(local);
+    else untiedLocals.push(local);
+  }
+  return { tiedLocals, untiedLocals };
+}
+
+function untieLocal(tied, local) {
+  for (const path of [...tied]) {
+    if (path === local || path.startsWith(`${local}.`)) {
+      tied.delete(path);
+    }
+  }
+}
+
 // The row paths a renderer parameter names. The caller passes
 // the featured section, so the parameter itself, its slips and
 // its nested featured section are the featured rows; a
@@ -949,15 +1108,14 @@ function bodyStatements(body) {
 // Any other array in the body is unrelated and earns no path.
 function initialTiedPaths(params) {
   const tied = new Set();
-  const first = String(params || '').split(',')[0].trim()
-    .replace(/^\.\.\./, '').split('=')[0].trim();
-  if (first.startsWith('{')) {
-    for (const part of first.replace(/^\{|\}$/g, '').split(',')) {
-      const local = part.split(':').pop().trim().split('=')[0].trim();
-      if (/^[A-Za-z_$][\w$]*$/.test(local)) {
-        tied.add(local);
-        tied.add(`${local}.slips`);
-      }
+  const text = String(params || '').trim().replace(/^\.\.\./, '');
+  const first = text.split(',')[0].trim().split('=')[0].trim();
+  if (text.startsWith('{')) {
+    const close = text.indexOf('}');
+    const inner = close >= 0 ? text.slice(1, close) : text.slice(1);
+    for (const local of destructuredLocals(inner).tiedLocals) {
+      tied.add(local);
+      tied.add(`${local}.slips`);
     }
     return tied;
   }
@@ -987,25 +1145,51 @@ function isTiedExpression(expr, tied) {
 
 // A local alias of the tied rows joins the tied set, so
 // const slips = featured.slips keeps the guard and the map
-// tied to the featured rows through the alias.
+// tied to the featured rows through the alias. The reverse
+// also holds: a declaration or reassignment that binds a local
+// to an untied expression, or destructures an unrelated field
+// into it, drops that local from the tied set, so guarding and
+// mapping the reassigned name earns nothing.
 function learnAlias(stmt, tied) {
-  const destructured = /^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*([\s\S]+?);?$/
-    .exec(stmt);
-  if (destructured && isTiedExpression(destructured[2], tied)) {
-    for (const part of destructured[1].split(',')) {
-      const local = part.split(':').pop().trim().split('=')[0].trim();
-      if (/^[A-Za-z_$][\w$]*$/.test(local)) {
+  const destructured = new RegExp(
+    '^(?:const|let|var)?\\s*\\(?\\s*\\{([^}]*)\\}'
+    + '\\s*=\\s*([\\s\\S]+?);?\\)?$').exec(stmt);
+  if (destructured && /^(?:const|let|var|\()/.test(stmt)) {
+    const { tiedLocals, untiedLocals } =
+      destructuredLocals(destructured[1]);
+    const sourceTied = isTiedExpression(destructured[2], tied);
+    for (const local of untiedLocals) untieLocal(tied, local);
+    for (const local of tiedLocals) {
+      if (sourceTied) {
         tied.add(local);
         tied.add(`${local}.slips`);
+      } else {
+        untieLocal(tied, local);
       }
     }
     return true;
   }
-  const alias = /^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+?);?$/
+  const declared = /^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+?);?$/
     .exec(stmt);
-  if (alias && isTiedExpression(alias[2], tied)) {
-    tied.add(alias[1]);
-    tied.add(`${alias[1]}.slips`);
+  const reassigned = declared ? null
+    : new RegExp(
+      '^([A-Za-z_$][\\w$]*)\\s*'
+      + '(\\+=|-=|\\*=|\\/=|%=|\\|\\|=|&&=|\\?\\?=|=(?![=>]))'
+      + '\\s*([\\s\\S]+?);?$').exec(stmt);
+  const alias = declared
+    ? { local: declared[1], expr: declared[2], plain: true }
+    : reassigned && {
+      local: reassigned[1],
+      expr: reassigned[3],
+      plain: reassigned[2] === '=',
+    };
+  if (alias) {
+    if (alias.plain && isTiedExpression(alias.expr, tied)) {
+      tied.add(alias.local);
+      tied.add(`${alias.local}.slips`);
+    } else {
+      untieLocal(tied, alias.local);
+    }
     return true;
   }
   return false;
@@ -1118,16 +1302,17 @@ function isRowsBranch(expr, code) {
   return false;
 }
 
-// A renderer is bound only when the final assignment in its
-// scope renders rows on the non-empty path and shows the named
+// A renderer is bound only when the final assignment in a
+// reachable scope renders rows on the non-empty path and shows the named
 // empty state on the empty path and nowhere else: either the
 // assignment itself is a length ternary on the featured rows
 // with the render call on the rows side and the empty state on
 // the empty side, or it plainly calls a defined renderer whose
 // reachable tied paths do both. A conversion beside an
 // unconditional empty label, a guard on an unrelated array,
-// dead code after an early return, and a later overwrite in the
-// same scope all earn nothing.
+// dead code after an early return, a good assignment in a dead
+// scope, and a later overwrite in the same scope all earn
+// nothing.
 export function featuredRendererBound(js) {
   const code = maskJsLiterals(js);
   return finalContainerAssignments(code, 'featured12|featuredSlips')
@@ -1153,10 +1338,11 @@ export function featuredRendererBound(js) {
 }
 
 // The adopted renderer is bound only when the final assignment
-// in a scope into the board slips container itself renders the
-// board51 rows through a call taking them. A conditional empty
-// string beside a bare board51 word, and a later overwrite in
-// the same scope, earn nothing.
+// in a reachable scope into the board slips container itself
+// renders the board51 rows through a call taking them. A
+// conditional empty string beside a bare board51 word, a good
+// assignment in a dead scope, and a later overwrite in the
+// same scope, earn nothing.
 export function adoptedRendererBound(js) {
   const code = maskJsLiterals(js);
   return finalContainerAssignments(code, 'boardSlips')
