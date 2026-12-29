@@ -263,25 +263,17 @@ class TestStageRunChainD70(unittest.TestCase):
             run_dir = os.path.join(tmp, "run-2026-12-02")
             os.makedirs(run_dir)
             stage_run_chain.stage_chain(run_dir, FILES)
-            census = {"board_date": "2026-12-02",
-                      "generation_id": "regen-2026-12-02",
-                      "queried": 0, "answered": 0, "accepted": 0,
-                      "joined": 0, "consumed": 0, "rejected": 0,
-                      "pending": 0, "unavailable": 0, "expired": 0,
-                      "stop_reason": None, "structured_present": []}
-            with open(os.path.join(
-                    run_dir, "aimode_enrichment_census.json"),
-                    "w", encoding="utf-8") as fh:
-                json.dump(census, fh)
-            with open(os.path.join(run_dir, "aimode_owner_job.json"),
-                      "w", encoding="utf-8") as fh:
-                json.dump({"board_date": "2026-12-02",
-                           "generation_id": "regen-2026-12-02",
-                           "tasks": []}, fh)
-            with open(os.path.join(
-                    run_dir, "aimode_owner_answers.json"),
-                    "w", encoding="utf-8") as fh:
-                json.dump({}, fh)
+            # Positive ready fixture, not a proven empty zero
+            # census: the hard gate now requires acquired
+            # fixture coverage bound to its events packet, so
+            # the staged run carries that record with the same
+            # board date and generation this test names. The
+            # gate itself is unchanged and still blocks pending.
+            sys.path.insert(
+                0, os.path.dirname(os.path.abspath(__file__)))
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(run_dir, board_date="2026-12-02",
+                             generation_id="regen-2026-12-02")
             proc = _import_in_dir(
                 "from aimode_enrichment_owner import hard_gate; "
                 "gate = hard_gate('.'); "

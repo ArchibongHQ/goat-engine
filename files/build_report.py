@@ -7106,6 +7106,12 @@ def main(argv=None):
                          "delivery evidence so rep-build / "
                          "rep-deliver / wa-deliver PENDINGs close "
                          "on the rebuilt report, never stale")
+    ap.add_argument("--date", default=None,
+                    help="expected board date for the hard AI "
+                         "Mode enrichment gate")
+    ap.add_argument("--generation", default=None,
+                    help="expected generation for the hard AI "
+                         "Mode enrichment gate")
     ap.add_argument("--board-type",
                     choices=("main", "remaining-fixtures", "early"),
                     default="main",
@@ -7138,7 +7144,9 @@ def main(argv=None):
     # named and writes no report or slips. No degraded
     # proceed and no partial fixture set.
     from aimode_enrichment_owner import hard_gate
-    _gate = hard_gate(BASE)
+    _gate = hard_gate(
+        BASE, expected_board_date=args.date,
+        expected_generation_id=args.generation)
     if not _gate["ready"]:
         print("WITHHELD: hard AI Mode enrichment gate blocks "
               "board production: %s"

@@ -511,6 +511,14 @@ class _EarlyDriverCase(unittest.TestCase):
         os.makedirs(cls.tmpdir)
         shutil.copy(DEC02_EVENTS,
                     os.path.join(cls.run_dir, "early_events.json"))
+        # Hard gate fixture: the early driver now fails closed
+        # without a ready AI Mode enrichment record, so the
+        # staged run carries the positive ready fixture. The
+        # gate itself is unchanged.
+        sys.path.insert(0, HERE)
+        from hard_gate_fixture import write_ready_gate
+        write_ready_gate(cls.run_dir, board_date="2026-12-02",
+                         generation_id="gen1")
         if cls.SEED_STORY_FOR is not None:
             os.makedirs(os.path.join(cls.run_dir, "early_story"))
             with open(os.path.join(cls.run_dir, "early_story",

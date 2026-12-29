@@ -212,6 +212,8 @@ NO_BET_REASONS = {
                       "survive calibrated pricing.",
     "data_honesty_gate": "Data was thin or the data scores disagreed.",
     "odds_check_gate": "No fresh odds check on the shipped market.",
+    "hard_gate_withheld": "AI Mode enrichment was not complete, "
+                          "so no pick was made.",
 }
 
 

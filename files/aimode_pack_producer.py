@@ -101,7 +101,7 @@ def _load_events(events_path):
             "events packet holds zero fixtures: %r, refusing to "
             "write a pack on an empty universe" % (events_path,))
     return events, hashlib.sha256(raw).hexdigest(), \
-        len(fixture_ids)
+        sorted(fixture_ids)
 
 
 def _default_builder(events, board_date, run_dir):
@@ -129,7 +129,8 @@ def produce_pack(run_dir, board_date, generation, events_path=None,
         raise ValueError("board date and generation are required")
     events_path = events_path or os.path.join(run_dir, EVENTS_NAME)
     out_path = out_path or os.path.join(run_dir, PACK_NAME)
-    events, digest, fixture_count = _load_events(events_path)
+    events, digest, fixture_ids = _load_events(events_path)
+    fixture_count = len(fixture_ids)
     builder = pack_builder or _default_builder
     pack = builder(events, board_date, run_dir)
     if not isinstance(pack, dict):
@@ -151,6 +152,7 @@ def produce_pack(run_dir, board_date, generation, events_path=None,
         "events_file": os.path.basename(events_path),
         "events_sha256": digest,
         "fixture_count": fixture_count,
+        "fixture_ids": fixture_ids,
         "tier_queries": tier_counts,
         "total_queries": total,
         "task_count": len(tasks),

@@ -159,6 +159,11 @@ class PlaceholderSplitTest(unittest.TestCase):
                 json.dump({"verdicts": [
                     {"eventId": "sr:match:9601"},
                     {"eventId": "sr:match:9602"}]}, fh)
+            sys.path.insert(
+                0, os.path.dirname(os.path.abspath(__file__)))
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(run, board_date="2026-12-24",
+                             generation_id="gen1")
             summary = msb.main(run)
             self.assertEqual(summary["fixtures"], 56)
             self.assertEqual(summary["early_excluded"], 2)

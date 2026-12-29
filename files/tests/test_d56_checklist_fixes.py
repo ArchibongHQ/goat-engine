@@ -305,9 +305,23 @@ class TestXgPrepManifestAlwaysWritten(unittest.TestCase):
         self.assertIn("1 chunk", saved["failure"])
 
 
+
+def _write_ready_gate(folder):
+    """Ready hard gate record, lane 6035 positive fixture.
+
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-02", generation_id="gen1")
+
 class TestStoryStashMerge(unittest.TestCase):
     def test_stash_merges_early_only_verdicts(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1), _packet_event(2), _packet_event(3)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -338,6 +352,7 @@ class TestStoryStashMerge(unittest.TestCase):
 
     def test_no_stash_is_noop(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -350,6 +365,7 @@ class TestStoryStashMerge(unittest.TestCase):
 
     def test_stale_run_date_stash_not_merged(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -371,6 +387,7 @@ class TestStoryStashMerge(unittest.TestCase):
         # pass's output) survives the main run with its early-only
         # verdict intact — the 9 Dec off-by-one, replayed.
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events_path = os.path.join(d, "events.json")
             with open(events_path, "w") as f:
                 json.dump([_packet_event(1), _packet_event(2)], f)

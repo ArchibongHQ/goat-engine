@@ -66,7 +66,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_item4_v6.py:41 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item5_scoring.py:424 | live BetExplorer page not saved in /tmp/item5probe | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_lane123_release_review_20261225.py:663 | home repository checkout absent | UNKNOWN | UNKNOWN | The home repository checkout is present, so the suite directory resolution check runs instead of skipping |
-| files/tests/test_lane64_generation_servy_nested.py:257 | 24 December run folder is not present | UNKNOWN | UNKNOWN | The 24 December 2026 run folder is present, so the generation identity check runs on that board instead of skipping |
+| files/tests/test_lane64_generation_servy_nested.py:253 | 24 December run folder is not present | UNKNOWN | UNKNOWN | The 24 December 2026 run folder is present, so the generation identity check runs on that board instead of skipping |
 | files/tests/test_ne16_merge_margin.py:266 | real run files not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_ne18_checklist_regen.py:386 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_ne18_checklist_regen.py:399 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -85,20 +85,20 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_rank_key_fix.py:137 | evidence absent under {base} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:190 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
 | files/tests/test_rating_rules.py:203 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
-| files/tests/test_story_selector.py:267 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:416 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:464 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:518 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:554 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:558 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:574 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:578 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:600 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:604 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:1163 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:1173 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:1295 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_story_selector.py:1316 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:280 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:429 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:477 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:531 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:567 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:571 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:587 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:591 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:613 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:617 | Holstein Kiel fixture not on the 1 Dec board | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:1177 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:1187 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:1309 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_story_selector.py:1330 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_suite_gate_red_log_20261224.py:160 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
 | files/tests/test_suite_gate_red_log_20261224.py:255 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
 | files/tests/test_suite_gate_red_log_20261224.py:269 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |

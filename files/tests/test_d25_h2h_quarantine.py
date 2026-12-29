@@ -155,7 +155,7 @@ class TestChindiaCase(unittest.TestCase):
         meetings = [_meeting(9000 + i, 2026, 11, 25 - i, 6, 5)
                     for i in range(8)]
         event, fd_row, last5, enr = _packet_with_h2h(_envelope(meetings))
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertTrue(v["thin_data"])
 

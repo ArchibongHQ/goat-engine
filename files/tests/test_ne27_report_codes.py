@@ -152,22 +152,19 @@ def events_for(verdicts):
 
 
 def _write_hard_gate_ready(folder):
-    """Ready hard AI Mode enrichment gate record for fixtures.
+    """Ready hard gate record, lane 6035 positive fixture.
 
-    Test-change-reason lane 6009: board entry refuses without
-    enrichment for all acquired fixtures, so report fixtures
-    carry a proven-empty census and owner job.
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
     """
-    census = {"queried": 0, "answered": 0, "accepted": 0,
-              "joined": 0, "consumed": 0, "rejected": 0,
-              "pending": 0, "unavailable": 0, "expired": 0,
-              "stop_reason": None, "structured_present": []}
-    for name, payload in (
-            ("aimode_enrichment_census.json", census),
-            ("aimode_owner_job.json", {"tasks": []}),
-            ("aimode_owner_answers.json", {})):
-        with open(os.path.join(folder, name), "w") as handle:
-            json.dump(payload, handle)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-01",
+                     generation_id="gen1")
+
+
 class BuildSlipsStandingCodeCase(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)

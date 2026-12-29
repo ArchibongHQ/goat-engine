@@ -21,6 +21,15 @@ from math import exp, factorial
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
 BASE = os.environ.get("GOAT_RUN_DIR", '/home/hatch/workspace/daily-runs/2026-12-02')
+# Hard gate first, Peter 29 Dec 2026: no analysis without AI
+# Mode enrichment for all acquired fixtures. Missing or
+# pending enrichment fails closed before batch data loads.
+from aimode_enrichment_owner import require_hard_gate
+try:
+    require_hard_gate(BASE, "analysis")
+except ValueError as _gate_error:
+    print("WITHHELD: %s" % _gate_error)
+    sys.exit(2)
 P = json.load(open(f'{BASE}/analysis_results/batch_6_packets.json'))
 B6 = json.load(open(f'{BASE}/analysis_batches/batch_6.json'))
 ORDER = B6['eventIds']

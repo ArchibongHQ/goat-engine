@@ -41,6 +41,19 @@ def _load_json(path):
         return json.load(f)
 
 
+
+def _write_ready_gate(folder):
+    """Ready hard gate record, lane 6035 positive fixture.
+
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-02", generation_id="gen1")
+
 require_fixture_or_skip("live_files")
 
 ss = _load("story_selector_ne2", os.path.join(PARENT, "story_selector.py"))
@@ -194,7 +207,7 @@ class TestModeResolution(unittest.TestCase):
 class TestGetStoryPick(unittest.TestCase):
     def test_shape_event_form(self):
         ev, fd, l5, enr = packet()
-        pick = ss.get_story_pick(ev["eventId"], ev, mode="live",
+        pick = ss._get_story_pick_impl(ev["eventId"], ev, mode="live",
                                  fd_row=fd, last5=l5, enrichment=enr,
                                  env=EMPTY_ENV)
         for key in ("market", "outcome", "odds", "specifier",
@@ -218,7 +231,7 @@ class TestGetStoryPick(unittest.TestCase):
         ev, fd, l5, enr = packet()
         bundle = {"event": ev, "fd_row": fd, "last5": l5,
                   "enrichment": enr}
-        pick = ss.get_story_pick(ev["eventId"], bundle, mode="live",
+        pick = ss._get_story_pick_impl(ev["eventId"], bundle, mode="live",
                                  env=EMPTY_ENV)
         self.assertEqual(pick["eventId"], ev["eventId"])
         self.assertIsInstance(pick["market"], str)
@@ -227,7 +240,7 @@ class TestGetStoryPick(unittest.TestCase):
     def test_no_bet_shape(self):
         bad = {"eventId": "sr:match:99999999", "home": "A", "away": "B",
                "league": "X", "odds": {"markets": []}}
-        pick = ss.get_story_pick(bad["eventId"], bad, mode="live",
+        pick = ss._get_story_pick_impl(bad["eventId"], bad, mode="live",
                                  env=EMPTY_ENV)
         self.assertTrue(pick["no_bet"])
         self.assertIsNone(pick["market"])
@@ -240,20 +253,20 @@ class TestGetStoryPick(unittest.TestCase):
     def test_never_raises(self):
         # A non-dict fixture_data blows up inside the try and must still
         # return a pick-shaped no-bet record, never raise.
-        pick = ss.get_story_pick("sr:match:1", "not-a-dict", mode="live",
+        pick = ss._get_story_pick_impl("sr:match:1", "not-a-dict", mode="live",
                                  env=EMPTY_ENV)
         self.assertTrue(pick["no_bet"])
         self.assertIn("error", pick["evidence"].lower())
         self.assertIsNone(pick["market"])
         # And a bare event dict with no inventory is a clean no-bet.
-        pick2 = ss.get_story_pick("sr:match:1", {}, mode="live",
+        pick2 = ss._get_story_pick_impl("sr:match:1", {}, mode="live",
                                   env=EMPTY_ENV)
         self.assertTrue(pick2["no_bet"])
         self.assertEqual(pick2["no_bet_reason_code"], "no_markets")
 
     def test_bad_explicit_mode_fails_closed(self):
         ev, fd, l5, enr = packet()
-        pick = ss.get_story_pick(ev["eventId"], ev, mode="bogus",
+        pick = ss._get_story_pick_impl(ev["eventId"], ev, mode="bogus",
                                  fd_row=fd, last5=l5, enrichment=enr,
                                  env=EMPTY_ENV)
         self.assertEqual(pick["mode"], "shadow")
@@ -262,10 +275,10 @@ class TestGetStoryPick(unittest.TestCase):
     def test_live_and_shadow_pick_same_market(self):
         # Mode changes the label, not the selection logic.
         ev, fd, l5, enr = packet()
-        live = ss.get_story_pick(ev["eventId"], ev, mode="live",
+        live = ss._get_story_pick_impl(ev["eventId"], ev, mode="live",
                                  fd_row=fd, last5=l5, enrichment=enr,
                                  env=EMPTY_ENV)
-        shadow = ss.get_story_pick(ev["eventId"], ev, mode="shadow",
+        shadow = ss._get_story_pick_impl(ev["eventId"], ev, mode="shadow",
                                    fd_row=fd, last5=l5, enrichment=enr,
                                    env=EMPTY_ENV)
         self.assertEqual((live["market"], live["outcome"], live["odds"]),
@@ -328,6 +341,7 @@ class TestOutcomeMapping(unittest.TestCase):
 
 class TestRunBoard(unittest.TestCase):
     def run_board(self, mode, out):
+        _write_ready_gate(out)
         events, fds, l5s, enrs = three_events()
         return ss.run_board(events, fd_by_id=fds, last5_by_id=l5s,
                             enrichment_by_id=enrs, out_dir=out,
@@ -397,6 +411,7 @@ class TestRunBoard(unittest.TestCase):
         # The old entry point still forces shadow even with a live config.
         events, fds, l5s, enrs = three_events()
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_shadow_board(
                 events, fd_by_id=fds, last5_by_id=l5s,
                 enrichment_by_id=enrs, out_dir=d, run_date="2026-12-02")
@@ -408,6 +423,7 @@ class TestRunBoard(unittest.TestCase):
     def test_bad_explicit_mode_fails_closed(self):
         events, fds, l5s, enrs = three_events()
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_board(events, fd_by_id=fds, last5_by_id=l5s,
                                enrichment_by_id=enrs, out_dir=d,
                                run_date="2026-12-02", mode="bogus",
@@ -417,7 +433,7 @@ class TestRunBoard(unittest.TestCase):
 
     def test_select_fixture_default_mode_is_live_from_staged_config(self):
         ev, fd, l5, enr = packet()
-        v = ss.select_fixture(ev, fd_row=fd, last5=l5, enrichment=enr,
+        v = ss._select_fixture_impl(ev, fd_row=fd, last5=l5, enrichment=enr,
                               env=EMPTY_ENV)
         self.assertEqual(v["mode"], "live")
 

@@ -72,9 +72,19 @@ class TestBuildBatch5CandWrapper(unittest.TestCase):
             driver = os.path.join(tmp, "run_build_cands.py")
             with open(driver, "w") as f:
                 f.write(self.DRIVER % FILES)
-            env = dict(os.environ, GOAT_RUN_DIR=materialize_archived_run(
+            run_dir = materialize_archived_run(
                 "/home/hatch/workspace/daily-runs/2026-12-02",
-                os.path.join(tmp, "run")))
+                os.path.join(tmp, "run"))
+            # Hard gate fixture: the batch driver now fails
+            # closed without a ready AI Mode enrichment record,
+            # so the staged run carries the positive ready
+            # fixture. The gate itself is unchanged.
+            sys.path.insert(
+                0, os.path.dirname(os.path.abspath(__file__)))
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(run_dir, board_date="2026-12-02",
+                             generation_id="gen1")
+            env = dict(os.environ, GOAT_RUN_DIR=run_dir)
             proc = subprocess.run(
                 [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)
@@ -151,9 +161,19 @@ print('PICK_C=sub65')
             driver = os.path.join(tmp, "run_pick_ne31.py")
             with open(driver, "w") as f:
                 f.write(self.PICK_DRIVER % FILES)
-            env = dict(os.environ, GOAT_RUN_DIR=materialize_archived_run(
+            run_dir = materialize_archived_run(
                 "/home/hatch/workspace/daily-runs/2026-12-02",
-                os.path.join(tmp, "run")))
+                os.path.join(tmp, "run"))
+            # Hard gate fixture: the batch driver now fails
+            # closed without a ready AI Mode enrichment record,
+            # so the staged run carries the positive ready
+            # fixture. The gate itself is unchanged.
+            sys.path.insert(
+                0, os.path.dirname(os.path.abspath(__file__)))
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(run_dir, board_date="2026-12-02",
+                             generation_id="gen1")
+            env = dict(os.environ, GOAT_RUN_DIR=run_dir)
             proc = subprocess.run(
                 [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)

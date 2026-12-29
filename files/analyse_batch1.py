@@ -20,6 +20,15 @@ import independent_lambda as _il  # F6: independent lambda (flagged OFF by defau
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
 BASE = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-02")
+# Hard gate first, Peter 29 Dec 2026: no analysis without AI
+# Mode enrichment for all acquired fixtures. Missing or
+# pending enrichment fails closed before batch data loads.
+from aimode_enrichment_owner import require_hard_gate
+try:
+    require_hard_gate(BASE, "analysis")
+except ValueError as _gate_error:
+    print("WITHHELD: %s" % _gate_error)
+    sys.exit(2)
 BATCH = json.load(open(os.path.join(BASE, "analysis_batches/batch_1.json")))
 IDS = BATCH["eventIds"]
 FIX = {f["eventId"]: f for f in BATCH["fixtures"]}

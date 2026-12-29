@@ -49,6 +49,14 @@ def _stage_run(tmp, markets):
     json.dump({"blocks": {}}, open(os.path.join(run, "football_data.json"), "w"))
     json.dump({}, open(os.path.join(run, "msport_comparison.json"), "w"))
     json.dump({}, open(os.path.join(run, "coverage.json"), "w"))
+    # Hard gate fixture: build_batch5 now fails closed without
+    # a ready AI Mode enrichment record, so the staged run
+    # carries the positive ready fixture for this fixture.
+    # The gate itself is unchanged.
+    sys.path.insert(0, HERE)
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(run, board_date="2026-12-10",
+                     generation_id="gen1", event_id=EID)
     return run
 
 

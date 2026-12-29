@@ -36,6 +36,19 @@ ss = _load("story_selector", os.path.join(PARENT, "story_selector.py"))
 sv = _load("story_validator", os.path.join(PARENT, "story_validator.py"))
 
 
+
+def _write_ready_gate(folder):
+    """Ready hard gate record, lane 6035 positive fixture.
+
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-02", generation_id="gen1")
+
 def full_enriched_packet(home_goals=1.6, away_goals=1.1, **over):
     """A FULL enriched packet: every field the live pipeline attaches.
 
@@ -213,7 +226,7 @@ def full_enriched_packet(home_goals=1.6, away_goals=1.1, **over):
 
 def select_full(**over):
     event, fd_row, last5, enrichment = full_enriched_packet(**over)
-    return ss.select_fixture(event, fd_row=fd_row, last5=last5,
+    return ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                              enrichment=enrichment)
 
 
@@ -584,7 +597,7 @@ class TestLadderWiring(unittest.TestCase):
                         mk["outcomes"][label] = 1.30  # deeper rung shorter
         _bl, refused, _g = ss.price_ladders_for_event(bad)
         self.assertIn("Corners - Over/Under", refused)
-        v = ss.select_fixture(bad)
+        v = ss._select_fixture_impl(bad)
         self.assertFalse(v.get("fallback"), v.get("fallback_error"))
         corners_legs = [l for l in v.get("legs") or []
                         if l.get("market") == "Total Corners"]
@@ -602,7 +615,7 @@ class TestLadderWiring(unittest.TestCase):
                    if e.get("eventId") == "sr:match:76314458"), None)
         if ev is None:
             self.skipTest("Holstein Kiel fixture not on the 1 Dec board")
-        v = ss.select_fixture(ev)
+        v = ss._select_fixture_impl(ev)
         self.assertFalse(v.get("fallback"))
         seen = False
         for leg in v.get("legs") or []:
@@ -654,7 +667,7 @@ class TestOverOnlyLine(unittest.TestCase):
             self.assertAlmostEqual(row["p_fair_over"], chained[9.5],
                                    delta=0.02)
         self.assertNotEqual(row["p_fair_over"], 0.5)
-        v = ss.select_fixture(ev)
+        v = ss._select_fixture_impl(ev)
         leg95 = [l for l in v.get("legs") or []
                  if l.get("market") == "Total Corners"
                  and l.get("line") == 9.5]
@@ -670,7 +683,7 @@ class TestOverOnlyLine(unittest.TestCase):
         for _key, row in by_line.items():
             self.assertFalse(row["absolute_probability"])
             self.assertIsNone(row["p_fair_over"])
-        v = ss.select_fixture(ev)
+        v = ss._select_fixture_impl(ev)
         self.assertFalse(v.get("fallback"), v.get("fallback_error"))
         for leg in v.get("legs") or []:
             if leg.get("market") == "Total Corners":
@@ -729,7 +742,7 @@ class TestSelection(unittest.TestCase):
             event, fd_row, last5, enr = full_enriched_packet(
                 home_goals=hg, away_goals=ag)
             event["eventId"] = "sr:match:3000%04d" % i
-            v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+            v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                                   enrichment=enr)
             self.assertFalse(v.get("fallback"), v.get("fallback_error"))
             sel = v.get("selection")
@@ -755,7 +768,7 @@ class TestSelection(unittest.TestCase):
             "xg": 32.0, "xg_conceded": 16.0, "played": 16}
         event["external"]["fotmob"]["xg_away"] = {
             "xg": 28.8, "xg_conceded": 19.2, "played": 16}
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertGreater(v["mu_total"], 2.90)
         self.assertEqual(v["selection"]["direction"], "over")
@@ -824,7 +837,7 @@ class TestSelection(unittest.TestCase):
         event, fd_row, last5, enr = full_enriched_packet()
         enr2 = dict(enr)
         enr2.pop("half_timeline", None)
-        v2 = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v2 = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                                enrichment=enr2)
         self.assertFalse(v2["half_timeline_available"])
         self.assertIsNone(v2["raw_half_rates"])
@@ -856,7 +869,7 @@ class TestSelection(unittest.TestCase):
         # The pivot leg competes on combined score and may lose to
         # another story -- the pivot itself is asserted at leg level.
         event, fd_row, last5, enr = self._pivot_packet()
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertLessEqual(v["mu_total"], 2.20)
         self.assertGreaterEqual(v["goal_diff"], 0.90)
@@ -880,7 +893,7 @@ class TestSelection(unittest.TestCase):
         # No AH market at all: the fixture falls to the next story by
         # combined score, never to an Under.
         event, fd_row, last5, enr = self._pivot_packet(with_ah=False)
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertLessEqual(v["mu_total"], 2.20)
         self.assertEqual(v["selection"]["direction"], "over")
@@ -974,7 +987,7 @@ class TestSelection(unittest.TestCase):
                   "kickoff_wat": "2026-12-02 20:00",
                   "odds": event["odds"], "stats": {}, "external": {},
                   "statscoverage": {}}
-        v = ss.select_fixture(event2)
+        v = ss._select_fixture_impl(event2)
         self.assertTrue(v["thin_data"])
         self.assertLess(v["data_100"], 40)
         # Full packet: data-rich.
@@ -1006,13 +1019,13 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(senior["classification"]["class"], "senior")
         event, fd_row, last5, enr = full_enriched_packet()
         event["league"] = "Premier League 2"
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertEqual(v["classification"]["class"], "development")
         self.assertFalse(v["routing"]["senior_eligible"])
         self.assertEqual(v["routing"]["slips"], ["Non-senior"])
         event["league"] = "Women World Cup"
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         self.assertEqual(v["classification"]["class"], "women_senior")
         if v["data_100"] >= 40:
@@ -1025,7 +1038,7 @@ class TestSelection(unittest.TestCase):
                "league": "Premier League", "kickoff_wat": "2026-12-02 20:00",
                "odds": {"markets": "not-a-list"}, "stats": "garbage",
                "external": None, "statscoverage": None}
-        v = ss.select_fixture(bad)
+        v = ss._select_fixture_impl(bad)
         self.assertTrue(v.get("fallback") or v.get("no_bet"))
         if v.get("fallback"):
             self.assertTrue(v.get("fallback_error"))
@@ -1036,7 +1049,7 @@ class TestSelection(unittest.TestCase):
         for i in range(5):
             e2 = copy.deepcopy(event)
             e2["eventId"] = "sr:match:6000%04d" % i
-            vs.append(ss.select_fixture(e2, fd_row=fd_row, last5=last5,
+            vs.append(ss._select_fixture_impl(e2, fd_row=fd_row, last5=last5,
                                         enrichment=enr))
         bench = ss.build_price_only_top40(vs)
         self.assertTrue(bench["never_booked"])
@@ -1056,6 +1069,7 @@ class TestShadowHarness(unittest.TestCase):
             e2["eventId"] = "sr:match:7000%04d" % i
             events.append(e2)
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_shadow_board(
                 events, fd_by_id={e["eventId"]: fd_row for e in events},
                 last5_by_id={e["eventId"]: last5 for e in events},
@@ -1194,7 +1208,7 @@ class TestStoryValidatorMutations(unittest.TestCase):
     def test_v_n1_non_senior_in_senior_slip_goes_red(self):
         event, fd_row, last5, enr = full_enriched_packet()
         event["league"] = "Premier League 2"
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         slips = {"Goals": [{"eventId": v["eventId"], "market": "Over/Under"}]}
         fails, _w = sv.check_story_rules([v], slips=slips)
@@ -1269,11 +1283,11 @@ class TestSpecifier(unittest.TestCase):
         for args in packets:
             if len(args) == 4:
                 event, fd_row, last5, enr = args
-                v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+                v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                                       enrichment=enr)
             else:
                 event, fd_row, last5, enr = args
-                v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+                v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                                       enrichment=enr)
             for leg in v.get("legs") or []:
                 self.assertIn("specifier", leg,
@@ -1295,7 +1309,7 @@ class TestSpecifier(unittest.TestCase):
             self.skipTest("1 Dec events.json not present")
         checked = 0
         for ev in events:
-            v = ss.select_fixture(ev)
+            v = ss._select_fixture_impl(ev)
             sel = v.get("selection")
             if sel is None:
                 continue
@@ -1320,7 +1334,7 @@ class TestSpecifier(unittest.TestCase):
              "outcomes": {"Home": 1.80, "Draw": 3.60, "Away": 4.50}},
             {"name": "Over/Under", "status": 0,
              "outcomes": {"Over 2.5": 1.90, "Under 2.5": 1.90}}]}
-        v = ss.select_fixture(ev)
+        v = ss._select_fixture_impl(ev)
         sel = v.get("selection")
         self.assertIsNotNone(sel, "fallback produced no selection")
         self.assertIn("specifier", sel, "fallback selection: %r" % (sel,))

@@ -5987,7 +5987,7 @@ def attach_priced_legs(verdict, event=None):
     return verdict
 
 
-def select_fixture(event, fd_row=None, last5=None, enrichment=None,
+def _select_fixture_impl(event, fd_row=None, last5=None, enrichment=None,
                    devig_hook=None, devig_method=None, fallback_fn=None,
                    m2=None, mode=None, config=None, config_path=None,
                    env=None, engine_candidates=None,
@@ -7456,7 +7456,72 @@ def leg_to_pick(event_id, verdict):
     return base
 
 
-def get_story_pick(event_id, fixture_data, mode=None, config=None,
+def _require_gate_proof(run_dir, board_date, generation_id,
+                        proof):
+    """Bound valid proof, or run the hard gate and mint one.
+
+    A supplied proof must match the supplied run folder,
+    board date and generation exactly.
+    """
+    from aimode_enrichment_owner import (
+        HardGateProof, require_hard_gate)
+    if HardGateProof.is_valid(proof):
+        proof.verify(run_dir=run_dir, board_date=board_date,
+                     generation_id=generation_id)
+        return proof
+    if proof is not None or not run_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_gate_proof count 1")
+    gate = require_hard_gate(
+        run_dir, "analysis", expected_board_date=board_date,
+        expected_generation_id=generation_id)
+    return gate["proof"]
+
+
+def select_fixture(event, fd_row=None, last5=None, enrichment=None,
+                   run_dir=None, board_date=None,
+                   generation_id=None, _gate_proof=None, **kwargs):
+    """Deprecated direct selector entry, hard gate fenced.
+
+    Lane 6035: direct selector analysis fails closed without
+    a gate proof object minted by a ready hard gate check, or
+    a run folder whose gate is ready for the expected board
+    date and generation. Production code calls one_engine.
+    """
+    _require_gate_proof(run_dir, board_date, generation_id,
+                        _gate_proof)
+    return _select_fixture_impl(
+        event, fd_row=fd_row, last5=last5,
+        enrichment=enrichment, **kwargs)
+
+
+def get_story_pick(event_id, fixture_data, run_dir=None,
+                   board_date=None, generation_id=None,
+                   _gate_proof=None, **kwargs):
+    """Verifier pick entry, hard gate fenced, never raises.
+
+    Without a gate proof or a ready run folder it returns the
+    no-bet pick shape with the hard gate named, and no
+    selector analysis runs.
+    """
+    try:
+        _require_gate_proof(run_dir, board_date, generation_id,
+                            _gate_proof)
+    except ValueError as exc:
+        return {"eventId": event_id, "market": None,
+                "outcome": None, "odds": None, "specifier": "",
+                "story_scores": {}, "confidence": 0.0,
+                "evidence": "Hard gate withheld (%s) -- no pick."
+                            % exc,
+                "story": None, "story_market": None, "line": None,
+                "final_p": None, "mode": "shadow", "fallback": False,
+                "no_bet": True,
+                "no_bet_reason_code": "hard_gate_withheld"}
+    return _get_story_pick_impl(event_id, fixture_data, **kwargs)
+
+
+def _get_story_pick_impl(event_id, fixture_data, mode=None, config=None,
                    config_path=None, env=None, engine_candidates=None,
                    engine_final_pick=None, **select_kwargs):
     """The Goal Verifier's per-fixture interface to the second engine.
@@ -7494,7 +7559,7 @@ def get_story_pick(event_id, fixture_data, mode=None, config=None,
                 % (mode,)]
         else:
             problems = []
-        verdict = select_fixture(
+        verdict = _select_fixture_impl(
             event, fd_row=fd_row, last5=last5, enrichment=enrichment,
             mode=mode, engine_candidates=engine_candidates,
             engine_final_pick=engine_final_pick, **select_kwargs)
@@ -7758,7 +7823,7 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
               config_path=None, env=None, devig_hook=None,
               devig_method=None, fallback_fn=None, m2=None,
               summary_extra=None, engine_candidates_by_id=None,
-              engine_final_picks_by_id=None):
+              engine_final_picks_by_id=None, generation_id=None):
     """LIVE board runner (NE2): the second engine over a whole board.
 
     Resolves the mode once (explicit ``mode`` beats config; a bad
@@ -7783,6 +7848,17 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
     per fixture to select_fixture so each verdict carries its
     story_verdict handoff (and the Stage 1 flag when the final pick is
     known)."""
+    # Hard gate first, Peter 29 Dec 2026: no analysis without
+    # AI Mode enrichment for all acquired fixtures. Missing
+    # out folder fails closed before any fixture is analysed.
+    if not out_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_run_folder count 1")
+    from aimode_enrichment_owner import require_hard_gate
+    proof = require_hard_gate(
+        out_dir, "analysis", expected_board_date=run_date,
+        expected_generation_id=generation_id)["proof"]
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
@@ -7804,7 +7880,8 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
             mode=mode,
             engine_candidates=(engine_candidates_by_id or {}).get(eid),
-            engine_final_pick=(engine_final_picks_by_id or {}).get(eid))
+            engine_final_pick=(engine_final_picks_by_id or {}).get(eid),
+            _gate_proof=proof)
         v["mode_problems"] = problems
         verdicts.append(v)
         picks.append(leg_to_pick(eid, v))
@@ -7845,7 +7922,7 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
 def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
                      enrichment_by_id=None, out_dir=None, run_date=None,
                      devig_hook=None, devig_method=None, fallback_fn=None,
-                     m2=None):
+                     m2=None, generation_id=None):
     """Shadow harness (design SS7): run the selector over a whole board
     in parallel with the live v3 analysis. Picks are recorded as SHADOW
     -- never booked, never in slips, never in the report's selections
@@ -7856,6 +7933,14 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
     stays SHADOW-ONLY (calibration / backtest entry point) -- it passes
     mode="shadow" explicitly, so a live config can never leak a shadow
     run into live mode. The live entry point is run_board()."""
+    if not out_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_run_folder count 1")
+    from aimode_enrichment_owner import require_hard_gate
+    proof = require_hard_gate(
+        out_dir, "analysis", expected_board_date=run_date,
+        expected_generation_id=generation_id)["proof"]
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
@@ -7867,7 +7952,7 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
-            mode="shadow")
+            mode="shadow", _gate_proof=proof)
         v["mode"] = "shadow"
         verdicts.append(v)
     benchmark = build_price_only_top40(verdicts)
@@ -8101,6 +8186,7 @@ def main(argv=None):
                          "beside the events file when it exists")
     ap.add_argument("--out", default=".")
     ap.add_argument("--date", default=None)
+    ap.add_argument("--generation", default=None)
     ap.add_argument("--devig-method", default=None,
                     choices=[None, "oo_epc"])
     ap.add_argument("--live", action="store_true",
@@ -8116,6 +8202,14 @@ def main(argv=None):
     ap.add_argument("--no-merge-early", action="store_true",
                     help="skip the early story merge after the main run")
     args = ap.parse_args(argv)
+    from aimode_enrichment_owner import hard_gate
+    gate = hard_gate(
+        args.out, expected_board_date=args.date,
+        expected_generation_id=args.generation)
+    if not gate["ready"]:
+        print("WITHHELD: hard AI Mode enrichment gate blocks "
+              "analysis: %s" % "; ".join(gate["blockers"][:20]))
+        return 2
     with open(args.events, encoding="utf-8") as f:
         events = json.load(f)
     if isinstance(events, dict):
@@ -8248,6 +8342,7 @@ def main(argv=None):
         result = run_board(events, fd_by_id=fd, last5_by_id=last5,
                            enrichment_by_id=enr, out_dir=args.out,
                            run_date=args.date, mode=mode,
+                           generation_id=args.generation,
                            config_path=args.config,
                            devig_method=args.devig_method,
                            summary_extra={

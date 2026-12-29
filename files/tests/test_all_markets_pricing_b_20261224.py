@@ -242,7 +242,7 @@ class TestStoryArms(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.event = _event()
-        cls.verdict = ss.select_fixture(cls.event, {}, {}, {})
+        cls.verdict = ss._select_fixture_impl(cls.event, {}, {}, {})
         cls.legs = cls.verdict.get("legs") or []
         cls.ens = cls.verdict.get("evaluated_not_selected") or []
 

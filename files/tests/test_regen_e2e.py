@@ -111,25 +111,16 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "msport_comparison.json", "slips.json"):
             shutil.copy(os.path.join(PROOF, name),
                         os.path.join(run_dir, name))
-        # Hard AI Mode gate ready record, proven empty, with census
-        # and owner job generation aligned to this frozen board.
-        import json as _json
-        with open(os.path.join(
-                run_dir, "aimode_enrichment_census.json"), "w") as _f:
-            _json.dump({"board_date": "2026-12-02",
-                        "generation_id": "regen-2026-12-02", "queried": 0,
-                        "answered": 0, "accepted": 0, "joined": 0,
-                        "consumed": 0, "rejected": 0, "pending": 0,
-                        "unavailable": 0, "expired": 0,
-                        "stop_reason": None,
-                        "structured_present": []}, _f)
-        with open(os.path.join(
-                run_dir, "aimode_owner_job.json"), "w") as _f:
-            _json.dump({"board_date": "2026-12-02",
-                        "generation_id": "regen-2026-12-02", "tasks": []}, _f)
-        with open(os.path.join(
-                run_dir, "aimode_owner_answers.json"), "w") as _f:
-            _json.dump({}, _f)
+        # Positive ready fixture, not a proven empty zero
+        # census: the hard gate now requires acquired fixture
+        # coverage bound to its events packet, so this frozen
+        # board carries that record with its board date and
+        # generation. The gate itself is unchanged.
+        sys.path.insert(
+            0, os.path.dirname(os.path.abspath(__file__)))
+        from hard_gate_fixture import write_ready_gate
+        write_ready_gate(run_dir, board_date="2026-12-02",
+                         generation_id="regen-2026-12-02")
         # B6 layout: the merged report + config + the builder it imports.
         # NE31: slip_builder imports goal_verifier_story (NE25), which
         # imports goat_verifier_rederive, which imports
@@ -499,24 +490,16 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         with open(os.path.join(run_dir, "verdicts.json"), "w",
                   encoding="utf-8") as fh:
             json.dump(data, fh)
-        # Hard AI Mode gate ready record, proven empty, with census
-        # and owner job generation aligned to this frozen board.
-        with open(os.path.join(
-                run_dir, "aimode_enrichment_census.json"), "w") as fh:
-            json.dump({"board_date": "2026-12-02",
-                       "generation_id": "regen-2026-12-02", "queried": 0,
-                       "answered": 0, "accepted": 0, "joined": 0,
-                       "consumed": 0, "rejected": 0, "pending": 0,
-                       "unavailable": 0, "expired": 0,
-                       "stop_reason": None,
-                       "structured_present": []}, fh)
-        with open(os.path.join(
-                run_dir, "aimode_owner_job.json"), "w") as fh:
-            json.dump({"board_date": "2026-12-02",
-                       "generation_id": "regen-2026-12-02", "tasks": []}, fh)
-        with open(os.path.join(
-                run_dir, "aimode_owner_answers.json"), "w") as fh:
-            json.dump({}, fh)
+        # Positive ready fixture, not a proven empty zero
+        # census: the hard gate now requires acquired fixture
+        # coverage bound to its events packet, so this frozen
+        # board carries that record with its board date and
+        # generation. The gate itself is unchanged.
+        sys.path.insert(
+            0, os.path.dirname(os.path.abspath(__file__)))
+        from hard_gate_fixture import write_ready_gate
+        write_ready_gate(run_dir, board_date="2026-12-02",
+                         generation_id="regen-2026-12-02")
         proc = subprocess.run(
             [sys.executable, "build_report.py"], cwd=run_dir,
             capture_output=True, text=True, timeout=300,

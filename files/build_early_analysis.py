@@ -18,6 +18,15 @@ import goat_pricing as gp  # F-225: resolve_blended_lambdas (AH blended basis)
 # NE13: GOAT_RUN_DIR repoints the run folder (scratch re-runs / future
 # runs); default is the 2 Dec run this driver was built for.
 BASE = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
+# Hard gate first, Peter 29 Dec 2026: no analysis without AI
+# Mode enrichment for all acquired fixtures. Missing or
+# pending enrichment fails closed before batch data loads.
+from aimode_enrichment_owner import require_hard_gate
+try:
+    require_hard_gate(BASE, "analysis")
+except ValueError as _gate_error:
+    print("WITHHELD: %s" % _gate_error)
+    sys.exit(2)
 EVENTS = json.load(open(os.path.join(BASE, "early_events.json")))
 # events.json is {"events": [...]} or a list
 if isinstance(EVENTS, dict):
