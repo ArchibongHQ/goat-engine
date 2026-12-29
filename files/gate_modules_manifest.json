@@ -149,6 +149,7 @@
     "arbiter_producers.py",
     "arbiter_slips.py",
     "best40_builder.py",
+    "featured12_builder.py",
     "best40_replay.py",
     "audit_live_wiring.py",
     "claimed_probability.py",

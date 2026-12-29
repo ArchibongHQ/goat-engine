@@ -227,6 +227,7 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 import claimed_probability as _claimed_probability
 import one_engine  # Slice A: published score ranking
 import best40_builder as _best40
+import featured12_builder as _featured12
 import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
@@ -11424,6 +11425,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
              if isinstance(info, dict)
              and info.get("funnel_census")), None),
         "board_type": board_type,
+        "featured12": _featured12.build_featured12(verdicts, now=_parse_time(regen_time)),
         "empty_majority_gate": next(
             (info.get("empty_majority_gate")
              for info in slips.values()
