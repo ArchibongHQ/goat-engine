@@ -104,10 +104,35 @@ export function gitHeadFromFiles(rootDir = APP_DIR, read = readFileSync) {
   return null;
 }
 
+// Hidden index flags: git status reports an empty tree while a
+// modified tracked file carries skip-worktree or assume-unchanged,
+// so a status-only clean check can call a changed tree clean.
+// ls-files -v names those entries: S for skip-worktree, a
+// lowercase tag for assume-unchanged. The :/ pathspec covers the
+// whole tree even when the caller runs inside app/. Output: the
+// flag kind found, or null. A git failure throws to the caller,
+// which must fail closed, never read it as clean. Sparse
+// checkouts set skip-worktree on excluded paths, so they refuse
+// here too until the flags are cleared; that is deliberate.
+export function hiddenIndexFlag(exec, cwd) {
+  const listing = exec('git',
+    ['ls-files', '-v', '-z', '--cached', '--', ':/'],
+    { cwd, encoding: 'utf8', timeout: 10000 });
+  for (const record of String(listing).split('\0')) {
+    if (record.length < 3 || record[1] !== ' ') continue;
+    const tag = record[0];
+    if (tag === 'S' || tag === 's') return 'skip-worktree';
+    if (tag >= 'a' && tag <= 'z') return 'assume-unchanged';
+  }
+  return null;
+}
+
 // Clean checkout: the head commit binds only when the whole tree
 // is clean, because dirty or untracked files may be the code that
 // is actually running. A dirty tree still reports its head for
-// diagnosis, named checkout-dirty and never bound eligible.
+// diagnosis, named checkout-dirty and never bound eligible. A
+// hidden index flag counts as dirty for the same reason: status
+// cannot see the change it hides.
 function fromCheckout(rootDir, read, exec) {
   let head = gitHeadFromFiles(rootDir, read);
   if (!head) {
@@ -124,9 +149,10 @@ function fromCheckout(rootDir, read, exec) {
     const status = exec('git', ['status', '--porcelain=v1'], {
       cwd: rootDir, encoding: 'utf8', timeout: 10000,
     });
-    return status.trim() === ''
-      ? bound(head, 'checkout-clean')
-      : unbound(head, 'checkout-dirty');
+    if (status.trim() !== '') return unbound(head, 'checkout-dirty');
+    return hiddenIndexFlag(exec, rootDir)
+      ? unbound(head, 'checkout-dirty')
+      : bound(head, 'checkout-clean');
   } catch {
     return unbound(head, 'checkout-dirty');
   }
