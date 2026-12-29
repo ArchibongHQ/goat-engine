@@ -75,6 +75,7 @@ def _kickoff_day(value):
 # existing per-field queries already request and validators read.
 SCHEMAS = {
     "xg": {"team": "exact team name", "competition": "team league name",
+           "scope": "team league name",
            "season": SEASON, "matches_sample": "number or null",
            "xg_for_per_match": "number or null",
            "xg_against_per_match": "number or null",
@@ -82,7 +83,7 @@ SCHEMAS = {
            "xg_against_total": "number or null",
            "xg_basis": "expected_goals or unavailable",
            "as_of": "YYYY-MM-DD", "source_urls": ["team page urls"]},
-    "home_away_splits": {"team": "exact team name", "competition": "league",
+    "home_away_splits": {"team": "exact team name", "competition": "league", "scope": "team league name",
            "season": SEASON, "matches_sample": "number or null",
            "home_goals_for_per_match": "number or null",
            "home_goals_against_per_match": "number or null",
@@ -92,7 +93,7 @@ SCHEMAS = {
            "btts_rate": "number 0 to 1 or null",
            "basis": "measured or unavailable", "as_of": "YYYY-MM-DD",
            "source_urls": ["team page urls"]},
-    "halves": {"team": "exact team name", "competition": "league",
+    "halves": {"team": "exact team name", "competition": "league", "scope": "team league name",
            "season": SEASON, "matches_sample": "number or null",
            "first_half_goals_for_per_match": "number or null",
            "first_half_goals_against_per_match": "number or null",
@@ -101,7 +102,7 @@ SCHEMAS = {
            "basis": "measured or unavailable", "as_of": "YYYY-MM-DD",
            "source_urls": ["team page urls"]},
     "recent_results": {"team": "exact team name",
-           "competition": "league", "season": SEASON,
+           "competition": "league", "scope": "team league name", "season": SEASON,
            "matches_sample": "number of matches listed",
            "matches": [{"date": "YYYY-MM-DD", "opponent": "name",
                         "venue": "H or A", "goals_for": "number",
@@ -115,7 +116,7 @@ SCHEMAS = {
     # the prompt must ask for both. Aliasing these to the
     # splits shape guaranteed a faithful reply quarantined.
     "clean_sheets": {"team": "exact team name",
-           "competition": "league", "season": SEASON,
+           "competition": "league", "scope": "team league name", "season": SEASON,
            "matches_sample": "number or null",
            "clean_sheets": "number or null",
            "clean_sheet_rate": "number 0 to 1 or null",
@@ -123,7 +124,7 @@ SCHEMAS = {
            "as_of": "YYYY-MM-DD",
            "source_urls": ["team page urls"]},
     "btts_rate": {"team": "exact team name",
-           "competition": "league", "season": SEASON,
+           "competition": "league", "scope": "team league name", "season": SEASON,
            "matches_sample": "number or null",
            "btts_count": "number or null",
            "btts_rate": "number 0 to 1 or null",
@@ -151,7 +152,7 @@ SCHEMAS = {
     "rest_congestion": None,  # same shape as lineups_availability
 }
 for _f in RATE_FIELDS:
-    SCHEMAS[_f] = {"team": "exact team name", "competition": "league",
+    SCHEMAS[_f] = {"team": "exact team name", "competition": "league", "scope": "team league name",
                    "season": SEASON, "matches_sample": "number or null",
                    "for_per_match": "number or null",
                    "against_per_match": "number or null",
@@ -214,7 +215,8 @@ def build_bundle_prompt(fixture, pending_items):
     cutoff as_of, data before kickoff excluding this fixture.
     """
     wanted = [{"dedupe_key": i["dedupe_key"], "field": i["field"],
-               "team": i.get("team")} for i in pending_items]
+               "team": i.get("team"),
+               "data_league": _data_league(i)} for i in pending_items]
     shapes = {i["field"]: SCHEMAS[i["field"]] for i in pending_items}
     cutoff = _cutoff_as_of(fixture, pending_items)
     if cutoff is not None:
@@ -249,7 +251,12 @@ def build_bundle_prompt(fixture, pending_items):
         "goals scored as expected goals. Expected goals and rate "
         "figures are each team's own league scope this season, "
         "even if this fixture is a cup match, and must state "
-        "matches_sample and source_urls. "
+        "matches_sample and source_urls. Every team record "
+        "states \"scope\" as that team's league name and "
+        "\"competition\" as the same league name, never the "
+        "fixture cup name and never cup figures. When a wanted "
+        "record lists data_league, scope and competition must "
+        "state that exact league. "
         "%s"
         "Source rule for team fields (expected goals, rates, "
         "splits, halves, clean sheets, both-teams-to-score, "
@@ -278,6 +285,51 @@ def _norm_team(name):
     words = [w for w in text.split()
              if w not in ("fc", "afc", "cf", "sc", "club")]
     return " ".join(words)
+
+
+def _data_league(item):
+    """Team league scope stated on the item, or None.
+
+    The fixture league and the data league are different facts
+    on a cup fixture: Bashundhara Kings v Pwd SC is a
+    Federation Cup fixture whose team figures are Bangladesh
+    Football League scope. Item league keeps the fixture
+    competition for dedupe identity; data_league, when the
+    pack states it, is the only competition team figures may
+    claim. Nothing is invented when it is absent.
+    """
+    item = item or {}
+    for key in ("data_league", "league_scope", "team_league"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _expected_competition(item, record=None):
+    """Competition team figures must claim for this item.
+
+    A stated data league wins. On a cup fixture with no data
+    league on the item, the record stated scope is the league
+    claim, provided it is not the cup itself; identity checks
+    quarantine a missing or cup scope separately. Otherwise
+    the fixture league is the scope, as before.
+    """
+    data_league = _data_league(item)
+    if data_league:
+        return data_league
+    scope = (record or {}).get("scope")
+    if _is_cup_competition((item or {}).get("league")) \
+            and isinstance(scope, str) and scope.strip() \
+            and _norm_team(scope) != _norm_team(
+                (item or {}).get("league")):
+        return scope.strip()
+    return (item or {}).get("league")
+
+
+def _is_cup_competition(name):
+    """True when a fixture competition names a cup."""
+    return "cup" in _norm_team(name).split()
 
 
 def _key_parts(key):
@@ -380,7 +432,9 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
                 continue
             league = pending.get("league")
             if league_token and league and _norm_team(
-                    league_token) != _norm_team(league):
+                    league_token) not in (
+                        _norm_team(league),
+                        _norm_team(_data_league(pending))):
                 related.append(pending)
             else:
                 candidates.append(pending)
@@ -580,6 +634,24 @@ def normalise_record(field, record, item=None):
     # club suffix stays as stated in the record and _raw; the
     # validator same-team rule judges it. Missing or wrong
     # identity quarantines for a re-ask, never completed here.
+    # Cup fixture, league scope: a record may state the
+    # fixture cup as competition beside scope as the team
+    # league (the dispatch packet shape). Canonical
+    # competition becomes the stated scope so every validator
+    # judges league figures against the league, never the cup.
+    # Raw reply stays under _raw and the cup name is kept as
+    # fixture_competition. Scope is stated, never filled.
+    scope = out.get("scope")
+    if isinstance(scope, str) and scope.strip():
+        out["scope"] = scope.strip()
+        competition = out.get("competition")
+        if not competition:
+            out["competition"] = out["scope"]
+        elif _norm_team(competition) != _norm_team(out["scope"]) \
+                and item.get("league") and _norm_team(
+                    competition) == _norm_team(item["league"]):
+            out["fixture_competition"] = competition
+            out["competition"] = out["scope"]
     marker = out.get("basis") or out.get("status")
     if field == "xg":
         for alias, canonical in (
@@ -782,11 +854,27 @@ def _identity_problems(field, record, item):
         elif item.get("team") and not same_team(
                 item["team"], record.get("team")):
             problems.append("wrong_team")
+        data_league = _data_league(item)
+        expected = _expected_competition(item, record)
         if not record.get("competition"):
             problems.append("competition_missing")
-        elif item.get("league") and not _competition_matches(
-                item["league"], record.get("competition")):
+        elif expected and not _competition_matches(
+                expected, record.get("competition")):
             problems.append("competition_mismatch")
+        scope = record.get("scope")
+        if data_league:
+            if scope and not _competition_matches(
+                    data_league, scope):
+                problems.append("scope_mismatch")
+        elif _is_cup_competition(item.get("league")):
+            # No data league stated on the item: the record
+            # must still state its league scope, and cup-scope
+            # figures quarantine. Accepting the cup name here
+            # inverted the prompt rule for Bashundhara.
+            if not scope:
+                problems.append("scope_missing")
+            elif _competition_matches(item["league"], scope):
+                problems.append("scope_is_fixture_cup")
     if not record.get("season"):
         problems.append("season_missing")
     elif str(record.get("season")).strip() != SEASON:
@@ -1283,7 +1371,8 @@ def validate_split_detail(records, pending_items):
         elif field in RATE_FIELDS:
             verdict = parse_rate_answer(
                 record, field=field, expected_team=item.get("team"),
-                competition=item.get("league"), season=SEASON,
+                competition=_expected_competition(item, record),
+                season=SEASON,
                 kickoff=(item.get("kickoff_wat") or "")[:10] or None)
             status, problems = verdict["status"], verdict["reasons"]
             if status == "unavailable":

@@ -812,3 +812,103 @@ class PromptValidatorDriftTest(unittest.TestCase):
             task, {}, {}, record, board_date="2026-12-29")
         self.assertEqual(status, "quarantined", problems)
         self.assertIn("as_of_after_board_date", problems)
+
+class CupScopeAlignmentTest(unittest.TestCase):
+    """Cup fixture, league-scope data: item league alignment.
+
+    Bashundhara Kings v Pwd SC is a Federation Cup fixture, so
+    the dedupe key and item league name the cup, while every
+    team figure must be Bangladesh Football League scope. A
+    faithful reply stating the league scope quarantined as
+    competition_mismatch, and a cup-scope reply accepted: the
+    exact inversion of the prompt rule.
+    """
+
+    ITEM = {"dedupe_key": "xg|bashundhara kings|federation cup|",
+            "field": "xg", "team": "Bashundhara Kings",
+            "league": "Federation Cup",
+            "data_league": "Bangladesh Football League",
+            "home": "Bashundhara Kings", "away": "Pwd SC",
+            "kickoff_wat": "2026-12-29 09:30",
+            "board_date": "2026-12-29", "as_of": "2026-12-29"}
+    RECORD = {"team": "Bashundhara Kings",
+              "competition": "Federation Cup",
+              "scope": "Bangladesh Football League",
+              "season": "2026/27", "matches_sample": 10,
+              "xg_for_per_match": 1.8, "xg_against_per_match": 0.9,
+              "xg_for_total": 18.0, "xg_against_total": 9.0,
+              "xg_basis": "expected_goals", "as_of": "2026-12-28",
+              "source_urls": [
+                  "https://footystats.org/clubs/bashundhara-kings"]}
+
+    def test_cup_fixture_league_scope_accepts(self):
+        """Scope league stated beside cup competition accepts."""
+        from aimode_fixture_bundle import validate_split_detail
+        for record in (self.RECORD,
+                       dict(self.RECORD,
+                            competition="Bangladesh Football League")):
+            verdict = validate_split_detail(
+                {self.ITEM["dedupe_key"]: record}, [self.ITEM])[
+                    self.ITEM["dedupe_key"]]
+            self.assertEqual(verdict["status"], "accepted", verdict)
+            self.assertEqual(verdict["record"]["competition"],
+                             "Bangladesh Football League")
+
+    def test_cup_scope_and_wrong_scope_quarantine(self):
+        """Cup figures and a third league never accept."""
+        from aimode_fixture_bundle import validate_split_detail
+        for record in (
+                dict(self.RECORD, scope="Federation Cup"),
+                {k: v for k, v in self.RECORD.items()
+                 if k != "scope"},
+                dict(self.RECORD, scope="Premier League")):
+            verdict = validate_split_detail(
+                {self.ITEM["dedupe_key"]: record}, [self.ITEM])[
+                    self.ITEM["dedupe_key"]]
+            self.assertEqual(verdict["status"], "quarantined", verdict)
+
+    def test_rate_field_and_stated_scope_only(self):
+        """Rate validator judges scope league, data league or not."""
+        from aimode_fixture_bundle import validate_split_detail
+        item = dict(self.ITEM, field="corners_for_against",
+                    dedupe_key="corners|bashundhara|federation cup|")
+        record = {"team": "Bashundhara Kings",
+                  "competition": "Federation Cup",
+                  "scope": "Bangladesh Football League",
+                  "season": "2026/27", "matches_sample": 10,
+                  "for_per_match": 5.0, "against_per_match": 4.0,
+                  "basis": "measured", "as_of": "2026-12-28",
+                  "source_urls": [
+                      "https://footystats.org/clubs/bashundhara-kings"]}
+        for candidate in (item, {k: v for k, v in item.items()
+                                 if k != "data_league"}):
+            verdict = validate_split_detail(
+                {item["dedupe_key"]: record}, [candidate])[
+                    item["dedupe_key"]]
+            self.assertEqual(verdict["status"], "accepted", verdict)
+
+    def test_prompt_and_owner_carry_data_league(self):
+        """Prompt names the data league; pack plumbing keeps it."""
+        from aimode_fixture_bundle import build_bundle_prompt
+        from aimode_owner_pipeline import tasks_from_tiers
+        fixture = {"event_id": "sr:match:111111114467020",
+                   "home": "Bashundhara Kings", "away": "Pwd SC",
+                   "league": "Federation Cup",
+                   "kickoff_wat": "2026-12-29 09:30",
+                   "board_date": "2026-12-29"}
+        prompt = build_bundle_prompt(fixture, [self.ITEM])
+        self.assertIn("Bangladesh Football League", prompt)
+        self.assertIn('"scope"', prompt)
+        pack = {"tiers": [{"tier": "xg_all_fixtures", "entries": [
+            {"eventId": fixture["event_id"], "home": fixture["home"],
+             "away": fixture["away"], "league": "Federation Cup",
+             "data_league": "Bangladesh Football League",
+             "kickoff_utc": "2026-12-29T08:30:00Z",
+             "query": "q", "field": "xg", "side": "home",
+             "team": "Bashundhara Kings"}]}]}
+        tasks = tasks_from_tiers(pack)
+        self.assertEqual(tasks[0]["data_league"],
+                         "Bangladesh Football League")
+        manifest = build_dispatch(tasks, "2026-12-29", "gen1", None)
+        bundle = manifest["shards"][0]["bundles"][0]
+        self.assertIn("Bangladesh Football League", bundle["prompt"])

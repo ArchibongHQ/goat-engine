@@ -388,7 +388,13 @@ def _market_names(event):
 
 def _query(field, event, side):
     home, away = event.get("home"), event.get("away")
-    league = event.get("league") or ""
+    # Team figures are league scope even on a cup fixture:
+    # a stated side league wins over the fixture competition.
+    league = (event.get(str(side) + "_league")
+              or event.get("data_league")
+              or event.get("league_scope")
+              or event.get("team_league")
+              or event.get("league") or "")
     team = home if side == "home" else away
     date = str(event.get("kickoff_wat") or "")[:10]
     if field == "xg":
@@ -529,12 +535,17 @@ def detect_gaps(events, enrichment_by_id=None, verdicts_by_id=None,
                             + (4 if state == "partial" else 8))
                 team = (event.get("home") if side == "home"
                         else event.get("away") if side == "away" else None)
+                data_league = (event.get(str(side) + "_league")
+                               or event.get("data_league")
+                               or event.get("league_scope")
+                               or event.get("team_league"))
                 gaps.append({
                     "field": field, "scope": scope, "side": side,
                     "team": team, "eventId": eid,
                     "home": event.get("home"), "away": event.get("away"),
                     "league": event.get("league"),
-                    "competition": event.get("league"),
+                    "data_league": data_league,
+                    "competition": data_league or event.get("league"),
                     "season": event.get("season"),
                     "kickoff_wat": event.get("kickoff_wat"),
                     "state": state, "thin_data": thin,
