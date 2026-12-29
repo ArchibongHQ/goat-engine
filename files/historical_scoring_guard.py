@@ -14,7 +14,7 @@ refuses unless every condition holds:
 3. Second source: results.json names a second source (not "off"),
    carries its delta, and holds no disputed fixture.
 4. Validator shape: a scored bundle in the PR 1133 shape
-   (app/web-home/tools/scored_record.py, bb430904) validates clean,
+   (files/scored_record.py, bb430904) validates clean,
    its latest_scored_date is this date, and its scored_days equals
    the tracker count after this one insertion.
 
@@ -74,23 +74,20 @@ def is_historical(date_iso, today_iso):
 def _scored_record_candidates():
     """Validator file locations, in the layouts this guard runs in.
 
-    Repo checkout: the validator lives at app/web-home/tools beside
-    files/. Live and run folders: the manifest sync copies the flat
-    files/ set only, so app/ is absent there and a sibling
-    scored_record.py is the only in-set location. An operator may
-    name the exact file with GOAT_SCORED_RECORD_PATH. Loading by
-    explicit path, never by sys.path search, so an unrelated
-    scored_record module elsewhere can never stand in as validator.
+    The validator is the single copy at files/scored_record.py, in
+    the gate manifest import closure, so repo, live and run folder
+    layouts all carry it beside this guard. An operator may name an
+    exact replacement file with GOAT_SCORED_RECORD_PATH; a named
+    path that does not exist refuses by name instead of falling
+    through, so an operator typo cannot silently change validator.
+    Loading by explicit path, never by sys.path search, so an
+    unrelated scored_record module elsewhere can never stand in.
     """
     here = os.path.dirname(os.path.abspath(__file__))
-    candidates = []
     named = os.environ.get("GOAT_SCORED_RECORD_PATH")
     if named:
-        candidates.append(os.path.abspath(os.path.expanduser(named)))
-    candidates.append(os.path.join(here, "scored_record.py"))
-    candidates.append(os.path.join(
-        here, "..", "app", "web-home", "tools", "scored_record.py"))
-    return candidates
+        return [os.path.abspath(os.path.expanduser(named))]
+    return [os.path.join(here, "scored_record.py")]
 
 
 def load_scored_record():

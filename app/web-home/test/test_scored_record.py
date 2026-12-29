@@ -13,7 +13,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "files"))
 import scored_record as sr  # noqa: E402
 
 BUILDER_VERSION = "lane686-fixture-builder-1"

@@ -71,10 +71,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # Scoring PR 1182 manifest omission prep added
         # historical_scoring_guard.py, imported at top level by core
         # morning_scoring.py, recount 365 closure and 419 unique.
-        self.assertEqual(len(closure), 365)
+        # Scoring Option A prep moved scored_record.py into files as
+        # the single validator copy in closure, recount 366 and 420.
+        self.assertEqual(len(closure), 366)
         self.assertIn("historical_scoring_guard.py", closure)
+        self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 419)
+        self.assertEqual(len(set(core + closure)), 420)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
