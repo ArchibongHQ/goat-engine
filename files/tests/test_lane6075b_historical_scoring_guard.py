@@ -120,9 +120,12 @@ class HistoricalGuardTests(unittest.TestCase):
     def block(self, **over):
         kw = dict(date_iso=HISTORICAL, today_iso=TODAY,
                   tracker_days=TRACKER_21, authority_ref=AUTHORITY,
-                  results_doc=RESULTS_OK,
-                  bundle_bytes=valid_bundle_bytes())
+                  results_doc=RESULTS_OK)
         kw.update(over)
+        # Build the signed bundle only when the caller did not supply
+        # one, so a prebuilt bundle works while the validator is hidden.
+        if "bundle_bytes" not in kw:
+            kw["bundle_bytes"] = valid_bundle_bytes()
         return guard.historical_block(**kw)
 
     def test_yesterday_is_not_historical(self):
@@ -159,6 +162,9 @@ class HistoricalGuardTests(unittest.TestCase):
     def test_missing_validator_refuses_by_name_not_crash(self):
         # Flat live layout without app/ and without a synced sibling
         # validator: refusal names the gap, never ModuleNotFoundError.
+        # Build the valid bundle before hiding the validator, because
+        # the bundle helper signs with the validator digest helpers.
+        prebuilt = valid_bundle_bytes()
         original = guard._scored_record_candidates
         guard._scored_record_candidates = lambda: [
             "/nonexistent/scored_record.py"]
@@ -166,7 +172,8 @@ class HistoricalGuardTests(unittest.TestCase):
             bundle, error = guard._validate_bundle(b"{}")
             self.assertIsNone(bundle)
             self.assertIn("validator unavailable", error)
-            self.assertIn("validator unavailable", self.block())
+            self.assertIn("validator unavailable",
+                          self.block(bundle_bytes=prebuilt))
         finally:
             guard._scored_record_candidates = original
 
