@@ -394,6 +394,20 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
     { slips: [...board.slips,
       { category: 'value_six', status: 'empty', code: null,
         legs: 'three' }] },
+    // Unnamed rows stay out only on an explicit empty status. A
+    // recognised non-empty codeless status with no category is a
+    // malformed row, not a lawful placeholder.
+    { slips: [...board.slips,
+      { status: 'short', code: null, legs: 0 }] },
+    { slips: [...board.slips, { status: 'locked', code: null }] },
+    { board51: [...board.board51,
+      { status: 'benchmark', code: null, legs: 0 }] },
+    { board51: [...board.board51,
+      { status: 'shadow-stripped', code: null, legs: 0 }] },
+    { board51: [...board.board51,
+      { status: 'retired-stripped', code: null, legs: 0 }] },
+    { featured12: { slips: [
+      { status: 'alias', code: null, legs: [] }] } },
   ]) {
     assert.equal(
       produceBookingReceipts({ ...board, ...broken }, reload).reason,
