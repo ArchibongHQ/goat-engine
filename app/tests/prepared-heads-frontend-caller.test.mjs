@@ -207,9 +207,29 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
   assert.equal(featuredRendererBound(
     "// $('featured12').innerHTML = featuredCards(b.featured12)\n"
     + "const label = 'featured12 empty';"), false);
+  // The assignment itself must render the featured section with
+  // the empty state, in the expression or inside the renderer
+  // it calls. Fragments elsewhere in the file earn nothing.
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';"), true);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const slips = featured.slips;'
+    + " if (!slips.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  true);
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = '';"
+    + 'const seen = b.featured12;'
+    + "const label = 'No featured empty';"), false);
   assert.equal(featuredRendererBound(
     "$('featured12').innerHTML = featuredCards(b.featured12);"
-    + "const empty = 'No featured picks today';"), true);
+    + "const empty = 'No featured picks today';"), false);
+  assert.equal(adoptedRendererBound(
+    "$('boardSlips').innerHTML = ready ? '' : b.board51;"), false);
   // Renderer-shaped text inside a dead string literal is not a
   // renderer, for featured or adopted, in quotes, backticks or
   // a regex literal.
@@ -248,6 +268,51 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
     '<div id="featured12"></div><div id="boardSlips"></div>',
     '#featured12 .card{display:none}'),
   ['featured12', 'adopted51']);
+  // Compound selectors naming the container anywhere in the
+  // last compound hide it, element name first or not, quoted
+  // attribute or not, and so do the other hiding declarations.
+  for (const css of [
+    'section#featured12{display:none}',
+    'section.promo{display:none}',
+    '[data-section=featured12]{display:none}',
+    '#featured12{opacity:0}',
+    '#featured12{content-visibility:hidden}',
+    '#featured12{visibility:collapse}',
+  ]) {
+    assert.deepEqual(parseRenderedSections(
+      '<section id="featured12" class="promo"'
+      + ' data-section="featured12"></section>'
+      + '<div id="boardSlips"></div>', css),
+    ['adopted51'], css);
+  }
+  // A compound rule naming something else, and a partly
+  // transparent container, still earn the section.
+  assert.deepEqual(parseRenderedSections(
+    '<section id="featured12" class="promo"></section>'
+    + '<div id="boardSlips"></div>',
+    'section#other{display:none}#featured12{opacity:.5}'),
+  ['featured12', 'adopted51']);
+  // A container hidden by an ancestor earns no section, by
+  // class, stylesheet or template alike. A visible ancestor
+  // still earns it.
+  assert.deepEqual(parseRenderedSections(
+    '<div class="hidden"><div id="featured12"></div></div>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div class="wrap"><div id="featured12"></div></div>'
+    + '<div id="boardSlips"></div>', '.wrap{display:none}'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<template><div id="featured12"></div></template>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div class="wrap"><div id="featured12"></div></div>'
+    + '<div id="boardSlips"></div>'),
+  ['featured12', 'adopted51']);
+  // A container named only inside a script string is not markup.
+  assert.deepEqual(parseRenderedSections(
+    '<script>const x = \'<div id="featured12"></div>\';</script>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
 });
 
 test('producer exact categories match the board contract', () => {
