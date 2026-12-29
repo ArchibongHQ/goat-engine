@@ -166,12 +166,28 @@ export function frontendEvidence(source = {}) {
 
 export function backendEvidence(source = {}) {
   const s = obj(source);
+  const health = obj(s.health);
+  const auth = obj(s.auth);
+  const persistence = obj(s.persistence);
   return {
-    api_health: obj(s.health).status === 'ok',
-    auth_session: obj(s.auth).session_verified === true,
-    persistence: obj(s.persistence).round_trip === true,
+    // Health ok alone is a constant in the handler. It counts only
+    // when bound to the expected running build, a named local store
+    // mode, and money movement off.
+    api_health: health.status === 'ok'
+      && nonEmptyString(health.build_id)
+      && health.build_id === health.expected_build_id
+      && ['local-file', 'local-memory'].includes(health.database_mode)
+      && health.money === false,
+    // Session proof must show revocation after logout in an isolated
+    // store, never a bare verified flag from real subscriber data.
+    auth_session: auth.session_verified === true
+      && auth.revoked_after_logout === true
+      && auth.isolated_store === true,
+    persistence: persistence.round_trip === true
+      && persistence.reloaded_from_disk === true,
     board_pipeline: obj(s.pipeline).board_produced === true
-      && obj(s.pipeline).booking_reload_exact === true,
+      && obj(s.pipeline).booking_reload_exact === true
+      && nonEmptyString(obj(s.pipeline).generation_id),
   };
 }
 
