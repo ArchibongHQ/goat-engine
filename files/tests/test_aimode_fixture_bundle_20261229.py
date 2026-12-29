@@ -9,17 +9,21 @@ from aimode_fixture_bundle import (build_bundle_prompt, split_bundle,
 
 FIXTURE = {"event_id": "sr:match:1", "home": "Hull City",
            "away": "Leeds United", "league": "Championship",
-           "kickoff_wat": "2026-12-29 20:30:00+01:00"}
+           "kickoff_wat": "2026-12-29 20:30:00+01:00",
+           "board_date": "2026-12-29"}
 ITEMS = [
     {"dedupe_key": "xg|hull city|championship|", "field": "xg",
      "team": "Hull City", "league": "Championship",
-     "kickoff_wat": FIXTURE["kickoff_wat"]},
+     "kickoff_wat": FIXTURE["kickoff_wat"],
+     "board_date": FIXTURE["board_date"]},
     {"dedupe_key": "corners_for_against|leeds united|championship|",
      "field": "corners_for_against", "team": "Leeds United",
-     "league": "Championship", "kickoff_wat": FIXTURE["kickoff_wat"]},
+     "league": "Championship", "kickoff_wat": FIXTURE["kickoff_wat"],
+     "board_date": FIXTURE["board_date"]},
     {"dedupe_key": "referee_injuries|sr:match:1", "field": "injuries",
      "team": None, "league": "Championship",
-     "kickoff_wat": FIXTURE["kickoff_wat"]},
+     "kickoff_wat": FIXTURE["kickoff_wat"],
+     "board_date": FIXTURE["board_date"]},
 ]
 BUNDLE = {"event_id": "sr:match:1", "records": {
     "xg|hull city|championship|": {

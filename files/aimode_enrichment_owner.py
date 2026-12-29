@@ -266,9 +266,21 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
 
 
 
-def _kickoff_wat(task):
-    """Kickoff in Nigerian time from the pack UTC stamp, or named."""
-    raw = str(task.get("kickoff_utc") or "")
+def _kickoff_wat(task, event=None):
+    """Kickoff in Nigerian time as stated, or named missing.
+
+    The pack producer states kickoff_wat on each entry; older
+    packs state kickoff_utc, converted here. The event record
+    is the fallback when the task carries neither. A stated
+    stamp returns verbatim for the validator fence to judge;
+    nothing is invented when no stamp exists.
+    """
+    for source in (task or {}, event or {}):
+        for key in ("kickoff_wat", "kickoff", "ko"):
+            if source.get(key):
+                return str(source[key])
+    raw = str((task or {}).get("kickoff_utc")
+              or (event or {}).get("kickoff_utc") or "")
     try:
         from datetime import datetime, timedelta
         stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -686,7 +698,7 @@ def _evidence_from_shards(run_dir, pack):
     return evidence
 
 
-def _task_verdict(task, entry, event, raw):
+def _task_verdict(task, entry, event, raw, board_date=None):
     """Validator verdict for one answered task, every route.
 
     Bundle, shard and supplied evidence all judge here through
@@ -694,7 +706,9 @@ def _task_verdict(task, entry, event, raw):
     this verdict, after stated identity, figure-null and
     source rules pass; raw marker text alone never terminalises
     a task. A field with no bundle record shape quarantines.
-    Returns (status, record or None, problems).
+    The board date travels into the item so the as-of fence
+    judges against it and fails closed without it. Returns
+    (status, record or None, problems).
     """
     from aimode_fixture_bundle import SCHEMAS, validate_split_detail
     field = BUNDLE_FIELDS.get(task.get("field"), task.get("field"))
@@ -721,7 +735,8 @@ def _task_verdict(task, entry, event, raw):
             or task.get("league") or event.get("league"),
             "home": task.get("home") or event.get("home"),
             "away": task.get("away") or event.get("away"),
-            "kickoff_wat": _kickoff_wat(task)}
+            "board_date": board_date,
+            "kickoff_wat": _kickoff_wat(task, event)}
     verdict = validate_split_detail(
         {task["task_id"]: value}, [item])[task["task_id"]]
     return verdict["status"], verdict["record"], verdict["problems"]
@@ -773,7 +788,7 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
         # never re-accepts what the verdict quarantined.
         status, _value, _problems = _task_verdict(
             task, entry, by_event.get(task["event_id"]),
-            evidence[task["query"]])
+            evidence[task["query"]], board_date=board_date)
         if status != "accepted":
             continue
         key = cache_key(team, entry.get("league") or (
@@ -805,7 +820,8 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
                         joined = consumed = 1
             else:
                 status, value, _problems = _task_verdict(
-                    task, entry, event, evidence[task["query"]])
+                    task, entry, event, evidence[task["query"]],
+                    board_date=board_date)
                 if status == "accepted" and value is not None:
                     accepted = 1
                     if event is not None:
@@ -854,7 +870,7 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
         entry = entries.get(task["query"]) or {}
         status, _value, _problems = _task_verdict(
             task, entry, by_event.get(task["event_id"]),
-            evidence[task["query"]])
+            evidence[task["query"]], board_date=board_date)
         if status == "unavailable":
             unavailable_ids.append(task["task_id"])
     return (consumed_record["accepted_task_ids"],

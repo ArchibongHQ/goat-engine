@@ -296,7 +296,8 @@ class EnrichmentFix2Test(unittest.TestCase):
         # omitted, so the owner withholds exit 2 by name.
         with tempfile.TemporaryDirectory() as run_dir:
             events = [{"eventId": "sr:match:1", "home": "Team A",
-                       "away": "Team B", "league": "League"}]
+                       "away": "Team B", "league": "League",
+                       "kickoff_wat": "2026-12-29T20:00:00"}]
             with open(os.path.join(run_dir, "events.json"), "w") as h:
                 json.dump(events, h)
             answer = {"team": "Team A", "competition": "League",

@@ -33,6 +33,43 @@ TEAM_SOURCE_DOMAINS = (
     "understat.com", "whoscored.com", "worldfootball.net",
     "xg.football", "zerozero.pt")
 PREFERRED = ", ".join(TEAM_SOURCE_DOMAINS)
+# Staleness bar for a stated as_of, identical to the rate
+# validator bar in aimode_validation.MAX_AS_OF_AGE_DAYS: data
+# stated more than 14 days before kickoff is stale season data
+# however fresh the fetch was, and quarantines for a re-ask.
+MAX_AS_OF_AGE_DAYS = 14
+
+
+def _strict_day(value):
+    """Date from an exact YYYY-MM-DD string, or None.
+
+    No slicing: a trailing junk suffix, a timestamp or a
+    non-string never parses by its first ten characters.
+    """
+    from datetime import date
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _kickoff_day(value):
+    """Kickoff date from a stated stamp, or None.
+
+    Accepts an exact date or a date followed by a stated time
+    (space or T separator, optional seconds and offset), the
+    shapes the pack and owner produce. Anything else, junk
+    suffix included, does not parse.
+    """
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}"
+            r"(?:[ T]\d{2}:\d{2}(?::\d{2})?"
+            r"(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?", value):
+        return None
+    return _strict_day(value[:10])
 
 # Canonical record shape per field, identical to the shapes the
 # existing per-field queries already request and validators read.
@@ -137,26 +174,21 @@ def _cutoff_as_of(fixture, pending_items):
     exact cutoff can be named and the prompt says so by rule
     instead of inventing a date.
     """
-    from datetime import date, timedelta
-    def parse(value):
-        try:
-            return date.fromisoformat(str(value or "")[:10])
-        except ValueError:
-            return None
-    board = parse(fixture.get("board_date")
-                  or fixture.get("as_of"))
+    from datetime import timedelta
+    board = _strict_day(fixture.get("board_date")
+                        or fixture.get("as_of"))
     if board is None:
         for item in pending_items:
-            board = parse(item.get("board_date")
-                          or item.get("as_of"))
+            board = _strict_day(item.get("board_date")
+                                or item.get("as_of"))
             if board is not None:
                 break
-    kickoff = parse(fixture.get("kickoff_wat")
-                    or fixture.get("kickoff"))
+    kickoff = _kickoff_day(fixture.get("kickoff_wat")
+                           or fixture.get("kickoff"))
     if kickoff is None:
         for item in pending_items:
-            kickoff = parse(item.get("kickoff_wat")
-                            or item.get("kickoff"))
+            kickoff = _kickoff_day(item.get("kickoff_wat")
+                                   or item.get("kickoff"))
             if kickoff is not None:
                 break
     if kickoff is not None and (board is None or kickoff <= board):
@@ -1154,13 +1186,20 @@ def _structural_status(field, record, item=None):
 def _as_of_problems(record, item):
     """As-of fence for every field, structural and event too.
 
-    Every record must state a parseable as_of date before the
-    kickoff date. A date on the kickoff day cannot prove the
-    figures exclude this fixture, so kickoff-day and later
-    dates quarantine for a re-ask with the prompt cutoff (the
-    day before kickoff, or the board date when kickoff is
-    after it). A stated as_of after the board date also
-    quarantines. Nothing is filled or repaired here.
+    Every record must state an exact YYYY-MM-DD as_of inside
+    the 2026/27 season window, no more than the rate-field
+    staleness bar before kickoff, before the kickoff date and
+    on or before the board date. A date on the kickoff day
+    cannot prove the figures exclude this fixture, so
+    kickoff-day and later dates quarantine for a re-ask with
+    the prompt cutoff (the day before kickoff, or the board
+    date when kickoff is after it). A pre-season or stale
+    date is previous-season or old data labelled current and
+    quarantines the same way. Parsing is strict full-date,
+    never slicing. Kickoff and board date fail closed: when
+    either is missing or unparseable, freshness cannot be
+    judged and the record quarantines by name instead of
+    accepting by omission. Nothing is filled or repaired.
     """
     from datetime import date
     if not isinstance(record, dict):
@@ -1168,25 +1207,35 @@ def _as_of_problems(record, item):
     raw = record.get("as_of") or record.get("data_as_of")
     if not raw:
         return ["as_of_missing"]
-    try:
-        as_of = date.fromisoformat(str(raw)[:10])
-    except ValueError:
+    as_of = _strict_day(raw)
+    if as_of is None:
         return ["as_of_invalid"]
     problems = []
+    if as_of < date(*SEASON_WINDOW[0]):
+        problems.append("as_of_before_season_window")
+    if as_of > date(*SEASON_WINDOW[1]):
+        problems.append("as_of_after_season_window")
     kickoff_raw = item.get("kickoff_wat") or item.get("kickoff")
-    try:
-        kickoff = date.fromisoformat(str(kickoff_raw)[:10]) \
-            if kickoff_raw else None
-    except ValueError:
+    if not kickoff_raw:
+        problems.append("kickoff_missing")
         kickoff = None
-    if kickoff is not None and as_of >= kickoff:
-        problems.append("as_of_not_before_kickoff")
+    else:
+        kickoff = _kickoff_day(kickoff_raw)
+        if kickoff is None:
+            problems.append("kickoff_invalid")
+    if kickoff is not None:
+        if as_of >= kickoff:
+            problems.append("as_of_not_before_kickoff")
+        elif (kickoff - as_of).days > MAX_AS_OF_AGE_DAYS:
+            problems.append("as_of_stale")
     board_raw = item.get("board_date") or item.get("as_of")
-    try:
-        board = date.fromisoformat(str(board_raw)[:10]) \
-            if board_raw else None
-    except ValueError:
+    if not board_raw:
+        problems.append("board_date_missing")
         board = None
+    else:
+        board = _strict_day(board_raw)
+        if board is None:
+            problems.append("board_date_invalid")
     if board is not None and as_of > board:
         problems.append("as_of_after_board_date")
     return problems
