@@ -104,6 +104,32 @@ test('one deliberately broken surface shows not ready', async () => {
   assert.equal(r.spend_allowed, false);
 });
 
+test('unknown and unproven incidents block admin beside mechanism', async () => {
+  // Allowlist restack regression: a status nobody has named, and an
+  // acknowledged row with no acknowledgement record, must not report
+  // admin ready even with the exact acknowledgement mechanism present.
+  for (const incidents of [
+    [{ status: 'investigating' }],
+    [{ status: 'acknowledged' }],
+    [{ status: 'acknowledged', acknowledgedBy: '  ' }],
+  ]) {
+    const r = await combinedCloseoutPreparedHeads(closeoutInputs(
+      Date.now(), { incidents }));
+    assert.equal(r.surfaces.admin_god_mode.ready, false);
+    assert.deepEqual(r.missing.admin_god_mode, ['incident_ack']);
+    assert.equal(r.ready, false);
+    assert.equal(r.spend_allowed, false);
+  }
+  const proven = await combinedCloseoutPreparedHeads(closeoutInputs(
+    Date.now(), {
+      incidents: [{
+        status: 'acknowledged', acknowledgedBy: 'operator-1',
+        acknowledgedAt: new Date().toISOString(),
+      }],
+    }));
+  assert.equal(proven.surfaces.admin_god_mode.ready, true);
+});
+
 test('injected observers complete readiness, spend still gated', async () => {
   const r = await combinedCloseoutPreparedHeads({
     ...closeoutInputs(Date.now()),
