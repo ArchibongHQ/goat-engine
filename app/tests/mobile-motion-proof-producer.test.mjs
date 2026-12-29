@@ -27,7 +27,8 @@ const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
 function loadedBoard(date) {
   const dir = mkdtempSync(join(tmpdir(), 'mobile-motion-producer-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-    date, generated_at_utc: new Date().toISOString(),
+    date, generation_id: 'gen-mobile',
+    generated_at_utc: new Date().toISOString(),
     slips: [
       { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4 },
     ],
@@ -80,13 +81,20 @@ test('valid capture produces artefact proving mobile motion', () => {
   const board = loadedBoard(lagosToday(nowMs));
   const result = frontendPreparedHeads({
     board,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     expectedHead: 'abc1234',
+    expectedMobileProducer: 'mobile-motion-proof-producer',
+    expectedMobileSource: 'local-device-proof',
     mobileProof: produced.artefact,
     nowMs,
   });
   assert.equal(result.evidence.mobile_motion, true);
-  assert.deepEqual(result.frontend.missing, ['featured12_first']);
+  // Featured renderer, adopted rows and unavailable verbatim all
+  // prove from the bound board and subscriber files in this stack.
+  assert.deepEqual(result.frontend.missing, []);
   assert.equal(result.spend_allowed, false);
 });
 
