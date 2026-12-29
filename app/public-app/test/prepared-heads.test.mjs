@@ -30,6 +30,7 @@ const fullSources = () => ({
   backend: {
     health: {
       status: 'ok', build_id: 'head-abc', expected_build_id: 'head-abc',
+      checkout_head: 'head-abc', build_binding: 'bound',
       database_mode: 'local-file', money: false,
     },
     auth: {
@@ -39,6 +40,7 @@ const fullSources = () => ({
     pipeline: {
       board_produced: true, booking_reload_exact: true,
       generation_id: 'gen-2026-12-29-main',
+      codes_booked: 51, receipts_verified: 51,
     },
   },
   user_dashboard: {
