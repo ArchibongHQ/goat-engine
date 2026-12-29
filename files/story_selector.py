@@ -6147,6 +6147,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         verdict["endpoint_family_reads"] = []
         verdict["restored_endpoint_context"] = {}
         verdict["endpoint_identity_cross_checks"] = {}
+        verdict["endpoint_read_basis"] = {}
         verdict["endpoint_reader_error"] = str(_reader_error)
     idx = index_inventory(event)
     verdict["inventory_markets"] = sum(

@@ -183,6 +183,54 @@ class DecisionReaderTest(unittest.TestCase):
             context["sky_sports_fixture_discovery"]["value"]
             ["matched_sides"], ["away", "home"])
 
+    def test_provenance_free_decision_row_votes_nothing(self):
+        # A lawful probability with no source or retrieved time
+        # must not move a leg while the verdict names no read.
+        for mutate in (
+                lambda bad: bad.update(source=None),
+                lambda bad: bad.update(retrieved_at=None),
+                lambda bad: bad.update(source="  "),
+                lambda bad: bad.pop("source"),
+                lambda bad: bad.pop("retrieved_at")):
+            bad = row({"market": "1X2", "specifier": "",
+                       "fair_probs": {"Home": 0.6}})
+            mutate(bad)
+            context = {"betfair_exchange": bad}
+            verdict = {"eventId": EVENT_ID}
+            votes = ds.stamp_verdict_reads(
+                verdict, context, HOME, AWAY)
+            self.assertEqual(votes, [])
+            self.assertEqual(
+                ds.votes_from_context(context), [])
+            self.assertEqual(verdict["endpoint_family_reads"], [])
+            legs = [{"market": "1X2", "outcome": "Home",
+                     "specifier": "", "p_stats": 0.5,
+                     "p_fair": 0.5, "odds": 2.0}]
+            self.assertEqual(
+                ds.apply_votes_to_legs(legs, votes), [])
+            self.assertEqual(legs[0]["p_stats"], 0.5)
+
+    def test_malformed_matched_sides_keeps_lawful_vote(self):
+        # One malformed context row earns no marker and must not
+        # crash the stamp or discard a lawful decision vote.
+        context = {
+            "sky_sports_fixture_discovery": row(
+                {"matched_sides": [{"side": "home"}, "away"]}),
+            "betfair_exchange": row({
+                "market": "1X2", "specifier": "",
+                "fair_probs": {"Home": 0.6}}),
+        }
+        verdict = {"eventId": EVENT_ID}
+        votes = ds.stamp_verdict_reads(verdict, context, HOME, AWAY)
+        self.assertEqual(verdict["endpoint_family_reads"],
+                         ["betfair_exchange"])
+        self.assertEqual(
+            verdict["endpoint_read_basis"],
+            {"betfair_exchange": "lawful_vote_extracted"})
+        self.assertEqual(len(votes), 1)
+        self.assertEqual(votes[0]["family"], "betfair_exchange")
+        self.assertEqual(votes[0]["probability"], 0.6)
+
 
 class SelectorWiringTest(unittest.TestCase):
     """The selector path stamps markers before any early return."""
@@ -203,6 +251,28 @@ class SelectorWiringTest(unittest.TestCase):
                          ["sky_sports_fixture_discovery"])
         self.assertIn("sky_sports_fixture_discovery",
                       verdict["restored_endpoint_context"])
+
+    def test_reader_error_verdict_carries_empty_read_basis(self):
+        import story_selector
+        original = ds.stamp_verdict_reads
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("synthetic reader failure")
+
+        ds.stamp_verdict_reads = broken
+        try:
+            fixture = {"eventId": EVENT_ID, "home": HOME,
+                       "away": AWAY,
+                       "league": "Synthetic Test League",
+                       "odds": {"markets": []}}
+            verdict = story_selector._select_fixture_impl(
+                fixture, enrichment={})
+        finally:
+            ds.stamp_verdict_reads = original
+        self.assertEqual(verdict["endpoint_family_reads"], [])
+        self.assertEqual(verdict["endpoint_read_basis"], {})
+        self.assertIn("synthetic reader failure",
+                      verdict["endpoint_reader_error"])
 
 
 if __name__ == "__main__":

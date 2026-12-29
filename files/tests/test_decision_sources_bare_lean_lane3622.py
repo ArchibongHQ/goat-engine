@@ -17,7 +17,9 @@ import decision_sources as ds
 def context(value):
     """One present family row carrying the given value block."""
     return {"betfair_exchange": {
-        "status": "present", "source": "test", "value": value}}
+        "status": "present", "source": "test",
+        "retrieved_at": "2026-12-29T06:00:00+00:00",
+        "value": value}}
 
 
 class BareLeanEarnsNothing(unittest.TestCase):
