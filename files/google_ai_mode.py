@@ -1930,7 +1930,9 @@ def canonical_xg_names(rec):
     quarantines metric_kind_missing and unknown basis
     metric_kind_mismatch;
     legacy rows without metric proof flip on replay, named.
-    Unavailable short-circuits and never becomes zero.
+    Unavailable with null figures short-circuits and never
+    becomes zero; beside a stated figure it quarantines, with
+    the legacy xg_basis spelling keeping its named reason.
     """
     rec = rec if isinstance(rec, dict) else {}
     mapped = {}
