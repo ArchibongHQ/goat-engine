@@ -224,6 +224,24 @@ except ImportError:
     except ImportError:
         _slip_eligibility_mod = None
 
+# Oracle native category identity (lane 6021): every native
+# display name maps back to its native category, so the booking
+# log stamp preserves STATS_GOALS and friends instead of
+# overwriting the category with its display text. Guarded like
+# slip_builder: absent module means an empty map and the stamp
+# falls back to the analysis name, never a booking block.
+try:
+    from oracle_native_slips import DISPLAY as _NATIVE_DISPLAY
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from oracle_native_slips import DISPLAY as _NATIVE_DISPLAY
+    except ImportError:
+        _NATIVE_DISPLAY = {}
+NATIVE_DISPLAY_TO_CATEGORY = {
+    display: category
+    for category, display in _NATIVE_DISPLAY.items()}
+
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
 # Accept + Origin + Referer, Bookie answers 403.
@@ -3477,6 +3495,7 @@ def _internal_name_for(log_key, internal_by_name):
     # config display map, so fall back to the alias map or the
     # same slip reads as two identities and aliases survive.
     internal = (internal_by_name.get(base)
+                or NATIVE_DISPLAY_TO_CATEGORY.get(base)
                 or SLIP_DISPLAY_TO_NORMALIZED.get(base, base))
     if part:
         return f"{internal}_part{part}"
@@ -3648,7 +3667,11 @@ def _display_name_for(log_key, total_odds, cfg, internal_by_name):
     (no rename) — booking never blocks on naming.
     """
     base, _, part = log_key.partition("_part")
-    if _slip_builder_mod is not None and cfg is not None:
+    if base in NATIVE_DISPLAY_TO_CATEGORY:
+        # Native display names stand as booked: no odds-band
+        # rename ever overwrites a native category identity.
+        disp = base
+    elif _slip_builder_mod is not None and cfg is not None:
         internal = internal_by_name.get(base, base)
         disp, _renamed, _note = _slip_builder_mod.achieved_display_name(
             internal, total_odds, cfg)
