@@ -178,6 +178,81 @@ class SnapshotRepriceTest(unittest.TestCase):
         self.assertIn("derived_inputs_missing",
                       str(caught.exception))
 
+    def test_edge_claims_without_raw_prob_refuse(self):
+        # Review probe: c_hat alone restamps EV and implied scales,
+        # but coherence returns early without raw_prob, so both
+        # edges would ship stale beside the new price. A supplied
+        # implied does not cure that; the edge restamp itself
+        # needs raw_prob.
+        for prices in (
+                PRICES,
+                {("sr:match:1", "Total Goals", "2.5", "Over"): {
+                    "odds": 1.95, "implied_prob": 50.0,
+                    "devig_method": "proportional_refresh"}}):
+            row = verdict()
+            row.pop("raw_prob")
+            before = copy.deepcopy(row)
+            with self.assertRaises(SnapshotRepriceError) as caught:
+                reprice_board_snapshot([row], SNAPSHOT, prices, NOW)
+            self.assertIn("derived_inputs_missing",
+                          str(caught.exception))
+            self.assertIn("raw_prob", str(caught.exception))
+            self.assertEqual(row, before)
+
+    def test_implied_claim_without_built_odds_refuses(self):
+        # Review probe: with no built odds and no supplied
+        # implied, the recorded implied cannot scale to the new
+        # price, so it and both edges would describe the old
+        # price beside the new snapshot.
+        for built in (None, 0.95, "1.80"):
+            row = verdict()
+            if built is None:
+                row.pop("odds")
+            else:
+                row["odds"] = built
+            before = copy.deepcopy(row)
+            with self.assertRaises(SnapshotRepriceError) as caught:
+                reprice_board_snapshot(
+                    [row], SNAPSHOT, PRICES, NOW)
+            self.assertIn("derived_inputs_missing",
+                          str(caught.exception))
+            self.assertIn("built odds", str(caught.exception))
+            self.assertEqual(row, before)
+
+    def test_supplied_implied_cures_missing_built_odds(self):
+        row = verdict()
+        row.pop("odds")
+        prices = {("sr:match:1", "Total Goals", "2.5", "Over"): {
+            "odds": 1.95, "implied_prob": 50.0,
+            "devig_method": "proportional_refresh"}}
+        rows, _report = reprice_board_snapshot(
+            [row], SNAPSHOT, prices, NOW)
+        self.assertEqual(rows[0]["implied_prob"], 50.0)
+        self.assertNotAlmostEqual(
+            rows[0]["raw_edge"], 4.4, places=3)
+
+    def test_ev_claim_without_c_hat_or_implied_refuses(self):
+        # raw_prob alone cannot restamp EV: coherence returns
+        # early without an implied probability to normalise on.
+        row = verdict()
+        for field in ("c_hat", "implied_prob", "value_edge",
+                      "raw_edge"):
+            row.pop(field)
+        with self.assertRaises(SnapshotRepriceError) as caught:
+            reprice_board_snapshot([row], SNAPSHOT, PRICES, NOW)
+        self.assertIn("derived_inputs_missing",
+                      str(caught.exception))
+
+    def test_no_derived_claims_needs_no_built_odds(self):
+        row = verdict()
+        for field in ("odds", "raw_prob", "implied_prob", "c_hat",
+                      "ev_value", "value_edge", "raw_edge"):
+            row.pop(field)
+        rows, report = reprice_board_snapshot(
+            [row], SNAPSHOT, PRICES, NOW)
+        self.assertEqual(rows[0]["odds"], 1.95)
+        self.assertEqual(report["selections_repriced"], 1)
+
     def test_missing_price_refuses_all_and_mutates_nothing(self):
         board = [verdict(), verdict("sr:match:2")]
         before = copy.deepcopy(board)
