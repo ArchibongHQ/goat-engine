@@ -106,6 +106,36 @@ test('clean incident queue passes only with ack mechanism proof', () => {
   assert.equal(collectEvidence(s).admin_god_mode.incident_ack, false);
 });
 
+test('unknown or malformed incident status blocks beside ack mechanism', () => {
+  const s = fullSources();
+  s.admin_god_mode.incident_ack_mechanism = {
+    method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge',
+    min_role: 'operator', permission: 'board:operate',
+  };
+  const blocking = [
+    { status: 'investigating', acknowledged: true },
+    { status: 'OPEN', acknowledged: false },
+    { status: '', acknowledged: false },
+    { acknowledged: true },
+    { status: null, acknowledged: false },
+    { status: 'acknowledged', acknowledged: false },
+    'not-an-incident',
+    null,
+  ];
+  for (const incident of blocking) {
+    s.admin_god_mode.incidents = [incident];
+    assert.equal(collectEvidence(s).admin_god_mode.incident_ack, false,
+      JSON.stringify(incident));
+  }
+  // The allowlisted shapes still pass beside the mechanism proof.
+  s.admin_god_mode.incidents = [];
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, true);
+  s.admin_god_mode.incidents = [{ status: 'fixed', acknowledged: false }];
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, true);
+  s.admin_god_mode.incidents = [{ status: 'acknowledged', acknowledged: true }];
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, true);
+});
+
 test('producers derive ready evidence from observed artefacts', () => {
   const r = preparedHeadsFromSources(fullSources());
   assert.equal(r.ready, true);
