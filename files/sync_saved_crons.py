@@ -28,6 +28,8 @@ elsewhere), and any repo and saved
 pair whose enabled states differ.
 Flat and nested schedule frontmatter canonicalise to the same key
 only when kind, time, timezone, interval and anchor all match.
+The nested schedule block is read whole, past blank and comment
+lines and at any indent, so no stated time is truncated away.
 The main pipeline body must carry
 every required step in order (batch split, merge, Arbiter
 producer, validation gate, suite gate, booking, Telegram and
@@ -111,8 +113,11 @@ def _duplicate_keys(frontmatter):
                 if key in seen:
                     duplicates.add(key)
                 seen.add(key)
-            elif line.strip() and not re.match(r"^\s*:", line):
-                # An explicit key value line keeps the block open.
+            elif line.strip() and not line.strip().startswith("#") \
+                    and not re.match(r"^\s*:", line):
+                # An explicit key value line, a blank line and a
+                # comment line all keep the block open: a nested
+                # key after any of them is still schedule state.
                 in_schedule = False
     return sorted(duplicates)
 
@@ -326,7 +331,13 @@ def _schedule_key(frontmatter):
     Flat ``daily@00:05:00`` with a top-level timezone field equals
     nested kind, timezone and time only when every value matches.
     Kind, time, timezone, interval, anchor and weekday are never
-    canonicalised away: a real difference still refuses.
+    canonicalised away: a real difference still refuses. The
+    nested block is read whole: blank and comment lines inside
+    it do not end it, and any indent of one space or more is
+    nested state, because a YAML reader acts on a time stated
+    after either. Reading only two-space lines up to the first
+    blank or comment compared a truncated schedule on both
+    sides and reported differing times in sync.
     """
     flat = _field(frontmatter, "schedule")
     if flat:
@@ -361,8 +372,11 @@ def _schedule_key(frontmatter):
             in_sched = True
             continue
         if in_sched:
-            if line.startswith("  ") and ":" in line:
-                key, value = line.strip().split(":", 1)
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if line[:1].isspace() and ":" in line:
+                key, value = stripped.split(":", 1)
                 value = value.strip()
                 if key == "time":
                     value = _normalise_time(value)

@@ -562,5 +562,86 @@ class MultilineIdentityValueTest(unittest.TestCase):
                     sync._noncanonical_keys(frontmatter), [])
 
 
+class NestedScheduleTruncationTest(unittest.TestCase):
+    """Nested schedule lines after blank or comment lines, or at
+    an indent other than two spaces, are still schedule state a
+    YAML reader acts on. The reader must see the whole block, so
+    a differing time refuses and an allowlist entry binds it."""
+
+    VARIANTS = (
+        # One-space nested indent is valid YAML.
+        "schedule:\n kind: daily\n timezone: Africa/Lagos\n"
+        " time: %s\n",
+        # Blank line inside the nested block.
+        "schedule:\n  kind: daily\n  timezone: Africa/Lagos\n"
+        "\n  time: %s\n",
+        # Comment line inside the nested block.
+        "schedule:\n  kind: daily\n  # timing below\n"
+        "  timezone: Africa/Lagos\n  time: %s\n",
+        # Deeper nested indent is valid YAML too.
+        "schedule:\n    kind: daily\n"
+        "    timezone: Africa/Lagos\n    time: %s\n",
+    )
+
+    def _text(self, variant, time):
+        return ("---\nid: oddxg-aimode-acquisition-owner\n"
+                "enabled: true\n" + variant % time
+                + "---\nbody\n")
+
+    def test_differing_time_after_truncation_point_refuses(self):
+        for variant in self.VARIANTS:
+            with self.subTest(variant=variant):
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, self._text(variant, "00:05:00"),
+                        self._text(variant, "00:06:00"))
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertEqual(
+                        plan[0]["action"],
+                        "refuse-schedule-mismatch")
+
+    def test_same_time_after_truncation_point_stays_in_sync(self):
+        for variant in self.VARIANTS:
+            with self.subTest(variant=variant):
+                with tempfile.TemporaryDirectory() as td:
+                    text = self._text(variant, "00:05:00")
+                    repo, saved, _ = _tree(td, text, text)
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertEqual(plan[0]["action"], "in-sync")
+                    self.assertIn("time=00:05:00",
+                                  plan[0]["saved_schedule"])
+
+    def test_allowlist_binds_time_after_blank_line(self):
+        # A saved-only job rescheduled after the blank line must
+        # fall out of its allowlist entry, not stay accepted.
+        variant = self.VARIANTS[1]
+        path = ("daily/oddxg-aimode-acquisition-owner__"
+                "daily@00:05:00.md")
+        allowlist = _allowlist("saved-only", path, "true")
+        for time, expected in (("00:05:00", "accepted-saved-only"),
+                               ("00:06:00", "refuse-saved-only")):
+            with self.subTest(time=time):
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, None, self._text(variant, time),
+                        allowlist)
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertEqual(plan[0]["action"], expected)
+
+    def test_duplicate_time_after_comment_refuses(self):
+        text = self._text(
+            "schedule:\n  kind: daily\n  time: 00:05:00\n"
+            "  # again\n  time: %s\n", "00:06:00")
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, text, text)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertTrue(
+                plan[0]["action"].startswith("refuse-"),
+                plan[0]["action"])
+
+
 if __name__ == "__main__":
     unittest.main()
