@@ -172,15 +172,19 @@ export function backendEvidence(source = {}) {
   return {
     // Health ok alone is a constant in the handler, and an identity
     // the caller injected into the server environment proves nothing.
-    // It counts only when the server itself reports the independently
-    // derived checkout head, build binding is bound, the store mode
-    // is a named local mode, and money movement is off. A reported
-    // local-unversioned identity stays missing by name.
+    // It counts only when a bound-eligible artefact source reports
+    // the independently supplied expected commit, build binding is
+    // bound, the store mode is a named local mode, and money
+    // movement is off. A checkout-clean identity must also equal
+    // the derived checkout head. Environment, dirty, invalid and
+    // local-unversioned identities stay missing by name.
     api_health: health.status === 'ok'
       && health.build_binding === 'bound'
+      && ['artefact-manifest', 'checkout-clean'].includes(health.build_source)
       && nonEmptyString(health.build_id)
-      && health.build_id === health.checkout_head
       && health.build_id === health.expected_build_id
+      && (health.build_source !== 'checkout-clean'
+        || health.build_id === health.checkout_head)
       && ['local-file', 'local-memory'].includes(health.database_mode)
       && health.money === false,
     // Session proof must show revocation after logout in an isolated
