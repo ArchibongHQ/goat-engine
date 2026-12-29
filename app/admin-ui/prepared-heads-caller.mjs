@@ -12,27 +12,42 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
 // Map real admin artefacts onto the adminEvidence source shape.
-// Owner audit proof counts owner-role entries only. Fixed incidents are
-// resolved, so they need no acknowledgement and are excluded; open or
-// acknowledged incidents are the ones that must prove acknowledgement.
-// No such incident means no acknowledgement proof, never an invented pass.
+// Owner audit proof needs the server-verified chain result plus a real
+// owner action; sign-in and view entries alone never pass. Every
+// incident status is carried, so an open incident fails by name while
+// a clean queue can pass through the registered acknowledgement route
+// mechanism the server passes in from its own route manifest.
 export function adminPreparedSource({
-  auditEntries, boardRuns, incidents, stepUpWindowMs,
+  auditEntries, auditChainVerified, boardRuns, incidents,
+  incidentAckMechanism, stepUpWindowMs,
 } = {}) {
+  const mechanism = obj(incidentAckMechanism);
   return {
     audit_entries: arr(auditEntries)
       .filter((entry) => obj(entry).role === 'owner')
-      .map((entry) => ({ actor: obj(entry).actor, action: obj(entry).action })),
+      .map((entry) => ({
+        actor: obj(entry).actor, role: obj(entry).role,
+        action: obj(entry).action,
+      })),
+    audit_chain_verified: auditChainVerified === true,
     step_up_minutes: Number.isFinite(stepUpWindowMs)
       ? stepUpWindowMs / 60000 : null,
     board_runs: arr(boardRuns).map((run) => ({ status: obj(run).status })),
-    incidents: arr(incidents)
-      .filter((incident) => ['open', 'acknowledged'].includes(obj(incident).status))
-      .map((incident) => ({
-        acknowledged: obj(incident).status === 'acknowledged',
-      })),
+    incidents: arr(incidents).map((incident) => ({
+      status: obj(incident).status,
+      acknowledged: obj(incident).status === 'acknowledged'
+        || nonEmpty(obj(incident).acknowledgedBy)
+        || nonEmpty(obj(incident).acknowledgedAt),
+    })),
+    incident_ack_mechanism: {
+      method: mechanism.method, path: mechanism.path,
+      min_role: mechanism.minRole ?? mechanism.min_role,
+      permission: mechanism.permission,
+    },
   };
 }
+
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
 
 // Judge the admin surface from real artefacts. The full prepared-heads
 // verdict is returned so missing frontend, backend, dashboard and chat
