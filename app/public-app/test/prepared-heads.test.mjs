@@ -56,7 +56,10 @@ const fullSources = () => ({
   },
   user_dashboard: {
     tier_fence: { enforced: true },
-    featured12: { tier_fence_enforced: true },
+    featured12: {
+      tier_fence_enforced: true,
+      service_fence_enforced: true,
+    },
     feeling_lucky_channel: 'whatsapp',
     history_rows: [{ kind: 'board' }],
     settings: { persisted: true },
@@ -186,6 +189,22 @@ test('producers fail closed on malformed or reordered artefacts', () => {
   assert.equal(e.backend.board_pipeline, false);
   assert.equal(e.admin_god_mode.step_up_5min, false);
   assert.equal(preparedHeadsFromSources(s).ready, false);
+});
+
+test('dashboard featured evidence needs board and service fences', () => {
+  for (const featured12 of [
+    { tier_fence_enforced: true },
+    { service_fence_enforced: true },
+    { tier_fence_enforced: true, service_fence_enforced: false },
+    { tier_fence_enforced: false, service_fence_enforced: true },
+  ]) {
+    const s = fullSources();
+    s.user_dashboard.featured12 = featured12;
+    const r = preparedHeadsFromSources(s);
+    assert.equal(r.surfaces.user_dashboard.ready, false);
+    assert.ok(r.surfaces.user_dashboard.missing
+      .includes('featured12_tier_fence'));
+  }
 });
 
 test('missing source surface is all-false, never ready', () => {
