@@ -133,6 +133,9 @@ def tasks_from_tiers(pack):
                 "home": entry.get("home"),
                 "away": entry.get("away"),
                 "league": entry.get("league"),
+                "data_league": (entry.get("data_league")
+                                or entry.get("league_scope")
+                                or entry.get("team_league")),
                 "kickoff_utc": entry.get("kickoff_utc"),
             })
     return tasks

@@ -1720,8 +1720,13 @@ def _xg_pack_query(team, fixture):
     import aimode_xg as _xg_query_lane
     league = ""
     if isinstance(fixture, dict):
-        league = str(fixture.get("league") or
-                     fixture.get("competition") or "").strip()
+        side = "home" if fixture.get("home") == team else "away"
+        league = str(fixture.get(side + "_league")
+                     or fixture.get("data_league")
+                     or fixture.get("league_scope")
+                     or fixture.get("team_league")
+                     or fixture.get("league")
+                     or fixture.get("competition") or "").strip()
     return _xg_query_lane.QUERY_TEMPLATE.format(
         team=team, league=league or "their league")
 
@@ -4530,6 +4535,11 @@ def _pack_entry(rank, tier, fixture, query, cache_path, validation,
              "eventId": fixture.get("eventId"),
              "home": fixture.get("home"), "away": fixture.get("away"),
              "league": fixture.get("league"),
+             "data_league": (fixture.get(
+                 str(side) + "_league") if side else None)
+             or fixture.get("data_league")
+             or fixture.get("league_scope")
+             or fixture.get("team_league"),
              "kickoff_utc": fixture.get("kickoff_utc"),
              "marketCount": fixture.get("marketCount"),
              "severity": severity,
