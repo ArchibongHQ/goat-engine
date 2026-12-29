@@ -348,3 +348,26 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
     result["manifest"] = record
     result["reload_verified"] = True
     return result
+
+
+def book_featured12_board(board, live_lookup, mint_code, now=None):
+    """Book featured12 through same withheld/stale gate; seams injected.
+
+    live_lookup(leg) returns live dict with odds or None. Featured
+    drift rules apply inside featured12_builder. Empty mints nothing.
+    """
+    if not isinstance(board, dict) or board.get("withheld") \
+            or board.get("gate_passed") is not True:
+        return _refuse("board_withheld_zero_codes")
+    featured = board.get("featured12") or {}
+    try:
+        import featured12_builder
+    except Exception:
+        return _refuse("featured12_unavailable_zero_codes")
+    booked = featured12_builder.book_featured12(
+        featured, live_lookup, mint_code, now=now,
+        link_builder=booking_links.load_url)
+    return {"status": "booked" if booked.get("booking_codes") else "empty",
+            "codes": booked.get("booking_codes") or [],
+            "minted": bool(booked.get("booking_codes")),
+            "featured12": booked}

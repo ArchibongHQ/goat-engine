@@ -14,7 +14,7 @@ def leg(i,prob=.72,odds=1.50,**kw):
  "market":"Over/Under","outcome":"Over 1.5","bookie_odds":odds,"model_prob":prob,
  "sharp_odds":1.45,"sharp_market_odds":[1.45,2.80],"sharp_source":"named",
  "data_tier":1,"is_senior":True,"thin_data":False,"audit_status":"SUPPORTED",
- "is_signed_arbiter":True,"league_over15_rate":.8,"combined_xg":3.0,
+ "is_signed_arbiter":True,"is_main_run":True,"league_over15_rate":.8,"combined_xg":3.0,
  "xg_sample_matches":8,"xg_source":"fotmob","engine_exact_match":True,
  "oracle_prob":prob,"goat_prob":prob}
  d.update(kw); return d
@@ -118,8 +118,6 @@ class T(unittest.TestCase):
   self.assertEqual(f.arbiter_choose({"no_bet":True},{"no_bet":True})["pick"],None)
  def test_data_tier_fail_closed(self):
   self.assertEqual(f.normalize({"event_id":"x","is_senior":True})["data_tier"],2)
-if __name__=="__main__": unittest.main()
-
 class Wiring(unittest.TestCase):
  def test_arbiter_nested_and_booking_presentation(self):
   legs=[]
@@ -143,3 +141,6 @@ class Wiring(unittest.TestCase):
   self.assertIn("featured12",board)
   self.assertTrue(board["slips"])
   self.assertEqual(len(board["featured12"]["slips"]),12)
+  self.assertGreaterEqual(len(board["slips"]),26)
+
+if __name__=="__main__": unittest.main()

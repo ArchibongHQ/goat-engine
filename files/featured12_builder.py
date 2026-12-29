@@ -8,11 +8,12 @@ Probability is judgement until calibration proof; never claim edge proven.
 import html
 import itertools
 import math
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
-BANNED = ("correct score","multiscore","scorecast","wincast","red card",
- "penalty awarded","exact winning margin","hat-trick",
+BANNED = ("correct score","exact score","multiscore","scorecast","wincast","red card",
+ "sending off","penalty awarded","exact winning margin","hat trick",
  "both halves under 1.5 yes","btts no","both teams to score no","gg no")
 TRUSTED_XG = {"opta","statsbomb","understat","fbref","fotmob"}
 # key,name,type,min,target,max,leglo,leghi,comb_lo,comb_hi,min_ev,min_prob,extra
@@ -198,6 +199,13 @@ def normalize(raw):
         elif "1x2" in mt or "match winner" in mt or "home/draw/away" in mt: fam="1x2"
     leg["family"]=fam
     leg["audit_status"]=_audit_status(leg)
+    # Real verdict adapter: thin/full tier and Senior level stamps.
+    if isinstance(leg.get("data_tier"),str):
+        t=leg["data_tier"].strip().lower()
+        if "thin_data" not in leg: leg["thin_data"]=(t=="thin")
+        leg["data_tier"]=2 if t=="thin" else 1 if t=="full" else 2
+    leg["_thin_stamp_present"]=any(k in leg for k in ("thin_data","thin_flag","is_thin_data"))
+    leg["_main_stamp_present"]=("is_main_run" in leg)
     thin=_b(leg.get("thin_data")) or _b(leg.get("thin_flag")) or _b(leg.get("is_thin_data"))
     leg["thin_data"]=thin
     if "thin_flag" not in leg: leg["thin_flag"]=thin
@@ -215,7 +223,7 @@ def normalize(raw):
         senior=_b(raw_senior)
     leg["is_senior"]=senior
     raw_main=leg.get("is_main_run")
-    leg["is_main_run"]=True if raw_main is None else _b(raw_main)
+    leg["is_main_run"]=False if raw_main is None else _b(raw_main)
     league_txt=str(leg.get("league") or "").lower()
     market_txt=str(leg.get("market") or "").lower()
     leg["is_simulated"]=bool(_b(leg.get("is_simulated")) or _b(leg.get("simulated"))
@@ -260,11 +268,15 @@ def _global_reject(leg,now,buffer=30):
     if not leg["is_senior"] or not leg["is_main_run"] or leg["is_simulated"]: return "FIXTURE_FENCE"
     ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat") or leg.get("kickoff"))
     if ko is None or ko < now+timedelta(minutes=buffer): return "KICKOFF_BUFFER"
-    m=(leg["market"]+" "+str(leg.get("outcome") or "")+" "+leg["family"]).lower()
+    m=re.sub(r"[^a-z0-9.]+"," ",(leg["market"]+" "+str(leg.get("outcome") or "")+" "+leg["family"]).lower()).strip()
     if any(b in m for b in BANNED): return "BANNED_MARKET"
-    if " under " in " "+m+" " or m.startswith("under"): return "BANNED_UNDER"
+    oc=re.sub(r"[^a-z0-9.]+"," ",(str(leg.get("outcome") or "")+" "+leg["family"]).lower()).strip()
+    if " under " in " "+oc+" " or oc.startswith("under"): return "BANNED_UNDER"
+    if not leg.get("_thin_stamp_present"): return "THIN_STAMP_MISSING"
     if leg["thin_data"]: return "THIN_DATA"
     if leg["audit_status"]=="NOT_SUPPORTED": return "NOT_SUPPORTED"
+    if leg["audit_status"] in ("UNVERIFIABLE",""): return "AUDIT_UNVERIFIABLE"
+    if leg.get("sharp_source") in (None,"","Not publicly available"): return "SHARP_SOURCE_MISSING"
     if not leg["devig_valid"]: return "DEVIG_INVALID"
     if leg["calibrated_ev"] is None or leg["calibrated_ev"]<=0: return "NEGATIVE_EV"
     if leg["coherence_gap"] is None or leg["coherence_gap"]>.12: return "COHERENCE_QUARANTINE"
