@@ -25,6 +25,7 @@ if sys.platform == "win32":
     sys.modules.setdefault("fcntl", _fcntl)
 
 import booking_production_caller as prod  # noqa: E402
+import delivery_receipts  # noqa: E402
 
 GEN = "2026-12-29-main-000001-abcd1234"
 DATE = "2026-12-29"
@@ -467,15 +468,34 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
         self.assertTrue(any("no message id" in p
                             for p in problems))
 
-    def _run_delivery(self, stub_return, ledger_entries):
+    def _run_delivery(self, mode="real"):
+        """Real send_board_once, stub sender, no ledger supplied.
+
+        A bogus caller ledger_entries claim rides along to prove
+        it is dropped: reconciliation must load the recorded
+        ledger from the run folder after the send.
+        """
         run_dir = self.run_dir()
-        # send_board_once is the real sender; stub it on the
-        # caller module so nothing is sent in this test.
-        original = prod.caller.send_board_once
-        prod.caller.send_board_once = (
-            lambda run_dir, **kw: stub_return)
-        self.addCleanup(
-            setattr, prod.caller, "send_board_once", original)
+        delivery_receipts.declare_correction(
+            run_dir, correction_id="board-2026-12-29",
+            generation_id=GEN)
+        if mode in ("tamper", "no_receipt"):
+            real_send = prod.caller.send_board_once
+
+            def wrapped(rd, **kw):
+                if mode == "no_receipt":
+                    return {"sent": True}
+                sent = real_send(rd, **kw)
+                path = os.path.join(rd, "delivery_receipts.json")
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                doc["receipts"][0]["message_id"] = "999"
+                write_json(path, doc)
+                return sent
+
+            prod.caller.send_board_once = wrapped
+            self.addCleanup(
+                setattr, prod.caller, "send_board_once", real_send)
 
         def bind(leg):
             book = leg.get("book_as") or {}
@@ -485,6 +505,7 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                      "outcome": book.get("selection_desc"),
                      "odds": leg["odds"]}, None, {})
 
+        sent_calls = []
         return prod.run_production_booking(
             run_dir, board_date=DATE, generation_id=GEN, bind=bind,
             create_code=lambda s: {"code": "ABC123",
@@ -494,43 +515,44 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                 "specifier": "", "outcome": "Home",
                 "odds": 1.5}]},
             delivery={
-                # Caller-supplied receipt claim must be ignored;
-                # only the stub sender return counts as actual.
+                "channel": "telegram", "kind": "board",
+                "text": "final board", "recipient": "chat",
+                "run_date": DATE, "artifact": "board.html",
+                "size_bytes": 10, "board_date": DATE,
+                "generation_id": GEN,
+                "correction_id": "board-2026-12-29",
+                "sender": lambda text, channel, recipient:
+                    sent_calls.append(channel) or "501",
+                # Caller claims must be ignored; only the actual
+                # receipt and the recorded run-folder ledger count.
                 "receipts": [{"key": "k1", "status": "sent",
                               "message_id": 7}],
-                "ledger_entries": ledger_entries})
+                "ledger_entries": [{"key": "k1", "status": "sent",
+                                    "message_id": 7}]})
 
     def test_no_actual_receipt_fails_delivery(self):
-        out = self._run_delivery({"sent": True}, [])
+        out = self._run_delivery(mode="no_receipt")
         self.assertEqual(out["receipts"], [])
         self.assertTrue(any("no actual sent receipt" in p
                             for p in out["receipt_problems"]))
         self.assertTrue(out["delivery"]["failed"])
         self.assertTrue(out["delivery"]["refused"])
 
-    def test_actual_receipt_mismatched_message_id_fails(self):
-        stub = {"sent": True, "receipt": {
-            "key": "k1", "status": "sent", "message_id": 999}}
-        ledger = [{"key": "k1", "status": "sent",
-                   "message_id": 7}]
-        out = self._run_delivery(stub, ledger)
-        self.assertEqual(out["receipts"], [stub["receipt"]])
+    def test_tampered_recorded_message_id_fails(self):
+        out = self._run_delivery(mode="tamper")
+        self.assertEqual(out["receipts"][0]["message_id"], "501")
         self.assertTrue(any("disagrees with ledger" in p
-                            for p in out["receipt_problems"]))
+                            for p in out["receipt_problems"]),
+                        out["receipt_problems"])
         self.assertTrue(out["delivery"]["failed"])
         self.assertTrue(out["delivery"]["refused"])
 
-    def test_actual_receipt_matching_ledger_passes(self):
-        stub = {"sent": True, "receipt": {
-            "channel": "telegram", "kind": "board",
-            "correction_id": "c1", "status": "sent",
-            "message_id": 7}}
-        ledger = [{"channel": "telegram", "kind": "board",
-                   "correction_id": "c1", "status": "sent",
-                   "message_id": 7}]
-        out = self._run_delivery(stub, ledger)
-        self.assertEqual(out["receipt_problems"], [])
-        self.assertEqual(out["delivery"], stub)
+    def test_real_send_no_ledger_supplied_passes(self):
+        out = self._run_delivery()
+        self.assertEqual(out["receipt_problems"], [],
+                         out["receipt_problems"])
+        self.assertTrue(out["delivery"]["sent"], out["delivery"])
+        self.assertEqual(out["receipts"][0]["message_id"], "501")
 
 
 if __name__ == "__main__":

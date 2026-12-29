@@ -62,6 +62,7 @@ import sys
 
 import board_generation
 import booking_delivery_caller as caller
+import delivery_receipts
 
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
@@ -556,6 +557,38 @@ def reconcile_receipts(receipts, ledger_entries):
     return problems
 
 
+def _load_ledger_entries(run_dir, actual):
+    """Ledger entries for this send slot, loaded after send.
+
+    The recorded delivery_receipts document in the run folder
+    is the resend authority. Entries for other slots (a prior
+    withheld receipt, another channel) were reconciled by
+    their own delivery and are not this send's ledger; only
+    entries carrying the actual receipt key reconcile here,
+    duplicates included so they refuse by name. A missing or
+    unreadable record yields no entries and a named problem,
+    so reconciliation fails closed instead of passing on a
+    caller-supplied claim.
+    """
+    try:
+        doc = delivery_receipts.load_delivery_receipts(run_dir)
+    except delivery_receipts.ReceiptError as exc:
+        return [], ["delivery ledger unreadable after send: %s; "
+                    "delivery failed, never resend without "
+                    "checking" % exc]
+    if not isinstance(doc, dict):
+        return [], ["no delivery ledger recorded in run folder "
+                    "after send; delivery failed, never resend "
+                    "without checking"]
+    entries = doc.get("receipts")
+    entries = entries if isinstance(entries, list) else []
+    key = _receipt_key(actual) if type(actual) is dict else None
+    if key:
+        entries = [entry for entry in entries
+                   if _receipt_key(entry) == key]
+    return entries, []
+
+
 def run_production_booking(run_dir, *, board_date, generation_id,
                            bind=None, event_cache=None, listing=None,
                            reprice_ctx=None, fetcher=None,
@@ -639,20 +672,27 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         # them. Only the actual receipt send_board_once returns
         # is reconciled against the ledger.
         delivery.pop("receipts", None)
-        ledger_entries = delivery.pop("ledger_entries", None)
+        # Caller-supplied ledger entries are claims too; drop
+        # them. The ledger is loaded from the run folder after
+        # the send, where send_board_once recorded it.
+        delivery.pop("ledger_entries", None)
         sent = caller.send_board_once(run_dir, **delivery)
         out["delivery"] = sent
         actual = sent.get("receipt") if type(sent) is dict \
             else None
+        ledger_entries, ledger_problems = _load_ledger_entries(
+            run_dir, actual)
         if type(actual) is dict and actual.get("status") == "sent":
             receipts = [actual]
-            problems = reconcile_receipts(receipts, ledger_entries)
+            problems = ledger_problems + reconcile_receipts(
+                receipts, ledger_entries)
         else:
             receipts = []
             problems = [
                 "send_board_once returned no actual sent "
                 "receipt; delivery failed, never resend "
                 "without checking"]
+            problems.extend(ledger_problems)
             problems.extend(reconcile_receipts(
                 receipts, ledger_entries))
         out["receipts"] = receipts
