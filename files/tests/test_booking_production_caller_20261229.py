@@ -467,13 +467,13 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
         self.assertTrue(any("no message id" in p
                             for p in problems))
 
-    def test_post_send_reconciliation_fails_delivery(self):
+    def _run_delivery(self, stub_return, ledger_entries):
         run_dir = self.run_dir()
         # send_board_once is the real sender; stub it on the
         # caller module so nothing is sent in this test.
         original = prod.caller.send_board_once
         prod.caller.send_board_once = (
-            lambda run_dir, **kw: {"sent": True})
+            lambda run_dir, **kw: stub_return)
         self.addCleanup(
             setattr, prod.caller, "send_board_once", original)
 
@@ -485,7 +485,7 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                      "outcome": book.get("selection_desc"),
                      "odds": leg["odds"]}, None, {})
 
-        out = prod.run_production_booking(
+        return prod.run_production_booking(
             run_dir, board_date=DATE, generation_id=GEN, bind=bind,
             create_code=lambda s: {"code": "ABC123",
                                    "loadUrl": None},
@@ -493,12 +493,44 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                 "eventId": "sr:match:1", "market": "Draw No Bet",
                 "specifier": "", "outcome": "Home",
                 "odds": 1.5}]},
-            delivery={"receipts": [{"key": "k1",
-                                    "status": "sent"}],
-                      "ledger_entries": []})
-        self.assertTrue(out["receipt_problems"])
+            delivery={
+                # Caller-supplied receipt claim must be ignored;
+                # only the stub sender return counts as actual.
+                "receipts": [{"key": "k1", "status": "sent",
+                              "message_id": 7}],
+                "ledger_entries": ledger_entries})
+
+    def test_no_actual_receipt_fails_delivery(self):
+        out = self._run_delivery({"sent": True}, [])
+        self.assertEqual(out["receipts"], [])
+        self.assertTrue(any("no actual sent receipt" in p
+                            for p in out["receipt_problems"]))
         self.assertTrue(out["delivery"]["failed"])
         self.assertTrue(out["delivery"]["refused"])
+
+    def test_actual_receipt_mismatched_message_id_fails(self):
+        stub = {"sent": True, "receipt": {
+            "key": "k1", "status": "sent", "message_id": 999}}
+        ledger = [{"key": "k1", "status": "sent",
+                   "message_id": 7}]
+        out = self._run_delivery(stub, ledger)
+        self.assertEqual(out["receipts"], [stub["receipt"]])
+        self.assertTrue(any("disagrees with ledger" in p
+                            for p in out["receipt_problems"]))
+        self.assertTrue(out["delivery"]["failed"])
+        self.assertTrue(out["delivery"]["refused"])
+
+    def test_actual_receipt_matching_ledger_passes(self):
+        stub = {"sent": True, "receipt": {
+            "channel": "telegram", "kind": "board",
+            "correction_id": "c1", "status": "sent",
+            "message_id": 7}}
+        ledger = [{"channel": "telegram", "kind": "board",
+                   "correction_id": "c1", "status": "sent",
+                   "message_id": 7}]
+        out = self._run_delivery(stub, ledger)
+        self.assertEqual(out["receipt_problems"], [])
+        self.assertEqual(out["delivery"], stub)
 
 
 if __name__ == "__main__":
