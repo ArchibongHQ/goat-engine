@@ -1,0 +1,614 @@
+"""Enrichment-time AI Mode owner entry tests, lane 5986.
+
+Purpose: prove the enrichment stage itself names and drives the
+acquisition owner, so no coordinator dispatch is needed. Covers
+dispatch manifest, duplicate claim, empty pack provenance, answered
+carry, pacing, zero-consumed gate, census states and cron timing.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from aimode_enrichment_owner import build_dispatch, run_enrichment_owner
+
+
+def pack(entries, stamp=None):
+    """Build a minimal cloud query pack for owner tests."""
+    result = {"tiers": [{"tier": "xg", "entries": entries}]}
+    if stamp is not None:
+        result["producer"] = stamp
+    return result
+
+
+def entry(event, query, field="xg", cache_key=None):
+    """Build one pack entry with exact fixture identity."""
+    result = {"eventId": event, "query": query, "field": field,
+              "side": "home"}
+    if cache_key is not None:
+        result["cache_key"] = cache_key
+    return result
+
+
+class EnrichmentOwnerTest(unittest.TestCase):
+    """Behaviour of the automatic enrichment owner entry."""
+
+    def test_dispatch_names_owner_pacing_and_every_field(self):
+        """Dispatch carries owner, pacing, stop rules, all fields."""
+        tasks = [
+            {"task_id": "a", "event_id": "sr:match:1", "field": "xg",
+             "side": "home", "query": "q xg"},
+            {"task_id": "b", "event_id": "sr:match:1",
+             "field": "referee", "side": "home", "query": "q ref"},
+        ]
+        manifest = build_dispatch(tasks, "2026-12-29", "gen1",
+                                  "agent-x", shard_count=2)
+        self.assertEqual(manifest["owner_agent"], "agent-x")
+        self.assertEqual(manifest["stage"], "enrichment")
+        self.assertEqual(manifest["query_count"], 2)
+        self.assertGreater(manifest["pace_seconds"], 0)
+        self.assertIn("captcha", manifest["stop_reasons"])
+        fields = {q["field"] for s in manifest["shards"]
+                  for q in s["queries"]}
+        self.assertEqual(fields, {"xg", "referee"})
+
+    def test_pending_writes_dispatch_and_census_gate_waits(self):
+        """No evidence means dispatch ready, gate waits, zero named."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(result["exit_code"], 2)
+            self.assertTrue(result["dispatch_ready"])
+            self.assertEqual(result["census"]["queried"], 1)
+            self.assertEqual(result["census"]["consumed"], 0)
+            self.assertEqual(result["census"]["pending"], 1)
+            for name in ("aimode_enrichment_dispatch.json",
+                         "aimode_enrichment_census.json"):
+                self.assertTrue(os.path.exists(
+                    os.path.join(run_dir, name)), name)
+
+    def test_duplicate_live_claim_refused(self):
+        """Second agent during live lease gets exit 3, no dispatch."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-y",
+                evidence={}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            self.assertFalse(second["dispatch_ready"])
+
+    def test_duplicate_claim_leaves_census_bytes_unchanged(self):
+        """Duplicate exit 3 never writes the owner census file."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            census_path = os.path.join(
+                run_dir, "aimode_enrichment_census.json")
+            sentinel = b'{"owner":"agent-x","sentinel":true}\n'
+            with open(census_path, "wb") as handle:
+                handle.write(sentinel)
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-y",
+                evidence={}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            with open(census_path, "rb") as handle:
+                self.assertEqual(handle.read(), sentinel)
+            leftovers = [name for name in os.listdir(run_dir)
+                         if name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+    def test_object_shard_evidence_by_cache_key_answered(self):
+        """Recorded object answers merge by cache key to exact query."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            shard = {"answers": {"team a|league": {
+                "team": "Team A", "xg_for_per_match": 1.5,
+                "xg_basis": "expected_goals"}}}
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"),
+                    "w", encoding="utf-8") as handle:
+                json.dump(shard, handle)
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "exact query q1",
+                            cache_key="team a|league")]),
+                "agent-x", now=1000.0)
+            self.assertEqual(result["census"]["answered"], 1)
+            self.assertEqual(result["census"]["consumed"], 0)
+            self.assertNotIn("parsed", result["census"])
+
+    def test_shard_evidence_conflict_and_malformed_named(self):
+        """Conflicting or malformed shard evidence refuses by name."""
+        for answers in ({"team a|league": {"xg": 1}},
+                        {"team a|league": 7}):
+            with tempfile.TemporaryDirectory() as run_dir:
+                for shard_no, value in enumerate(
+                        (answers, {"team a|league": {"xg": 2}}), 1):
+                    if shard_no == 2 and answers[
+                            "team a|league"] == 7:
+                        continue
+                    with open(os.path.join(
+                            run_dir,
+                            "aimode_shard%d_evidence.json" % shard_no),
+                            "w", encoding="utf-8") as handle:
+                        json.dump({"answers": value}, handle)
+                result = run_enrichment_owner(
+                    run_dir, "2026-12-29", "gen1",
+                    pack([entry("sr:match:1", "exact query q1",
+                                cache_key="team a|league")]),
+                    "agent-x", now=1000.0)
+                self.assertEqual(result["exit_code"], 5)
+                self.assertIn("malformed",
+                              result["census"]["stop_reason"])
+                self.assertIn("team a|league",
+                              result["census"]["stop_reason"])
+
+    def test_empty_pack_without_provenance_named_exit(self):
+        """Empty pack returns named exit 4 with census, no traceback."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1", pack([]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(result["exit_code"], 4)
+            self.assertIn("empty", result["census"]["stop_reason"])
+            self.assertTrue(os.path.exists(os.path.join(
+                run_dir, "aimode_enrichment_census.json")))
+
+    def test_answered_carry_never_consumed(self):
+        """Answered evidence carries, census keeps consumed zero."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={"q1": "verbatim answer"}, now=1000.0)
+            self.assertEqual(result["census"]["answered"], 1)
+            self.assertEqual(result["census"]["consumed"], 0)
+            self.assertNotEqual(result["exit_code"], 0)
+
+    def test_cron_bodies_name_enrichment_entry(self):
+        """Pipeline, early and owner crons name the entry command."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        for rel in ("crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
+                    "crons/daily/daily-oracle-early-pass__daily@22:00:00.md",
+                    "crons/daily/oddxg-aimode-acquisition-owner__daily@00:05:00.md"):
+            with open(os.path.join(root, rel),
+                      encoding="utf-8") as handle:
+                body = handle.read()
+            self.assertIn("aimode_enrichment_owner.py", body, rel)
+            self.assertIn("enrichment", body.lower(), rel)
+            # Test-change-reason lane 6009: the hard gate adds
+            # one gate-only mention beside the one claim entry.
+            # The claim entry stays exactly one, and the hard
+            # rule sentence stands in every body.
+            self.assertEqual(
+                body.count("aimode_enrichment_owner.py --run-dir "
+                           "<run folder> --date"), 1, rel)
+            self.assertIn("HARD GATE (Peter, 29 Dec 2026", body,
+                          rel)
+            self.assertIn("No degraded proceed", body, rel)
+        for rel, anchor in (
+                ("crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
+                 "analysis through"),
+                ("crons/daily/daily-oracle-early-pass__daily@22:00:00.md",
+                 "batch split")):
+            with open(os.path.join(root, rel),
+                      encoding="utf-8") as handle:
+                body = handle.read()
+            self.assertLess(body.index("aimode_enrichment_owner.py"),
+                            body.index(anchor), rel)
+            self.assertLess(body.index("aimode_enrichment_owner.py"),
+                            body.rindex("delivery"), rel)
+
+    def test_manifest_note_names_eighth_module_recount(self):
+        """Manifest note recounts 54 plus 361 equals 415 by name."""
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "gate_modules_manifest.json"),
+                  encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        note = manifest["notes"][-1]
+        self.assertIn("aimode_enrichment_owner.py", note)
+        self.assertIn("54 core plus 361 import closure equals 415",
+                      note)
+        self.assertEqual(len(manifest["modules"]), 54)
+        self.assertEqual(len(manifest["import_closure"]), 361)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class EnrichmentFix2Test(unittest.TestCase):
+    """Fresh blockers: cron order, consumption route, malformed CLI."""
+
+    def test_cron_pinned_no_old_owner_backfill_steps(self):
+        """Pinned paragraphs name enrichment sequence only."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        for rel in ("crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
+                    "crons/daily/daily-oracle-early-pass__daily@22:00:00.md"):
+            with open(os.path.join(root, rel), encoding="utf-8") as h:
+                body = h.read()
+            self.assertNotIn("AI MODE OWNER STEP", body, rel)
+            self.assertNotIn("AI MODE BACKFILL STEP", body, rel)
+            self.assertIn("ENRICHMENT OWNER SEQUENCE", body, rel)
+            self.assertLess(body.index("ENRICHMENT OWNER SEQUENCE"),
+                            body.index("PINNED PIPELINE STEPS"), rel)
+
+    def test_cli_answered_to_consumed_end_to_end(self):
+        """CLI builds pack, validates, applies, consumes, gate opens."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            events = [{"eventId": "sr:match:1", "home": "Team A",
+                       "away": "Team B", "league": "League",
+                       "kickoff_wat": "2026-12-29T20:00:00"}]
+            with open(os.path.join(run_dir, "events.json"), "w") as h:
+                json.dump(events, h)
+            answer = {"team": "Team A", "competition": "League",
+                      "season": "2026/27", "matches_sample": 10,
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1,
+                      "xg_for_total": 15.0, "xg_against_total": 11.0,
+                      "xg_basis": "expected_goals",
+                      "as_of": "2026-12-29",
+                      "source_urls": ["https://footystats.org/x"]}
+            answer_b = dict(answer, team="Team B")
+            shard = {"answers": {"team a|league": answer,
+                                 "team b|league": answer_b}}
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                json.dump(shard, h)
+            pack_path = os.path.join(
+                run_dir, "aimode_cloud_query_pack.json")
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            self.assertTrue(os.path.exists(pack_path))
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertGreaterEqual(census["accepted"], 1)
+            self.assertGreaterEqual(census["joined"], 1)
+            self.assertGreaterEqual(census["consumed"], 1)
+            # Other fields stay pending named, dispatch ready.
+            self.assertGreater(census["pending"], 0)
+            self.assertEqual(code, 2)
+        # All answered single task: gate opens, exit 0.
+        with tempfile.TemporaryDirectory() as run_dir:
+            events = [{"eventId": "sr:match:1", "home": "Team A",
+                       "away": "Team B", "league": "League"}]
+            with open(os.path.join(run_dir, "events.json"), "w") as h:
+                json.dump(events, h)
+            answer = {"team": "Team A", "competition": "League",
+                      "season": "2026/27", "matches_sample": 10,
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1,
+                      "xg_for_total": 15.0, "xg_against_total": 11.0,
+                      "xg_basis": "expected_goals",
+                      "as_of": "2026-12-29",
+                      "source_urls": ["https://footystats.org/x"]}
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                json.dump({"answers": {"team a|league": answer}}, h)
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([dict(entry(
+                    "sr:match:1", "q1", cache_key="team a|league"),
+                    team="Team A", league="League")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertEqual(census["consumed"], 1)
+            self.assertEqual(census["pending"], 0)
+            self.assertEqual(code, 0)
+
+    def test_dispatch_ready_false_no_pending(self):
+        """Answered with no pending never claims dispatch ready."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={"q1": "verbatim"}, now=1000.0)
+            if result["census"]["pending"] == 0:
+                self.assertFalse(result["dispatch_ready"])
+
+    def test_malformed_evidence_cli_named_exit_census(self):
+        """Malformed shard evidence exits named, census written."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                h.write("{not json")
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([entry("sr:match:1", "q1")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            self.assertNotEqual(code, 1)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertIn("malformed", census["stop_reason"])
+
+
+def snapshot(run_dir):
+    """Byte snapshot of every file in the run folder."""
+    result = {}
+    for root, _dirs, names in os.walk(run_dir):
+        for name in names:
+            path = os.path.join(root, name)
+            with open(path, "rb") as handle:
+                result[os.path.relpath(path, run_dir)] = handle.read()
+    return result
+
+
+class NoAgentClaimFirstTest(unittest.TestCase):
+    """Lane 6003: deterministic no-agent mode, claim before writes."""
+
+    def test_duplicate_malformed_write_free(self):
+        """Duplicate malformed evidence exits 3, writes nothing."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            before = snapshot(run_dir)
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-y",
+                evidence={"unknown query": 7}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            self.assertEqual(snapshot(run_dir), before)
+
+    def test_duplicate_valid_write_free(self):
+        """Duplicate valid evidence exits 3, writes nothing."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            before = snapshot(run_dir)
+            answer = {"team": "Team A", "xg_basis": "expected_goals",
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1}
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([dict(entry("sr:match:1", "q1"),
+                           team="Team A", league="League")]),
+                "agent-y", evidence={"q1": answer}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            self.assertEqual(snapshot(run_dir), before)
+
+    def test_no_agent_deterministic_dispatch_named(self):
+        """No agent: deterministic driver claims, dispatch named."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), None,
+                evidence={}, now=1000.0)
+            self.assertEqual(result["exit_code"], 2)
+            self.assertTrue(result["claimed"])
+            self.assertTrue(result["dispatch_ready"])
+            self.assertEqual(result["census"]["pending"], 1)
+            self.assertEqual(result["census"]["consumed"], 0)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_dispatch.json")) as h:
+                manifest = json.load(h)
+            self.assertEqual(manifest["driver_mode"], "deterministic")
+            self.assertIn("agent_needed", manifest)
+            self.assertEqual(manifest["agent_needed"]["status"],
+                             "unavailable_named")
+
+    def test_no_agent_cli_without_agent_flag(self):
+        """Command line runs with no agent flag, exit named."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([entry("sr:match:1", "q1")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--now", "1000"])
+            self.assertEqual(code, 2)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertEqual(census["pending"], 1)
+            self.assertEqual(census["consumed"], 0)
+
+
+def write_gate_record(run_dir, tasks, answers=None, census=None):
+    """Write owner job, verbatim answers and enrichment census."""
+    with open(os.path.join(run_dir, "aimode_owner_job.json"), "w") as h:
+        json.dump({"board_date": "2026-12-29",
+                   "generation_id": "gen1", "tasks": tasks}, h)
+    with open(os.path.join(run_dir, "aimode_owner_answers.json"),
+              "w") as h:
+        json.dump(answers or {}, h)
+    if census is None:
+        census = {
+            "board_date": "2026-12-29", "generation_id": "gen1",
+            "queried": len(tasks),
+            "answered": sum(1 for t in tasks
+                            if t["state"] in ("answered", "accepted",
+                                              "joined", "consumed")),
+            "accepted": sum(1 for t in tasks
+                            if "accepted" in (t.get("milestones")
+                                              or [])),
+            "joined": sum(1 for t in tasks
+                          if "joined" in (t.get("milestones") or [])),
+            "consumed": sum(1 for t in tasks
+                            if t["state"] == "consumed"),
+            "rejected": 0,
+            "pending": sum(1 for t in tasks if t["state"] in
+                           ("pending", "claimed", "answered",
+                            "accepted", "joined")),
+            "unavailable": sum(1 for t in tasks
+                               if t["state"] == "unavailable_named"),
+            "expired": sum(1 for t in tasks
+                           if t["state"] == "expired"),
+            "stop_reason": None,
+            "structured_present": [
+                {"event_id": "sr:match:9", "field": "xg",
+                 "basis": "structured_source_present_not_queried"}],
+        }
+    with open(os.path.join(
+            run_dir, "aimode_enrichment_census.json"), "w") as h:
+        json.dump(census, h)
+
+
+def gate_task(state, milestones=None, reason=None):
+    """One owner task record for hard gate tests."""
+    return {"task_id": "t1", "event_id": "sr:match:1",
+            "field": "xg", "side": "home", "query": "q1",
+            "state": state, "reason": reason,
+            "milestones": milestones or []}
+
+
+class HardEnrichmentGateTest(unittest.TestCase):
+    """Peter 29 Dec 2026: no analysis or board without enrichment
+    for all acquired fixtures. No degraded proceed."""
+
+    def test_pending_one_fixture_blocks_analysis_entry(self):
+        """One pending fixture refuses the analysis entry by name."""
+        import one_engine
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("pending")])
+            events = os.path.join(run_dir, "events.json")
+            with open(events, "w") as h:
+                json.dump([{"eventId": "sr:match:1"}], h)
+            code = one_engine.main(
+                [events, "--out", run_dir, "--date", "2026-12-29"])
+            self.assertEqual(code, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "story_verdicts.json")))
+
+    def test_pending_blocks_board_entry_and_gate(self):
+        """Board entry refuses while any task is pending."""
+        import build_report
+        from aimode_enrichment_owner import hard_gate, require_hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("claimed")])
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertEqual(gate["exit_code"], 2)
+            self.assertTrue(any("sr:match:1" in b and "xg" in b
+                                for b in gate["blockers"]))
+            with self.assertRaises(ValueError):
+                require_hard_gate(run_dir, "board")
+            old_base = build_report.BASE
+            build_report.BASE = run_dir
+            try:
+                self.assertEqual(build_report.main([]), 2)
+            finally:
+                build_report.BASE = old_base
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "report.html")))
+
+    def test_absent_census_blocks(self):
+        """Absent census is a named defect, never a pass."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("absent_census" in b
+                                for b in gate["blockers"]))
+
+    def test_expired_and_malformed_block(self):
+        """Expired is not answered. Malformed census blocks."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir,
+                [gate_task("expired", reason="captcha")])
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("expired" in b
+                                for b in gate["blockers"]))
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json"),
+                    "w") as h:
+                h.write("{not json")
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("malformed_census" in b
+                                for b in gate["blockers"]))
+
+    def test_unavailable_needs_verbatim_evidence(self):
+        """Unavailable without verbatim evidence blocks. With it,
+        the gate opens and structured present stays named."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            task = gate_task("unavailable_named",
+                             reason="not_publicly_available")
+            write_gate_record(run_dir, [task], answers={})
+            self.assertFalse(hard_gate(run_dir)["ready"])
+            write_gate_record(
+                run_dir, [task],
+                answers={"q1": "Not publicly available."})
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(
+                gate["structured_present"][0]["basis"],
+                "structured_source_present_not_queried")
+
+    def test_all_consumed_opens(self):
+        """Reader-stamp consumed for every task opens the gate."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            task = gate_task(
+                "consumed",
+                milestones=["answered", "accepted", "joined",
+                            "consumed"])
+            write_gate_record(
+                run_dir, [task],
+                answers={"q1": "Team A expected goals 1.50."})
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(gate["exit_code"], 0)
+
+    def test_consumed_without_reader_stamp_blocks(self):
+        """Consumed without accepted and joined proof blocks."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir, [gate_task("consumed")],
+                answers={"q1": "Team A expected goals 1.50."})
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("reader_stamp" in b
+                                for b in gate["blockers"]))
+
+    def test_gate_only_cli(self):
+        """Gate-only command line exits 2 pending, 0 ready."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("pending")])
+            self.assertEqual(
+                main(["--run-dir", run_dir, "--gate-only"]), 2)
+            task = gate_task(
+                "consumed",
+                milestones=["answered", "accepted", "joined",
+                            "consumed"])
+            write_gate_record(run_dir, [task],
+                              answers={"q1": "verbatim answer"})
+            self.assertEqual(
+                main(["--run-dir", run_dir, "--gate-only"]), 0)

@@ -253,6 +253,21 @@ STAGE_FILES = (
     # dies on import at the slips step before any gate can judge
     # the board, so it stages with the chain.
     "best40_builder.py",
+    # 29 Dec 2026: build_report hard gate imports the AI Mode
+    # enrichment owner beside itself, and that owner imports the
+    # caller, pipeline, acquisition owner, cloud dispatch, pack
+    # producer and consumed producer beside themselves. Unstaged,
+    # a staged run folder dies on ModuleNotFoundError before the
+    # hard gate can judge enrichment, so the whole closure stages
+    # with the chain. No gate is weakened: staging only makes the
+    # gate importable where the board is built.
+    "aimode_enrichment_owner.py",
+    "aimode_owner_caller.py",
+    "aimode_owner_pipeline.py",
+    "aimode_acquisition_owner.py",
+    "aimode_cloud_dispatch.py",
+    "aimode_pack_producer.py",
+    "aimode_consumed_producer.py",
 )
 
 

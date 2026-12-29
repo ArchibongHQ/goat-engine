@@ -53,6 +53,23 @@ br = _load("build_report", os.path.join(FILES, "build_report.py"))
 
 
 # ---------------------------------------------------------------- F-247
+def _write_hard_gate_ready(folder):
+    """Ready hard AI Mode enrichment gate record for fixtures.
+
+    Test-change-reason lane 6009: board entry refuses without
+    enrichment for all acquired fixtures, so report fixtures
+    carry a proven-empty census and owner job.
+    """
+    census = {"queried": 0, "answered": 0, "accepted": 0,
+              "joined": 0, "consumed": 0, "rejected": 0,
+              "pending": 0, "unavailable": 0, "expired": 0,
+              "stop_reason": None, "structured_present": []}
+    for name, payload in (
+            ("aimode_enrichment_census.json", census),
+            ("aimode_owner_job.json", {"tasks": []}),
+            ("aimode_owner_answers.json", {})):
+        with open(os.path.join(folder, name), "w") as handle:
+            json.dump(payload, handle)
 class F247ConfidenceClipCase(unittest.TestCase):
     def setUp(self):
         self._flag = gs.F7_INTERIM_ENABLED
@@ -497,6 +514,7 @@ class F246SlipsDateCase(unittest.TestCase):
         d = tempfile.mkdtemp()
         old_base = br.BASE
         br.BASE = d
+        _write_hard_gate_ready(d)
         try:
             v = _cl_verdict()
             # Tier 1 rates from the totals reason (a dict); the "x"

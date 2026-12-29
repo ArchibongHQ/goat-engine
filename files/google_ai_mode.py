@@ -7665,6 +7665,249 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
     return census
 
 
+def _owner_wait(agent, pack, tasks, reason, refusal):
+    """Gate wait state for a refused owner shape, lane 4799.
+
+    Hostile evidence, an unreadable answers file, or an
+    inconsistent apply record never raises out of the stage and
+    never opens the gate. The summary names the refusal and the
+    gate waits with the reason.
+    """
+    # Lane 4822: a wait names every pending task, the wait exit
+    # code, and a census, so the summary never reads as an empty
+    # job while tasks sit pending.
+    # Lane 4847: pending ids are unique, and the census total
+    # counts every task row, idless rows included, so by_field
+    # and total never disagree.
+    pending = []
+    for task in tasks or []:
+        if isinstance(task, dict) and task.get("task_id"):
+            task_id = str(task["task_id"])
+            if task_id not in pending:
+                pending.append(task_id)
+    by_field = {}
+    task_rows = 0
+    for task in tasks or []:
+        if isinstance(task, dict):
+            task_rows += 1
+            field = str(task.get("field") or "unknown")
+            counts = by_field.setdefault(
+                field, {"total": 0, "pending": 0})
+            counts["total"] += 1
+            counts["pending"] += 1
+    census = {"total": task_rows,
+              "by_state": {"pending": task_rows},
+              "by_field": by_field,
+              "funnel": {"answered": 0, "accepted": 0,
+                         "joined": 0, "consumed": 0}}
+    return {"claimed": False, "owner": agent, "answers": {},
+            "refused_unknown_queries": [], "census": census,
+            "exit_code": 2,
+            "derived": {"accepted": 0, "joined": 0, "consumed": 0},
+            "refusal": refusal,
+            "gate": {"state": "wait", "pending_task_ids": pending,
+                     "reason": reason},
+            "pack": pack, "tasks": tasks}
+
+
+def _evidence_refusal(evidence):
+    """Name why owner evidence is not a query to text map."""
+    if evidence is None:
+        return None
+    if not isinstance(evidence, dict):
+        return ("owner_evidence_not_object: evidence must be a "
+                "JSON object of exact query to verbatim answer "
+                "text, got %s" % type(evidence).__name__)
+    for query, text in evidence.items():
+        if not isinstance(query, str) or not isinstance(text, str):
+            return ("owner_evidence_not_object: evidence keys and "
+                    "answer values must be text")
+    return None
+
+
+def _read_answers_file(run_dir):
+    """Read saved owner answers, refusing non-regular files.
+
+    Lane 4822: a FIFO, device, socket or directory at the
+    answers path refuses by name before any open, so the stage
+    never hangs waiting on a writer that never comes. Size is
+    capped before parse. Returns (saved, refusal); exactly one
+    is not None, and a missing file reads as empty answers.
+    """
+    from aimode_owner_caller import ANSWERS_NAME
+    answers_path = os.path.join(str(run_dir), ANSWERS_NAME)
+    try:
+        info = os.lstat(answers_path)
+    except FileNotFoundError:
+        return {}, None
+    except OSError as exc:
+        return None, "owner_answers_unreadable: %s" % exc
+    if not _stat.S_ISREG(info.st_mode):
+        return None, ("owner_answers_unreadable: saved answers "
+                      "path is not a regular file")
+    if info.st_size > 16 * 1024 * 1024:
+        return None, ("owner_answers_unreadable: saved answers "
+                      "file exceeds the 16 MB cap")
+    try:
+        fd = os.open(answers_path,
+                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return None, "owner_answers_unreadable: %s" % exc
+    return saved, None
+
+
+def _answers_refusal(run_dir):
+    """Name why the saved owner answers file cannot be read."""
+    saved, refusal = _read_answers_file(run_dir)
+    if refusal:
+        return refusal
+    if not isinstance(saved, dict) or any(
+            not isinstance(q, str) or not isinstance(t, str)
+            for q, t in saved.items()):
+        return ("owner_answers_unreadable: saved answers must be "
+                "a JSON object of exact query to verbatim text")
+    return None
+
+
+def _owner_entry(events, date, run_dir, pack, agent, evidence,
+                 generation, now):
+    """Claim the owner job at the stage entry, lane 4770.
+
+    PR 1148 entry shape on Muse modules: the deterministic caller
+    claims under the atomic lease and ingests shard evidence
+    verbatim. An empty pack is proven empty only by the fixture
+    universe this stage just saw; zero fixtures waits named and
+    never opens the gate by absence. Lane 4799: hostile evidence
+    or an unreadable answers file waits named, never raises.
+    """
+    from aimode_owner_caller import run_caller
+    from aimode_owner_pipeline import tasks_from_tiers
+    epoch = now.timestamp() if hasattr(now, "timestamp") else now
+    tasks = tasks_from_tiers(pack)
+    refusal = _evidence_refusal(evidence)
+    if refusal:
+        return _owner_wait(agent, pack, tasks,
+                           "owner_evidence_not_object", refusal)
+    refusal = _answers_refusal(run_dir)
+    if refusal:
+        return _owner_wait(agent, pack, tasks,
+                           "owner_answers_unreadable", refusal)
+    if not tasks:
+        fixture_ids = {str(e.get("eventId") or e.get("event_id"))
+                       for e in events or []
+                       if isinstance(e, dict)
+                       and (e.get("eventId") or e.get("event_id"))}
+        if not fixture_ids:
+            # Lane 4847: no fixtures waits through the shared
+            # wait shape, exit code and census included, never
+            # an empty census with no exit code.
+            return _owner_wait(
+                agent, pack, tasks, "no_fixtures_seen",
+                "no_fixtures_seen: owner entry saw no fixtures, "
+                "gate waits and never opens by absence")
+        pack = dict(pack, producer={
+            "board_date": date, "generation": generation,
+            "proven_empty": True,
+            "fixture_count": len(fixture_ids),
+            "total_queries": 0, "task_count": 0})
+    try:
+        result = run_caller(str(run_dir), date, generation, pack,
+                            agent, evidence or {}, now=epoch)
+    except (OSError, ValueError) as exc:
+        return _owner_wait(agent, pack, tasks, "owner_entry_refused",
+                           "owner_entry_refused: %s" % exc)
+    result["pack"] = pack
+    result["tasks"] = tasks
+    return result
+
+
+def _owner_reconcile(state, date, run_dir, agent, evidence,
+                     generation, now, records):
+    """Record the funnel from apply records, never from answered.
+
+    Only records matching an owner task enter the shared
+    derivation; other collector fields are outside the owner
+    census. Accepted, joined and consumed ids re-derive through
+    derive_consumed, then the caller records them under the lease.
+    Lane 4799: a corrupt answers file or an inconsistent matched
+    apply record waits named with the gate shut, never raises.
+    """
+    if not state or not state.get("claimed"):
+        return state
+    from aimode_consumed_producer import FIELD_ALIASES, derive_consumed
+    from aimode_owner_caller import ANSWERS_NAME, run_caller
+    tasks = state["tasks"]
+    matched = []
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        field = FIELD_ALIASES.get(str(record.get("field") or ""),
+                                  str(record.get("field") or ""))
+        event_id = str(record.get("eventId")
+                       or record.get("event_id") or "")
+        side = record.get("side")
+        if any(t["field"] == field and t["event_id"] == event_id
+               and not (side and t.get("side")
+                        and str(side) != str(t["side"]))
+               for t in tasks):
+            matched.append(record)
+    refusal = _evidence_refusal(evidence) or _answers_refusal(run_dir)
+    if refusal:
+        reason = refusal.split(":", 1)[0]
+        wait = _owner_wait(agent, state["pack"], tasks, reason,
+                           refusal)
+        wait["claimed"] = state.get("claimed", False)
+        if state.get("census"):
+            wait["census"] = state["census"]
+        return wait
+    answers = dict(evidence or {})
+    saved, refusal = _read_answers_file(run_dir)
+    if refusal:
+        reason = refusal.split(":", 1)[0]
+        wait = _owner_wait(agent, state["pack"], tasks, reason,
+                           refusal)
+        wait["claimed"] = state.get("claimed", False)
+        return wait
+    answers.update(saved or {})
+    try:
+        derived = derive_consumed(tasks, answers, matched)
+    except ValueError as exc:
+        wait = _owner_wait(
+            agent, state["pack"], tasks,
+            "inconsistent_apply_record",
+            "inconsistent_apply_record: %s" % exc)
+        wait["claimed"] = state.get("claimed", False)
+        if state.get("census"):
+            wait["census"] = state["census"]
+        return wait
+    state["derived"] = {key: len(derived[key]) for key in
+                        ("accepted", "joined", "consumed")}
+    if derived["accepted"] or derived["joined"] or derived["consumed"]:
+        epoch = now.timestamp() if hasattr(now, "timestamp") else now
+        try:
+            result = run_caller(
+                str(run_dir), date, generation, state["pack"], agent,
+                evidence or {}, consumed_ids=derived["consumed"],
+                accepted_ids=derived["accepted"],
+                joined_ids=derived["joined"], now=epoch)
+        except (OSError, ValueError) as exc:
+            wait = _owner_wait(
+                agent, state["pack"], tasks,
+                "inconsistent_apply_record",
+                "inconsistent_apply_record: %s" % exc)
+            wait["claimed"] = state.get("claimed", False)
+            wait["census"] = state.get("census", {})
+            return wait
+        for key in ("claimed", "owner", "lease_expires_at",
+                    "resumed", "census", "gate", "exit_code"):
+            if key in result:
+                state[key] = result[key]
+    return state
+
+
 def run_backfill_stage(events, date: str, run_dir,
                        structured_xg=None,
                        cloud_ask=None,
@@ -7672,7 +7915,9 @@ def run_backfill_stage(events, date: str, run_dir,
                        deadline_epoch=None,
                        workers=None, now=None,
                        evidence_dir=None,
-                       process_launcher=None) -> dict:
+                       process_launcher=None,
+                       owner_agent=None, owner_evidence=None,
+                       owner_generation=None) -> dict:
     """Acquisition and enrichment backfill stage before analysis.
 
     Order is shared referee and injuries, missing or thin stats,
@@ -7710,16 +7955,26 @@ def run_backfill_stage(events, date: str, run_dir,
     cloud_answers = {}
     cloud_queue = {"queried": 0, "answered": 0, "blocked_routes": []}
     entries = []
-    if cloud_ask is not None or live:
+    owner_state = None
+    if cloud_ask is not None or live or owner_agent:
         pack = build_cloud_query_pack(
             events, date, run_dir, structured_xg=structured_xg, now=now)
         entries = [entry for tier in pack["tiers"]
                    for entry in tier["entries"]]
+    if owner_agent:
+        # Lane 4770: the stage is the production entry, so the
+        # owner claims here and its verbatim answers feed the
+        # collectors below. No agent named, behaviour unchanged.
+        owner_state = _owner_entry(
+            events, date, run_dir, pack, owner_agent,
+            owner_evidence, owner_generation or date, now)
+        cloud_answers.update(owner_state.get("answers") or {})
     if cloud_ask is not None:
         cloud_queue = run_query_queue(
             entries, [("cloud", cloud_ask)], workers=workers,
             now=now)
-        cloud_answers = cloud_queue["answers"]
+        for query, text in (cloud_queue["answers"] or {}).items():
+            cloud_answers.setdefault(query, text)
 
     live_answers = {}
     live_queue = {"status": "not_live", "answers": {},
@@ -7800,6 +8055,10 @@ def run_backfill_stage(events, date: str, run_dir,
         + collector_consumption_records(
             shared, stats, xg, applied["events"]),
         applied["events"])
+    if owner_state is not None:
+        owner_state = _owner_reconcile(
+            owner_state, date, run_dir, owner_agent, owner_evidence,
+            owner_generation or date, now, consumption_records)
     joined_counts, consumed_counts = _joined_consumed(
         applied["consumed"], consumption_records)
     funnel = {
@@ -7921,6 +8180,12 @@ def run_backfill_stage(events, date: str, run_dir,
                                                for g in _gaps})},
                "joined": joined_counts,
                "consumed": consumed_counts, "census": census}
+    if owner_state is not None:
+        summary["acquisition_owner"] = {
+            key: owner_state.get(key) for key in (
+                "claimed", "owner", "lease_expires_at", "resumed",
+                "refused_unknown_queries", "derived", "census",
+                "gate", "exit_code", "refusal")}
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),
         summary)
@@ -7984,6 +8249,15 @@ def main(argv=None) -> int:
                     help="Cloud evidence JSON for one shared fixture.")
     ap.add_argument("--cloud-stats-answers",
                     help="Cloud stats transcription JSON.")
+    ap.add_argument("--owner-agent",
+                    help="Identity of the active agent driving AI "
+                         "Mode acquisition. Naming one makes the "
+                         "backfill stage claim the owner job.")
+    ap.add_argument("--owner-evidence",
+                    help="JSON map of exact pack query to verbatim "
+                         "shard answer text for the owner job.")
+    ap.add_argument("--owner-generation",
+                    help="Owner job generation. Default the date.")
     ap.add_argument("--evidence-dir",
                     help="Cached cloud evidence folder "
                          "(cloud-*.json) ingested through the "
@@ -8095,11 +8369,29 @@ def main(argv=None) -> int:
         if args.cloud_answers:
             answers = load_json(Path(args.cloud_answers), {})
             cloud_ask = cloud_raw_text_ask(answers)
+        owner_evidence = None
+        if args.owner_evidence:
+            # Lane 4799: a named evidence file that is corrupt or
+            # not an object must reach the stage refusal by name,
+            # never collapse to empty evidence. A missing file is
+            # lawful empty evidence, shards not gathered yet.
+            evidence_path = Path(args.owner_evidence)
+            if evidence_path.exists():
+                try:
+                    owner_evidence = json.loads(
+                        evidence_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    owner_evidence = ["owner_evidence_unreadable"]
+            else:
+                owner_evidence = {}
         result = run_backfill_stage(
             events, args.date, run_dir, structured_xg=structured,
             cloud_ask=cloud_ask, live=not args.offline,
             deadline_epoch=deadline, workers=args.workers,
-            evidence_dir=args.evidence_dir)
+            evidence_dir=args.evidence_dir,
+            owner_agent=args.owner_agent,
+            owner_evidence=owner_evidence,
+            owner_generation=args.owner_generation)
         summary_merge = merge_backfilled_into_run(
             result["events"], run_dir)
         events_out = Path(args.events_out) if args.events_out else (
