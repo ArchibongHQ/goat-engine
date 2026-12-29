@@ -2,6 +2,12 @@ import os,sys,unittest
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),".."))
 import featured12_builder as f
 NOW="2026-12-29T12:00:00+01:00"
+ALL_KEYS=["single_pick","singles_basket","3_odds","double_pick","steady_5",
+ "consensus_8","value_six","goal_rush","xg_edge_6","halves_tempo_6",
+ "lottery_ticket","feeling_lucky_whatsapp"]
+FAMS=[("totals over 1.5","Over/Under","Over 1.5"),
+ ("double chance","Double Chance","Home or Draw"),
+ ("draw no bet","Draw No Bet","Home")]
 def leg(i,prob=.72,odds=1.50,**kw):
  d={"event_id":f"sr:match:{i}","fixture":f"A{i} v B{i}","league":f"L{i%7}",
  "kickoff_iso":"2026-12-29T20:00:00+01:00","family":"totals over 1.5",
@@ -12,46 +18,113 @@ def leg(i,prob=.72,odds=1.50,**kw):
  "xg_sample_matches":8,"xg_source":"fotmob","engine_exact_match":True,
  "oracle_prob":prob,"goat_prob":prob}
  d.update(kw); return d
+def leg3(i,prob=.72,odds=1.50,**kw):
+ fam,market,outcome=FAMS[i%3]
+ return leg(i,prob,odds,family=fam,market=market,outcome=outcome,**kw)
 class T(unittest.TestCase):
  def test_devig_power_and_fail_closed(self):
   p,valid,m=f.devig(2.0,[2.0,3.4,3.8]); self.assertTrue(valid);self.assertEqual(m,"power");self.assertTrue(0<p<1)
+  p2,valid2,m2=f.devig(1.45,[1.45,2.80]); self.assertTrue(valid2);self.assertEqual(m2,"multiplicative")
   self.assertFalse(f.devig(2.0,[])[1]); self.assertFalse(f.devig(2.0,[2.5,2.5])[1])
  def test_negative_pool_empty(self):
   r=f.build_featured12([leg(i,.5,1.5) for i in range(30)],NOW)
   self.assertTrue(all(s["status"]=="EMPTY" and not s["booking_code"] for s in r["slips"]))
  def test_3odds_exact_and_league_gate(self):
-  r=f.build_featured12([leg(i) for i in range(10)],NOW); s=r["slips"][2]
+  r=f.build_featured12([leg3(i) for i in range(10)],NOW); s=r["slips"][2]
   self.assertEqual(s["key"],"3_odds");self.assertEqual(s["legs_count"],3)
   self.assertTrue(2.85<=s["combined_odds"]<=3.65)
+  self.assertEqual(len({l["league"] for l in s["legs"]}),3)
   r=f.build_featured12([leg(i,league_over15_rate=.6) for i in range(10)],NOW)
   self.assertEqual(r["slips"][2]["status"],"EMPTY")
  def test_coherence_and_overlap(self):
   bad=leg(1,.95,1.5); r=f.build_featured12([bad],NOW)
   self.assertIn("COHERENCE_QUARANTINE",[x["rejection_code"] for x in r["rejected_audit_log"]])
-  r=f.build_featured12([leg(i) for i in range(40)],NOW)
+  legs=[leg3(i,league=f"L{i}") for i in range(40)]
+  r=f.build_featured12(legs,NOW)
   self.assertTrue(all(v<=2 for v in r["overlap_usage"].values()))
  def test_lottery_diversification(self):
-  legs=[leg(i,.72,1.45,league=f"L{i%10}",family=["totals over 1.5","double chance","btts yes"][i%3]) for i in range(40)]
+  legs=[leg3(i,.72,1.45,league=f"L{i%20}") for i in range(40)]
   r=f.build_featured12(legs,NOW); s=[x for x in r["slips"] if x["key"]=="lottery_ticket"][0]
-  if s["legs"]:
-   from collections import Counter
-   self.assertLessEqual(max(Counter(l["league"] for l in s["legs"]).values()),3)
-   self.assertLessEqual(max(Counter(l["family"] for l in s["legs"]).values()),8)
+  self.assertIn(s["status"],("BOOKED","SHORT_SHIPPED"))
+  from collections import Counter
+  self.assertLessEqual(max(Counter(l["league"] for l in s["legs"]).values()),3)
+  self.assertLessEqual(max(Counter(l["family"] for l in s["legs"]).values()),8)
  def test_arbiter_and_tier_preference(self):
   a=f.arbiter_choose({"no_bet":True},{"model_prob":.7,"audit_status":"SUPPORTED"})
   self.assertEqual(a["winner"],"GOAT")
   self.assertGreater(f.goat_tier_preference(.72,1.45),0)
+  self.assertLess(f.goat_tier_preference(.5,1.4),0)
  def test_drift_rebind(self):
-  r=f.build_featured12([leg(i) for i in range(10)],NOW); s=r["slips"][2]
+  r=f.build_featured12([leg3(i) for i in range(10)],NOW); s=r["slips"][2]
+  self.assertEqual(s["status"],"BOOKED")
   live={l["event_id"]:{'odds':1.2} for l in s["legs"]}
   self.assertEqual(f.rebind_featured(s,live,NOW)["status"],"EMPTY")
+ def test_thin_not_supported_no_signed_bypass(self):
+  r=f.build_featured12([leg3(i,thin_data=True,is_signed_arbiter=True) for i in range(10)],NOW)
+  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertIn("THIN_DATA",[x["rejection_code"] for x in r["rejected_audit_log"]])
+  r=f.build_featured12([leg3(i,audit_status="NOT_SUPPORTED",is_signed_arbiter=True) for i in range(10)],NOW)
+  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertIn("NOT_SUPPORTED",[x["rejection_code"] for x in r["rejected_audit_log"]])
+ def test_nested_not_supported_wins_and_missing_sharp(self):
+  x=leg3(1,audit_status="SUPPORTED",
+   goal_verifier={"evidence_audit":{"verdict":"NOT_SUPPORTED"}})
+  self.assertEqual(f.normalize(x)["audit_status"],"NOT_SUPPORTED")
+  r=f.build_featured12([leg3(i,sharp_market_odds=[],sharp_odds=None) for i in range(10)],NOW)
+  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertIn("DEVIG_INVALID",[x["rejection_code"] for x in r["rejected_audit_log"]])
+ def test_banned_markets_and_under(self):
+  cases=[dict(market="Correct Score",outcome="1-0",family="correct score"),
+   dict(market="Over/Under",outcome="Under 2.5",family="totals under 2.5"),
+   dict(market="Both Teams to Score",outcome="No",family="btts no")]
+  for i,c in enumerate(cases):
+   r=f.build_featured12([leg(i,**c)],NOW)
+   codes=[x["rejection_code"] for x in r["rejected_audit_log"]]
+   self.assertTrue("BANNED_MARKET" in codes or "BANNED_UNDER" in codes,codes)
+   self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+ def test_kickoff_buffers_feeling_exception(self):
+  legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:20:00+01:00") for i in range(10)]
+  r=f.build_featured12(legs,NOW)
+  feel=[s for s in r["slips"] if s["key"]=="feeling_lucky_whatsapp"][0]
+  self.assertIn(feel["status"],("BOOKED","SHORT_SHIPPED"))
+  self.assertGreaterEqual(feel["legs_count"],3)
+  self.assertIn("KICKOFF_BUFFER",[x["rejection_code"] for x in r["rejected_audit_log"]])
+  legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:05:00+01:00") for i in range(10)]
+  r=f.build_featured12(legs,NOW)
+  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+ def test_field_sort_and_refill(self):
+  pool=[leg(1,.75,1.55,family="double chance",market="Double Chance",outcome="Home or Draw",league="L1"),
+   leg(2,.74,1.55,family="draw no bet",market="Draw No Bet",outcome="Home",league="L1"),
+   leg(3,.70,1.55,family="draw no bet",market="Draw No Bet",outcome="Home",league="L2")]
+  r=f.build_featured12(pool,NOW); s=[x for x in r["slips"] if x["key"]=="double_pick"][0]
+  self.assertEqual([l["event_id"] for l in s["legs"]],["sr:match:1","sr:match:3"])
+  a=f.normalize(leg(1,.72,1.45)); b=f.normalize(leg(2,.68,1.72))
+  self.assertEqual(f._rank([b,a],f.SPEC["steady_5"])[0]["event_id"],"sr:match:1")
+  self.assertEqual(f._rank([a,b],f.SPEC["value_six"])[0]["event_id"],"sr:match:2")
+ def test_category_table_and_presentation_order(self):
+  r=f.build_featured12([],NOW)
+  self.assertEqual([s["key"] for s in r["slips"]],ALL_KEYS)
+  self.assertEqual(r["presentation_order"],ALL_KEYS)
+  self.assertEqual(len(f.CATS),12)
+  self.assertEqual(f.SPEC["3_odds"][3:12],(3,3,3,1.38,1.56,2.85,3.65,.02,.68))
+  self.assertEqual(f.SPEC["lottery_ticket"][3:12],(12,18,20,1.28,1.75,100.0,1000.0,.015,.60))
+  self.assertEqual(f.SPEC["feeling_lucky_whatsapp"][3:12],(3,5,5,1.55,2.00,8.0,20.0,.04,.62))
+ def test_arbiter_choose_single_signed_never_invents(self):
+  o=leg(1,.70,1.7); o["audit_status"]="SUPPORTED"; o["data_completeness"]=1
+  g=leg(2,.69,1.7); g["audit_status"]="WEAK"; g["data_completeness"]=0
+  self.assertEqual(f.arbiter_choose(o,{"no_bet":True})["pick"]["event_id"],o["event_id"])
+  self.assertEqual(f.arbiter_choose({"no_bet":True},g)["pick"]["event_id"],g["event_id"])
+  a=f.arbiter_choose(o,g); self.assertEqual(a["winner"],"Oracle"); self.assertEqual(a["pick"]["event_id"],o["event_id"])
+  self.assertEqual(f.arbiter_choose({"no_bet":True},{"no_bet":True})["pick"],None)
+ def test_data_tier_fail_closed(self):
+  self.assertEqual(f.normalize({"event_id":"x","is_senior":True})["data_tier"],2)
 if __name__=="__main__": unittest.main()
 
 class Wiring(unittest.TestCase):
  def test_arbiter_nested_and_booking_presentation(self):
   legs=[]
   for i in range(10):
-   x=leg(i); x["fixture"]="<script>x</script> A v B"
+   x=leg3(i); x["fixture"]="<script>x</script> A v B"
    x["oracle_pick"]=dict(x,model_prob=.70,data_completeness=1,audit_status="SUPPORTED",story_strength=1,exact_identity=True)
    x["goat_pick"]=dict(x,model_prob=.69,data_completeness=0,audit_status="WEAK")
    legs.append(x)
@@ -64,3 +137,9 @@ class Wiring(unittest.TestCase):
   self.assertEqual(f.normalize({"model_prob":150,"data_tier":"x"})["model_prob"],None)
   self.assertEqual(f.normalize({"data_tier":"x"})["data_tier"],2)
   self.assertEqual(f.arbiter_choose({"no_bet":True},{"no_bet":True})["winner"],None)
+ def test_existing_builder_board_keeps_adopted_slips_and_featured(self):
+  import slip_builder as sb
+  board=sb.build_board([], regen_time=NOW)
+  self.assertIn("featured12",board)
+  self.assertTrue(board["slips"])
+  self.assertEqual(len(board["featured12"]["slips"]),12)

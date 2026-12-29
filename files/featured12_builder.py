@@ -13,9 +13,8 @@ from datetime import datetime, timedelta, timezone
 
 BANNED = ("correct score","multiscore","scorecast","wincast","red card",
  "penalty awarded","exact winning margin","hat-trick",
- "both halves under 1.5 yes","btts no","both teams to score no")
-TRUSTED_XG = {"opta","statsbomb","understat","fbref","fotmob","footystats",
- "football-data","gismo","gapfill","backfill","previous_xg","football charts"}
+ "both halves under 1.5 yes","btts no","both teams to score no","gg no")
+TRUSTED_XG = {"opta","statsbomb","understat","fbref","fotmob"}
 # key,name,type,min,target,max,leglo,leghi,comb_lo,comb_hi,min_ev,min_prob,extra
 CATS = [
  ("single_pick","Single Pick (Anchor)","single",1,1,1,1.65,2.15,1.65,2.15,.05,.58,dict(tier=1,signed=True,league=1,family=1.0,rank=("ev","prob"))),
@@ -34,66 +33,94 @@ CATS = [
 SPEC={c[0]:c for c in CATS}
 
 def _f(v):
+    if isinstance(v,bool): return None
     try:
         x=float(v); return x if math.isfinite(x) else None
     except Exception: return None
+
+def _b(v):
+    if isinstance(v,bool): return v
+    if isinstance(v,(int,float)):
+        x=_f(v); return bool(x) if x is not None else False
+    if isinstance(v,str): return v.strip().lower() in ("1","true","yes","y","t")
+    return bool(v) if v is not None else False
+
+def _prob(v):
+    p=_f(v)
+    if p is None: return None
+    if p>1:
+        if p<=100: p/=100
+        else: return None
+    return p if 0<=p<=1 else None
 
 def devig(target, odds_list, method=None):
     """Return (prob,valid,method). Power for 3-way, multiplicative else.
     Missing/invalid/overround<=1 fail closed."""
     odds=[_f(x) for x in (odds_list or [])]; t=_f(target)
-    if t is None or t<=1 or not odds or any(x is None or x<=1 for x in odds):
+    if t is None or t<=1 or len(odds) not in (2,3) or any(x is None or x<=1 for x in odds):
+        return None,False,method or "unavailable"
+    if not any(abs(t-x)<=1e-9 for x in odds):
         return None,False,method or "unavailable"
     raw=[1/x for x in odds]
     if sum(raw)<=1.0: return None,False,method or "unavailable"
-    method=method or ("power" if len(odds)==3 else "multiplicative")
-    if method=="power":
+    # PRD: 3-way sharp bench uses power, 2-way uses multiplicative.
+    m="power" if len(odds)==3 else "multiplicative"
+    if m=="power":
         lo,hi=0.01,5.0
         for _ in range(80):
             k=(lo+hi)/2
             if sum(r**k for r in raw)>1: lo=k
             else: hi=k
-        return (1/t)**((lo+hi)/2),True,method
-    return (1/t)/sum(raw),True,"multiplicative"
+        p=(1/t)**((lo+hi)/2)
+    else:
+        p=(1/t)/sum(raw)
+    if _f(p) is None or not (0<p<1):
+        return None,False,m
+    return p,True,m
 
 def ev(prob,odds):
     p,o=_f(prob),_f(odds)
     return None if p is None or o is None else p*o-1
 
 def goat_tier_preference(prob,odds):
-    """Ranking bonus only, never deletion (Item9)."""
+    """Ranking bonus only, never deletion (Item9). PRD aligned tiers."""
     p,o=_f(prob),_f(odds); e=ev(p,o)
     if p is None or o is None or e is None: return 0.0
     bonus=0.0
-    if .52<=p<=.60 and 1.67<=o<=2.05 and e>=.03: bonus+=10
-    if .65<=p<=.80 and 1.25<=o<=1.54 and e>0: bonus+=10
+    if .52<=p<=.60 and 1.65<=o<=2.05 and e>=.03: bonus+=10
+    if .65<=p<=.80 and 1.25<=o<=1.56 and e>=.02: bonus+=10
     if e<=0: bonus-=10
     return bonus
 
 def support_score(pick):
     """Arbiter defined-parameter support (Item10), auditable parts."""
-    if not pick or pick.get("no_bet"): return -1e9,{}
+    if not isinstance(pick,dict) or not pick or pick.get("no_bet"): return -1e9,{}
     parts={}
-    parts["data"]=20*max(0,min(1,_f(pick.get("data_completeness")) or 0))
-    parts["audit"]={"SUPPORTED":20,"WEAK":5,"UNVERIFIABLE":0,"NOT_SUPPORTED":-20}.get(str(pick.get("audit_status") or "").upper(),0)
-    gap=_f(pick.get("coherence_gap")); parts["coherence"]=0 if gap is None else max(-20,20-100*gap)
+    dc=_f(pick.get("data_completeness"))
+    if dc is not None and 1<dc<=100: dc/=100
+    parts["data"]=20*max(0,min(1,dc or 0))
+    audit=_audit_status(pick)
+    parts["audit"]={"SUPPORTED":20,"WEAK":5,"WEAKLY_SUPPORTED":5,"UNVERIFIABLE":0,"NOT_SUPPORTED":-20}.get(audit,0)
+    gap=_f(pick.get("coherence_gap")); parts["coherence"]=0 if gap is None else max(-20,20-100*abs(gap))
     e=_f(pick.get("calibrated_ev")); parts["ev"]=0 if e is None else max(-20,min(20,200*e))
     parts["story"]=10*max(0,min(1,_f(pick.get("story_strength")) or 0))
     parts["identity"]=10 if pick.get("exact_identity") else 0
-    parts["prob"]=10*max(0,min(1,_f(pick.get("model_prob")) or 0))
+    parts["prob"]=10*max(0,min(1,_prob(pick.get("model_prob")) or 0))
     return sum(parts.values()),parts
 
 def arbiter_choose(oracle,goat):
     """Pick stronger supported engine selection; never third/reject both.
     Oracle No bet + GOAT pick signs GOAT (and vice versa)."""
-    if (not oracle or oracle.get("no_bet")) and goat and not goat.get("no_bet"):
-        return {"winner":"GOAT","pick":deepcopy(goat),"reason":"Oracle No bet, GOAT selection signed","scores":{}}
-    if (not goat or goat.get("no_bet")) and oracle and not oracle.get("no_bet"):
-        return {"winner":"Oracle","pick":deepcopy(oracle),"reason":"GOAT No bet, Oracle selection signed","scores":{}}
-    if (not oracle or oracle.get("no_bet")) and (not goat or goat.get("no_bet")): return {"winner":None,"pick":None,"reason":"both No bet","scores":{}}
-    os_,op=support_score(oracle); gs,gp=support_score(goat)
+    o=oracle if isinstance(oracle,dict) else {}
+    g=goat if isinstance(goat,dict) else {}
+    o_nb=(not o) or bool(o.get("no_bet"))
+    g_nb=(not g) or bool(g.get("no_bet"))
+    if o_nb and g_nb: return {"winner":None,"pick":None,"reason":"both No bet","scores":{}}
+    if o_nb: return {"winner":"GOAT","pick":deepcopy(g),"reason":"Oracle No bet, GOAT selection signed","scores":{}}
+    if g_nb: return {"winner":"Oracle","pick":deepcopy(o),"reason":"GOAT No bet, Oracle selection signed","scores":{}}
+    os_,op=support_score(o); gs,gp=support_score(g)
     winner="Oracle" if os_>=gs else "GOAT"
-    return {"winner":winner,"pick":deepcopy(oracle if winner=="Oracle" else goat),
+    return {"winner":winner,"pick":deepcopy(o if winner=="Oracle" else g),
       "reason":"stronger defined-parameter support","scores":{"Oracle":os_,"GOAT":gs},
       "parts":{"Oracle":op,"GOAT":gp}}
 
@@ -104,6 +131,34 @@ def _parse_dt(v):
         d=datetime.fromisoformat(str(v).replace("Z","+00:00"))
         return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
     except Exception: return None
+
+def _audit_status(leg):
+    """One label truth, fail closed: NOT_SUPPORTED in any stamp wins."""
+    if not isinstance(leg,dict): return "UNVERIFIABLE"
+    labels=[]
+    for k in ("audit_status","audit_verdict","evidence_verdict"):
+        v=leg.get(k)
+        if v: labels.append(str(v).strip().upper())
+    for block_name in ("goal_verifier","engine_selfcheck"):
+        block=leg.get(block_name)
+        if isinstance(block,dict):
+            if block_name=="goal_verifier" and block.get("action")=="SWAP":
+                ea=block.get("swap_target_audit")
+            else:
+                ea=block.get("evidence_audit")
+            if isinstance(ea,dict):
+                for k in ("verdict","audit_verdict","status"):
+                    if ea.get(k): labels.append(str(ea[k]).strip().upper())
+            for k in ("evidence_audit_verdict","evidence_verdict"):
+                if block.get(k): labels.append(str(block[k]).strip().upper())
+    ea=leg.get("evidence_audit")
+    if isinstance(ea,dict):
+        for k in ("verdict","audit_verdict","status"):
+            if ea.get(k): labels.append(str(ea[k]).strip().upper())
+    if "NOT_SUPPORTED" in labels: return "NOT_SUPPORTED"
+    for lab in labels:
+        if lab: return lab
+    return "UNVERIFIABLE"
 
 def normalize(raw):
     """Preserve all fields, add canonical featured fields (Item8/28)."""
@@ -117,37 +172,75 @@ def normalize(raw):
             leg["arbiter_winner"]=chosen["winner"]; leg["arbiter_scores"]=chosen.get("scores")
             leg["arbiter_reason"]=chosen.get("reason"); leg["is_signed_arbiter"]=True
             leg["source"]="arbiter_final"
-    prob=_f(leg.get("model_prob"))
-    if prob is not None and prob>1: prob=prob/100 if prob<=100 else None
-    if prob is not None and not (0<=prob<=1): prob=None
+    prob=_prob(leg.get("model_prob"))
     if prob is None:
-        for k in ("confidence_calibrated","confidence","c_hat","raw_prob"):
-            prob=_f(leg.get(k))
-            if prob is not None:
-                if prob>1: prob/=100
-                break
+        for k in ("confidence_calibrated","confidence","c_hat","raw_prob","p_model","p_model_pct","p_win"):
+            prob=_prob(leg.get(k))
+            if prob is not None: break
     leg["model_prob"]=prob
     leg["event_id"]=str(leg.get("event_id") or leg.get("eventId") or "")
     leg["fixture"]=leg.get("fixture") or ((leg.get("home") or "")+" v "+(leg.get("away") or "")).strip()
-    leg["bookie_odds"]=_f(leg.get("bookie_odds") or leg.get("odds"))
-    leg["family"]=str(leg.get("family") or leg.get("market_family") or "").lower()
+    leg["bookie_odds"]=_f(leg.get("bookie_odds") if leg.get("bookie_odds") is not None else leg.get("odds"))
     leg["market"]=str(leg.get("market") or "")
-    audit=leg.get("audit_status")
-    if not audit:
-        audit=(((leg.get("goal_verifier") or {}).get("evidence_audit") or {}).get("verdict"))
-    leg["audit_status"]=str(audit or "UNVERIFIABLE").upper()
-    leg["thin_data"]=bool(leg.get("thin_data"))
+    fam=str(leg.get("family") or leg.get("market_family") or "").strip().lower()
+    if not fam:
+        mt=leg["market"].lower(); oc=str(leg.get("outcome") or "").strip().lower()
+        if "over/under" in mt or "total" in mt:
+            pre=""
+            if "1st half" in mt or "1h" in mt or "half 1" in mt: pre="1h "
+            elif "2nd half" in mt or "2h" in mt or "half 2" in mt: pre="2h "
+            elif "team" in mt: pre="team totals "
+            else: pre="totals "
+            fam=(pre+oc).strip()
+        elif "double chance" in mt: fam="double chance"
+        elif "draw no bet" in mt: fam="draw no bet"
+        elif "both teams" in mt or "btts" in mt: fam="btts "+oc
+        elif "1x2" in mt or "match winner" in mt or "home/draw/away" in mt: fam="1x2"
+    leg["family"]=fam
+    leg["audit_status"]=_audit_status(leg)
+    thin=_b(leg.get("thin_data")) or _b(leg.get("thin_flag")) or _b(leg.get("is_thin_data"))
+    leg["thin_data"]=thin
+    if "thin_flag" not in leg: leg["thin_flag"]=thin
+    if "audit_verdict" not in leg: leg["audit_verdict"]=leg["audit_status"]
+    if "implied_probability" not in leg and "implied_prob" in leg:
+        leg["implied_probability"]=leg.get("implied_prob")
+    if "lower_bound_ev" not in leg and "lb_ev" in leg:
+        leg["lower_bound_ev"]=leg.get("lb_ev")
+    raw_senior=leg.get("is_senior")
+    if raw_senior is None: raw_senior=leg.get("senior_eligible")
+    if raw_senior is None:
+        lvl=leg.get("level")
+        senior=bool(isinstance(lvl,str) and lvl.strip().lower()=="senior")
+    else:
+        senior=_b(raw_senior)
+    leg["is_senior"]=senior
+    raw_main=leg.get("is_main_run")
+    leg["is_main_run"]=True if raw_main is None else _b(raw_main)
+    league_txt=str(leg.get("league") or "").lower()
+    market_txt=str(leg.get("market") or "").lower()
+    leg["is_simulated"]=bool(_b(leg.get("is_simulated")) or _b(leg.get("simulated"))
+                             or _b(leg.get("simulated_reality"))
+                             or "simulated reality" in league_txt or "simulated reality" in market_txt)
+    leg["is_signed_arbiter"]=bool(_b(leg.get("is_signed_arbiter")) or _b(leg.get("signed_arbiter"))
+                                 or _b(leg.get("arbiter_final")) or _b(leg.get("signed_final"))
+                                 or str(leg.get("source") or "").strip().lower()=="arbiter_final")
     tier=leg.get("data_tier")
-    if tier is None: tier=0 if leg.get("level")=="Senior" and not leg["thin_data"] else 2
-    try: leg["data_tier"]=int(tier)
-    except Exception: leg["data_tier"]=2
-    leg["is_senior"]=leg.get("is_senior") is True or (leg.get("is_senior") is None and leg.get("level","Senior")=="Senior")
-    leg["is_main_run"]=leg.get("is_main_run") is not False
-    leg["is_simulated"]=bool(leg.get("is_simulated") or leg.get("simulated"))
-    leg["is_signed_arbiter"]=bool(leg.get("is_signed_arbiter") or leg.get("signed_arbiter") or leg.get("arbiter_final"))
+    if tier is None: tier=2
+    try:
+        tier=int(tier)
+        if tier<0 or tier>2: tier=2
+    except Exception: tier=2
+    leg["data_tier"]=tier
+    story_dis=_b(leg.get("story_disagreement")) or _b(leg.get("story_disagrees"))
+    if not story_dis and isinstance(leg.get("goal_verifier"),dict):
+        agree=(leg["goal_verifier"].get("agreement") or {}).get("agree")
+        if agree is False: story_dis=True
+    leg["story_disagreement"]=story_dis
     sharp=leg.get("sharp_market_odds") or leg.get("sharp_odds_list")
     target=leg.get("sharp_odds") or leg.get("sharp_target_odds")
-    if isinstance(sharp,(int,float)): sharp=[sharp]
+    if isinstance(target,(list,tuple)) and not sharp:
+        sharp=list(target); target=leg["bookie_odds"]
+    if isinstance(sharp,(int,float)) and not isinstance(sharp,bool): sharp=[sharp]
     p,valid,method=devig(target,sharp,leg.get("devig_method"))
     leg["devig_prob"]=p; leg["devig_valid"]=valid; leg["devig_method"]=method
     leg["sharp_source"]=str(leg.get("sharp_source") or "Not publicly available")
@@ -156,15 +249,20 @@ def normalize(raw):
     leg["coherence_gap"]=(abs(prob-p) if prob is not None and p is not None else None)
     leg["goat_tier_preference"]=goat_tier_preference(prob,leg["bookie_odds"])
     leg["probability_label"]="judgement, calibration proof pending"
+    narr=leg.get("narrative_summary")
+    if not narr:
+        gv=leg.get("goal_verifier") if isinstance(leg.get("goal_verifier"),dict) else {}
+        narr=leg.get("reason") or gv.get("reason") or ""
+    leg["narrative_summary"]=str(narr)
     return leg
 
 def _global_reject(leg,now,buffer=30):
-    m=(leg["market"]+" "+str(leg.get("outcome") or "")+" "+leg["family"]).lower()
-    if any(b in m for b in BANNED): return "BANNED_MARKET"
-    if " under " in " "+m+" " or m.startswith("under"): return "BANNED_UNDER"
     if not leg["is_senior"] or not leg["is_main_run"] or leg["is_simulated"]: return "FIXTURE_FENCE"
     ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat") or leg.get("kickoff"))
     if ko is None or ko < now+timedelta(minutes=buffer): return "KICKOFF_BUFFER"
+    m=(leg["market"]+" "+str(leg.get("outcome") or "")+" "+leg["family"]).lower()
+    if any(b in m for b in BANNED): return "BANNED_MARKET"
+    if " under " in " "+m+" " or m.startswith("under"): return "BANNED_UNDER"
     if leg["thin_data"]: return "THIN_DATA"
     if leg["audit_status"]=="NOT_SUPPORTED": return "NOT_SUPPORTED"
     if not leg["devig_valid"]: return "DEVIG_INVALID"
@@ -175,22 +273,27 @@ def _global_reject(leg,now,buffer=30):
 def _cat_reject(leg,spec,usage):
     key,_,typ,_,_,_,lo,hi,_,_,min_ev,min_prob,x=spec
     if typ=="accumulator" and usage.get(leg["event_id"],0)>=2: return "OVERLAP_CAP_2"
-    if not (lo<=leg["bookie_odds"]<=hi): return "LEG_ODDS_BAND"
-    if leg["calibrated_ev"]<min_ev: return "MIN_EV"
+    if leg["bookie_odds"] is None or not (lo<=leg["bookie_odds"]<=hi): return "LEG_ODDS_BAND"
+    if leg["calibrated_ev"] is None or leg["calibrated_ev"]<min_ev: return "MIN_EV"
     if leg["model_prob"] is None or leg["model_prob"]<min_prob: return "MIN_PROB"
     if "tier" in x and leg["data_tier"]>x["tier"]: return "DATA_TIER"
     if x.get("signed") and not leg["is_signed_arbiter"]: return "SIGNED_ARBITER_REQUIRED"
     fams=x.get("families")
-    if fams and not any(f in leg["family"] or f in leg["market"].lower() for f in fams): return "FAMILY_NOT_ALLOWED"
-    if key=="3_odds" and ("over 1.5" in leg["family"] or "over 1.5" in leg["market"].lower()):
-        if (_f(leg.get("league_over15_rate")) or 0)<.70: return "LEAGUE_OVER15_BASE_RATE"
+    if fams:
+        text=" ".join((leg["family"],leg["market"].lower(),str(leg.get("outcome") or "").lower()))
+        if not any(f in text for f in fams): return "FAMILY_NOT_ALLOWED"
+    if key=="3_odds":
+        text=" ".join((leg["family"],leg["market"].lower(),str(leg.get("outcome") or "").lower()))
+        if "over 1.5" in text:
+            if (_f(leg.get("league_over15_rate")) or 0)<.70: return "LEAGUE_OVER15_BASE_RATE"
     if "min_xg" in x and (_f(leg.get("combined_xg")) or 0)<x["min_xg"]: return "COMBINED_XG"
     if "xg_sample" in x:
         if (_f(leg.get("xg_sample_matches")) or 0)<x["xg_sample"]: return "XG_SAMPLE"
-        if str(leg.get("xg_source") or "").lower() not in TRUSTED_XG: return "XG_SOURCE"
+        if str(leg.get("xg_source") or "").strip().lower() not in TRUSTED_XG: return "XG_SOURCE"
     if x.get("exact"):
-        op,gp=_f(leg.get("oracle_prob")),_f(leg.get("goat_prob"))
-        if not leg.get("engine_exact_match") or op is None or gp is None or abs(op-gp)>x["gap"]: return "EXACT_AGREEMENT"
+        op,gp=_prob(leg.get("oracle_prob")),_prob(leg.get("goat_prob"))
+        if not _b(leg.get("engine_exact_match")) or op is None or gp is None or abs(op-gp)>x["gap"]:
+            return "EXACT_AGREEMENT"
         leg["weaker_engine_prob"]=min(op,gp)
     if x.get("supported") and leg["audit_status"]!="SUPPORTED": return "AUDIT_SUPPORTED_REQUIRED"
     if x.get("no_disagree") and leg.get("story_disagreement"): return "STORY_DISAGREEMENT"
@@ -199,14 +302,27 @@ def _cat_reject(leg,spec,usage):
 def _rank(legs,spec):
     fields=spec[-1]["rank"]
     def val(l,f):
-        return {"ev":l["calibrated_ev"],"prob":l["model_prob"],"xg":_f(l.get("combined_xg")) or 0,
-                "weaker":l.get("weaker_engine_prob") or 0}[f] or 0
+        if f=="ev": return _f(l.get("calibrated_ev")) or 0.0
+        if f=="prob": return _f(l.get("model_prob")) or 0.0
+        if f=="xg": return _f(l.get("combined_xg")) or 0.0
+        if f=="weaker":
+            w=_f(l.get("weaker_engine_prob"))
+            if w is None:
+                op,gp=_prob(l.get("oracle_prob")),_prob(l.get("goat_prob"))
+                w=min(op,gp) if op is not None and gp is not None else 0.0
+            return w
+        return 0.0
+    def pref(l): return _f(l.get("goat_tier_preference")) or 0.0
+    def ko(l):
+        return (_parse_dt(l.get("kickoff_iso") or l.get("kickoff_wat") or l.get("kickoff"))
+                or datetime.max.replace(tzinfo=timezone.utc))
     return sorted(legs,key=lambda l:tuple(-val(l,f) for f in fields)+
-        ((_parse_dt(l.get("kickoff_iso") or l.get("kickoff_wat")) or datetime.max.replace(tzinfo=timezone.utc)),l["event_id"]))
+        (-pref(l),ko(l),l["event_id"],l["market"],str(l.get("outcome") or "")))
 
 def _metrics(legs):
     joint=1.0; comb=1.0
-    for l in legs: joint*=l["model_prob"]; comb*=l["bookie_odds"]
+    for l in legs: joint*=_f(l["model_prob"]) if _f(l["model_prob"]) is not None else 0.0
+    for l in legs: comb*=_f(l["bookie_odds"]) if _f(l["bookie_odds"]) is not None else 0.0
     return joint,comb,(joint*comb-1 if legs else None)
 
 def _compile(spec,pool,usage,rejected):
@@ -219,23 +335,38 @@ def _compile(spec,pool,usage,rejected):
     cand=_rank(cand,spec)
     selected=[]
     if key=="3_odds":
+        fam_cap=max(1,math.floor(target*x.get("family",1)))
         best=None
         for combo in itertools.combinations(cand[:20],3):
             if len({l["event_id"] for l in combo})<3: continue
             if len({l.get("league") for l in combo})<3: continue
+            fcounts={}
+            for l in combo: fcounts[l["family"]]=fcounts.get(l["family"],0)+1
+            if any(n>fam_cap for n in fcounts.values()): continue
             j,c,_=_metrics(combo)
-            if clo<=c<=chi and j>=x["joint"] and (best is None or j>best[0]): best=(j,list(combo))
-        selected=best[1] if best else []
+            if clo<=c<=chi and j>=x["joint"]:
+                pscore=sum((_f(l.get("goat_tier_preference")) or 0.0) for l in combo)
+                if best is None or (round(j,12),round(pscore,12))>(best[0],best[1]):
+                    best=(round(j,12),round(pscore,12),list(combo))
+        selected=best[2] if best else []
     else:
         seen=set(); leagues={}; families={}
         fam_cap=max(1,math.floor(target*x.get("family",1)))
         for leg in cand:
             if len(selected)>=mx: break
-            if leg["event_id"] in seen: continue
-            if leagues.get(leg.get("league"),0)>=x.get("league",99): continue
-            if families.get(leg["family"],0)>=fam_cap: continue
+            if leg["event_id"] in seen:
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"DUPLICATE_EVENT","detail":"DUPLICATE_EVENT"})
+                continue
+            if leagues.get(leg.get("league"),0)>=x.get("league",99):
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"LEAGUE_CAP","detail":x.get("league",99)})
+                continue
+            if families.get(leg["family"],0)>=fam_cap:
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"FAMILY_CAP","detail":fam_cap})
+                continue
             trial=selected+[leg]; _,comb,_=_metrics(trial)
-            if chi is not None and comb>chi and typ=="accumulator": continue
+            if chi is not None and comb>chi and typ in ("accumulator","external_dispatch","single"):
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"COMBINED_ODDS_CEILING","detail":chi})
+                continue
             selected=trial; seen.add(leg["event_id"])
             leagues[leg.get("league")]=leagues.get(leg.get("league"),0)+1
             families[leg["family"]]=families.get(leg["family"],0)+1
@@ -243,6 +374,7 @@ def _compile(spec,pool,usage,rejected):
     reason=None
     if len(selected)<mn: reason="below minimum legs %d/%d, never padded"%(len(selected),mn)
     elif clo is not None and comb<clo: reason="combined odds below minimum"
+    elif chi is not None and comb>chi: reason="combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="joint probability below floor"
     if reason:
         return {"key":key,"name":name,"type":typ,"status":"EMPTY","legs":[],"legs_count":0,
@@ -265,16 +397,18 @@ def build_featured12(raw_legs,now=None):
     legs=[normalize(x) for x in (raw_legs or [])]
     rejected=[]; pool=[]
     for leg in legs:
-        r=_global_reject(leg,now,30)
-        # Feeling Lucky 10-min exception handled by category pool below.
-        if r and r!="KICKOFF_BUFFER":
-            rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":"global","rejection_code":r,"detail":r})
-        elif r=="KICKOFF_BUFFER" and _global_reject(leg,now,10):
+        r=_global_reject(leg,now,10)
+        if r:
             rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":"global","rejection_code":r,"detail":r})
         else: pool.append(leg)
     usage={}; slips=[]
     for spec in CATS:
-        cat_pool=[l for l in pool if not _global_reject(l,now,spec[-1].get("buffer",30))]
+        key=spec[0]; buf=spec[-1].get("buffer",30); cat_pool=[]
+        for l in pool:
+            r=_global_reject(l,now,buf)
+            if r:
+                rejected.append({"event_id":l["event_id"],"fixture":l["fixture"],"market":l["market"],"category":key,"rejection_code":r,"detail":r})
+            else: cat_pool.append(l)
         slips.append(_compile(spec,cat_pool,usage,rejected))
     booked=sum(1 for s in slips if s["status"] in ("BOOKED","SHORT_SHIPPED"))
     board={"schema_version":"2.0.0","engine":"OddxG_EV_Board_Compiler",
@@ -288,40 +422,67 @@ def build_featured12(raw_legs,now=None):
     return board
 
 def rebind_featured(slip,live,now=None):
-    """Featured drift: drop kickoff<10/suspended/live EV<=0, re-evaluate."""
-    now=_parse_dt(now) or datetime.now(timezone.utc); spec=SPEC[slip["key"]]; kept=[]
+    """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
+    now=_parse_dt(now) or datetime.now(timezone.utc); spec=SPEC.get((slip or {}).get("key"))
+    if spec is None:
+        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
+                "booking_eligible":False,"shortfall_reason":"unknown featured category"}
+    kept=[]
     for leg in slip.get("legs",[]):
-        info=(live or {}).get(leg["event_id"],{})
-        ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat"))
-        if info.get("suspended") or (ko and ko<now+timedelta(minutes=10)): continue
-        odds=_f(info.get("odds")) or leg["bookie_odds"]
-        if ev(leg["model_prob"],odds)<=0: continue
-        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(x["model_prob"],odds); kept.append(x)
+        info=(live or {}).get(leg.get("event_id")) or {}
+        if not isinstance(info,dict): info={}
+        ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat") or leg.get("kickoff"))
+        if ko is None or ko<now+timedelta(minutes=10): continue
+        if info.get("suspended"): continue
+        odds=_f(info.get("odds"))
+        if odds is None or odds<=1: continue
+        p=_f(leg.get("model_prob"))
+        if p is None or ev(p,odds)<=0: continue
+        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
     joint,comb,sev=_metrics(kept)
-    if len(kept)<spec[3] or (spec[8] is not None and comb<spec[8]):
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"booking_code":None,
-                "booking_eligible":False,"shortfall_reason":"live rebind failed minimum gates"}
+    x=spec[-1]
+    reason=None
+    if len(kept)<spec[3]: reason="live rebind below minimum legs %d/%d"%(len(kept),spec[3])
+    elif spec[8] is not None and comb<spec[8]: reason="live rebind combined odds below minimum"
+    elif spec[9] is not None and comb>spec[9]: reason="live rebind combined odds above maximum"
+    elif x.get("joint") and joint<x["joint"]: reason="live rebind joint probability below floor"
+    if reason:
+        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
+                "booking_eligible":False,"shortfall_reason":reason}
+    status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
     return {**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
-            "joint_hit_prob":joint,"slip_ev":sev,
-            "status":"BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"}
+            "joint_hit_prob":joint,"slip_ev":sev,"booking_eligible":True,
+            "status":status,
+            "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
+
+def _esc(v):
+    return html.escape("" if v is None else str(v))
 
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
     for slip in slips:
-        out.append('<article class="featured-slip"><h3>%s</h3>'%html.escape(str(slip.get("name") or "")))
+        title=str(slip.get("name") or "")
+        if slip.get("status")=="SHORT_SHIPPED":
+            title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
+        out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
-          html.escape(str(slip.get("status") or "")),slip.get("legs_count",0),
-          slip.get("combined_odds"),slip.get("joint_hit_prob"),slip.get("slip_ev")))
-        if slip.get("shortfall_reason"): out.append('<p>%s</p>'%html.escape(str(slip["shortfall_reason"])))
-        if slip.get("booking_code"): out.append('<p>Code %s</p>'%html.escape(str(slip["booking_code"])))
-        if slip.get("sportybet_link"): out.append('<p><a href="%s">SportyBet slip</a></p>'%html.escape(str(slip["sportybet_link"]),quote=True))
+          _esc(slip.get("status")),slip.get("legs_count",0),
+          _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
+        if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
+        if slip.get("booking_code"): out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
+        link=str(slip.get("sportybet_link") or "")
+        if link.lower().startswith(("http://","https://")):
+            out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
-              html.escape(str(leg.get("fixture") or "")),html.escape(str(leg.get("market") or "")),
-              leg.get("bookie_odds"),leg.get("devig_prob"),leg.get("model_prob"),leg.get("calibrated_ev")))
+              _esc(leg.get("fixture")),_esc(leg.get("market")),
+              _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
+              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev"))))
         out.append('</tbody></table></article>')
     rejected=(board or {}).get("rejected_audit_log") or []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))
@@ -333,21 +494,25 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
-            slip["booking_code"]=None; continue
+            slip["booking_code"]=None; slip["booking_codes"]=[]
+            continue
         rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
         slip.update(rebound)
-        if not slip.get("booking_eligible"): continue
+        if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
+            slip["booking_code"]=None; slip["booking_codes"]=[]
+            continue
         chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
         slip_codes=[]
         for chunk in chunks:
-            identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("outcome") or "")) for l in chunk))
-            if identity in minted:
-                code=minted[identity]
-            else:
-                code=mint_code(deepcopy(chunk)); minted[identity]=code; codes.append(code)
+            identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
+            code=minted.get(identity)
+            if code is None:
+                code=mint_code(deepcopy(chunk))
+                if code:
+                    minted[identity]=code; codes.append(code)
             slip_codes.append(code)
         slip["booking_codes"]=slip_codes
-        slip["booking_code"]=slip_codes[0] if slip_codes else None
+        slip["booking_code"]=next((c for c in slip_codes if c),None)
         if link_builder and slip["booking_code"]:
             try: slip["sportybet_link"]=link_builder(slip["booking_code"])
             except Exception: slip["sportybet_link"]=None
