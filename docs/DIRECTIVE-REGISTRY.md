@@ -574,22 +574,66 @@ Superseded by: none. Supersedes: none.
 
 ## D24
 
-Summary (non-authoritative): Arbiter signed final below the clean floor routes to Lottery only, labelled, never clean and never dropped.
+Summary (non-authoritative): Free Trial: signup, next day 3 odds code once ever on signed-in dashboard, expires after 24 hours
 
-> [D24 exact] "Signed final below clean floor goes Lottery only, labelled"
+> [D24 exact] "Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours."
 
-Date: 2026-12-30 10:15 Nigerian time Date ISO: 2026-12-30.
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
 
-Source: Peter option tap in OddxG chat, relayed in coordinator brief 30 Dec 2026.
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
 
-Verbatim source: original Peter message, recorded in source field
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
 
-Verbatim sha256: cc857067402616880ffb275cf722ab90f3e12d0e72f78efb57297055a2e25070
+Verbatim sha256: b54308acbde37658be09ec2df9307b05a3697c3e739cf676cf654a3796e4ffe1
 
-Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: rows D24 to D32 also exist on the separate registry branch; renumber this row when that branch lands so identifiers stay unique.
+Scope (non-authoritative summary): Free Trial reveal rules in product and app surfaces: signup day no reveal, next day one 3 odds code once ever to a trial user who never received it, signed-in dashboard only, 24 hour expiry. Reveal eligibility and delivery timing follow the quote.
 
-Artefact field (D24): lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered
+Artefact field (D24): Free Trial reveal record and dashboard trial state
 
-Status: implemented on board stack PR1195, board reflection proof owed. Owner: Board stack lane.
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D25
+
+Summary (non-authoritative): Three Odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code
+
+> [D25 exact] "Three-odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: bbbc8a5d56c5128e937d620884e0415bbd90d4e19192cb048855230c91cdaab3
+
+Scope (non-authoritative summary): Three Odds and Enhanced population in the adopted 51: lawful pool only, thin pool ships short, never padded, identical leg sets alias one booking code. Population eligibility and booking alias follow the quote.
+
+Artefact field (D25): slips.json three_odds and enhanced legs, population trace and booking code alias
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D26
+
+Summary (non-authoritative): No real-looking fixture codes in tests, synthetic codes only
+
+> [D26 exact] "No real-looking fixture codes in tests, synthetic codes only."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: 6f2dcee7f8dd4fe06d758d3f732b40badd9cdee8c7f78534deaa420238d71779
+
+Scope (non-authoritative summary): Test fixtures and fixture-code scanner: synthetic TEST codes only, real-looking booking codes in fixtures are refused by the scanner, named category identifiers exempted only by name. Scanner eligibility follows the quote.
+
+Artefact field (D26): app fixture-code scan result over test fixtures
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
 
 Superseded by: none. Supersedes: none.
