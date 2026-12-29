@@ -317,6 +317,99 @@ class SecurityBlockerTest(unittest.TestCase):
         self.assertEqual(verdicts["h"]["status"], "quarantined")
         self.assertEqual(verdicts["r"]["status"], "quarantined")
 
+    def test_structural_impossible_figures_quarantine(self):
+        """Impossible counts, rates, goals and dates quarantine.
+
+        Fresh re-review residual: each shape below was accepted
+        on head a592d75f with stated identity, season, sample
+        and an allowlisted team-page source. Figures are never
+        clamped or repaired; the task is re-asked.
+        """
+        from aimode_fixture_bundle import validate_split_detail
+        base = {"team": "Hull City", "competition": "Championship",
+                "season": "2026/27", "basis": "measured",
+                "as_of": "2026-12-29",
+                "source_urls": [
+                    "https://footystats.org/clubs/hull-city-fc"]}
+        cases = [
+            ("clean_sheets", dict(base, matches_sample=1,
+                                  clean_sheets=999,
+                                  clean_sheet_rate=99)),
+            ("btts_rate", dict(base, matches_sample=23,
+                               btts_count=999, btts_rate=99)),
+            ("home_away_splits", dict(
+                base, matches_sample=23,
+                home_goals_for_per_match=-5,
+                home_goals_against_per_match=99,
+                away_goals_for_per_match=99,
+                away_goals_against_per_match=-1)),
+            ("halves", dict(
+                base, matches_sample=23,
+                first_half_goals_for_per_match=-2,
+                first_half_goals_against_per_match=50,
+                second_half_goals_for_per_match=50,
+                second_half_goals_against_per_match=-2)),
+            ("recent_results", dict(
+                base, matches_sample=999, matches=[{
+                    "date": "2020-01-01", "opponent": "Leeds United",
+                    "venue": "H", "goals_for": 99,
+                    "goals_against": 0}])),
+            # Rate inside 0 to 1 but incoherent with count/sample.
+            ("clean_sheets", dict(base, matches_sample=23,
+                                  clean_sheets=1,
+                                  clean_sheet_rate=0.99)),
+            # Recent match after kickoff, and negative goals.
+            ("recent_results", dict(
+                base, matches_sample=1, matches=[{
+                    "date": "2027-01-05", "opponent": "Leeds United",
+                    "venue": "H", "goals_for": -1,
+                    "goals_against": 0}])),
+        ]
+        for field, record in cases:
+            item = {"dedupe_key": "k", "field": field,
+                    "team": "Hull City", "league": "Championship",
+                    "kickoff_wat": "2026-12-29 20:45",
+                    "as_of": "2026-12-29"}
+            verdict = validate_split_detail({"k": record}, [item])["k"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             (field, record, verdict))
+            self.assertTrue(verdict["problems"], (field, verdict))
+        # Coherent figures still accept, rounding included.
+        good = [
+            ("clean_sheets", dict(base, matches_sample=23,
+                                  clean_sheets=7,
+                                  clean_sheet_rate=0.3)),
+            ("btts_rate", dict(base, matches_sample=23,
+                               btts_count=12, btts_rate=0.52)),
+            ("home_away_splits", dict(
+                base, matches_sample=23,
+                home_goals_for_per_match=1.27,
+                home_goals_against_per_match=1.64,
+                away_goals_for_per_match=0.92,
+                away_goals_against_per_match=1.75)),
+            ("halves", dict(
+                base, matches_sample=23,
+                first_half_goals_for_per_match=0.48,
+                first_half_goals_against_per_match=0.83,
+                second_half_goals_for_per_match=0.61,
+                second_half_goals_against_per_match=0.91)),
+            ("recent_results", dict(
+                base, matches_sample=2, matches=[
+                    {"date": "2026-12-26", "opponent": "Leeds United",
+                     "venue": "H", "goals_for": 2, "goals_against": 1},
+                    {"date": "2026-12-20", "opponent": "Derby County",
+                     "venue": "A", "goals_for": 0,
+                     "goals_against": 0}])),
+        ]
+        for field, record in good:
+            item = {"dedupe_key": "k", "field": field,
+                    "team": "Hull City", "league": "Championship",
+                    "kickoff_wat": "2026-12-29 20:45",
+                    "as_of": "2026-12-29"}
+            verdict = validate_split_detail({"k": record}, [item])["k"]
+            self.assertEqual(verdict["status"], "accepted",
+                             (field, record, verdict))
+
     def test_contradictory_unavailable_quarantines(self):
         """Wrong team or figures beside unavailable never terminal."""
         from aimode_fixture_bundle import validate_split_detail
