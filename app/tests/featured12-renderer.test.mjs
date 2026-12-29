@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import {
   boardForTier, cleanFeatured12,
 } from '../public-app/board-feed.mjs';
+import { parseFeaturedRenderer } from
+  '../public-app/prepared-heads-frontend-caller.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
@@ -46,6 +48,9 @@ test('featured surface is allowlisted and link rebuilt', () => {
   const double = featured.slips.find((x) => x.key === 'double_pick');
   assert.equal(double.code, null);
   assert.equal(double.loadUrl, null);
+  assert.equal(double.status, 'EMPTY');
+  assert.deepEqual(double.legs, []);
+  assert.match(double.shortfallReason, /code was invalid/);
   const lucky = featured.slips.at(-1);
   assert.equal(lucky.status, 'whatsapp_only');
   assert.equal(lucky.code, null);
@@ -74,4 +79,70 @@ test('subscriber files render featured before adopted 51', () => {
   assert.match(js, /function featured12Cards/);
   assert.match(js, /featured12Cards\(b\.featured12\)/);
   assert.match(js, /feeling_lucky_whatsapp/);
+});
+
+test('empty, unavailable and invalid-code rows serve no legs', () => {
+  const leg = { fixture: 'A v B', market: 'Over', outcome: 'Yes',
+    bookie_odds: 1.9 };
+  const featured = cleanFeatured12({ slips: [
+    { key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
+      shortfall_reason: 'No strict value today', legs: [leg] },
+    { key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
+      combined_odds: 1.8, legs: [leg] },
+    { key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
+      shortfall_reason: 'Not publicly available', legs: [leg] },
+    { key: 'consensus_8', status: 'SHORT_SHIPPED',
+      booking_code: 'ABC123', combined_odds: 2.4,
+      shortfall_reason: 'Only 3 strict legs', legs: [leg] },
+  ] });
+  const byKey = Object.fromEntries(
+    featured.slips.map((x) => [x.key, x]));
+  for (const key of ['single_pick', 'double_pick', 'steady_5']) {
+    assert.deepEqual(byKey[key].legs, [], key);
+    assert.equal(byKey[key].legsCount, 0, key);
+    assert.equal(byKey[key].combinedOdds, null, key);
+    assert.equal(byKey[key].code, null, key);
+  }
+  assert.equal(byKey.single_pick.status, 'EMPTY');
+  assert.equal(byKey.single_pick.shortfallReason,
+    'No strict value today');
+  assert.equal(byKey.double_pick.status, 'EMPTY');
+  assert.match(byKey.double_pick.shortfallReason, /code was invalid/);
+  assert.equal(byKey.steady_5.status, 'UNAVAILABLE');
+  assert.equal(byKey.consensus_8.status, 'SHORT_SHIPPED');
+  assert.equal(byKey.consensus_8.legs.length, 1);
+  assert.equal(byKey.consensus_8.combinedOdds, 2.4);
+});
+
+test('shortfall reason survives the paid boardForTier re-clean', () => {
+  const board = { status: 'published', date: '2026-12-29',
+    source: 'test', slips: [], fixtures: [],
+    counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
+    featured12: cleanFeatured12({ slips: [
+      { key: 'single_pick', status: 'EMPTY',
+        shortfall_reason: 'No strict value today', legs: [] },
+      { key: 'consensus_8', status: 'SHORT_SHIPPED',
+        booking_code: 'ABC123', combined_odds: 2.4,
+        shortfall_reason: 'Only 3 strict legs',
+        legs: [{ fixture: 'A v B', market: 'Over',
+          outcome: 'Yes', bookie_odds: 1.9 }] },
+    ] }) };
+  const paid = boardForTier(board, 'jjc');
+  const byKey = Object.fromEntries(
+    paid.featured12.slips.map((x) => [x.key, x]));
+  assert.equal(byKey.single_pick.shortfallReason,
+    'No strict value today');
+  assert.equal(byKey.consensus_8.shortfallReason,
+    'Only 3 strict legs');
+  assert.equal(byKey.consensus_8.code, 'ABC123');
+  assert.equal(byKey.consensus_8.legs.length, 1);
+});
+
+test('featured proof needs the renderer call shape, not a string', () => {
+  assert.equal(parseFeaturedRenderer(
+    "const x = 'featured12 featuredSlips';"), false);
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f) { return ""; }'), false);
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  assert.equal(parseFeaturedRenderer(js), true);
 });
