@@ -1,0 +1,204 @@
+"""Production entrypoint prep for the booking delivery caller.
+
+Purpose: name the one production path that will replace the
+book_slips_api.py booking loop, and prove its inputs assemble and
+refuse safely before any mint seam is wired.
+
+Today the pipeline book step (PIPELINE_WIRING.md step 1f) runs
+book_slips_api.py --book. That loop books GOAT slips through its
+own book_one path and Oracle native categories through
+oracle_native_caller.book_oracle_native_daily. Calling
+booking_delivery_caller.book_board beside that loop would mint
+the same leg sets twice through two journals, so the serial slot
+must replace the loop with this caller in one change, never add
+it beside the loop.
+
+This prep module therefore ships check mode only:
+
+- It loads the real run-folder artefacts the slot will book:
+  slips.json for GOAT entries and oracle_native_categories.json
+  for Oracle native entries.
+- It runs book_board with no mint and no reload seam, so the
+  enrichment census gate, the signed-final guard and the seam
+  checks all run and refuse by name with zero side effects.
+- It never mints a code, sends a message, writes a journal or
+  places a stake. The --book flag refuses by name until the
+  serial slot wires the bind adapter and removes the old loop.
+
+Slot wiring, in order, when Peter's queue reaches it:
+
+1. Build the bind adapter over book_slips_api.bind_leg with the
+   same event cache, listing, reprice context and fetcher the
+   loop uses today, and pass make_booker_mint(bind) plus
+   make_booker_reload() into book_board. No second create_code
+   path: both seams already default to book_slips_api.
+2. Delete the book_one loop and the book_oracle_native_daily
+   call from book_slips_api.py in the same change, keeping its
+   gate composition, journal lock, booking log and codes merge.
+   One journal path, shared, so intent and ambiguous records
+   from either era block duplicate mints.
+3. Feed signed finals from the Arbiter verdicts and acquired
+   fixture ids from the acquisition record, so the guard and
+   the census bind to the same generation.
+4. Send through send_board_once only after booking rows carry
+   reload-verified codes and SportyBet links, then reconcile
+   delivery receipts against delivery_ledger before any resend
+   decision. Receipts record once; the ledger is the resend
+   authority, never the sender return value alone.
+5. Rollback is the predecessor head: the old loop returns whole,
+   and the shared journal makes already-minted leg sets alias
+   instead of re-minting.
+"""
+import argparse
+import json
+import os
+import sys
+
+import booking_delivery_caller as caller
+
+SLIPS_NAME = "slips.json"
+NATIVE_NAME = "oracle_native_categories.json"
+JOURNAL_NAME = "booking_journal.json"
+
+BOOK_REFUSAL = (
+    "booking production caller is check-only in this prep; the "
+    "serial slot must wire the bind adapter and replace the "
+    "book_slips_api.py booking loop in the same change, never "
+    "mint beside it; nothing booked, no code minted")
+
+
+class ArtefactRefused(ValueError):
+    """A run-folder artefact is absent or unreadable; fail closed."""
+
+
+def _load_json(run_dir, name):
+    """Load one run-folder JSON artefact or refuse by name.
+
+    Inputs: run directory and artefact file name. Output: the
+    parsed document. Failure: ArtefactRefused naming the file,
+    never raw parser text, so a corrupt artefact cannot leak
+    content into a report.
+    """
+    path = os.path.join(run_dir, name)
+    if not os.path.exists(path):
+        raise ArtefactRefused(
+            "%s absent in the run folder; nothing booked" % name)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ArtefactRefused(
+            "%s unreadable: %s; nothing booked"
+            % (name, type(exc).__name__)) from None
+
+
+def load_goat_entries(run_dir):
+    """GOAT booking entries from the verified slips.json.
+
+    The slips document is membership authority: entries pass
+    through exactly as built, category and legs unchanged, so
+    check mode sees the same leg sets the slot will book.
+    """
+    doc = _load_json(run_dir, SLIPS_NAME)
+    slips = doc.get("slips") if type(doc) is dict else None
+    if type(slips) is not list:
+        raise ArtefactRefused(
+            "slips.json carries no slips list; nothing booked")
+    return slips
+
+
+def load_native_entries(run_dir):
+    """Oracle native entries, or an empty list when absent.
+
+    Absence is a named empty population here, matching the
+    native caller today: the board can still check GOAT entries
+    while the native artefact blocker is reported by name in
+    the plan. A present but unreadable artefact refuses.
+    """
+    path = os.path.join(run_dir, NATIVE_NAME)
+    if not os.path.exists(path):
+        return [], "%s absent; native population not supplied" % (
+            NATIVE_NAME)
+    doc = _load_json(run_dir, NATIVE_NAME)
+    entries = None
+    if type(doc) is dict:
+        entries = doc.get("entries") or doc.get("categories")
+    if type(entries) is not list:
+        raise ArtefactRefused(
+            "%s carries no entries list; nothing booked"
+            % NATIVE_NAME)
+    return entries, None
+
+
+def check_production_booking(run_dir, *, board_date, generation_id,
+                             signed_finals=None,
+                             acquired_event_ids=None):
+    """Assemble entries and run every pre-mint gate, minting none.
+
+    Output: a plan record naming entry counts, the native
+    artefact blocker when present, and the book_board refusal.
+    With entries present the refusal must be the missing mint
+    seam, which proves census and signed-final gates passed.
+    Any other refusal names the gate that stopped the board.
+    """
+    goat_entries = load_goat_entries(run_dir)
+    native_entries, native_blocker = load_native_entries(run_dir)
+    journal_path = os.path.join(run_dir, JOURNAL_NAME)
+    result = caller.book_board(
+        run_dir, board_date=board_date,
+        generation_id=generation_id,
+        native_entries=native_entries,
+        goat_entries=goat_entries,
+        journal_path=journal_path,
+        mint=None, reload=None,
+        acquired_event_ids=acquired_event_ids,
+        signed_finals=signed_finals)
+    return {
+        "mode": "check",
+        "board_date": board_date,
+        "generation_id": generation_id,
+        "goat_entries": len(goat_entries),
+        "native_entries": len(native_entries),
+        "native_blocker": native_blocker,
+        "journal_path": journal_path,
+        "minted": result.get("minted", 0),
+        "verified": result.get("verified", 0),
+        "refused": bool(result.get("refused")),
+        "reasons": list(result.get("reasons") or []),
+        "report": result.get("report"),
+    }
+
+
+def main(argv=None):
+    """Check-only command line; --book refuses by name, always."""
+    parser = argparse.ArgumentParser(
+        description="Booking production caller check mode. "
+                    "Mints nothing, sends nothing.")
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument("--board-date", required=True)
+    parser.add_argument("--generation-id", required=True)
+    parser.add_argument("--book", action="store_true",
+                        help="refused in this prep; see module "
+                             "docstring for the serial slot")
+    args = parser.parse_args(argv)
+    if args.book:
+        print(BOOK_REFUSAL)
+        return 2
+    try:
+        plan = check_production_booking(
+            args.run_dir, board_date=args.board_date,
+            generation_id=args.generation_id)
+    except ArtefactRefused as exc:
+        print(str(exc))
+        return 2
+    print(json.dumps(
+        {key: plan[key] for key in (
+            "mode", "board_date", "generation_id", "goat_entries",
+            "native_entries", "native_blocker", "minted",
+            "verified", "refused", "reasons")},
+        indent=2, sort_keys=True))
+    return 0 if plan["minted"] == 0 else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

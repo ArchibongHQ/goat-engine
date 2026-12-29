@@ -57,7 +57,7 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         manifest = load_manifest()
         core = manifest["modules"]
         closure = manifest["import_closure"]
-        self.assertEqual(len(core), 60)
+        self.assertEqual(len(core), 61)
         # Lane 4605 added aimode_owner_caller.py, lane 4660 added
         # aimode_pack_producer.py and lane 4667 added
         # aimode_evidence_producer.py and lane 4677 added
@@ -81,7 +81,7 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 443)
+        self.assertEqual(len(set(core + closure)), 444)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
