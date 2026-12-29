@@ -188,6 +188,29 @@ class SnapshotWiringTest(unittest.TestCase):
             verdict(market="1X2", specifier="",
                     outcome="Home or Draw",
                     market_family="double_chance"),
+            # Separator variants name the same market family.
+            # They must not bypass the pending pricing decision.
+            verdict(market="Double-Chance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine_label"),
+            verdict(market="Double_Chance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine_label"),
+            verdict(market="Double/Chance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine_label"),
+            verdict(market="DoubleChance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine_label"),
+            verdict(market="1X2", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine-double-chance"),
+            verdict(market="1X2", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine/double chance/label"),
+            verdict(market="1X2", specifier="",
+                    outcome="Home or Draw",
+                    market_family="doublechance"),
         ]
         for row in rows:
             with self.subTest(
