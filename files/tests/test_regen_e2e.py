@@ -111,12 +111,13 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "msport_comparison.json", "slips.json"):
             shutil.copy(os.path.join(PROOF, name),
                         os.path.join(run_dir, name))
-        # Hard AI Mode gate ready record, proven empty.
+        # Hard AI Mode gate ready record, proven empty, with census
+        # and owner job generation aligned to this frozen board.
         import json as _json
         with open(os.path.join(
                 run_dir, "aimode_enrichment_census.json"), "w") as _f:
             _json.dump({"board_date": "2026-12-02",
-                        "generation_id": None, "queried": 0,
+                        "generation_id": "regen-2026-12-02", "queried": 0,
                         "answered": 0, "accepted": 0, "joined": 0,
                         "consumed": 0, "rejected": 0, "pending": 0,
                         "unavailable": 0, "expired": 0,
@@ -125,7 +126,7 @@ class TestRegenEndToEnd(unittest.TestCase):
         with open(os.path.join(
                 run_dir, "aimode_owner_job.json"), "w") as _f:
             _json.dump({"board_date": "2026-12-02",
-                        "generation_id": None, "tasks": []}, _f)
+                        "generation_id": "regen-2026-12-02", "tasks": []}, _f)
         with open(os.path.join(
                 run_dir, "aimode_owner_answers.json"), "w") as _f:
             _json.dump({}, _f)
@@ -498,11 +499,12 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         with open(os.path.join(run_dir, "verdicts.json"), "w",
                   encoding="utf-8") as fh:
             json.dump(data, fh)
-        # Hard AI Mode gate ready record, proven empty.
+        # Hard AI Mode gate ready record, proven empty, with census
+        # and owner job generation aligned to this frozen board.
         with open(os.path.join(
                 run_dir, "aimode_enrichment_census.json"), "w") as fh:
             json.dump({"board_date": "2026-12-02",
-                       "generation_id": None, "queried": 0,
+                       "generation_id": "regen-2026-12-02", "queried": 0,
                        "answered": 0, "accepted": 0, "joined": 0,
                        "consumed": 0, "rejected": 0, "pending": 0,
                        "unavailable": 0, "expired": 0,
@@ -511,7 +513,7 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         with open(os.path.join(
                 run_dir, "aimode_owner_job.json"), "w") as fh:
             json.dump({"board_date": "2026-12-02",
-                       "generation_id": None, "tasks": []}, fh)
+                       "generation_id": "regen-2026-12-02", "tasks": []}, fh)
         with open(os.path.join(
                 run_dir, "aimode_owner_answers.json"), "w") as fh:
             json.dump({}, fh)

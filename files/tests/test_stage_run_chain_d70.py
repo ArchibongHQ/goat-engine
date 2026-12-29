@@ -20,6 +20,7 @@ Run: python3 -m unittest discover -s tests -v
 (or: python3 tests/run_tests.py)
 """
 import hashlib
+import json
 import importlib.util
 import os
 import subprocess
@@ -248,6 +249,46 @@ class TestStageRunChainD70(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("FAILED", proc.stderr)
+
+    def test_hard_gate_imports_from_run_folder_after_staging(self):
+        """29 Dec 2026: build_report hard gate imports the AI Mode
+        enrichment owner beside itself in the run folder. Staging
+        only that one module left its caller and pipeline imports
+        behind, so the staged report died on ModuleNotFoundError
+        before the gate could judge. The whole owner closure now
+        stages, and a ready census with generation aligned between
+        census and owner job reads ready in the staged layout.
+        The gate itself is unchanged and still blocks pending."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = os.path.join(tmp, "run-2026-12-02")
+            os.makedirs(run_dir)
+            stage_run_chain.stage_chain(run_dir, FILES)
+            census = {"board_date": "2026-12-02",
+                      "generation_id": "regen-2026-12-02",
+                      "queried": 0, "answered": 0, "accepted": 0,
+                      "joined": 0, "consumed": 0, "rejected": 0,
+                      "pending": 0, "unavailable": 0, "expired": 0,
+                      "stop_reason": None, "structured_present": []}
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json"),
+                    "w", encoding="utf-8") as fh:
+                json.dump(census, fh)
+            with open(os.path.join(run_dir, "aimode_owner_job.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump({"board_date": "2026-12-02",
+                           "generation_id": "regen-2026-12-02",
+                           "tasks": []}, fh)
+            with open(os.path.join(
+                    run_dir, "aimode_owner_answers.json"),
+                    "w", encoding="utf-8") as fh:
+                json.dump({}, fh)
+            proc = _import_in_dir(
+                "from aimode_enrichment_owner import hard_gate; "
+                "gate = hard_gate('.'); "
+                "print(gate['ready'], gate['blockers'])",
+                run_dir)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("True []", proc.stdout)
 
     def test_verifier_and_tier1_import_from_run_folder_after_staging(self):
         """End-to-end proof with the real repo modules.
