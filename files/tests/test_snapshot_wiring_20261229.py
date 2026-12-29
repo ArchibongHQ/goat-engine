@@ -175,9 +175,86 @@ class SnapshotWiringTest(unittest.TestCase):
         self.assertIn("exact_market_gone_for_1_selection",
                       str(caught.exception))
 
-    def test_double_chance_waits_for_pricing_decision(self):
-        # Either field naming Double Chance refuses, whatever
-        # label the other field carries.
+    def dc_verdict(self, **overrides):
+        row = verdict(
+            market="Double Chance", specifier="",
+            outcome="Home or Draw",
+            market_family="double_chance",
+            bookAs={"market_id": "10",
+                    "market_name": "Double Chance",
+                    "selection_desc": "Home or Draw",
+                    "specifier": ""})
+        row.update(overrides)
+        return row
+
+    def dc_payload(self, partition=True, dc_outcomes=None,
+                   partition_outcomes=None):
+        markets = [{
+            "id": "10", "name": "Double Chance", "specifier": "",
+            "outcomes": dc_outcomes if dc_outcomes is not None else [
+                {"desc": "Home or Draw", "odds": 1.30},
+                {"desc": "Home or Away", "odds": 1.22},
+                {"desc": "Draw or Away", "odds": 1.66},
+            ],
+        }]
+        if partition:
+            markets.append({
+                "id": "1", "name": "1X2", "specifier": "",
+                "outcomes": partition_outcomes or [
+                    {"desc": "Home", "odds": 2.12},
+                    {"desc": "Draw", "odds": 3.81},
+                    {"desc": "Away", "odds": 3.17},
+                ],
+            })
+        doc = {"bizCode": 10000, "data": {"markets": markets}}
+        return {"sr:match:1": (doc, "2026-12-29T06:00:00Z")}
+
+    def test_double_chance_complete_triple_cross_checked(self):
+        # Option E: triple margin-removed on fair sum 2, and
+        # the complete partition derives the same claim inside
+        # 2 percentage points, so the label says cross-checked.
+        _snapshot, prices, report = self.inputs(
+            [self.dc_verdict()], self.dc_payload())
+        entry = prices[("sr:match:1", "Double Chance", "",
+                        "Home or Draw")]
+        raw = [1 / 1.30, 1 / 1.22, 1 / 1.66]
+        expected = round(100.0 * raw[0] / (sum(raw) / 2.0), 2)
+        self.assertEqual(entry["odds"], 1.30)
+        self.assertEqual(entry["implied_prob"], expected)
+        self.assertEqual(
+            entry["devig_method"],
+            "proportional_refresh_double_chance_triple_"
+            "cross_checked")
+        self.assertEqual(report["double_chance_priced"], 1)
+        self.assertEqual(report["double_chance_cross_checked"], 1)
+        self.assertEqual(report["double_chance_no_cross_check"], 0)
+
+    def test_double_chance_disagreeing_partition_refuses(self):
+        payloads = self.dc_payload(partition_outcomes=[
+            {"desc": "Home", "odds": 1.50},
+            {"desc": "Draw", "odds": 4.00},
+            {"desc": "Away", "odds": 6.00},
+        ])
+        with self.assertRaises(SnapshotWiringError) as caught:
+            self.inputs([self.dc_verdict()], payloads)
+        self.assertIn("double_chance_cross_check_disagreement",
+                      str(caught.exception))
+
+    def test_double_chance_without_partition_labelled(self):
+        _snapshot, prices, report = self.inputs(
+            [self.dc_verdict()], self.dc_payload(partition=False))
+        entry = prices[("sr:match:1", "Double Chance", "",
+                        "Home or Draw")]
+        self.assertEqual(
+            entry["devig_method"],
+            "proportional_refresh_double_chance_triple_"
+            "no_cross_check")
+        self.assertEqual(report["double_chance_no_cross_check"], 1)
+
+    def test_double_chance_incomplete_triple_refuses(self):
+        # Either field naming Double Chance routes to Option E,
+        # whatever label the other field carries, and an
+        # incomplete triple refuses by name in every shape.
         rows = [
             verdict(market="Double Chance", specifier="",
                     outcome="Home or Draw",
@@ -211,17 +288,45 @@ class SnapshotWiringTest(unittest.TestCase):
             verdict(market="1X2", specifier="",
                     outcome="Home or Draw",
                     market_family="doublechance"),
+            self.dc_verdict(),
+            self.dc_verdict(market_family="engine_label"),
+            self.dc_verdict(
+                market="1X2",
+                bookAs={"market_id": "10", "market_name": "1X2",
+                        "selection_desc": "Home or Draw",
+                        "specifier": ""}),
         ]
+        payloads = self.dc_payload(dc_outcomes=[
+            {"desc": "Home or Draw", "odds": 1.30},
+            {"desc": "Home or Away", "odds": 1.22},
+        ])
+        # The 1X2-named row prices from a market of that name.
+        payloads["sr:match:1"][0]["data"]["markets"].append({
+            "id": "10", "name": "1X2", "specifier": "",
+            "outcomes": [
+                {"desc": "Home or Draw", "odds": 1.30},
+                {"desc": "Home or Away", "odds": 1.22},
+            ]})
         for row in rows:
-            with self.subTest(
-                    family=row.get("market_family"),
-                    market=row.get("market")):
+            with self.subTest(market=row["market"],
+                              family=row.get("market_family")):
                 with self.assertRaises(
                         SnapshotWiringError) as caught:
-                    self.inputs([row], collected())
-                self.assertIn(
-                    "double_chance_pricing_decision_pending",
-                    str(caught.exception))
+                    self.inputs([row], payloads)
+                self.assertIn("double_chance_triple_incomplete",
+                              str(caught.exception))
+
+    def test_double_chance_1up_refuses_as_unruled(self):
+        row = self.dc_verdict(
+            market="Double Chance - 1UP",
+            bookAs={"market_id": "10",
+                    "market_name": "Double Chance - 1UP",
+                    "selection_desc": "Home or Draw",
+                    "specifier": ""})
+        with self.assertRaises(SnapshotWiringError) as caught:
+            self.inputs([row], self.dc_payload())
+        self.assertIn("double_chance_variant_unruled",
+                      str(caught.exception))
 
     def test_bucket_id_no_selections_and_no_book_identity(self):
         with self.assertRaises(SnapshotWiringError) as caught:

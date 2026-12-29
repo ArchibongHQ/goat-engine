@@ -24,17 +24,22 @@ from a missing, stale, mixed or gone payload is exactly the mixed
 snapshot the validator withholds. A gone exact market refuses
 here: converting it to a named exception, kickoff passed, market
 gone or No bet, is the caller's decision before wiring, never an
-invention in this adapter. A Double Chance selection refuses by
-name while the complete actual triple margin-removed pricing
-decision is open for the wiring slot, so this preparation can
-never be wired as the snapshot closure with that decision
-unmade. No production caller runs this module yet.
+invention in this adapter. A Double Chance selection prices
+under Option E, decided 29 December 2026: complete triple
+margin-removed with fair probabilities summing to 2,
+cross-checked against the home, draw, away partition when
+complete, refused by name on disagreement beyond
+2 percentage points, labelled no-cross-check when the
+partition is absent, and refused when the triple is
+incomplete or impossible. The 1UP variant is unruled and
+refuses by name. No production caller runs this module yet.
 """
 
 import math
 import re
 from datetime import datetime, timezone
 
+import double_chance_pricing
 import refresh_selection_odds
 import snapshot_reprice
 
@@ -124,24 +129,78 @@ def _names_double_chance(value):
     sources, so spaces, hyphens, underscores and other separators
     must not change the meaning. Word tokens are compared, which
     also catches a family token carrying the words inside a
-    longer label, while unrelated words stay unmatched.
+    longer label, while unrelated words stay unmatched. The 1UP
+    variant names Double Chance too and is refused separately.
     """
     words = re.findall(r"[a-z0-9]+", str(value or "").lower())
-    if "doublechance" in words:
+    if "doublechance" in words or "doublechance1up" in words:
         return True
-    return any(words[index:index + 2] == ["double", "chance"]
+    return any(words[index:index + 2]
+               in (["double", "chance"], ["double", "chance1up"])
                for index in range(len(words) - 1))
 
 
 def _is_double_chance(verdict):
     """True when family or market name says Double Chance.
 
-    Either field naming it refuses, whatever the other field
-    carries: a family label from another engine or source must
-    not bypass the pending triple pricing decision.
+    Either field naming it routes to Option E pricing,
+    whatever the other field carries: a family label from
+    another engine or source must not bypass the triple and
+    cross-check rules.
     """
     return (_names_double_chance(verdict.get("market_family"))
             or _names_double_chance(verdict.get("market")))
+
+
+def _is_double_chance_1up(verdict, book):
+    """True when a Double Chance label carries the 1UP variant."""
+    for value in (verdict.get("market"),
+                  verdict.get("market_family"),
+                  book.get("market_name")):
+        compact = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+        if "1up" in compact:
+            return True
+    return False
+
+
+def _market_outcomes(market):
+    """Outcome description to odds for one payload market."""
+    outcomes = {}
+    for outcome in (market or {}).get("outcomes") or []:
+        if isinstance(outcome, dict) and outcome.get("desc"):
+            outcomes[outcome["desc"]] = outcome.get("odds")
+    return outcomes
+
+
+def _partition_outcomes(payload, dc_market_name):
+    """Home, draw, away outcomes from the same payload, or None.
+
+    The partition market is the 1X2 or Match Result market in
+    the same scope as the Double Chance market, for example
+    the first-half partition beside a first-half Double
+    Chance. Absent or ambiguous means no cross-check, which
+    the method label names; it never invents a partition.
+    """
+    name = str(dc_market_name or "")
+    scope = re.sub(r"double[\s_/-]*chance", "", name,
+                   flags=re.IGNORECASE).strip(" -_/")
+    wanted = {"1x2", "match result", "full time result"}
+    if scope:
+        wanted = {"%s %s" % (scope.lower(), item)
+                  for item in wanted} | {
+                      "%s - %s" % (scope.lower(), item)
+                      for item in wanted}
+    matches = []
+    for market in refresh_selection_odds._markets_of(payload):
+        if not isinstance(market, dict):
+            continue
+        label = str(market.get("name") or "").strip().lower()
+        if label in wanted and not str(
+                market.get("specifier") or "").strip():
+            matches.append(market)
+    if len(matches) != 1:
+        return None
+    return _market_outcomes(matches[0])
 
 
 def _book_identity_mismatch(book, identity):
@@ -239,13 +298,6 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
     if not selections:
         raise SnapshotWiringError("snapshot_no_selections")
     identities = [_identity(row) for row in selections]
-    double_chance = [identity for row, identity
-                     in zip(selections, identities)
-                     if _is_double_chance(row)]
-    if double_chance:
-        raise SnapshotWiringError(
-            "snapshot_double_chance_pricing_decision_pending: %r"
-            % (double_chance,))
     missing = sorted({identity[0] for identity in identities
                       if identity[0] not in payloads})
     if missing:
@@ -297,6 +349,8 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
     prices = {}
     gone = []
     implied_supplied = 0
+    double_chance_priced = 0
+    double_chance_cross_checked = 0
     for row, identity in zip(selections, identities):
         book = _book_as(row)
         if not str(book.get("market_name") or "").strip() \
@@ -313,13 +367,40 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
         if odds is None or not math.isfinite(odds) or odds <= 1.0:
             gone.append(identity)
             continue
-        implied = refresh_selection_odds.find_market_implied(
-            payload, book)
-        if implied is not None:
+        if _is_double_chance(row):
+            if _is_double_chance_1up(row, book):
+                raise SnapshotWiringError(
+                    "snapshot_double_chance_variant_unruled: %r"
+                    % (identity,))
+            market = refresh_selection_odds._find_market(
+                payload, book)
+            try:
+                implied, method = (
+                    double_chance_pricing.option_e_claim(
+                        _market_outcomes(market),
+                        book.get("selection_desc"),
+                        _partition_outcomes(
+                            payload, book.get("market_name"))))
+            except double_chance_pricing.DoubleChanceError \
+                    as error:
+                raise SnapshotWiringError(
+                    "snapshot_%s for %r" % (error, identity)
+                ) from None
             entry = {"odds": odds, "implied_prob": implied,
-                     "devig_method": "proportional_refresh"}
+                     "devig_method": method}
+            if identity not in prices:
+                double_chance_priced += 1
+                if method == double_chance_pricing \
+                        .METHOD_CROSS_CHECKED:
+                    double_chance_cross_checked += 1
         else:
-            entry = odds
+            implied = refresh_selection_odds.find_market_implied(
+                payload, book)
+            if implied is not None:
+                entry = {"odds": odds, "implied_prob": implied,
+                         "devig_method": "proportional_refresh"}
+            else:
+                entry = odds
         if identity in prices and prices[identity] != entry:
             raise SnapshotWiringError(
                 "snapshot_price_conflict: %r" % (identity,))
@@ -345,6 +426,11 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
         "fixtures": len(retrieved),
         "prices": len(prices),
         "implied_supplied": implied_supplied,
+        "double_chance_priced": double_chance_priced,
+        "double_chance_cross_checked":
+            double_chance_cross_checked,
+        "double_chance_no_cross_check":
+            double_chance_priced - double_chance_cross_checked,
         "unused_payload_fixtures": len(
             set(payloads) - set(retrieved)),
         "window_seconds": SNAPSHOT_WINDOW_SECONDS,
