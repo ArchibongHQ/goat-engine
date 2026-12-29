@@ -47,7 +47,7 @@ class CronCallerNamingTest(unittest.TestCase):
         self.assertIn("Exit 2", step)
         self.assertIn("Exit 3", step)
         # Nonzero stops analysis by name, never a silent pass.
-        self.assertIn("never silent", step)
+        self.assertIn("No degraded proceed", step)
         # Agent-agnostic: identity is an argument, no product baked in.
         self.assertIn("--agent <agent identity>", step)
 
@@ -62,7 +62,7 @@ class CronCallerNamingTest(unittest.TestCase):
             step = owner_step(path)
             self.assertLess(
                 step.index(CALLER_COMMAND),
-                step.index("never silent"),
+                step.index("No degraded proceed"),
             )
             self.assertIn("before batch split and analysis", step)
 
