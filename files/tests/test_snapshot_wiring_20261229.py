@@ -176,14 +176,29 @@ class SnapshotWiringTest(unittest.TestCase):
                       str(caught.exception))
 
     def test_double_chance_waits_for_pricing_decision(self):
-        row = verdict(market="Double Chance", specifier="",
-                      outcome="Home or Draw",
-                      market_family="double_chance")
-        with self.assertRaises(SnapshotWiringError) as caught:
-            self.inputs([row], collected())
-        self.assertIn(
-            "double_chance_pricing_decision_pending",
-            str(caught.exception))
+        # Either field naming Double Chance refuses, whatever
+        # label the other field carries.
+        rows = [
+            verdict(market="Double Chance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="double_chance"),
+            verdict(market="Double Chance", specifier="",
+                    outcome="Home or Draw",
+                    market_family="engine_label"),
+            verdict(market="1X2", specifier="",
+                    outcome="Home or Draw",
+                    market_family="double_chance"),
+        ]
+        for row in rows:
+            with self.subTest(
+                    family=row.get("market_family"),
+                    market=row.get("market")):
+                with self.assertRaises(
+                        SnapshotWiringError) as caught:
+                    self.inputs([row], collected())
+                self.assertIn(
+                    "double_chance_pricing_decision_pending",
+                    str(caught.exception))
 
     def test_bucket_id_no_selections_and_no_book_identity(self):
         with self.assertRaises(SnapshotWiringError) as caught:
@@ -198,13 +213,46 @@ class SnapshotWiringTest(unittest.TestCase):
         self.assertIn("book_identity_missing",
                       str(caught.exception))
 
-    def test_duplicate_identity_price_conflict_refuses(self):
-        other = verdict(bookAs={
-            "market_id": "18", "market_name": "Total Goals",
-            "selection_desc": "Under", "specifier": "2.5"})
-        with self.assertRaises(SnapshotWiringError) as caught:
-            self.inputs([verdict(), other], collected())
-        self.assertIn("price_conflict", str(caught.exception))
+    def test_book_identity_other_selection_refuses(self):
+        # A booking identity naming another market, line or
+        # outcome must refuse, never price that selection and
+        # stamp it onto the verdict identity.
+        books = [
+            ({"market_id": "18", "market_name": "Both Teams Score",
+              "selection_desc": "Over", "specifier": "2.5"},
+             "market"),
+            ({"market_id": "18", "market_name": "Total Goals",
+              "selection_desc": "Over", "specifier": "3.5"},
+             "specifier"),
+            ({"market_id": "18", "market_name": "Total Goals",
+              "selection_desc": "Under", "specifier": "2.5"},
+             "outcome"),
+        ]
+        for book, field in books:
+            with self.subTest(field=field):
+                with self.assertRaises(
+                        SnapshotWiringError) as caught:
+                    self.inputs(
+                        [verdict(bookAs=book)], collected())
+                self.assertIn("book_identity_mismatch",
+                              str(caught.exception))
+                self.assertIn(field, str(caught.exception))
+
+    def test_book_specifier_dialect_normalisation_allowed(self):
+        # The refresh reader folds hcp=1:0 to the hcp=1 line;
+        # that recorded dialect is the same identity, not a
+        # different line.
+        row = verdict(
+            market="Handicap", specifier="hcp=1:0",
+            bookAs={"market_id": "18", "market_name": "Handicap",
+                    "selection_desc": "Over",
+                    "specifier": "hcp=1"})
+        doc = payload(specifier="hcp=1")
+        doc["data"]["markets"][0]["name"] = "Handicap"
+        payloads = {"sr:match:1": (
+            doc, "2026-12-29T06:00:00Z")}
+        _snapshot, prices, _report = self.inputs([row], payloads)
+        self.assertEqual(len(prices), 1)
 
     def test_non_partition_market_supplies_price_only(self):
         doc = payload()
