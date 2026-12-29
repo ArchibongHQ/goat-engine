@@ -224,6 +224,24 @@ except ImportError:
     except ImportError:
         _slip_eligibility_mod = None
 
+# Oracle native category identity (lane 6021): every native
+# display name maps back to its native category, so the booking
+# log stamp preserves STATS_GOALS and friends instead of
+# overwriting the category with its display text. Guarded like
+# slip_builder: absent module means an empty map and the stamp
+# falls back to the analysis name, never a booking block.
+try:
+    from oracle_native_slips import DISPLAY as _NATIVE_DISPLAY
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from oracle_native_slips import DISPLAY as _NATIVE_DISPLAY
+    except ImportError:
+        _NATIVE_DISPLAY = {}
+NATIVE_DISPLAY_TO_CATEGORY = {
+    display: category
+    for category, display in _NATIVE_DISPLAY.items()}
+
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # Non-negotiable headers (runbook §2): without the full Chrome UA +
 # Accept + Origin + Referer, Bookie answers 403.
@@ -3477,6 +3495,7 @@ def _internal_name_for(log_key, internal_by_name):
     # config display map, so fall back to the alias map or the
     # same slip reads as two identities and aliases survive.
     internal = (internal_by_name.get(base)
+                or NATIVE_DISPLAY_TO_CATEGORY.get(base)
                 or SLIP_DISPLAY_TO_NORMALIZED.get(base, base))
     if part:
         return f"{internal}_part{part}"
@@ -3648,7 +3667,11 @@ def _display_name_for(log_key, total_odds, cfg, internal_by_name):
     (no rename) — booking never blocks on naming.
     """
     base, _, part = log_key.partition("_part")
-    if _slip_builder_mod is not None and cfg is not None:
+    if base in NATIVE_DISPLAY_TO_CATEGORY:
+        # Native display names stand as booked: no odds-band
+        # rename ever overwrites a native category identity.
+        disp = base
+    elif _slip_builder_mod is not None and cfg is not None:
         internal = internal_by_name.get(base, base)
         disp, _renamed, _note = _slip_builder_mod.achieved_display_name(
             internal, total_odds, cfg)
@@ -5661,6 +5684,67 @@ def main():
                   f"{time.monotonic() - _mint_t0:.1f}s, booking "
                   f"elapsed {time.monotonic() - booking_t0:.1f}s")
 
+        # Oracle native daily booking (lane 6011 extraction of
+        # PR 1171): the native chosen population binds through
+        # the same live bind_leg seam, event cache and listing
+        # as every GOAT slip. A mapped population holds under
+        # decision A7 by name and mints nothing. Only reload
+        # verified native rows join the booking log and codes;
+        # held rows stay in the native summary, never as codes.
+        _native_result = {"decision": "not_run", "rows": [],
+                          "counts": {}, "minted": 0, "verified": 0}
+        try:
+            import oracle_native_caller as _native_caller
+            _native_result = _native_caller.book_oracle_native_daily(
+                run_dir, journal_path,
+                bind=lambda _leg: bind_leg(
+                    _leg, event_cache, listing,
+                    reprice_ctx=reprice_ctx, fetcher=fetcher),
+                create_code=create_code, share_read=_share_read,
+                generation_id=generation_id,
+                dry_run=args.dry_run,
+                journal_lock_held=bool(args.book))
+        except Exception as _native_exc:  # noqa: BLE001
+            # Lane 6031: raw exception text can carry a code,
+            # credential or address. Name the type only.
+            _native_result = {
+                "decision": "native_caller_failed",
+                "reason": "%s: native caller failed; nothing "
+                          "booked by this route" % (
+                              type(_native_exc).__name__,),
+                "rows": [], "counts": {}, "minted": 0,
+                "verified": 0}
+            print("oracle native booking FAILED by name: %s"
+                  % _native_result["reason"])
+        print("oracle native booking: %s counts=%s minted=%s "
+              "verified=%s" % (
+                  _native_result.get("decision"),
+                  _native_result.get("counts"),
+                  _native_result.get("minted"),
+                  _native_result.get("verified")))
+        if args.book:
+            for _nrow in _native_result.get("rows") or []:
+                if not _nrow.get("code"):
+                    continue
+                _nname = _nrow.get("name") or _nrow.get("category")
+                log["slips"][_nname] = {
+                    "code": _nrow["code"],
+                    "loadUrl": _nrow.get("loadUrl"),
+                    "requested": _nrow.get("legs") or 0,
+                    "booked": len(_nrow.get("booked_legs") or []),
+                    "totalOdds": None,
+                    "booked_legs": _nrow.get("booked_legs") or [],
+                    "unmatched": [],
+                    "verified": bool(_nrow.get("reload_verified")),
+                    "reload": {"ok": bool(
+                        _nrow.get("reload_verified")),
+                        "drift": _nrow.get("reload_drift") or []},
+                    "error": None,
+                    "category": _nrow.get("category"),
+                    "display_name": _nname,
+                    "alias_of": _nrow.get("alias_of"),
+                }
+
         # D-21 (F-286): stamp the booked identity on every log entry
         # before anything is merged or written. display_name is
         # re-evaluated from the BOOKED odds — or, for a faithful drop
@@ -5711,6 +5795,25 @@ def main():
                   "drop_summary": drop_summary(all_drop_instances),
                   "drops": all_drop_instances,
                   "slips": {}}
+        merged["oracle_native_booking"] = {
+            "decision": _native_result.get("decision"),
+            "reason": _native_result.get("reason"),
+            "counts": _native_result.get("counts") or {},
+            "minted": _native_result.get("minted") or 0,
+            "verified": _native_result.get("verified") or 0,
+            "rows": [{
+                "category": _r.get("category"),
+                "name": _r.get("name"),
+                "decision": _r.get("decision"),
+                "reason": _r.get("reason"),
+                "code": _r.get("code"),
+                "legs": _r.get("legs"),
+                "alias_of": _r.get("alias_of"),
+                "reload_verified": bool(
+                    _r.get("reload_verified")),
+                "reload_drift": _r.get("reload_drift") or [],
+            } for _r in _native_result.get("rows") or []],
+        }
         if generation_id:
             merged["generation_id"] = generation_id
         if existing_booking:

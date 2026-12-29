@@ -67,10 +67,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # aimode_fixture_bundle.py to the closure for the deterministic
         # one-request-per-fixture bundle, and the Oracle native chosen
         # population slot added oracle_native_chosen.py beside it, so
-        # the recount is 363 closure and 417 unique. Featured12 slot added featured12_builder.py, recount 364 closure and 418 unique.
-        self.assertEqual(len(closure), 364)
+        # the recount is 363 closure and 417 unique. Featured12 slot added
+        # featured12_builder.py and the Oracle native caller slot added
+        # oracle_native_caller.py, so the recount is 365 closure and 419
+        # unique.
+        self.assertEqual(len(closure), 365)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 418)
+        self.assertEqual(len(set(core + closure)), 419)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
