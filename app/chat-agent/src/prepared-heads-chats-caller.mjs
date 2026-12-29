@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { createChatAgent } from './chat-agent.mjs';
 import { getTierPolicy } from '../../backend/chat-tiers/index.js';
 import {
-  chatsEvidence, preparedHeads,
+  chatsEvidence, preparedHeadsFromSources,
 } from '../../public-app/prepared-heads.mjs';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -23,10 +23,54 @@ function usableBundle(bundle) {
       && typeof obj(p).fixture === 'string' && obj(p).fixture.length > 0);
 }
 
+const BUNDLE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Bundle binding: the numeric source must be the real loaded bundle
+// for today in Nigerian time, identified by generation and source,
+// and must match the binding the closeout caller expected. A stale,
+// hand-made or unbound bundle fails closed before any scenario runs.
+function bundleBinding(bundle, expected, nowMs) {
+  const b = obj(bundle);
+  const e = obj(expected);
+  const generationId = b.generation_id ?? b.generationId;
+  const sourceId = b.source_id ?? b.sourceId;
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(nowMs));
+  const binding = {
+    bundle_date: typeof b.date === 'string' ? b.date : null,
+    generation_id: nonEmpty(generationId) ? generationId : null,
+    source_id: nonEmpty(sourceId) ? sourceId : null,
+    expected_date: today,
+    bound: false,
+    reason: null,
+  };
+  if (!BUNDLE_DATE.test(binding.bundle_date || '')) {
+    binding.reason = 'bundle_date_missing_or_invalid';
+  } else if (binding.bundle_date !== today) {
+    binding.reason = 'bundle_date_stale';
+  } else if (!binding.generation_id) {
+    binding.reason = 'bundle_generation_missing';
+  } else if (!binding.source_id) {
+    binding.reason = 'bundle_source_missing';
+  } else if (e.bundle_date !== binding.bundle_date
+    || e.generation_id !== binding.generation_id
+    || e.source_id !== binding.source_id) {
+    binding.reason = 'bundle_binding_mismatch';
+  } else {
+    binding.bound = true;
+  }
+  return binding;
+}
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+
 // Run every chats scenario against local fakes and return the observed
 // source shape plus the named checks behind it. The captured fallback
 // payload is inspected here and never returned or logged.
-export async function observeChatsSource({ bundle, now = () => Date.now() } = {}) {
+export async function observeChatsSource({
+  bundle, expected_bundle: expectedBundle, now = () => Date.now(),
+} = {}) {
   const checks = {
     billing_before_model: false,
     unpaid_zero_provider_calls: false,
@@ -35,8 +79,12 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
     fallback_stripped: false,
     quota_sequence: false,
   };
-  if (!usableBundle(bundle)) {
-    return { source: {}, checks, bundle_date: null, tier: null };
+  const binding = bundleBinding(bundle, expectedBundle, now());
+  if (!usableBundle(bundle) || !binding.bound) {
+    return {
+      source: {}, checks, bundle_date: binding.bundle_date,
+      bundle_binding: binding, tier: null,
+    };
   }
   const pick = bundle.picks[0];
   const groundedReply = `${pick.fixture} is priced at ${pick.odds} in the bundle.`;
@@ -80,7 +128,12 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
 
   // Grounding verdicts: an invented number refuses, a bundle number
   // passes. Both verdicts must be observed, not assumed.
-  const replies = ['The price is 9.99 today.', groundedReply];
+  const bundleNumbers = new Set(bundle.picks.flatMap((p) => [
+    p.odds, p.probability, p.ev,
+  ].filter(Number.isFinite)));
+  let invented = 9.99;
+  while (bundleNumbers.has(invented)) invented += 0.01;
+  const replies = [`The price is ${invented.toFixed(2)} today.`, groundedReply];
   const groundingAgent = createChatAgent({
     billing: { check: async () => ({ ok: true }) },
     bundle, now: tick, secret: localSecret,
@@ -114,12 +167,16 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
     message: `Adaeze Obi here, ${message}, email adaeze@example.com `
       + 'phone 0803 123 4567',
   });
+  const capturedLower = captured.toLowerCase();
+  const syntheticShapes = [
+    'adaeze obi', 'adaeze', 'obi', 'adaeze@example.com', 'adaeze@',
+    'example.com', '0803 123 4567', '08031234567', '0803', '123',
+    '4567',
+  ];
   checks.fallback_stripped = fallback.ok === true
     && fallback.provider === 'deepseek_fallback'
     && captured.length > 0
-    && !captured.includes('adaeze@example.com')
-    && !captured.includes('0803')
-    && !captured.includes('Adaeze');
+    && syntheticShapes.every((shape) => !capturedLower.includes(shape));
 
   // Quota sequence on the smallest paid tier: limit minus one passes,
   // the limit-th query passes, the next refuses before any provider
@@ -156,7 +213,7 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
     call_order: checks.billing_before_model
       && checks.unpaid_zero_provider_calls ? order : [],
     grounded_numbers: checks.grounded_passes && checks.ungrounded_refused
-      ? [{ value: pick.odds, source: `bundle:${bundle.date || 'undated'}` }]
+      ? [{ value: pick.odds, source: `bundle:${binding.bundle_date}:${binding.generation_id}:${binding.source_id}` }]
       : [],
     personal_data: {
       stripped: checks.fallback_stripped,
@@ -169,7 +226,8 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
   };
   return {
     source, checks,
-    bundle_date: typeof bundle.date === 'string' ? bundle.date : null,
+    bundle_date: binding.bundle_date,
+    bundle_binding: binding,
     tier: policy.id,
   };
 }
@@ -181,13 +239,14 @@ export async function observeChatsSource({ bundle, now = () => Date.now() } = {}
 export async function chatsPreparedHeads(options = {}) {
   const observed = await observeChatsSource(options);
   const evidence = chatsEvidence(observed.source);
-  const verdict = preparedHeads({ user_chats: evidence });
+  const verdict = preparedHeadsFromSources({ user_chats: observed.source });
   return {
     ok: true,
     user_chats: verdict.surfaces.user_chats,
     evidence,
     checks: observed.checks,
     bundle_date: observed.bundle_date,
+    bundle_binding: observed.bundle_binding,
     quota_tier: observed.tier,
     ready: verdict.ready,
     spend_allowed: false,
