@@ -305,9 +305,38 @@ class TestXgPrepManifestAlwaysWritten(unittest.TestCase):
         self.assertIn("1 chunk", saved["failure"])
 
 
+
+def _write_ready_gate(out_dir):
+    """Zero-fixture named empty-pack provenance gate record."""
+    provenance = {
+        "basis": "empty_pack_provenance_zero_acquired_fixtures",
+        "proven_empty": True, "board_date": "2026-12-02",
+        "generation_id": "gen1", "fixture_count": 0,
+        "total_queries": 0, "task_count": 0}
+    census = {
+        "board_date": "2026-12-02", "generation_id": "gen1",
+        "queried": 0, "consumed": 0, "unavailable": 0,
+        "expired": 0, "pending": 0, "stop_reason": None,
+        "structured_present": [],
+        "acquired_fixture_count": 0,
+        "acquired_fixture_coverage": dict(provenance),
+        "empty_pack_provenance": dict(provenance)}
+    with open(os.path.join(
+            out_dir, "aimode_enrichment_census.json"), "w") as h:
+        json.dump(census, h)
+    with open(os.path.join(out_dir, "aimode_owner_job.json"),
+              "w") as h:
+        json.dump({"board_date": "2026-12-02",
+                   "generation_id": "gen1", "tasks": []}, h)
+    with open(os.path.join(out_dir, "aimode_owner_answers.json"),
+              "w") as h:
+        json.dump({}, h)
+
+
 class TestStoryStashMerge(unittest.TestCase):
     def test_stash_merges_early_only_verdicts(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1), _packet_event(2), _packet_event(3)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -338,6 +367,7 @@ class TestStoryStashMerge(unittest.TestCase):
 
     def test_no_stash_is_noop(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -350,6 +380,7 @@ class TestStoryStashMerge(unittest.TestCase):
 
     def test_stale_run_date_stash_not_merged(self):
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events = [_packet_event(1)]
             ss.run_board(events, fd_by_id={}, last5_by_id={},
                          enrichment_by_id={}, out_dir=d,
@@ -371,6 +402,7 @@ class TestStoryStashMerge(unittest.TestCase):
         # pass's output) survives the main run with its early-only
         # verdict intact — the 9 Dec off-by-one, replayed.
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             events_path = os.path.join(d, "events.json")
             with open(events_path, "w") as f:
                 json.dump([_packet_event(1), _packet_event(2)], f)

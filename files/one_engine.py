@@ -492,7 +492,8 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=None,
 
 
 def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
-                    slip_eligible=None, odds_age_hours=None, **kwargs):
+                    slip_eligible=None, odds_age_hours=None,
+                    run_dir=None, _hard_gate_checked=False, **kwargs):
     """One-engine entry point for one fixture.
 
     The engine itself finds the story, analyses and selects the
@@ -501,7 +502,18 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
     the never Under or GG-No pivot recorded inside selection. The
     standalone story selector entry points are deprecated; new code
     calls this. Extra kwargs pass to the internal pipeline.
+    Hard gate: a run folder with ready AI Mode enrichment is
+    required unless a production board entry already checked
+    the gate for the whole board and passes the checked flag.
+    Missing run folder fails closed. No degraded proceed.
     """
+    if not _hard_gate_checked:
+        if not run_dir:
+            raise ValueError(
+                "hard AI Mode enrichment gate blocks analysis: "
+                "missing_run_folder count 1")
+        from aimode_enrichment_owner import require_hard_gate
+        require_hard_gate(run_dir, "analysis")
     verdict = _ss().select_fixture(event, fd_row=fd_row, last5=last5,
                                  enrichment=enrichment, **kwargs)
     feats = _ss().build_features(event, fd_row, last5, enrichment)
@@ -514,14 +526,24 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
 
 
 def analyse_board(events, fd_by_id=None, last5_by_id=None,
-                  enrichment_by_id=None, **kwargs):
-    """One-engine board entry point. Returns stamped verdicts."""
+                  enrichment_by_id=None, run_dir=None,
+                  _hard_gate_checked=False, **kwargs):
+    """One-engine board entry point. Returns stamped verdicts.
+    Hard gate first: missing run folder fails closed."""
+    if not _hard_gate_checked:
+        if not run_dir:
+            raise ValueError(
+                "hard AI Mode enrichment gate blocks analysis: "
+                "missing_run_folder count 1")
+        from aimode_enrichment_owner import require_hard_gate
+        require_hard_gate(run_dir, "analysis")
     fd_by_id, last5_by_id = fd_by_id or {}, last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
     return [analyse_fixture(
         event, fd_row=fd_by_id.get(event.get("eventId")),
         last5=last5_by_id.get(event.get("eventId")),
-        enrichment=enrichment_by_id.get(event.get("eventId")), **kwargs)
+        enrichment=enrichment_by_id.get(event.get("eventId")),
+        _hard_gate_checked=True, **kwargs)
         for event in events or []]
 
 
@@ -615,6 +637,8 @@ def get_pick(event_id, fixture_data, **kwargs):
             kwargs.setdefault("last5", fixture_data.get("last5"))
             kwargs.setdefault("enrichment",
                               fixture_data.get("enrichment"))
+            kwargs.setdefault("run_dir",
+                              fixture_data.get("run_dir"))
         else:
             event = fixture_data or {}
         verdict = analyse_fixture(event, **kwargs)
@@ -668,14 +692,17 @@ def main(argv=None):
         index += 1
     if run_dir is None and events_path:
         run_dir = os.path.dirname(os.path.abspath(events_path))
-    if run_dir is not None:
-        from aimode_enrichment_owner import hard_gate
-        gate = hard_gate(run_dir)
-        if not gate["ready"]:
-            print("WITHHELD: hard AI Mode enrichment gate "
-                  "blocks analysis: %s"
-                  % "; ".join(gate["blockers"][:20]))
-            return 2
+    if run_dir is None:
+        print("WITHHELD: hard AI Mode enrichment gate blocks "
+              "analysis: missing_run_folder count 1")
+        return 2
+    from aimode_enrichment_owner import hard_gate
+    gate = hard_gate(run_dir)
+    if not gate["ready"]:
+        print("WITHHELD: hard AI Mode enrichment gate "
+              "blocks analysis: %s"
+              % "; ".join(gate["blockers"][:20]))
+        return 2
     return _ss().main(argv)
 
 

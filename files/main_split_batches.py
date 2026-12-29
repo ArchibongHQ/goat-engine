@@ -154,6 +154,10 @@ def split_batches(fixtures, early_ids=()):
 def main(run_dir=None):
     run = run_dir or os.environ.get(
         "GOAT_RUN_DIR", os.path.dirname(os.path.abspath(__file__)))
+    # Hard gate first: splitting fixtures starts analysis, so
+    # pending AI Mode enrichment fails closed here too.
+    from aimode_enrichment_owner import require_hard_gate
+    require_hard_gate(run, "analysis")
     with open(os.path.join(run, "fixtures.json")) as fh:
         fixtures = json.load(fh)
     if isinstance(fixtures, dict):

@@ -7783,6 +7783,15 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
     per fixture to select_fixture so each verdict carries its
     story_verdict handoff (and the Stage 1 flag when the final pick is
     known)."""
+    # Hard gate first, Peter 29 Dec 2026: no analysis without
+    # AI Mode enrichment for all acquired fixtures. Missing
+    # out folder fails closed before any fixture is analysed.
+    if not out_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_run_folder count 1")
+    from aimode_enrichment_owner import require_hard_gate
+    require_hard_gate(out_dir, "analysis")
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
@@ -7804,7 +7813,8 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
             mode=mode,
             engine_candidates=(engine_candidates_by_id or {}).get(eid),
-            engine_final_pick=(engine_final_picks_by_id or {}).get(eid))
+            engine_final_pick=(engine_final_picks_by_id or {}).get(eid),
+            _hard_gate_checked=True)
         v["mode_problems"] = problems
         verdicts.append(v)
         picks.append(leg_to_pick(eid, v))
@@ -7856,6 +7866,12 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
     stays SHADOW-ONLY (calibration / backtest entry point) -- it passes
     mode="shadow" explicitly, so a live config can never leak a shadow
     run into live mode. The live entry point is run_board()."""
+    if not out_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_run_folder count 1")
+    from aimode_enrichment_owner import require_hard_gate
+    require_hard_gate(out_dir, "analysis")
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
@@ -7867,7 +7883,7 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
-            mode="shadow")
+            mode="shadow", _hard_gate_checked=True)
         v["mode"] = "shadow"
         verdicts.append(v)
     benchmark = build_price_only_top40(verdicts)
@@ -8116,6 +8132,12 @@ def main(argv=None):
     ap.add_argument("--no-merge-early", action="store_true",
                     help="skip the early story merge after the main run")
     args = ap.parse_args(argv)
+    from aimode_enrichment_owner import hard_gate
+    gate = hard_gate(args.out)
+    if not gate["ready"]:
+        print("WITHHELD: hard AI Mode enrichment gate blocks "
+              "analysis: %s" % "; ".join(gate["blockers"][:20]))
+        return 2
     with open(args.events, encoding="utf-8") as f:
         events = json.load(f)
     if isinstance(events, dict):

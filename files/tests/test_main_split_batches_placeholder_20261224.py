@@ -159,6 +159,34 @@ class PlaceholderSplitTest(unittest.TestCase):
                 json.dump({"verdicts": [
                     {"eventId": "sr:match:9601"},
                     {"eventId": "sr:match:9602"}]}, fh)
+            provenance = {
+                "basis":
+                    "empty_pack_provenance_zero_acquired_fixtures",
+                "proven_empty": True,
+                "board_date": "2026-12-24",
+                "generation_id": "gen1", "fixture_count": 0,
+                "total_queries": 0, "task_count": 0}
+            with open(os.path.join(
+                    run, "aimode_enrichment_census.json"),
+                    "w") as fh:
+                json.dump({
+                    "board_date": "2026-12-24",
+                    "generation_id": "gen1", "queried": 0,
+                    "consumed": 0, "unavailable": 0,
+                    "expired": 0, "pending": 0,
+                    "stop_reason": None,
+                    "structured_present": [],
+                    "acquired_fixture_count": 0,
+                    "acquired_fixture_coverage": dict(provenance),
+                    "empty_pack_provenance": dict(provenance)}, fh)
+            with open(os.path.join(
+                    run, "aimode_owner_job.json"), "w") as fh:
+                json.dump({"board_date": "2026-12-24",
+                           "generation_id": "gen1",
+                           "tasks": []}, fh)
+            with open(os.path.join(
+                    run, "aimode_owner_answers.json"), "w") as fh:
+                json.dump({}, fh)
             summary = msb.main(run)
             self.assertEqual(summary["fixtures"], 56)
             self.assertEqual(summary["early_excluded"], 2)
