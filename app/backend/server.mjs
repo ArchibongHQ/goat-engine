@@ -10,21 +10,25 @@ import { VIEW_ONLY_HEADERS, VIEW_ONLY_GUARD } from './reports/view-only.js';
 import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 
 const json = (res, code, body) => {
   res.writeHead(code, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body, null, 2));
 };
 
-export function createApp({ env = process.env } = {}) {
+export function createApp({ env = process.env, buildIdentityRoot = undefined } = {}) {
   // Data routes have no sign-in yet, so a production start would expose
   // them unauthenticated. Fail closed until real auth is wired; local
   // development is unchanged.
   if (env.NODE_ENV === 'production') throw new Error('backend: auth is not wired, refusing to start in production');
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only; closeout never sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot } : {}) });
+  const buildId = buildIdentity.buildId;
   return createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId });
+  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId, buildSource: buildIdentity.source });
   if (url.pathname === '/api/tiers') return json(res, 200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';
