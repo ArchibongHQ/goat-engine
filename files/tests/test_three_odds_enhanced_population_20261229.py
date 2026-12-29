@@ -324,6 +324,8 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
 
     def test_lawful_pool_sink_parity_for_both_categories(self):
         ranked = [{"eventId": "e1", "ft_over15_odds": 1.20,
+                   "goal_verifier": {"evidence_audit":
+                                     {"verdict": "NOT_SUPPORTED"}},
                    "c_hat": 80.0, "p_model_pct": 80.0,
                    "p_market_pct": 78.0}]
         verdicts = {"e1": {"eventId": "e1", "verdict": "SELECTION"}}
@@ -355,6 +357,8 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
             self.assertEqual(row["p_model_pct"], 80.0, name)
             self.assertEqual(row["p_implied"], 78.0, name)
             self.assertEqual(row["p_market_pct"], 78.0, name)
+            self.assertEqual(row["audit_verdict"],
+                             "NOT_SUPPORTED", name)
             self.assertEqual(proof_sink.get("admitted_count"), 1, name)
 
     def test_build_slips_passes_lawful_sink_to_enhanced(self):
@@ -372,6 +376,17 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
         self.assertIsInstance(seen.get("three_odds_enhanced"), list)
         self.assertIsNot(seen["three_odds"],
                          seen["three_odds_enhanced"])
+
+
+class GateDedupeTests(unittest.TestCase):
+    def test_dedupe_keeps_guard_differing_options(self):
+        base = {"eventId": "e1", "odds": 1.8, "c_hat": 60.0,
+                "market": "M", "specifier": "", "outcome": "Home"}
+        blocked = dict(base, board_slip_eligible=False)
+        lawful = dict(base, board_slip_eligible=True)
+        self.assertEqual(len(gate._pool_legs([blocked, lawful])), 2)
+        audit = dict(base, audit_blocked=True)
+        self.assertEqual(len(gate._pool_legs([audit, lawful])), 2)
 
 
 class ReviewBlockerTests(unittest.TestCase):
