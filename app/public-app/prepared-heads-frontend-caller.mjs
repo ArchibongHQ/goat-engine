@@ -11,6 +11,7 @@
 // alone is never device proof. No spend is allowed from this
 // caller alone, and other surfaces stay missing and named.
 import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOARD_51_DEFS } from '../board-product/src/index.js';
@@ -92,209 +93,712 @@ export function parseRenderedSections(html) {
 // named featured empty-state words, which only counts beside a
 // live assignment and a live board featured read. Template
 // expressions are code and stay readable; their text parts mask.
+//
+// Whether a slash opens a regex or divides depends on full
+// expression and statement context, so the masker is a tokenizer
+// with a frame stack, not a keyword list. It tracks control-head
+// parentheses, function, method, arrow and class bodies in both
+// declaration and expression position, object and class member
+// state, ternary colons, postfix increment, and the contextual
+// keywords await, yield and for-of. A slash after a value, a
+// value parenthesis or bracket, an object, function-expression,
+// arrow-body or class-expression close, or a postfix increment
+// divides. A slash after an operator, an expression keyword such
+// as throw, instanceof, extends or case, a control-head close,
+// or a block, function-declaration or class-declaration close
+// opens a regex. The caller also gates the whole source through
+// the real V8 parser (node:vm Script) before masking, so
+// unparseable text earns nothing. The served app.js is a classic
+// script, so module-only syntax fails closed by name in the
+// limits, never silently counted.
 const CONTAINER_IDS = new Set(['featured12', 'featuredSlips', 'boardSlips']);
 const EMPTY_STATE_TEXT = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i;
+const EXPR_KEYWORDS = new Set(['return', 'throw', 'case', 'typeof',
+  'delete', 'void', 'in', 'instanceof', 'new', 'else', 'do',
+  'extends', 'default']);
+const CONTROL_WORDS = new Set(['if', 'for', 'while', 'with',
+  'switch', 'catch']);
+const PUNCTUATORS = ['>>>=', '...', '===', '!==', '>>>', '<<=',
+  '>>=', '**=', '&&=', '||=', '??=', '=>', '++', '--', '&&', '||',
+  '??', '?.', '==', '!=', '<=', '>=', '+=', '-=', '*=', '%=',
+  '&=', '|=', '^=', '<<', '>>', '**', '?.'];
+const ID_START = /[\p{ID_Start}$_]/u;
+const ID_CONTINUE = /[\p{ID_Continue}$\u200c\u200d]/u;
 
 function maskJsLiterals(text) {
   const src = typeof text === 'string' ? text : '';
   let out = '';
   let i = 0;
-  // Whether a slash here can open a regex literal: true after an
-  // operator, opener or keyword, false after a value (division).
-  // Statement position matters after a closer: a slash after the
-  // closing parenthesis of an if, for, while, with, switch or
-  // catch head, or after a block closing brace, starts a new
-  // statement and can open a regex, while a slash after a value
-  // parenthesis, a bracket or an object literal brace is
-  // division. The stacks below track that distinction, because
-  // treating every closer as a value leaked regex contents in
-  // statement position as if they were live code.
-  let regexAllowed = true;
-  const stack = []; // template expression brace depths
-  const parenStack = []; // true where a paren is a control head
-  const braceStack = []; // true where a brace opens a block
-  let lastWord = '';
-  let lastToken = '';
-  let controlParenNext = false;
-  while (i < src.length) {
+  let line = 1;
+  const stack = [];
+  const pending = [];
+  const history = [];
+  let prev = null;
+  let nextBrace = null;
+  let pendingArrow = null;
+  let failed = false;
+
+  const top = () => stack[stack.length - 1] || null;
+  const emit = (value, kind, regexAfter, shown) => {
+    out += shown === undefined ? value : shown;
+    const token = {
+      value, kind, regexAfter, endLine: line, wasKey: false,
+    };
+    history.push(token);
+    if (history.length > 8) history.shift();
+    prev = token;
+    return token;
+  };
+  const statementPosition = () => {
+    if (!prev) return true;
+    if ([';', '{', '}'].includes(prev.value)) return true;
+    if (prev.kind === 'word'
+      && ['else', 'do', 'export', 'default'].includes(prev.value)) {
+      return true;
+    }
+    if (prev.value === ':' && prev.colonKind !== 'ternary'
+      && prev.colonKind !== 'object') return true;
+    if (prev.value === ')' && prev.controlParen) return true;
+    return false;
+  };
+  const asyncContext = () => {
+    for (let k = stack.length - 1; k >= 0; k -= 1) {
+      const frame = stack[k];
+      if (frame.funcBoundary) {
+        return {
+          async: Boolean(frame.async),
+          generator: Boolean(frame.generator),
+        };
+      }
+    }
+    return { async: false, generator: false };
+  };
+  const popArrowScopes = () => {
+    while (top() && top().kind === 'arrow-scope') stack.pop();
+  };
+  // Scan a template text part starting just after a backtick or
+  // after a template expression close. Returns the raw content,
+  // whether an expression follows, and the index past the part.
+  const scanTemplatePart = (start) => {
+    let j = start;
+    let content = '';
+    while (j < src.length) {
+      if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+      if (src[j] === '`') return { content, expr: false, end: j + 1 };
+      if (src[j] === '$' && src[j + 1] === '{') {
+        return { content, expr: true, end: j + 2 };
+      }
+      if (src[j] === '\n') line += 1;
+      content += src[j];
+      j += 1;
+    }
+    return { content, expr: false, end: j, unterminated: true };
+  };
+  const literalShown = (content, quote) => {
+    if (CONTAINER_IDS.has(content)) return quote + content + quote;
+    if (EMPTY_STATE_TEXT.test(content)) return "'featured12-empty'";
+    return quote + quote;
+  };
+
+  while (i < src.length && !failed) {
     const ch = src[i];
     const next = src[i + 1] || '';
+    if (ch === '\n') { line += 1; i += 1; out += '\n'; continue; }
+    if (/\s/.test(ch)) { i += 1; out += ch; continue; }
     if (ch === '/' && next === '/') {
       while (i < src.length && src[i] !== '\n') i += 1;
+      out += ' ';
       continue;
     }
     if (ch === '/' && next === '*') {
       i += 2;
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
-      i += 2;
+      let closed = false;
+      while (i < src.length) {
+        if (src[i] === '\n') line += 1;
+        if (src[i] === '*' && src[i + 1] === '/') {
+          closed = true; i += 2; break;
+        }
+        i += 1;
+      }
+      if (!closed) failed = true;
       out += ' ';
       continue;
     }
+    if (ch === '<' && src.startsWith('<!--', i)) {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (i === 0 && ch === '#' && next === '!') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    // An arrow with an expression body opens a scope so await
+    // inside it reads as a keyword only for an async arrow. A
+    // brace body is handled by the brace classifier instead.
+    if (pendingArrow && ch !== '{') {
+      stack.push({
+        kind: 'arrow-scope', funcBoundary: true,
+        async: pendingArrow.async, generator: false, ternary: 0,
+      });
+      pendingArrow = null;
+    }
+    const frame = top();
+
     if (ch === "'" || ch === '"') {
       let j = i + 1;
       let content = '';
-      while (j < src.length && src[j] !== ch && src[j] !== '\n') {
-        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; }
-        else { content += src[j]; j += 1; }
+      let closed = false;
+      while (j < src.length) {
+        if (src[j] === '\\') {
+          if (src[j + 1] === '\n') line += 1;
+          content += src[j + 1] || ''; j += 2; continue;
+        }
+        if (src[j] === ch) { closed = true; break; }
+        if (src[j] === '\n') break;
+        content += src[j]; j += 1;
       }
-      if (CONTAINER_IDS.has(content)) out += ch + content + ch;
-      else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
-      else out += ch + ch;
+      if (!closed) { failed = true; break; }
+      const token = emit(ch, 'value', false,
+        literalShown(content, ch));
+      if (frame && (frame.braceKind === 'object'
+        || frame.braceKind === 'class') && frame.expectKey) {
+        token.wasKey = true; frame.expectKey = false;
+        frame.afterKey = true;
+      }
       i = j + 1;
-      regexAllowed = false;
-      lastWord = ''; lastToken = ch; controlParenNext = false;
       continue;
     }
     if (ch === '`') {
-      let j = i + 1;
-      let content = '';
-      let hasExpr = false;
-      let closed = false;
-      while (j < src.length) {
-        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
-        if (src[j] === '`') { closed = true; break; }
-        if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
-        content += src[j];
-        j += 1;
-      }
-      if (!hasExpr) {
-        if (CONTAINER_IDS.has(content)) out += '`' + content + '`';
-        else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
-        else out += '``';
-        i = closed ? j + 1 : j;
-        regexAllowed = false;
-        lastWord = ''; lastToken = '`'; controlParenNext = false;
+      const part = scanTemplatePart(i + 1);
+      if (part.unterminated) { failed = true; break; }
+      if (!part.expr) {
+        emit('`', 'value', false, literalShown(part.content, '`'));
+        i = part.end;
         continue;
       }
-      // Template with expressions: mask the text part, then read
-      // the expression as code until its closing brace.
-      out += EMPTY_STATE_TEXT.test(content) ? "'featured12-empty'+(" : '``+(';
-      stack.push(1);
-      i = j + 2;
-      regexAllowed = true;
-      lastWord = ''; lastToken = '('; controlParenNext = false;
+      out += (EMPTY_STATE_TEXT.test(part.content)
+        ? "'featured12-empty'" : '``') + '+(';
+      stack.push({ kind: 'template', ternary: 0 });
+      prev = {
+        value: '(', kind: 'punct', regexAfter: true, endLine: line,
+      };
+      history.push(prev);
+      i = part.end;
       continue;
     }
-    if (ch === '{') {
-      if (stack.length) stack[stack.length - 1] += 1;
-      // Object literal only in clear value position; every other
-      // brace is a block, biased that way so a block close fails
-      // closed into statement position rather than leaking.
-      const objectBrace = ['=', '(', ',', '[', '?', '!', '&', '|',
-        '+', '-', '*', '/', '%', '<', '^', '~'].includes(lastToken)
-        || /^(?:return|typeof|case|delete|void|in|of|new|yield|await)$/
-          .test(lastWord);
-      braceStack.push(!objectBrace);
-      out += ch;
-      i += 1;
-      regexAllowed = true;
-      lastWord = ''; lastToken = '{'; controlParenNext = false;
-      continue;
-    }
-    if (ch === '}') {
-      if (stack.length) {
-        stack[stack.length - 1] -= 1;
-        if (stack[stack.length - 1] === 0) {
-          stack.pop();
-          out += ')';
-          i += 1;
-          // Resume the template text after the expression.
-          let j = i;
-          let content = '';
-          let hasExpr = false;
-          let closed = false;
-          while (j < src.length) {
-            if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
-            if (src[j] === '`') { closed = true; break; }
-            if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
-            content += src[j];
-            j += 1;
-          }
-          if (EMPTY_STATE_TEXT.test(content)) out += "+'featured12-empty'";
-          if (hasExpr) {
-            out += '+(';
-            stack.push(1);
-            i = j + 2;
-            regexAllowed = true;
-            lastWord = ''; lastToken = '('; controlParenNext = false;
-          } else {
-            i = closed ? j + 1 : j;
-            regexAllowed = false;
-            lastWord = ''; lastToken = '`'; controlParenNext = false;
-          }
-          continue;
+    if (ch === '/' && next !== '/' && next !== '*') {
+      let regexAllowed = !prev || prev.regexAfter;
+      if (prev && prev.kind === 'word'
+        && (prev.value === 'break' || prev.value === 'continue')
+        && line > prev.endLine) regexAllowed = true;
+      if (regexAllowed) {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < src.length && src[j] !== '\n') {
+          if (src[j] === '\\') { j += 2; continue; }
+          if (src[j] === '[') inClass = true;
+          else if (src[j] === ']') inClass = false;
+          else if (src[j] === '/' && !inClass) { closed = true; break; }
+          j += 1;
         }
-      }
-      const blockBrace = braceStack.pop();
-      out += ch;
-      i += 1;
-      // A block close starts a new statement, so a regex may
-      // follow; an object close is a value, so a slash divides.
-      // An unmatched brace fails closed as statement position.
-      regexAllowed = blockBrace !== false;
-      lastWord = ''; lastToken = '}'; controlParenNext = false;
-      continue;
-    }
-    if (ch === '/' && regexAllowed) {
-      let j = i + 1;
-      let inClass = false;
-      let closed = false;
-      while (j < src.length && src[j] !== '\n') {
-        if (src[j] === '\\') { j += 2; continue; }
-        if (src[j] === '[') inClass = true;
-        else if (src[j] === ']') inClass = false;
-        else if (src[j] === '/' && !inClass) { closed = true; break; }
+        if (!closed) { failed = true; break; }
         j += 1;
-      }
-      if (closed) {
-        j += 1;
-        while (j < src.length && /[a-z]/i.test(src[j])) j += 1;
-        out += '/x/';
+        while (j < src.length && /[\w$]/.test(src[j])) j += 1;
+        emit('/x/', 'value', false);
         i = j;
-        regexAllowed = false;
-        lastWord = ''; lastToken = '/'; controlParenNext = false;
         continue;
       }
+      if (next === '=') { emit('/=', 'punct', true); i += 2; }
+      else { emit('/', 'punct', true); i += 1; }
+      continue;
     }
-    out += ch;
-    if (/[\w$]/.test(ch)) {
-      // A word: regex may follow only after a keyword such as
-      // return; read the whole word to decide. A control keyword
-      // also marks the next parenthesis as a control head, unless
-      // it is a property name after a dot.
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(next))) {
       let j = i;
-      while (j < src.length && /[\w$]/.test(src[j])) j += 1;
-      const word = src.slice(i, j);
-      out = out.slice(0, -1) + word;
-      regexAllowed = /^(?:return|typeof|case|delete|void|in|of|new|yield|await|else|do)$/.test(word);
-      controlParenNext = lastToken !== '.'
-        && /^(?:if|for|while|with|switch|catch)$/.test(word);
-      lastWord = word;
-      lastToken = 'word';
+      while (j < src.length && /[\w.]/.test(src[j])) {
+        if ((src[j] === 'e' || src[j] === 'E')
+          && (src[j + 1] === '+' || src[j + 1] === '-')) j += 1;
+        j += 1;
+      }
+      const token = emit(src.slice(i, j), 'value', false);
+      if (frame && (frame.braceKind === 'object'
+        || frame.braceKind === 'class') && frame.expectKey) {
+        token.wasKey = true; frame.expectKey = false;
+        frame.afterKey = true;
+      }
       i = j;
       continue;
     }
-    if (ch === '(') {
-      parenStack.push(controlParenNext);
-      regexAllowed = true;
-    } else if (ch === ')') {
-      // A control head close starts its statement, so a regex
-      // may follow; a value close divides. An unmatched close
-      // is a value, matching the division reading.
-      regexAllowed = parenStack.pop() === true;
-    } else if (ch === ']') {
-      regexAllowed = false;
-    } else if (!/\s/.test(ch)) {
-      regexAllowed = true;
+    if (ID_START.test(ch) || ch === '\\'
+      || (ch === '#' && ID_START.test(next))) {
+      let j = i;
+      let escaped = false;
+      if (src[j] === '#') j += 1;
+      while (j < src.length) {
+        if (src[j] === '\\' && src[j + 1] === 'u') {
+          escaped = true;
+          j += src[j + 2] === '{'
+            ? src.indexOf('}', j) + 1 : j + 6;
+          continue;
+        }
+        const cp = src.codePointAt(j);
+        const char = String.fromCodePoint(cp);
+        if (!ID_CONTINUE.test(char)) break;
+        j += char.length;
+      }
+      const word = src.slice(i, j);
+      const isProperty = prev
+        && (prev.value === '.' || prev.value === '?.');
+      const inKeyFrame = frame && (frame.braceKind === 'object'
+        || frame.braceKind === 'class');
+      const wasExpectKey = Boolean(inKeyFrame && frame.expectKey);
+      let kind = 'value';
+      let regexAfter = false;
+      let wasKey = false;
+      const classPending = pending[pending.length - 1];
+      if (!escaped && !isProperty && word === 'function'
+        && !wasExpectKey) {
+        const asyncPrev = prev && prev.value === 'async'
+          && prev.asyncCandidate;
+        pending.push({
+          type: 'function', depth: stack.length, stage: 'params',
+          declaration: asyncPrev
+            ? prev.asyncStatement : statementPosition(),
+          async: Boolean(asyncPrev),
+          generator: src[j] === '*'
+            || /^\s*\*/.test(src.slice(j, j + 4)),
+        });
+        kind = 'word';
+      } else if (!escaped && !isProperty && word === 'class'
+        && !wasExpectKey) {
+        pending.push({
+          type: 'class', depth: stack.length, stage: 'name',
+          declaration: statementPosition(),
+        });
+        kind = 'word';
+      } else if (!escaped && !isProperty && word === 'extends'
+        && classPending && classPending.type === 'class'
+        && classPending.depth === stack.length
+        && (classPending.stage === 'name'
+          || classPending.stage === 'after-name')) {
+        classPending.stage = 'heritage';
+        kind = 'word'; regexAfter = true;
+      } else if (!escaped && !isProperty && word === 'await'
+        && !wasExpectKey && asyncContext().async) {
+        kind = 'word'; regexAfter = true;
+      } else if (!escaped && !isProperty && word === 'yield'
+        && !wasExpectKey && asyncContext().generator) {
+        kind = 'word'; regexAfter = true;
+      } else if (!escaped && !isProperty && word === 'of'
+        && frame && frame.kind === 'paren' && frame.forHead
+        && frame.forState === 'after-binding') {
+        frame.forState = 'head-expr';
+        frame.declActive = false;
+        kind = 'word'; regexAfter = true;
+      } else if (!escaped && !isProperty && !wasExpectKey
+        && EXPR_KEYWORDS.has(word)) {
+        kind = 'word'; regexAfter = true;
+      } else if (!escaped && !isProperty && !wasExpectKey
+        && (CONTROL_WORDS.has(word)
+          || ['else', 'do', 'try', 'finally', 'catch'].includes(word)
+          || ['const', 'let', 'var', 'break', 'continue',
+            'debugger', 'export', 'import'].includes(word))) {
+        kind = 'word';
+        regexAfter = word === 'else' || word === 'do';
+      } else if (wasExpectKey) {
+        wasKey = true;
+        // Member prefixes keep the frame expecting the real name.
+        const afterWord = src.slice(j).match(/^\s*(\S)/);
+        if (['get', 'set', 'async', 'static', 'accessor']
+          .includes(word) && afterWord
+          && !'(:,'.includes(afterWord[1])
+          && afterWord[1] !== '=' && afterWord[1] !== '}') {
+          frame.keyPrefix = word;
+          if (word === 'async') frame.keyAsync = true;
+          wasKey = false;
+        } else {
+          frame.expectKey = false;
+          frame.afterKey = true;
+        }
+      }
+      if (classPending && classPending.type === 'class'
+        && classPending.depth === stack.length
+        && classPending.stage === 'name' && word !== 'class'
+        && word !== 'extends') {
+        classPending.stage = 'after-name';
+      }
+      if (frame && frame.kind === 'paren' && frame.forHead) {
+        if (frame.forState === 'start'
+          && ['const', 'let', 'var'].includes(word)) {
+          frame.forState = 'after-decl';
+          frame.declActive = true;
+        } else if ((frame.forState === 'start'
+          || frame.forState === 'after-decl')
+          && kind === 'value') {
+          frame.forState = 'after-binding';
+        } else if (frame.forState === 'after-binding'
+          && word !== 'of' && word !== 'in') {
+          frame.forState = 'head-expr';
+        }
+      }
+      if (frame && ['const', 'let', 'var'].includes(word)
+        && !isProperty && !wasExpectKey) {
+        frame.declActive = true;
+      }
+      const token = emit(word, kind, regexAfter);
+      token.wasKey = wasKey;
+      if (word === 'async' && !isProperty) {
+        token.asyncCandidate = true;
+        token.asyncStatement = statementPositionForAsync(history);
+      }
+      i = j;
+      continue;
     }
-    if (!/\s/.test(ch)) {
-      lastWord = '';
-      lastToken = ch;
-      controlParenNext = false;
+    // Punctuators, longest first. Optional chain is not a
+    // ternary question mark when a digit follows the dot.
+    let punct = null;
+    for (const candidate of PUNCTUATORS) {
+      if (!src.startsWith(candidate, i)) continue;
+      if (candidate === '?.' && /[0-9]/.test(src[i + 2] || '')) {
+        continue;
+      }
+      punct = candidate;
+      break;
     }
-    i += 1;
+    if (!punct) punct = ch;
+    const before = prev;
+    if (punct === '(') {
+      const fnPending = pending[pending.length - 1];
+      const isFunctionParams = fnPending
+        && fnPending.type === 'function'
+        && fnPending.depth === stack.length
+        && fnPending.stage === 'params';
+      if (isFunctionParams) fnPending.stage = 'body';
+      const isMethodParams = frame
+        && (frame.braceKind === 'object'
+          || frame.braceKind === 'class')
+        && before && (before.wasKey || frame.keyPrefix)
+        && !frame.afterKeyValue;
+      const control = before && before.kind === 'word'
+        && CONTROL_WORDS.has(before.value) && !before.wasKey
+        || (before && before.value === 'await'
+          && history[history.length - 2]
+          && history[history.length - 2].value === 'for');
+      stack.push({
+        kind: 'paren', ternary: 0, control: Boolean(control),
+        params: Boolean(isFunctionParams || isMethodParams),
+        methodParams: Boolean(isMethodParams),
+        forHead: Boolean(control && before
+          && (before.value === 'for'
+            || (history[history.length - 2]
+              && history[history.length - 2].value === 'for'))),
+        forState: 'start',
+        funcBoundary: Boolean(isFunctionParams
+          || isMethodParams),
+        async: isFunctionParams ? fnPending.async
+          : Boolean(frame && (frame.keyPrefix === 'async'
+            || frame.keyAsync)),
+        generator: isFunctionParams ? fnPending.generator
+          : Boolean(frame && frame.keyPrefix === '*'),
+        prevWord: before ? before.value : null,
+        prevAsync: Boolean(before && before.value === 'async'
+          && before.asyncCandidate),
+      });
+      if (frame) { frame.keyPrefix = null; frame.keyAsync = false; }
+      emit('(', 'punct', true);
+      i += 1;
+      continue;
+    }
+    if (punct === ')') {
+      popArrowScopes();
+      const paren = top();
+      if (!paren || paren.kind !== 'paren') { failed = true; break; }
+      stack.pop();
+      const token = emit(')', 'punct', paren.control);
+      token.controlParen = paren.control;
+      token.parenFrame = paren;
+      const parent = top();
+      if (parent && parent.kind === 'paren' && parent.forHead
+        && (parent.forState === 'start'
+          || parent.forState === 'after-decl')) {
+        parent.forState = 'after-binding';
+      }
+      i += 1;
+      continue;
+    }
+    if (punct === '[') {
+      stack.push({ kind: 'bracket', ternary: 0 });
+      emit('[', 'punct', true);
+      i += 1;
+      continue;
+    }
+    if (punct === ']') {
+      popArrowScopes();
+      const bracket = top();
+      if (!bracket || bracket.kind !== 'bracket') {
+        failed = true; break;
+      }
+      stack.pop();
+      const token = emit(']', 'value', false);
+      const parent = top();
+      if (parent && (parent.braceKind === 'object'
+        || parent.braceKind === 'class') && parent.expectKey) {
+        token.wasKey = true;
+        parent.expectKey = false;
+        parent.afterKey = true;
+      }
+      if (parent && parent.kind === 'paren' && parent.forHead
+        && (parent.forState === 'start'
+          || parent.forState === 'after-decl')) {
+        parent.forState = 'after-binding';
+      }
+      i += 1;
+      continue;
+    }
+    if (punct === '{') {
+      let braceKind = null;
+      let braceAsync = false;
+      let braceGenerator = false;
+      const pend = pending[pending.length - 1];
+      if (pendingArrow) {
+        braceKind = 'arrow-body';
+        braceAsync = pendingArrow.async;
+        pendingArrow = null;
+      } else if (pend && pend.type === 'function'
+        && pend.depth === stack.length && pend.stage === 'body'
+        && before && before.value === ')') {
+        braceKind = pend.declaration
+          ? 'function-decl' : 'function-expr';
+        braceAsync = pend.async;
+        braceGenerator = pend.generator;
+        pending.pop();
+      } else if (before && before.value === ')'
+        && before.parenFrame && before.parenFrame.methodParams) {
+        braceKind = 'method-body';
+        braceAsync = before.parenFrame.async;
+        braceGenerator = before.parenFrame.generator;
+      } else if (before && before.value === ')'
+        && before.parenFrame && before.parenFrame.control
+        && history[history.length - 2]
+        && history[history.length - 2].value === 'catch') {
+        braceKind = 'block';
+      } else if (pend && pend.type === 'class'
+        && pend.depth === stack.length
+        && before && (before.kind === 'value'
+          || before.value === 'class' || before.value === '}'
+          || before.value === ']' || before.value === ')'
+          || before.value === '`')) {
+        braceKind = pend.declaration ? 'class-decl' : 'class-expr';
+        pending.pop();
+      } else if (before && before.value === 'static'
+        && frame && frame.braceKind === 'class'
+        && frame.keyPrefix === 'static') {
+        braceKind = 'static-block';
+        frame.keyPrefix = null;
+      } else if (before && before.kind === 'word'
+        && ['try', 'finally', 'else', 'do', 'catch']
+          .includes(before.value)) {
+        braceKind = 'block';
+      } else if (!before || [';', '{', '}'].includes(before.value)
+        || (before.value === ')' && before.controlParen)) {
+        braceKind = 'block';
+      } else if (before.value === ':') {
+        if (before.colonKind === 'object') braceKind = 'object';
+        else if (before.colonKind === 'ternary') braceKind = 'object';
+        else braceKind = 'block';
+      } else if (before.kind === 'word'
+        && ['const', 'let', 'var'].includes(before.value)) {
+        braceKind = 'object';
+      } else if (before.value === ',' && frame
+        && ((frame.kind === 'paren' && frame.params)
+          || frame.declActive)) {
+        braceKind = 'object';
+      } else if (before.value === '(' && frame
+        && frame.kind === 'paren' && frame.params) {
+        braceKind = 'object';
+      } else if (before.value === '...' && frame
+        && frame.kind === 'paren' && frame.params) {
+        braceKind = 'object';
+      } else if (before.regexAfter || before.value === '?'
+        || before.value === '...' || before.value === '=>') {
+        braceKind = 'object';
+      } else {
+        braceKind = 'block';
+      }
+      stack.push({
+        kind: 'brace', braceKind, ternary: 0,
+        expectKey: braceKind === 'object'
+          || braceKind === 'class-decl'
+          || braceKind === 'class-expr',
+        afterKey: false, keyPrefix: null, declActive: false,
+        funcBoundary: ['function-decl', 'function-expr',
+          'arrow-body', 'method-body', 'static-block',
+          'class-decl', 'class-expr'].includes(braceKind),
+        async: braceAsync, generator: braceGenerator,
+      });
+      if (frame && frame.braceKind === 'object') {
+        frame.afterKeyValue = true;
+      }
+      emit('{', 'punct', true);
+      i += 1;
+      continue;
+    }
+    if (punct === '}') {
+      popArrowScopes();
+      const brace = top();
+      if (brace && brace.kind === 'template') {
+        stack.pop();
+        const part = scanTemplatePart(i + 1);
+        if (part.unterminated) { failed = true; break; }
+        out += ')+' + (EMPTY_STATE_TEXT.test(part.content)
+          ? "'featured12-empty'" : '``');
+        if (part.expr) {
+          out += '+(';
+          stack.push({ kind: 'template', ternary: 0 });
+          prev = {
+            value: '(', kind: 'punct', regexAfter: true,
+            endLine: line,
+          };
+          history.push(prev);
+        } else {
+          prev = {
+            value: '`', kind: 'value', regexAfter: false,
+            endLine: line,
+          };
+          history.push(prev);
+        }
+        i = part.end;
+        continue;
+      }
+      if (!brace || brace.kind !== 'brace') { failed = true; break; }
+      stack.pop();
+      const statementClose = ['block', 'function-decl',
+        'class-decl', 'static-block', 'switch']
+        .includes(brace.braceKind);
+      emit('}', 'value', statementClose);
+      const parent = top();
+      if (parent && parent.kind === 'paren' && parent.forHead
+        && (parent.forState === 'start'
+          || parent.forState === 'after-decl')) {
+        parent.forState = 'after-binding';
+      }
+      if (parent && parent.braceKind === 'class'
+        && brace.braceKind === 'method-body') {
+        parent.expectKey = true;
+        parent.afterKey = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (punct === ';' || punct === ',') {
+      popArrowScopes();
+      const current = top();
+      if (current) {
+        if (punct === ';') current.declActive = false;
+        if (current.braceKind === 'object' && punct === ',') {
+          current.expectKey = true;
+          current.afterKey = false;
+          current.afterKeyValue = false;
+        }
+        if (current.braceKind === 'class' && punct === ';') {
+          current.expectKey = true;
+          current.afterKey = false;
+          current.keyPrefix = null;
+        }
+        if (current.kind === 'paren' && current.forHead
+          && punct === ';') {
+          current.forState = 'head-expr';
+          current.declActive = false;
+        }
+      }
+      emit(punct, 'punct', true);
+      i += 1;
+      continue;
+    }
+    if (punct === ':') {
+      while (top() && top().kind === 'arrow-scope'
+        && top().ternary === 0) stack.pop();
+      const current = top();
+      let colonKind = 'label';
+      if (current && current.braceKind === 'object'
+        && current.afterKey && !current.afterKeyValue) {
+        colonKind = 'object';
+        current.afterKeyValue = true;
+      } else if (current && current.ternary > 0) {
+        colonKind = 'ternary';
+        current.ternary -= 1;
+      } else if (current && current.braceKind === 'switch') {
+        colonKind = 'case';
+      }
+      const token = emit(':', 'punct', true);
+      token.colonKind = colonKind;
+      i += 1;
+      continue;
+    }
+    if (punct === '?') {
+      const current = top();
+      if (current) current.ternary += 1;
+      emit('?', 'punct', true);
+      i += 1;
+      continue;
+    }
+    if (punct === '=>') {
+      popArrowScopes();
+      let async = false;
+      if (before && before.value === ')'
+        && before.parenFrame && before.parenFrame.prevAsync) {
+        async = true;
+      } else if (before && before.kind === 'value'
+        && history[history.length - 2]
+        && history[history.length - 2].value === 'async'
+        && history[history.length - 2].asyncCandidate) {
+        async = true;
+      }
+      emit('=>', 'punct', true);
+      pendingArrow = { async };
+      i += 2;
+      continue;
+    }
+    if (punct === '++' || punct === '--') {
+      const postfix = before && before.kind === 'value'
+        && line === before.endLine;
+      emit(punct, postfix ? 'value' : 'punct', !postfix);
+      i += 2;
+      continue;
+    }
+    if (punct === '*' && frame
+      && (frame.braceKind === 'object'
+        || frame.braceKind === 'class') && frame.expectKey) {
+      frame.keyPrefix = '*';
+      emit('*', 'punct', false);
+      i += 1;
+      continue;
+    }
+    const regexAfter = !(punct === '.' || punct === '?.');
+    emit(punct, 'punct', regexAfter);
+    i += punct.length;
+  }
+  if (failed || stack.some((f) => f.kind !== 'arrow-scope')) {
+    return '';
   }
   return out;
+
+  // Statement position as it was before the async word itself,
+  // for async function declarations. History already holds async.
+  function statementPositionForAsync(hist) {
+    const beforeAsync = hist[hist.length - 2];
+    if (!beforeAsync) return true;
+    if ([';', '{', '}'].includes(beforeAsync.value)) return true;
+    if (beforeAsync.kind === 'word'
+      && ['else', 'do', 'export', 'default']
+        .includes(beforeAsync.value)) return true;
+    if (beforeAsync.value === ':'
+      && beforeAsync.colonKind !== 'ternary'
+      && beforeAsync.colonKind !== 'object') return true;
+    return Boolean(beforeAsync.value === ')'
+      && beforeAsync.controlParen);
+  }
 }
 
 // Featured renderer call shape in app.js. Dead text earns
@@ -306,6 +810,11 @@ function maskJsLiterals(text) {
 // featured container before the adopted board slips container
 // is assigned. Exported pure for regression tests.
 export function parseFeaturedRenderer(js) {
+  // Real parser gate first: source the V8 parser rejects as a
+  // classic script, which is how app.js is served, earns no
+  // proof however renderer-shaped its dead text looks.
+  try { new Script(typeof js === 'string' ? js : ''); }
+  catch { return false; }
   const text = maskJsLiterals(js);
   const featuredAt = text.search(
     /\$\(\s*['"]featured12['"]\s*\)\.innerHTML\s*=\s*featured12Cards\(\s*b\.featured12\s*\)/);
