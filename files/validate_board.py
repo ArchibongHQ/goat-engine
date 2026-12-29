@@ -2068,6 +2068,70 @@ def _check_slip_leg(name, leg, byid, fail):
     # edge-pool leg retired with the W pool: "over25_edge_pool" no
     # longer matches any leg and is not in the tuple below.)
     sourced = leg.get("sourced_from") if isinstance(leg, dict) else None
+    # Lane 5996a: a Best 40 leg books the persisted engine leg,
+    # which may differ from the signed final in identity and
+    # probability. It reconciles against that exact engine
+    # record, fail closed when the record is missing, never
+    # against the verdict card and never on trust.
+    # Lane 6026: the category name binds the engine source a
+    # leg may carry, and the Arbiter stamp chosen_engine is
+    # the authority. A leg chosen_engine copy that differs
+    # fails and cannot select the other engine record.
+    _best40_category_engines = {
+        "oracle_best_40": ("oracle",),
+        "oracle only best 40": ("oracle",),
+        "goat_best_40": ("goat",),
+        "goat only best 40": ("goat",),
+        "oracle_goat_best_40": ("oracle", "goat"),
+        "oracle and goat best 40": ("oracle", "goat"),
+        "agreement_best_40": ("agreement",),
+        "oracle and goat agreement 40": ("agreement",),
+        "arbiter_best_40": ("arbiter",),
+        "arbiter best 40": ("arbiter",),
+    }.get(str(name).strip().lower())
+    best40_engine = None
+    best40_record = None
+    best40_category_mismatch = False
+    best40_chosen_mismatch = False
+    # Lane 6032: the best40 prefix is itself a sourcing claim.
+    # An empty or malformed suffix names no engine and fails
+    # closed, inside and outside the five categories.
+    best40_claim = isinstance(sourced, str) and \
+        sourced.startswith("best40")
+    if isinstance(sourced, str) and sourced.startswith("best40:"):
+        best40_engine = sourced.split(":", 1)[1] or None
+    if _best40_category_engines is not None or best40_claim:
+        _origin = leg.get("engine_origin") if isinstance(
+            leg, dict) else None
+        if _best40_category_engines is None or \
+                best40_engine not in _best40_category_engines or \
+                _origin != best40_engine:
+            best40_category_mismatch = True
+    if best40_engine is not None:
+        _stamp = x.get("arbiter") if isinstance(
+            x.get("arbiter"), dict) else {}
+        _legs = _stamp.get("engine_legs") if isinstance(
+            _stamp.get("engine_legs"), dict) else {}
+        # Agreement legs carry the Oracle leg identity and
+        # probability, with both engine probabilities printed.
+        # Arbiter legs carry the chosen engine leg. Both still
+        # reconcile against a persisted engine record, and an
+        # agreement leg also needs the GOAT record beside it.
+        _record_key = best40_engine
+        if best40_engine == "agreement":
+            _record_key = "oracle"
+            if not isinstance(_legs.get("goat"), dict):
+                _record_key = None
+        elif best40_engine == "arbiter":
+            _record_key = _stamp.get("chosen_engine")
+            if _record_key not in ("goat", "oracle"):
+                best40_chosen_mismatch = True
+                _record_key = None
+            elif leg.get("chosen_engine") != _record_key:
+                best40_chosen_mismatch = True
+        _record = _legs.get(_record_key) if _record_key else None
+        if isinstance(_record, dict):
+            best40_record = _record
     is_best_line_leg = sourced == "totals_best_line" or (
         isinstance(sourced, str)
         and sourced.startswith(("family_best_line:",
@@ -2116,6 +2180,33 @@ def _check_slip_leg(name, leg, byid, fail):
                      f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
                      f"outcome={leg.get('outcome')!r}) is not the Tier 1 triple "
                      f"(market_id='18', specifier='total=1.5', outcome='Over 1.5')")
+        elif best40_claim or \
+                _best40_category_engines is not None:
+            if best40_category_mismatch:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"category engine mismatch, category {name} "
+                     f"does not bind engine {best40_engine} from "
+                     f"{leg.get('sourced_from')}")
+            if best40_chosen_mismatch:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"chosen_engine {leg.get('chosen_engine')} "
+                     f"differs from the Arbiter stamp chosen_engine "
+                     f"authority")
+            if best40_record is None:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"claims {leg.get('sourced_from')} sourcing but the verdict "
+                     f"records no {best40_engine} engine leg")
+            elif (str(leg.get("market") or "")
+                    != str(best40_record.get("market") or "")
+                    or str(leg.get("market_id") or "")
+                    != str(best40_record.get("market_id") or "")
+                    or str(leg.get("specifier") or "")
+                    != str(best40_record.get("specifier") or "")
+                    or str(leg.get("outcome") or "")
+                    != str(best40_record.get("outcome") or "")):
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"best40 triple differs from the recorded "
+                     f"{best40_engine} engine leg")
         elif is_best_line_leg:
             if best_line is None:
                 fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
@@ -2167,6 +2258,19 @@ def _check_slip_leg(name, leg, byid, fail):
         elif abs(raw_leg - p_model) > 0.01:
             fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
                  f"!= p_model_pct {p_model}")
+    elif best40_claim:
+        if best40_record is not None:
+            _prob = _num(best40_record.get("probability"))
+            raw_engine = (_prob * 100.0 if _prob is not None
+                          and 0 < _prob < 1 else None)
+            if raw_engine is None:
+                fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"has no probability recorded on the "
+                     f"{best40_engine} engine leg")
+            elif raw_leg is None or abs(raw_leg - raw_engine) > 0.01:
+                fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"raw_prob {raw_leg} != {best40_engine} engine "
+                     f"leg probability {raw_engine}")
     elif is_best_line_leg:
         # NE25: the reference raw_prob is the recorded totals best
         # line's, not the verdict's selection raw_prob. (When no

@@ -33,8 +33,8 @@
    "sha256": "4b2a4b7b182fb7db4de2db656a0e3265339ed5515809aee3683525e006b98e0a"
   },
   "outputs_frozen/validate_v6_corrected.stdout.txt": {
-   "bytes": 113963,
-   "sha256": "ef89e01cd806fe64ae032a0ea2fec2ee4acdf20e883325aecca1baf21eadca32"
+   "bytes": 121464,
+   "sha256": "378f6de6a02667a15527eac95f81ac04de42c6f548985cfdc616fb3314ec19b1"
   },
   "outputs_frozen/verifier_swaps_2026-12-01.json": {
    "bytes": 685,
@@ -51,7 +51,7 @@
   "board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
   "swap_log": "empty \u2014 swap engine not built (C1 slices 2-3); swaps == [] is the frozen output",
   "validate_exit": 1,
-  "validate_summary": "R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123",
+  "validate_summary": "R34 Grading preflight counted 123 selected pick or picks and 50 slip leg instance or instances, assessed 173 instance or instances across 123 unique pick or picks, and found 109 gradeable, 1 known not gradeable with the missing basis named, 0 unmapped hard incident or incidents and 13 malformed hard incident or incidents. The 124 input verdict record or records reconcile as 123 selected, 1 no bet record or records skipped because they carry no selected pick to grade, and 0 malformed verdict record or records.",
   "verify_exit": 1,
   "verify_result": "ENGINE_MISMATCH",
   "verify_summary": {
@@ -65,16 +65,16 @@
  },
  "gate_code_as_run": {
   "board_gate.py": {
-   "bytes": 122754,
-   "sha256": "f0cba5ee5e869868f46f9c4c58ad3b2db7e73f37e50a45cb57e194e779de0738"
+   "bytes": 123367,
+   "sha256": "f850a61e750c083f03c4b7bdb51713c2bcd605df22d5a40c82cb638cc08acb73"
   },
   "goat_scoring.py": {
-   "bytes": 106065,
-   "sha256": "3d164cfcdae4b1402e636d771d010bb5776899491bbd0796b2f605243a6f1545"
+   "bytes": 106579,
+   "sha256": "ef82ef8f3a2407981abdcd23f1432aa0e534b19696236d268988e3e09e1460c9"
   },
   "validate_board.py": {
-   "bytes": 110400,
-   "sha256": "98f2a870a233158492e52e3eacb2b9e7d8a4f491b80439c0cfc6eb1db463c27e"
+   "bytes": 117739,
+   "sha256": "4d4f43ecb04633217620bc8efb3a0864e657db18b2a0b49cba4a914de89bbd3a"
   },
   "verify_board.py": {
    "bytes": 90862,
@@ -109,7 +109,7 @@
  },
  "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, Option 1): the most accurate possible assessment of every SportyBet Nigeria fixture; success measured first by hit rate against claimed confidence (calibration), second by closing-line value; EV is a ranking input, never a filter. This master locks behaviour so future changes cannot silently move calibration.",
  "master": "E7 golden master",
- "master_version": "v18",
+ "master_version": "v19",
  "not_pinned": {
   "codes_v6_corrected.json / slips booking codes": "booking artefacts, not gate outputs; the gate never sees them.",
   "football_data/": "excluded from the frozen invocation by design (gismo-only run).",
@@ -125,5 +125,5 @@
   "list": "provenance/raw_gismo_file_hashes.txt"
  },
  "python": "3.12.3",
- "status": "KNOWN_FAILING \u2014 pinned as the M3 minimum, not as a clean board. validate exits 1 (R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123); verify exits 1 (ENGINE_MISMATCH 24/13/3/0). See promotion_log.json."
+ "status": "KNOWN_FAILING \u2014 pinned as the M3 minimum, not as a clean board. validate exits 1 (R34 Grading preflight counted 123 selected pick or picks and 50 slip leg instance or instances, assessed 173 instance or instances across 123 unique pick or picks, and found 109 gradeable, 1 known not gradeable with the missing basis named, 0 unmapped hard incident or incidents and 13 malformed hard incident or incidents. The 124 input verdict record or records reconcile as 123 selected, 1 no bet record or records skipped because they carry no selected pick to grade, and 0 malformed verdict record or records.); verify exits 1 (ENGINE_MISMATCH 24/13/3/0). See promotion_log.json."
 }

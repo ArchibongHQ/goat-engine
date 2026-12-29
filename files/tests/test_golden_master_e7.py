@@ -179,7 +179,10 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # from Peter narrow exception approval, validator output
         # text changed, counts and board hash unchanged, see
         # promotion_log.json.
-        self.assertEqual(manifest["master_version"], "v18")
+        # v19: 29 Dec R34 grading preflight landed in
+        # validate_board, frozen validate output promoted,
+        # board hash unchanged, see promotion_log.json.
+        self.assertEqual(manifest["master_version"], "v19")
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -231,10 +234,14 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # 25 Dec 2026 recorded. Net 657 to 609 FAIL, WARN
         # unchanged at 33, verify output and board hash
         # unchanged by either promotion.
-        self.assertIn("124 verdicts checked, 609 FAIL, 33 WARN", validate_txt)
+        # Test-change-reason: v19 promotion, 29 Dec 2026. R34
+        # grading preflight adds 13 FAIL and 1 WARN on this
+        # frozen board. Net 609 to 622 FAIL, WARN 33 to 34,
+        # verify output and board hash unchanged.
+        self.assertIn("124 verdicts checked, 622 FAIL, 34 WARN", validate_txt)
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 609, fails)
+        self.assertEqual(len(fails), 622, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
         self.assertEqual(len(r27), 257, r27)  # v11: probability-truth findings moved R27 to R31 parity (100 R31)
         for known in KNOWN_FAILS:
