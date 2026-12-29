@@ -139,6 +139,13 @@ function maskJsLiterals(text) {
   let failed = false;
 
   const top = () => stack[stack.length - 1] || null;
+  // Class bodies carry declaration or expression kinds; one
+  // predicate reads both so no class-context check can test a
+  // kind value that is never assigned.
+  const isClassFrame = (f) => Boolean(f)
+    && (f.braceKind === 'class-decl' || f.braceKind === 'class-expr');
+  const isKeyFrame = (f) => Boolean(f)
+    && (f.braceKind === 'object' || isClassFrame(f));
   const emit = (value, kind, regexAfter, shown) => {
     out += shown === undefined ? value : shown;
     const token = {
@@ -261,8 +268,7 @@ function maskJsLiterals(text) {
       if (!closed) { failed = true; break; }
       const token = emit(ch, 'value', false,
         literalShown(content, ch));
-      if (frame && (frame.braceKind === 'object'
-        || frame.braceKind === 'class') && frame.expectKey) {
+      if (frame && isKeyFrame(frame) && frame.expectKey) {
         token.wasKey = true; frame.expectKey = false;
         frame.afterKey = true;
       }
@@ -322,8 +328,7 @@ function maskJsLiterals(text) {
         j += 1;
       }
       const token = emit(src.slice(i, j), 'value', false);
-      if (frame && (frame.braceKind === 'object'
-        || frame.braceKind === 'class') && frame.expectKey) {
+      if (frame && isKeyFrame(frame) && frame.expectKey) {
         token.wasKey = true; frame.expectKey = false;
         frame.afterKey = true;
       }
@@ -350,8 +355,7 @@ function maskJsLiterals(text) {
       const word = src.slice(i, j);
       const isProperty = prev
         && (prev.value === '.' || prev.value === '?.');
-      const inKeyFrame = frame && (frame.braceKind === 'object'
-        || frame.braceKind === 'class');
+      const inKeyFrame = frame && isKeyFrame(frame);
       const wasExpectKey = Boolean(inKeyFrame && frame.expectKey);
       let kind = 'value';
       let regexAfter = false;
@@ -476,8 +480,7 @@ function maskJsLiterals(text) {
         && fnPending.stage === 'params';
       if (isFunctionParams) fnPending.stage = 'body';
       const isMethodParams = frame
-        && (frame.braceKind === 'object'
-          || frame.braceKind === 'class')
+        && isKeyFrame(frame)
         && before && (before.wasKey || frame.keyPrefix)
         && !frame.afterKeyValue;
       const control = before && before.kind === 'word'
@@ -542,8 +545,7 @@ function maskJsLiterals(text) {
       stack.pop();
       const token = emit(']', 'value', false);
       const parent = top();
-      if (parent && (parent.braceKind === 'object'
-        || parent.braceKind === 'class') && parent.expectKey) {
+      if (parent && isKeyFrame(parent) && parent.expectKey) {
         token.wasKey = true;
         parent.expectKey = false;
         parent.afterKey = true;
@@ -592,9 +594,10 @@ function maskJsLiterals(text) {
         braceKind = pend.declaration ? 'class-decl' : 'class-expr';
         pending.pop();
       } else if (before && before.value === 'static'
-        && frame && frame.braceKind === 'class'
+        && frame && isClassFrame(frame)
         && frame.keyPrefix === 'static') {
         braceKind = 'static-block';
+        braceAsync = true;
         frame.keyPrefix = null;
       } else if (before && before.kind === 'word'
         && ['try', 'finally', 'else', 'do', 'catch']
@@ -683,7 +686,7 @@ function maskJsLiterals(text) {
           || parent.forState === 'after-decl')) {
         parent.forState = 'after-binding';
       }
-      if (parent && parent.braceKind === 'class'
+      if (parent && isClassFrame(parent)
         && brace.braceKind === 'method-body') {
         parent.expectKey = true;
         parent.afterKey = false;
@@ -701,7 +704,7 @@ function maskJsLiterals(text) {
           current.afterKey = false;
           current.afterKeyValue = false;
         }
-        if (current.braceKind === 'class' && punct === ';') {
+        if (isClassFrame(current) && punct === ';') {
           current.expectKey = true;
           current.afterKey = false;
           current.keyPrefix = null;
@@ -768,8 +771,7 @@ function maskJsLiterals(text) {
       continue;
     }
     if (punct === '*' && frame
-      && (frame.braceKind === 'object'
-        || frame.braceKind === 'class') && frame.expectKey) {
+      && isKeyFrame(frame) && frame.expectKey) {
       frame.keyPrefix = '*';
       emit('*', 'punct', false);
       i += 1;
