@@ -102,6 +102,35 @@ class ProducerTest(unittest.TestCase):
         self.assertEqual(pop["census"]["nonsenior_chosen"], 1)
         self.assertEqual(pop["census"]["senior_chosen"], 0)
 
+    def test_artefact_generation_stamp_and_native_provenance(self):
+        pop = self.run_pop([fixture()], [result()])
+        art = producer.build_artefact(pop, generation_id="gen-29")
+        self.assertEqual(art["generation_id"], "gen-29")
+        self.assertIn("native stats story",
+                      art["population_provenance"])
+        self.assertFalse(art["booking_eligible"])
+        self.assertEqual(art["census"]["chosen"], 1)
+        self.assertTrue(art["categories"])
+        for entry in art["categories"]:
+            self.assertFalse(entry["booked_surface"])
+            self.assertFalse(entry["booking_eligible"])
+            self.assertIn("native stats story",
+                          entry["chance_provenance"])
+            self.assertNotIn("mapped Arbiter finals",
+                             entry["print_population_reason"])
+        missing = producer.build_artefact(pop)
+        self.assertIsNone(missing["generation_id"])
+
+    def test_board_generation_wiring_named(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "build_report.py")
+        with open(path) as handle:
+            src = handle.read()
+        self.assertIn("oracle_native_chosen.produce", src)
+        self.assertIn("oracle_native_chosen.build_artefact", src)
+        self.assertIn("events=events", src)
+        self.assertIn("native_producer_error", src)
+
     def test_adapter_runner_returns_legs(self):
         with open(os.path.join(os.path.dirname(__file__), "..",
                                "oracle_adapter.py")) as handle:

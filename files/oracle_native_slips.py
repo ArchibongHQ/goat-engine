@@ -482,7 +482,7 @@ def _suppress_identical(entry, other):
 
 def build_native_categories(chosen, live_stories=None, cfg=None,
                             legs_all=None, nonsenior_chosen=None,
-                            ruling=None):
+                            ruling=None, population_provenance=None):
     """Invoke imported builders in board order. Returns entries.
 
     Print population and booking permission are separate
@@ -674,14 +674,25 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         entry["ruling_source"] = ruling_source
         entry["cfg_override_keys"] = list(cfg_override_keys)
         entry["print_population"] = True
-        entry["print_population_reason"] = (
-            "print population from mapped Arbiter finals for "
-            "population proof; not a booking ruling and not "
-            "native stats chance")
-        entry.setdefault("booking_proof_reason", (
-            "mapped non-story entry never books from mapped "
-            "confidence until the native chosen population "
-            "runs; prints unbooked under decision A7"))
+        if population_provenance:
+            entry["chance_provenance"] = population_provenance
+            entry["print_population_reason"] = (
+                "native chosen population from imported Oracle; "
+                "chance is native stats story chance, not mapped "
+                "Arbiter confidence; artefact alone is not a "
+                "booking ruling")
+            entry.setdefault("booking_proof_reason", (
+                "native entry prints unbooked in this artefact; "
+                "booking needs its own journal and reload path"))
+        else:
+            entry["print_population_reason"] = (
+                "print population from mapped Arbiter finals for "
+                "population proof; not a booking ruling and not "
+                "native stats chance")
+            entry.setdefault("booking_proof_reason", (
+                "mapped non-story entry never books from mapped "
+                "confidence until the native chosen population "
+                "runs; prints unbooked under decision A7"))
     by_kind = {e["category"]: e for e in entries}
     by_kind["NONSENIOR"]["booking_proof_reason"] = (
         "nonsenior prints only and never books under decision A5")
