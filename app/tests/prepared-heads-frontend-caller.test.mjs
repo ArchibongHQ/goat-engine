@@ -875,6 +875,108 @@ test('dead scope variants, nested untie and overwritten credit refuse', () => {
   assert.equal(renderer('if (slips.length === 0) other = 1;'), true);
 });
 
+test('neighbouring scope and overwrite forms refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const tab = '<main><section id="board">'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  const toggle = "document.getElementById('board')"
+    + ".classList.add('on');";
+  // A class method after a field separated only by a newline,
+  // an async generator written with no space, and a scope
+  // whose parameter default nests at any depth are all real
+  // scopes. Dead, they show nothing; calling a generator does
+  // not run its body.
+  for (const js of [
+    `class View { field = 1\n show() { ${toggle} } }`,
+    `class View { field = 1\n static show() { ${toggle} } }`,
+    `class View { field\n show() { ${toggle} } } View.show();`,
+    `const view = { async*show() { ${toggle} } }; view.show();`,
+    `class View { static async*show() { ${toggle} } }`
+      + ' View.show();',
+    `function show(a = f(g(h(i(j(1)))))) { ${toggle} }`,
+    `const view = { show(a = f(g(h(i(1))))) { ${toggle} } };`,
+    `const show = (a = f(g(h(i(j(1)))))) => { ${toggle} };`,
+    `const show = (a = f(g(h(1)))) => ${toggle}`,
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js), [], js);
+  }
+  // The same forms, live, still earn the section: a static
+  // method after a field newline called on the class, an async
+  // method called on its object, and deep-default scopes that
+  // are actually called.
+  for (const js of [
+    `class View { field = 1\n static show() { ${toggle} } }`
+      + ' View.show();',
+    `const view = { async show() { ${toggle} } }; view.show();`,
+    `function show(a = f(g(h(i(j(1)))))) { ${toggle} } show();`,
+    'const view = { show(a = f(g(h(i(1)))))'
+      + ` { ${toggle} } }; view.show();`,
+    `const show = (a = f(g(h(i(j(1)))))) => { ${toggle} };`
+      + ' show();',
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js),
+      ['featured12', 'adopted51'], js);
+  }
+
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  for (const js of [
+    `class View { field = 1\n load() { ${good} } } View.load();`,
+    `const view = { async*load() { ${good} } }; view.load();`,
+    `function load(a = f(g(h(i(j(1)))))) { ${good} }`,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  assert.equal(featuredRendererBound(
+    `class View { field = 1\n static load() { ${good} } }`
+    + ' View.load();'), true);
+
+  // A call after a computed intermediate, an alias or the
+  // global object overwrote the owner or the method runs the
+  // replacement, never the body carrying the proof.
+  const inner = `const view = { inner: { load() { ${good} } } };`;
+  for (const js of [
+    inner + " view['inner'].load = () => {}; view.inner.load();",
+    inner + " view['inner'] = other; view.inner.load();",
+    inner + ' view[key[0]].load = () => {}; view.inner.load();',
+    inner + ' const v = view; v.inner.load = () => {};'
+      + ' view.inner.load();',
+    inner + ' const v = view.inner; v.load = () => {};'
+      + ' view.inner.load();',
+    inner + ' const { inner: v } = view; v.load = () => {};'
+      + ' view.inner.load();',
+    inner + ' const v = view.inner; const w = v;'
+      + ' w.load = () => {}; view.inner.load();',
+    inner + " const v = view.inner; v['load'] = () => {};"
+      + ' view.inner.load();',
+    inner + ' globalThis.view = other; view.inner.load();',
+    inner + ' window.view.inner.load = () => {};'
+      + ' view.inner.load();',
+    inner + " globalThis['view'].inner.load = () => {};"
+      + ' view.inner.load();',
+    `function load() { ${good} } globalThis.load = () => {};`
+      + ' load();',
+    `function load() { ${good} } window['load'] = () => {};`
+      + ' load();',
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  // An alias merely read, an unrelated computed write, an
+  // overwrite after the call and a plain call still earn it.
+  for (const js of [
+    inner + ' view.inner.load();',
+    inner + ' const v = view.inner; view.inner.load();',
+    inner + " other['x'] = 1; view.inner.load();",
+    inner + ' view.inner.load(); view.inner.load = () => {};',
+    inner + ' const v = view.inner; v = other;'
+      + ' view.inner.load();',
+  ]) {
+    assert.equal(featuredRendererBound(js), true, js);
+  }
+});
+
 test('producer exact categories match the board contract', () => {
   assert.deepEqual([...ADOPTED_51_CATEGORIES],
     BOARD_51_DEFS.map((d) => d.category));
