@@ -85,6 +85,8 @@ export function dashboardEvidence(source = {}) {
     history_rows: history.length > 0
       && history.every((r) => nonEmptyString(obj(r).kind)),
     settings: obj(s.settings).persisted === true,
+    featured12_tier_fence:
+      obj(s.featured12).tier_fence_enforced === true,
   };
 }
 
@@ -137,7 +139,7 @@ function judgePreparedHeads(evidence = {}, options = {}) {
     admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
     frontend: ['featured12_first', 'adopted51_rows', 'mobile_motion', 'unavailable_verbatim'],
     backend: ['api_health', 'auth_session', 'persistence', 'board_pipeline'],
-    user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings'],
+    user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'],
     user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
   };
   const surfaces = {};

@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
-import { loadBoard, boardForTier, emptyFeatured12 } from './board-feed.mjs';
+import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 
@@ -93,6 +93,21 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         : { linked: false, handle: null, telegramId: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier, userId) : null;
+      // The dashboard fences featured itself, never trusting the
+      // provider view: unpublished or absent boards and free
+      // trial carry the empty named surface, paid published
+      // boards carry the shared cleaner output only, so a
+      // hand-made board cannot leak a code, legs or a forged
+      // link through this surface.
+      const paidTier = ['jjc', 'obong-owo', 'odogwu'].includes(tier);
+      const namedReason = typeof board?.featured12?.reason === 'string'
+        && /^[a-z][a-z0-9_]{0,63}$/.test(board.featured12.reason)
+        ? board.featured12.reason : null;
+      const featured12 = !board || board.status !== 'published'
+        ? emptyFeatured12(namedReason || 'no_board_published')
+        : !paidTier
+          ? emptyFeatured12('free_trial_summary')
+          : cleanFeatured12(board.featured12);
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -117,8 +132,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
           board51: board.board51 || [],
-          featured12: board.featured12
-            || emptyFeatured12('no_board_published'),
+          featured12,
           note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
@@ -126,8 +140,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         // Featured first on the dashboard too, from the same
         // tier-fenced board view the board section judges. Free
         // trial and no-board states carry the empty named surface.
-        featured12: board?.featured12
-          || emptyFeatured12('no_board_published'),
+        featured12,
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
