@@ -154,7 +154,7 @@ def _normalise_market(event_id, market):
         odds = outcome.get("odds")
         if isinstance(odds, bool) \
                 or not isinstance(odds, (int, float)) \
-                or not math.isfinite(odds):
+                or not math.isfinite(odds) or odds <= 1.0:
             raise RefreshCollectorCallerError(
                 "payload_unusable: %s %r outcome %r odds %r"
                 % (event_id, name, desc, odds))
@@ -272,12 +272,41 @@ def collect_bundle(requested_event_ids, fetch_fn, *, snapshot_id,
     clock_fn = clock_fn or _now_utc
     requested = [str(event_id)
                  for event_id in (requested_event_ids or [])]
+    # Identity inputs validate before the first fetch, so a bad
+    # universe, snapshot, source or board date never burns the
+    # endpoint. build_bundle re-checks the same facts; this is
+    # ordering, not a second contract.
+    refresh_bundle._check_snapshot_id(snapshot_id)
+    refresh_bundle._require_text(source, "source_missing")
+    board_date = refresh_bundle._require_text(
+        board_date, "board_date_missing")
+    try:
+        datetime.strptime(board_date, "%Y-%m-%d")
+    except ValueError:
+        raise RefreshCollectorCallerError(
+            "board_date_unparsable: %r" % board_date) from None
+    if not requested:
+        raise RefreshCollectorCallerError(
+            "requested_universe_missing")
+    if len(set(requested)) != len(requested):
+        raise RefreshCollectorCallerError("fixture_duplicate")
     started = clock_fn()
     entries = {}
+    rate_limited = False
     for event_id in requested:
+        if rate_limited:
+            # Stop fetching on the first rate limit; the rest
+            # refuse by name instead of hammering the endpoint.
+            entries[event_id] = {
+                "attempted_at_utc": _iso(clock_fn()),
+                "refusal_reason": "rate_limited"}
+            continue
         entries[event_id] = _collect_entry(
             event_id, fetch_fn, clock_fn,
             (fixture_meta or {}).get(event_id))
+        if entries[event_id].get(
+                "refusal_reason") == "rate_limited":
+            rate_limited = True
     finished = clock_fn()
     bundle = refresh_bundle.build_bundle(
         requested, entries, snapshot_id=snapshot_id,
@@ -421,6 +450,12 @@ def _refuse_double_chance_in_bundle(verdicts, bundle):
                     or not _specifier_matches(
                         want_specifier, market.get("specifier")):
                 continue
+            if market.get("status") not in (
+                    None, 0, "0", "active"):
+                raise RefreshCollectorCallerError(
+                    "market_status_suspended: %s %r status %r"
+                    % (event_id, market.get("name"),
+                       market.get("status")))
             if _names_double_chance(market.get("family")) \
                     or _names_double_chance(market.get("name")):
                 compact = re.sub(
@@ -455,6 +490,15 @@ def _refuse_prior_pricing(verdicts, snapshot_id):
         if isinstance(record, dict):
             stamps.append(record.get("snapshot_id"))
         stamps.append(row.get("odds_snapshot_id"))
+        for holder in (row.get("arbiter"), row.get("final_pick")):
+            if isinstance(holder, dict):
+                stamps.append(holder.get("odds_snapshot_id"))
+                nested = holder.get("arbiter_odds_refresh")
+                if isinstance(nested, dict):
+                    stamps.append(nested.get("snapshot_id"))
+                final = holder.get("final_pick")
+                if isinstance(final, dict):
+                    stamps.append(final.get("odds_snapshot_id"))
         for stamp in stamps:
             if stamp is None or str(stamp) == "":
                 continue

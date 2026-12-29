@@ -118,7 +118,7 @@ class CollectorSeamTest(unittest.TestCase):
         self.assertEqual(report["refused_fixtures"], {
             "sr:match:2": "transport_failed",
             "sr:match:3": "rate_limited",
-            "sr:match:4": "payload_empty_markets"})
+            "sr:match:4": "rate_limited"})  # stop: never fetched
         market = bundle["fixtures"]["sr:match:1"]["markets"][0]
         self.assertEqual(market["outcomes"],
                          {"Over": 1.95, "Under": 1.85})
@@ -159,6 +159,45 @@ class CollectorSeamTest(unittest.TestCase):
                 read_bundle(path, GENERATION, SOURCE,
                             "2026-12-29")["content_hash"],
                 bundle["content_hash"])
+
+    def test_identity_validated_before_first_fetch(self):
+        calls = []
+        def fetch(event_id):
+            calls.append(event_id)
+            return payload()
+        for requested, overrides, reason in (
+                (("sr:match:1", "sr:match:1"), {}, "fixture_duplicate"),
+                ((), {}, "requested_universe_missing"),
+                (("sr:match:1",), {"board_date": "29-12-2026"},
+                 "board_date_unparsable"),
+                (("sr:match:1",), {"snapshot_id": " "},
+                 "snapshot_id_missing")):
+            with self.assertRaisesRegex(Exception, reason):
+                collect(fetch, requested, **overrides)
+        self.assertEqual(calls, [])
+
+    def test_rate_limit_stops_fetching_rest_refuse_named(self):
+        calls = []
+        def fetch(event_id):
+            calls.append(event_id)
+            return {"bizCode": 19411, "data": {"markets": []}}
+        bundle, report = collect(
+            fetch, ("sr:match:1", "sr:match:2", "sr:match:3"))
+        self.assertEqual(calls, ["sr:match:1"])
+        self.assertEqual(report["refused_fixtures"], {
+            "sr:match:1": "rate_limited",
+            "sr:match:2": "rate_limited",
+            "sr:match:3": "rate_limited"})
+
+    def test_sibling_odds_at_or_below_one_refuses_fixture(self):
+        doc = payload(markets=[{
+            "id": "18", "name": "Total Goals", "specifier": "2.5",
+            "status": 0,
+            "outcomes": [{"desc": "Over", "odds": 1.95},
+                         {"desc": "Under", "odds": 1.0}]}])
+        _bundle, report = collect(lambda _id: doc)
+        self.assertEqual(report["refused_fixtures"],
+                         {"sr:match:1": "payload_unusable"})
 
 
 class CallerSeamTest(unittest.TestCase):
@@ -289,6 +328,26 @@ class CallerSeamTest(unittest.TestCase):
                 RefreshCollectorCallerError,
                 "double_chance_variant_unruled"):
             self.reprice([row], bundle)
+
+    def test_suspended_selected_market_refuses(self):
+        doc = payload(markets=[{
+            "id": "18", "name": "Total Goals", "specifier": "2.5",
+            "status": 1,
+            "outcomes": [{"desc": "Over", "odds": 1.95},
+                         {"desc": "Under", "odds": 1.85}]}])
+        bundle = self.bundle(lambda _id: doc)
+        with self.assertRaisesRegex(
+                RefreshCollectorCallerError,
+                "market_status_suspended"):
+            self.reprice([verdict()], bundle)
+
+    def test_nested_prior_pricing_stamp_refuses(self):
+        row = verdict()
+        row["arbiter"]["final_pick"]["odds_snapshot_id"] = "snap-old"
+        with self.assertRaisesRegex(
+                RefreshCollectorCallerError,
+                "old_loop_record_present"):
+            self.reprice([row], self.bundle())
 
 
 if __name__ == "__main__":
