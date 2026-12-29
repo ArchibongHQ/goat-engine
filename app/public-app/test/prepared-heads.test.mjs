@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as preparedHeadsModule from '../prepared-heads.mjs';
 import {
-  preparedHeads, preparedHeadsFromSources, collectEvidence,
+  preparedHeadsFromSources, collectEvidence,
   ADMIN_STEP_UP_MINUTES, PREPARED_SURFACES,
 } from '../prepared-heads.mjs';
 
@@ -12,15 +13,13 @@ const REQ = {
   user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings'],
   user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
 };
-const fullEvidence = () => Object.fromEntries(PREPARED_SURFACES
-  .map((n) => [n, Object.fromEntries(REQ[n].map((k) => [k, true]))]));
-
 const fullSources = () => ({
   admin_god_mode: {
-    audit_entries: [{ actor: 'owner', action: 'step_up' }],
+    audit_entries: [{ actor: 'owner', role: 'owner', action: 'incident.acknowledge' }],
+    audit_chain_verified: true,
     step_up_minutes: 5,
-    board_runs: [{ status: 'withheld' }],
-    incidents: [{ acknowledged: true }],
+    board_runs: [{ status: 'published' }],
+    incidents: [{ status: 'acknowledged', acknowledged: true }],
   },
   frontend: {
     sections: ['featured12', 'adopted51'],
@@ -48,8 +47,12 @@ const fullSources = () => ({
   },
 });
 
+test('bare-boolean judge is not exported for production callers', () => {
+  assert.equal('preparedHeads' in preparedHeadsModule, false);
+});
+
 test('missing evidence fails closed, spend blocked, backend named', () => {
-  const r = preparedHeads({});
+  const r = preparedHeadsFromSources({});
   assert.equal(r.ready, false); assert.equal(r.spend_allowed, false);
   assert.ok(r.surfaces.admin_god_mode.missing.includes('step_up_5min'));
   assert.deepEqual(r.surfaces.backend.missing, REQ.backend);
@@ -57,19 +60,50 @@ test('missing evidence fails closed, spend blocked, backend named', () => {
 });
 
 test('ready local alone never allows spend; owner approval required', () => {
-  const r = preparedHeads(fullEvidence());
+  const r = preparedHeadsFromSources(fullSources());
   assert.equal(r.ready, true);
   assert.equal(r.spend_allowed, false);
   assert.match(r.note, /owner approval/);
-  assert.equal(preparedHeads(fullEvidence(),
+  assert.equal(preparedHeadsFromSources(fullSources(),
     { owner_spend_approval: 'yes' }).spend_allowed, false);
-  assert.equal(preparedHeads(fullEvidence(),
+  assert.equal(preparedHeadsFromSources(fullSources(),
     { owner_spend_approval: true }).spend_allowed, true);
 });
 
-test('truthy non-boolean does not pass', () => {
-  assert.equal(preparedHeads({ frontend: { featured12_first: 'yes' } })
-    .surfaces.frontend.ready, false);
+test('truthy non-boolean source proof does not pass', () => {
+  const s = fullSources();
+  s.frontend.sections = 'featured12';
+  assert.equal(preparedHeadsFromSources(s).surfaces.frontend.ready, false);
+});
+
+test('admin producer rejects login-only audit and withheld board', () => {
+  const s = fullSources();
+  s.admin_god_mode.audit_entries = [
+    { actor: 'owner', role: 'owner', action: 'auth.login' },
+    { actor: 'owner', role: 'owner', action: 'route.view' },
+  ];
+  s.admin_god_mode.board_runs = [{ status: 'withheld' }];
+  const e = collectEvidence(s).admin_god_mode;
+  assert.equal(e.owner_audit, false);
+  assert.equal(e.board_runs, false);
+  s.admin_god_mode.audit_entries = [
+    { actor: 'owner', role: 'owner', action: 'incident.acknowledge' },
+  ];
+  s.admin_god_mode.audit_chain_verified = false;
+  assert.equal(collectEvidence(s).admin_god_mode.owner_audit, false);
+});
+
+test('clean incident queue passes only with ack mechanism proof', () => {
+  const s = fullSources();
+  s.admin_god_mode.incidents = [{ status: 'fixed', acknowledged: false }];
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, false);
+  s.admin_god_mode.incident_ack_mechanism = {
+    method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge',
+    min_role: 'operator', permission: 'board:operate',
+  };
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, true);
+  s.admin_god_mode.incidents = [{ status: 'open', acknowledged: false }];
+  assert.equal(collectEvidence(s).admin_god_mode.incident_ack, false);
 });
 
 test('producers derive ready evidence from observed artefacts', () => {
