@@ -171,9 +171,35 @@ class TestCoherence(unittest.TestCase):
         self.assertIsNone(out["ev_value"])
         self.assertIsNone(v["lb_ev"])
         self.assertEqual(v["lb_ev_presuppression"], 0.05)
+        # Review of 670c1003: the audit restamp also stamps the
+        # related lower-bound and ranking fields, so a suppressed
+        # pick could still rank on a withdrawn claim.
+        for field in ("lb_chance", "lb_rank_score", "lb_sd",
+                      "lb_shrink_weight", "lb_basis",
+                      "live_rank_score"):
+            self.assertIsNone(v[field], field)
         self.assertNotIn("EV=", v.get("dc_basis") or "")
         self.assertEqual(v["ev_basis"], "suppressed")
         self.assertEqual(v["edge_basis"], "suppressed")
+        self.assertFalse(v["slip_eligible"])
+
+    def test_normalise_push_split_unknown_no_lb_claim_leak(self):
+        # Push-split-unknown suppression with no incoming lb_ev:
+        # a restamp-created lb_ev must be cleared, never
+        # relabelled as the presuppression value, and no
+        # lower-bound or ranking claim may survive.
+        v = sel(market="Handicap", outcome="Away (+2.0)",
+                market_family="handicap", odds=1.07, raw_prob=89.1,
+                implied_prob=91.9, edge_suppressed=True,
+                edge_suppressed_reason="push_split_unknown",
+                slip_eligible=True)
+        coherence_gate.normalise(v)
+        self.assertTrue(v["edge_suppressed"])
+        for field in ("lb_ev", "lb_chance", "lb_rank_score",
+                      "lb_sd", "lb_shrink_weight", "lb_basis",
+                      "live_rank_score"):
+            self.assertIsNone(v[field], field)
+        self.assertIsNone(v.get("lb_ev_presuppression"))
         self.assertFalse(v["slip_eligible"])
 
 
