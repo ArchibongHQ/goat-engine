@@ -32,8 +32,13 @@ import {
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { adminPreparedHeads } from './prepared-heads-caller.mjs';
-import { runOwnerCloseout } from './prepared-heads-closeout-route.mjs';
+import {
+  CLOSEOUT_STEP_UP_WINDOW_MS, parseCloseoutRequest, runOwnerCloseout,
+} from './prepared-heads-closeout-route.mjs';
 import { closeoutArtefactLoaders } from './closeout-artefact-loaders.mjs';
+import {
+  produceCloseoutArtefactsFromRunFolder,
+} from './closeout-artefact-production-caller.mjs';
 import { findBoardDir, loadBoard } from '../public-app/board-feed.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
@@ -2553,12 +2558,35 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // combined caller. The chats bundle, mobile proof and
         // booking receipts load only from named artefact files in
         // that same run folder; an absent or unreadable artefact
-        // stays missing by name and spend stays false.
+        // stays missing by name and spend stays false. Before the
+        // combined judgement, the production caller writes those
+        // artefacts into the real run folder from the loaded
+        // board and the observed-record input files in that
+        // folder, but only for an owner inside the step-up window
+        // with a bindings-only body, so no other caller can make
+        // this server write artefact files. A missing input
+        // refuses by name and clears any stale artefact.
+        const closeoutNowMs = now().getTime();
+        const boardDir = findBoardDir(env, defaultDailyRunsDir(env));
+        const loadedBoard = loadBoard({ dir: boardDir, env, now: now() });
+        const parsedCloseout = parseCloseoutRequest(body);
+        const ownerSteppedUp = session.account?.role === 'owner'
+          && session.steppedUpAt
+          && closeoutNowMs - session.steppedUpAt
+            <= CLOSEOUT_STEP_UP_WINDOW_MS;
+        const artefactProduction = ownerSteppedUp && parsedCloseout.ok
+          ? produceCloseoutArtefactsFromRunFolder({
+            dir: boardDir,
+            board: loadedBoard,
+            expectedMobileHead: parsedCloseout.expectedMobile.head,
+            nowMs: closeoutNowMs,
+          })
+          : null;
         let auditChainVerified = false;
         try { auditChainVerified = auditLog.verify().ok === true; }
         catch { auditChainVerified = false; }
         const result = await runOwnerCloseout({
-          session, nowMs: now().getTime(), body,
+          session, nowMs: closeoutNowMs, body,
           admin: {
             auditEntries: state.audit,
             auditChainVerified,
@@ -2568,18 +2596,23 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               && route.path === '/api/board-runs/incidents/:id/acknowledge'),
             stepUpWindowMs: STEP_UP_WINDOW_MS,
           },
-          loadBoard: () => loadBoard({
-            dir: findBoardDir(env, defaultDailyRunsDir(env)),
-            env, now: now(),
-          }),
-          ...closeoutArtefactLoaders(
-            () => findBoardDir(env, defaultDailyRunsDir(env))),
+          loadBoard: () => loadedBoard,
+          ...closeoutArtefactLoaders(() => boardDir),
         });
+        if (artefactProduction) {
+          result.body.artefact_production = {
+            ok: artefactProduction.ok,
+            written: Object.keys(artefactProduction.written),
+            refused: artefactProduction.refused,
+            missing: artefactProduction.missing,
+          };
+        }
         audit(session, 'operations.prepared_heads_closeout', 'prepared-heads',
           'Ran owner prepared-heads closeout',
           { status: result.status, ready: result.body.ready === true,
             spendAllowed: result.body.spend_allowed === true,
-            missing: result.body.missing || null });
+            missing: result.body.missing || null,
+            artefactMissing: artefactProduction?.missing || null });
         return json(res, result.status, result.body);
       }
       if (path === '/api/home' && req.method === 'GET') {
