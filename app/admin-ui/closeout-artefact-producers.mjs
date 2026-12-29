@@ -174,6 +174,13 @@ const EMPTY_ROW_STATUSES = new Set([
   'shadow-stripped', 'retired-stripped', 'unknown-stripped',
   'not-live', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
 ]);
+// The explicit-empty subset: the only statuses an unnamed row may
+// carry and stay out, because an unnamed row has no category
+// identity and a non-empty status on it is a malformed board row,
+// not a placeholder. Named rows may stay out on the wider set.
+const EXPLICIT_EMPTY_STATUSES = new Set([
+  'empty', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+]);
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
@@ -216,7 +223,8 @@ function bookedPopulation(board) {
     const legBearing = (Array.isArray(legs) && legs.length > 0)
       || (typeof legs === 'number' && legs > 0);
     if (!nonEmpty(category)) {
-      if (codeless && EMPTY_ROW_STATUSES.has(status) && !legBearing) {
+      if (codeless && EXPLICIT_EMPTY_STATUSES.has(status)
+        && !legBearing) {
         continue;
       }
       return codeless
@@ -224,8 +232,7 @@ function bookedPopulation(board) {
         : 'booking_receipts_board_row_unbound';
     }
     if (codeless) {
-      const explicitEmpty = status === 'empty' || status === 'EMPTY'
-        || status === 'UNAVAILABLE' || status === 'whatsapp_only';
+      const explicitEmpty = EXPLICIT_EMPTY_STATUSES.has(status);
       if (!EMPTY_ROW_STATUSES.has(status)
         || (explicitEmpty && legBearing)) {
         return 'booking_receipts_board_row_malformed';
