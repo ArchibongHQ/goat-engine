@@ -69,7 +69,7 @@ test('board and payment status are word live regions, not colour alone', () => {
   }
   assert.match(html, /Board status: not loaded yet/);
   assert.match(html, /Payment status: not started/);
-  assert.match(html, /Free Trial sees the 3 odds slip code one time only/);
+  assert.match(html, /next day 3 odds code is sent to your dashboard one time only/);
   assert.doesNotMatch(html, /trialStatus|trialOut|trialLegs|conversion preview/);
   assert.match(js, /Board status: /);
   assert.match(js, /Payment status: /);
