@@ -356,6 +356,17 @@ def _check_bindings():
     return None
 
 
+def select_shard(modules, spec):
+    """Pick every n-th module for shard i/n, covering the list once."""
+    try:
+        idx, total = (int(x) for x in spec.split("/", 1))
+    except ValueError:
+        raise ValueError("bad shard spec %r" % spec)
+    if total < 1 or not (0 <= idx < total):
+        raise ValueError("bad shard spec %r" % spec)
+    return list(modules)[idx::total]
+
+
 def main():
     binding_error = _check_bindings()
     if binding_error:
@@ -368,11 +379,9 @@ def main():
     shard_spec = os.environ.get("GOAT_SUITE_SHARD", "").strip()
     if shard_spec:
         try:
-            idx, total = (int(x) for x in shard_spec.split("/", 1))
-            assert 0 <= idx < total
-        except (ValueError, AssertionError):
+            modules = select_shard(modules, shard_spec)
+        except ValueError:
             print("FAIL: bad GOAT_SUITE_SHARD %r" % shard_spec); return 1
-        modules = modules[idx::total]
     jobs = _jobs()
     # Execution-start marker: acceptance.py starts its 900s clock here,
     # not while this run is still queued behind the suite lock.
