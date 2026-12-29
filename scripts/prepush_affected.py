@@ -14,14 +14,13 @@ import subprocess
 import sys
 
 LOAD_CEILING = 8.0
-DOC_SUFFIXES = (".md", ".txt", ".rst")
+DOC_SUFFIXES = (".md", ".rst")
 CODE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".sh", ".yml", ".yaml", ".json")
 
 
 def is_docs_only(paths):
     """True when every changed path is documentation."""
-    return bool(paths) and all(
-        p.startswith("docs/") or p.endswith(DOC_SUFFIXES) for p in paths)
+    return bool(paths) and all(p.endswith(DOC_SUFFIXES) for p in paths)
 
 
 def load_average():
@@ -48,7 +47,7 @@ def map_python_tests(paths, test_files):
             if stem.startswith("test_"):
                 modules.add(stem)
             continue
-        hits = [t for t in test_files if stem in t]
+        hits = [t for t in test_files if stem.split("_")[0] in os.path.splitext(os.path.basename(t))[0].split("_") or os.path.splitext(os.path.basename(t))[0].startswith("test_" + stem)]
         if hits:
             modules.update(os.path.splitext(os.path.basename(h))[0] for h in hits)
         else:
@@ -66,7 +65,7 @@ def map_js_tests(paths, js_test_files):
             tests.add(path)
             continue
         stem = os.path.splitext(os.path.basename(path))[0]
-        hits = [t for t in js_test_files if stem in os.path.basename(t)]
+        hits = [t for t in js_test_files if stem in re.split(r"[._-]", os.path.basename(t))]
         if hits:
             tests.update(hits)
         else:
@@ -88,14 +87,52 @@ def list_files(pattern_args):
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
 
 
-def main(argv=None):
+ZERO_SHA = "0" * 40
+
+
+def parse_push_refs(text):
+    """Parse pre-push stdin lines into (local_sha, remote_sha) pairs."""
+    refs = []
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 4:
+            refs.append((parts[1], parts[3]))
+    return refs
+
+
+def dirty_tracked():
+    out = subprocess.run(["git", "status", "--porcelain",
+                          "--untracked-files=no"],
+                         capture_output=True, text=True)
+    return bool(out.stdout.strip())
+
+
+def main(argv=None, stdin_text=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if os.environ.get("GOAT_PREPUSH_SKIP") == "1":
         print("pre-push: GOAT_PREPUSH_SKIP=1, skipping by operator override")
         return 0
-    base = argv[0] if argv else "origin/main"
+    if stdin_text is None and not sys.stdin.isatty():
+        stdin_text = sys.stdin.read()
+    refs = parse_push_refs(stdin_text)
+    head = refs[0][0] if refs else "HEAD"
+    if refs and refs[0][1] != ZERO_SHA:
+        base = refs[0][1]
+    else:
+        base = argv[0] if argv else "origin/main"
+    if head != "HEAD":
+        head_sha = subprocess.run(["git", "rev-parse", "HEAD"],
+                                  capture_output=True, text=True)
+        if head_sha.stdout.strip() != head:
+            print("pre-push: FAIL pushed ref is not HEAD; "
+                  "check it out and push again so tests bind to it")
+            return 2
+    if dirty_tracked():
+        print("pre-push: FAIL dirty tracked tree; commit or stash so "
+              "tests bind to the pushed commit")
+        return 2
     try:
-        paths = changed_files(base)
+        paths = changed_files(base, head)
     except subprocess.CalledProcessError:
         print(f"pre-push: FAIL base ref does not resolve: {base}")
         return 2
@@ -105,12 +142,14 @@ def main(argv=None):
     if is_docs_only(paths):
         print(f"pre-push: docs-only ({len(paths)} files), fast path")
         return 0
-    code = [p for p in paths if p.endswith(CODE_SUFFIXES)]
+    code = [p for p in paths if not p.endswith(DOC_SUFFIXES)]
     py_tests = list_files(["files/tests/test_*.py"])
     js_tests = [p for p in list_files(["app/*.test.*"]) if ".test." in p]
     modules, unmapped_py = map_python_tests(paths, py_tests)
     js, unmapped_js = map_js_tests(paths, js_tests)
-    unmapped = unmapped_py + unmapped_js
+    other = [p for p in code
+             if not p.endswith((".py", ".js", ".mjs", ".cjs"))]
+    unmapped = unmapped_py + unmapped_js + other
     if unmapped:
         print("pre-push: FAIL code change with no mapped targeted test:")
         for path in unmapped:
