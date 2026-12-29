@@ -32,6 +32,7 @@ unmade. No production caller runs this module yet.
 """
 
 import math
+import re
 from datetime import datetime, timezone
 
 import refresh_selection_odds
@@ -116,6 +117,22 @@ def _book_as(verdict):
     return {}
 
 
+def _names_double_chance(value):
+    """True when a label names Double Chance across separators.
+
+    Family and market labels arrive from different engines and
+    sources, so spaces, hyphens, underscores and other separators
+    must not change the meaning. Word tokens are compared, which
+    also catches a family token carrying the words inside a
+    longer label, while unrelated words stay unmatched.
+    """
+    words = re.findall(r"[a-z0-9]+", str(value or "").lower())
+    if "doublechance" in words:
+        return True
+    return any(words[index:index + 2] == ["double", "chance"]
+               for index in range(len(words) - 1))
+
+
 def _is_double_chance(verdict):
     """True when family or market name says Double Chance.
 
@@ -123,11 +140,8 @@ def _is_double_chance(verdict):
     carries: a family label from another engine or source must
     not bypass the pending triple pricing decision.
     """
-    family = str(verdict.get("market_family") or "").strip().lower()
-    family = family.replace("-", "_").replace(" ", "_")
-    return family == "double_chance" or (
-        "double chance"
-        in str(verdict.get("market") or "").lower())
+    return (_names_double_chance(verdict.get("market_family"))
+            or _names_double_chance(verdict.get("market")))
 
 
 def _book_identity_mismatch(book, identity):
