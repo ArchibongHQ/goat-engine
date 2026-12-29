@@ -71,9 +71,16 @@ core plus one, closure plus sixteen, never a copied total.
 
 ## Blockers before wiring counts as proven
 
-- Reader marker producer: no selector code writes
-  endpoint_family_reads today, so context families would census
-  consumed zero and alarm by name until that producer lands.
+- Reader marker producer: built on the reader markers prep branch
+  stacked on this design. The selector stamps endpoint_family_reads
+  before any early return, context families only on identity
+  evidence inside the present value, decision and audit families
+  only on a lawful extracted vote, and the same extracted votes are
+  applied to legs so contribution rows name the exact named weight,
+  with the applied weight scaled only under the existing total cap.
+  It is branch only until the serial slot lands it, and
+  marker survival through merged board verdicts and the Arbiter
+  slim verdict still needs slot proof.
 - Cron stage order: saved job bodies do not run the re-attach stage
   or the census gate yet. Body changes go through the cron sync
   gates with readback, never a hand edit.
