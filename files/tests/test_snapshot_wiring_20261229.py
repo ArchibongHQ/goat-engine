@@ -323,9 +323,40 @@ class SnapshotWiringTest(unittest.TestCase):
                     "market_name": "Double Chance - 1UP",
                     "selection_desc": "Home or Draw",
                     "specifier": ""})
+        # The payload carries no 1UP market, so the exact
+        # market is also gone; the unruled variant must refuse
+        # first, never as an exact-market-gone exception.
         with self.assertRaises(SnapshotWiringError) as caught:
             self.inputs([row], self.dc_payload())
         self.assertIn("double_chance_variant_unruled",
+                      str(caught.exception))
+        self.assertNotIn("exact_market_gone",
+                         str(caught.exception))
+
+    def test_duplicate_outcome_description_refuses_by_name(self):
+        # Two prices for one outcome identity is ambiguous;
+        # last-match must never price the triple silently.
+        payloads = self.dc_payload(dc_outcomes=[
+            {"desc": "Home or Draw", "odds": 1.30},
+            {"desc": "Home or Draw", "odds": 1.45},
+            {"desc": "Home or Away", "odds": 1.22},
+            {"desc": "Draw or Away", "odds": 1.66},
+        ])
+        with self.assertRaises(SnapshotWiringError) as caught:
+            self.inputs([self.dc_verdict()], payloads)
+        self.assertIn("duplicate_outcome_description",
+                      str(caught.exception))
+        self.assertIn("Home or Draw", str(caught.exception))
+        # The partition market refuses the same way.
+        payloads = self.dc_payload(partition_outcomes=[
+            {"desc": "Home", "odds": 2.12},
+            {"desc": "Home", "odds": 2.40},
+            {"desc": "Draw", "odds": 3.81},
+            {"desc": "Away", "odds": 3.17},
+        ])
+        with self.assertRaises(SnapshotWiringError) as caught:
+            self.inputs([self.dc_verdict()], payloads)
+        self.assertIn("duplicate_outcome_description",
                       str(caught.exception))
 
     def test_bucket_id_no_selections_and_no_book_identity(self):
