@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 
@@ -339,7 +340,7 @@ def write_bundle(bundle, path):
 
 
 def read_bundle(path, expected_generation_id=None,
-                expected_source=None):
+                expected_source=None, expected_board_date=None):
     """Read and validate a bundle file, or refuse by name."""
     if not os.path.exists(path):
         raise RefreshBundleError("bundle_missing: %s" % path)
@@ -350,18 +351,18 @@ def read_bundle(path, expected_generation_id=None,
         raise RefreshBundleError(
             "bundle_unreadable: %s" % path) from error
     return validate_bundle(bundle, expected_generation_id,
-                           expected_source)
+                           expected_source, expected_board_date)
 
 
 def validate_bundle(bundle, expected_generation_id=None,
-                    expected_source=None):
+                    expected_source=None, expected_board_date=None):
     """Validate strictly; see _validate_bundle."""
     return _validate_bundle(bundle, expected_generation_id,
-                            expected_source)
+                            expected_source, expected_board_date)
 
 
 def _validate_bundle(bundle, expected_generation_id=None,
-                     expected_source=None,
+                     expected_source=None, expected_board_date=None,
                      allow_unproven_generation=False):
     """Validate an envelope dict against the reader contract.
 
@@ -382,6 +383,11 @@ def _validate_bundle(bundle, expected_generation_id=None,
         raise RefreshBundleError(
             "source_mixed: %r != expected %r"
             % (source, expected_source))
+    if expected_board_date is not None \
+            and bundle.get("board_date") != expected_board_date:
+        raise RefreshBundleError(
+            "board_date_mismatch: %r != expected %r"
+            % (bundle.get("board_date"), expected_board_date))
     generation = bundle.get("generation_id")
     if not isinstance(generation, str) or not generation.strip() \
             or bundle.get("generation_status") != "recorded":
@@ -523,16 +529,42 @@ def validate_freshness(bundle, event_ids, decision_time,
     }
 
 
+def _names_double_chance(value):
+    """True when a label names Double Chance across separators.
+
+    Same token shape as the snapshot wiring hardening: word
+    tokens are compared, so hyphens, underscores, slashes and
+    other separators, and the compact spelling, cannot change
+    the meaning, while unrelated words stay unmatched.
+    """
+    words = re.findall(r"[a-z0-9]+", str(value or "").lower())
+    if "doublechance" in words:
+        return True
+    return any(words[index:index + 2] == ["double", "chance"]
+               for index in range(len(words) - 1))
+
+
 def _is_double_chance(market):
     """Family label or market name says Double Chance."""
-    family = str(market.get("family") or "").strip().lower()
-    return family == "double_chance" \
-        or "double chance" in str(market.get("name") or "").lower()
+    return (_names_double_chance(market.get("family"))
+            or _names_double_chance(market.get("name")))
+
+
+def _is_double_chance_1up(market, market_name):
+    """True when a Double Chance label carries the 1UP variant."""
+    for value in (market.get("name"), market.get("family"),
+                  market_name):
+        compact = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+        if "1up" in compact:
+            return True
+    return False
 
 
 def price_identity(bundle, event_id, market_name, specifier,
                    outcome, decision_time,
-                   window_seconds=DEFAULT_WINDOW_SECONDS):
+                   window_seconds=DEFAULT_WINDOW_SECONDS, *,
+                   expected_generation_id, expected_source=None,
+                   expected_board_date=None):
     """Price one exact identity from a validated bundle.
 
     Returns the numeric odds recorded for market name,
@@ -541,9 +573,13 @@ def price_identity(bundle, event_id, market_name, specifier,
     fixture, and any freshness defect refuse by name. A Double
     Chance identity refuses while the pricing decision is
     open, and the 1UP variant refuses as unruled; this reader
-    computes no claim for either.
+    computes no claim for either. The caller must name the
+    expected generation from the independent record, and the
+    expected source and board date where it holds them, so a
+    foreign bundle refuses by name instead of pricing.
     """
-    validate_bundle(bundle)
+    validate_bundle(bundle, expected_generation_id,
+                    expected_source, expected_board_date)
     validate_freshness(bundle, [event_id], decision_time,
                        window_seconds)
     entry = bundle["fixtures"][event_id]
@@ -557,8 +593,8 @@ def price_identity(bundle, event_id, market_name, specifier,
             % (event_id, market_name, specifier))
     market = matches[0]
     if _is_double_chance(market) \
-            or "double chance" in str(market_name).lower():
-        if "1up" in str(market.get("name") or "").lower():
+            or _names_double_chance(market_name):
+        if _is_double_chance_1up(market, market_name):
             raise RefreshBundleError(
                 "double_chance_variant_unruled: %s %r"
                 % (event_id, market.get("name")))

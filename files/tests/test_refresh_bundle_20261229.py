@@ -102,7 +102,7 @@ class CollectorContractTest(unittest.TestCase):
         with self.assertRaisesRegex(
                 RefreshBundleError, "fixture_refused"):
             price_identity(doc, "sr:match:2", "Total Goals",
-                           "2.5", "Over", DECISION)
+                           "2.5", "Over", DECISION, expected_generation_id=GENERATION)
 
     def test_missing_and_unrequested_fixtures_refuse(self):
         with self.assertRaisesRegex(
@@ -225,13 +225,49 @@ class PricingContractTest(unittest.TestCase):
     def test_exact_identity_prices(self):
         self.assertEqual(
             price_identity(bundle(), "sr:match:1", "Total Goals",
-                           "2.5", "Over", DECISION), 1.95)
+                           "2.5", "Over", DECISION, expected_generation_id=GENERATION), 1.95)
+
+    def test_foreign_generation_source_board_date_refuse(self):
+        doc = bundle()
+        with self.assertRaisesRegex(
+                RefreshBundleError, "generation_mismatch"):
+            price_identity(doc, "sr:match:1", "Total Goals",
+                           "2.5", "Over", DECISION,
+                           expected_generation_id="gen-OTHER")
+        with self.assertRaisesRegex(
+                RefreshBundleError, "source_mixed"):
+            price_identity(doc, "sr:match:1", "Total Goals",
+                           "2.5", "Over", DECISION,
+                           expected_generation_id=GENERATION,
+                           expected_source="other_source")
+        with self.assertRaisesRegex(
+                RefreshBundleError, "board_date_mismatch"):
+            price_identity(doc, "sr:match:1", "Total Goals",
+                           "2.5", "Over", DECISION,
+                           expected_generation_id=GENERATION,
+                           expected_source=SOURCE,
+                           expected_board_date="2026-12-30")
+        # Matching expectations from the independent record price.
+        self.assertEqual(
+            price_identity(doc, "sr:match:1", "Total Goals",
+                           "2.5", "Over", DECISION,
+                           expected_generation_id=GENERATION,
+                           expected_source=SOURCE,
+                           expected_board_date="2026-12-29"), 1.95)
+        # A bundle built for another generation refuses against
+        # this board expectation, and vice versa.
+        foreign = bundle(generation_id="gen-OTHER")
+        with self.assertRaisesRegex(
+                RefreshBundleError, "generation_mismatch"):
+            price_identity(foreign, "sr:match:1", "Total Goals",
+                           "2.5", "Over", DECISION,
+                           expected_generation_id=GENERATION)
 
     def test_specifier_mismatch_is_market_gone(self):
         with self.assertRaisesRegex(
                 RefreshBundleError, "market_gone"):
             price_identity(bundle(), "sr:match:1", "Total Goals",
-                           "3.5", "Over", DECISION)
+                           "3.5", "Over", DECISION, expected_generation_id=GENERATION)
 
     def test_inactive_and_unusable_outcomes_refuse(self):
         market = {
@@ -243,14 +279,14 @@ class PricingContractTest(unittest.TestCase):
         with self.assertRaisesRegex(
                 RefreshBundleError, "outcome_inactive"):
             price_identity(doc, "sr:match:1", "Total Goals",
-                           "2.5", "Over", DECISION)
+                           "2.5", "Over", DECISION, expected_generation_id=GENERATION)
         market = dict(market, outcomes={"Over": 1.0, "Under": 1.85},
                       outcomes_inactive=[])
         doc = bundle({"sr:match:1": collected(markets=[market])})
         with self.assertRaisesRegex(
                 RefreshBundleError, "outcome_unusable"):
             price_identity(doc, "sr:match:1", "Total Goals",
-                           "2.5", "Over", DECISION)
+                           "2.5", "Over", DECISION, expected_generation_id=GENERATION)
 
     def test_suspended_market_refuses(self):
         market = dict(collected()["markets"][0], status=1)
@@ -258,19 +294,29 @@ class PricingContractTest(unittest.TestCase):
         with self.assertRaisesRegex(
                 RefreshBundleError, "market_status_suspended"):
             price_identity(doc, "sr:match:1", "Total Goals",
-                           "2.5", "Over", DECISION)
+                           "2.5", "Over", DECISION, expected_generation_id=GENERATION)
 
     def test_double_chance_refuses_while_decision_open(self):
         for market in (double_chance(),
                        double_chance(family="engine_label"),
-                       double_chance("1st Half - Double Chance")):
+                       double_chance("1st Half - Double Chance"),
+                       double_chance("Double-Chance"),
+                       double_chance("Double_Chance"),
+                       double_chance("Double/Chance"),
+                       double_chance("DoubleChance"),
+                       double_chance("Match Result",
+                                     family="engine-double-chance"),
+                       double_chance("Match Result",
+                                     family="double-chance"),
+                       double_chance("Match Result",
+                                     family="doublechance")):
             doc = bundle({"sr:match:1": collected(
                 markets=[market])})
             with self.assertRaisesRegex(
                     RefreshBundleError,
                     "double_chance_pricing_decision_pending"):
                 price_identity(doc, "sr:match:1", market["name"],
-                               "", "Home or Draw", DECISION)
+                               "", "Home or Draw", DECISION, expected_generation_id=GENERATION)
 
     def test_double_chance_1up_refuses_as_unruled(self):
         market = double_chance("Double Chance - 1UP")
@@ -283,7 +329,23 @@ class PricingContractTest(unittest.TestCase):
                 "double_chance_variant_unruled"):
             price_identity(doc, "sr:match:1",
                            "Double Chance - 1UP", "",
-                           "Home or Draw", DECISION)
+                           "Home or Draw", DECISION, expected_generation_id=GENERATION)
+
+
+    def test_double_chance_1up_separator_variant_unruled(self):
+        for market in (double_chance("Double-Chance-1UP"),
+                       double_chance("Double_Chance_1UP"),
+                       double_chance("DoubleChance 1UP"),
+                       double_chance("Match Result",
+                                     family="double-chance-1up")):
+            doc = bundle({"sr:match:1": collected(
+                markets=[market])})
+            with self.assertRaisesRegex(
+                    RefreshBundleError,
+                    "double_chance_variant_unruled"):
+                price_identity(doc, "sr:match:1", market["name"],
+                               "", "Home or Draw", DECISION,
+                               expected_generation_id=GENERATION)
 
 
 class FreshnessContractTest(unittest.TestCase):
