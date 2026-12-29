@@ -120,7 +120,18 @@ class SuiteLockNoticeTest(unittest.TestCase):
 
                 thread = threading.Thread(target=take_second)
                 thread.start()
-                time.sleep(0.6)
+                # Wait for the notice instead of assuming the
+                # thread is scheduled within a fixed sleep. Under
+                # the 29 Dec 2026 slot peak load of 11.29 the
+                # fixed 0.6 second sleep expired before the thread
+                # ran, so the notice list was still empty. The
+                # assertion is unchanged: exactly one queued
+                # notice while the first lock is still held, and
+                # a notice that never fires still fails here.
+                deadline = time.time() + 10
+                while notices != ["queued"] and \
+                        time.time() < deadline:
+                    time.sleep(0.05)
                 self.assertEqual(notices, ["queued"])
             thread.join(timeout=5)
             self.assertEqual(notices, ["queued", "acquired"])

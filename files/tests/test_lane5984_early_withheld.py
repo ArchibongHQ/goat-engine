@@ -78,6 +78,21 @@ class CandidatesPersistedEveryRun(unittest.TestCase):
         only_at = src.index('EARLY_CANDIDATES_ONLY')
         self.assertLess(dump_at, only_at)
 
+    def test_missing_live_market_is_named_not_a_crash(self):
+        # Suite red 29 Dec 2026: the every-run dump called
+        # pick_meta_from_label unguarded and the driver died when
+        # a priced label had no live market entry.
+        with open(os.path.join(FILES_DIR,
+                               "build_early_analysis.py")) as fh:
+            src = fh.read()
+        self.assertIn("market_missing", src)
+        self.assertIn("market_missing_reason", src)
+        self.assertIn("except ValueError", src)
+        # The fallback identity comes from label_to_book, the
+        # same identity the verdict binds, never a blank
+        # specifier invented for a line that carries one.
+        self.assertIn('label_to_book(b["label"])', src)
+
 
 class SparseSuiteCheckout(unittest.TestCase):
     def test_sparse_checkout_is_named(self):
