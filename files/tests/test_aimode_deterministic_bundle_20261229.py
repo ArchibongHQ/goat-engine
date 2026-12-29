@@ -1767,3 +1767,84 @@ class Wave2ShapeTest(unittest.TestCase):
         _r, _p, verdicts = self.verdicts(bundle)
         self.assertEqual(verdicts[key]["status"], "quarantined",
                          verdicts[key])
+
+    def test_rest_enriching_lineups_conflicts_named(self):
+        """Rest enriching stated lineups is judged with it.
+
+        Review of 18de43f8: stated lineups enriched with rest
+        days accepted even when the contributing rest entries
+        duplicated with different days (last wins), stated a
+        stale season, carried an unavailable marker, added a
+        wrong-team entry, or cited a bare source, while the
+        rest target quarantined by name. A days-rest figure
+        stated inside the lineups value was silently replaced
+        by the rest entry. Enrichment must never launder a
+        conflicting rest fact into an accepted lineups record.
+        """
+        src = "https://example.com/hull-leeds-news"
+        lineups = [
+            {"field": "lineups", "team": "Hull City",
+             "value": {"players": ["Keeper"]}, "source": src},
+            {"field": "lineups", "team": "Leeds United",
+             "value": {"players": ["Goalie"]}, "source": src}]
+        rest = [
+            {"field": "rest", "team": "Hull City",
+             "value": {"rest_days": 3}, "source": src},
+            {"field": "rest", "team": "Leeds United",
+             "value": {"rest_days": 3}, "source": src}]
+        key = "lineups_availability|sr:match:1"
+        # Clean enrichment still accepts, rest source travels
+        # with the figure it proves.
+        records, _p, verdicts = self.verdicts(
+            self._event_bundle(lineups + [
+                dict(rest[0],
+                     source="https://example.com/hull-rest"),
+                rest[1]]))
+        self.assertEqual(verdicts[key]["status"], "accepted",
+                         verdicts[key])
+        self.assertEqual(records[key]["home_days_rest"], 3)
+        self.assertIn("https://example.com/hull-rest",
+                      records[key]["source_urls"])
+        bad_rest_sets = (
+            # Duplicate home rest, different days: last wins.
+            rest + [{"field": "rest", "team": "Hull City",
+                     "value": {"rest_days": 9}, "source": src}],
+            # Stale season on the contributing rest entry.
+            [dict(rest[0], value={"rest_days": 3,
+                                  "season": "2025/26"}), rest[1]],
+            # Unavailable marker beside a stated rest value.
+            [dict(rest[0], status="unavailable"), rest[1]],
+            # Wrong-team rest entry beside the enriching pair.
+            rest + [{"field": "rest", "team": "Norwich City",
+                     "value": {"rest_days": 7}, "source": src}],
+            # Bare source proving the enriched figure.
+            [dict(rest[0], source="example.com"), rest[1]],
+            # League conflict on the contributing rest entry.
+            [dict(rest[0], league="Premier League"), rest[1]],
+        )
+        for bad_rest in bad_rest_sets:
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle(lineups + bad_rest))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", (bad_rest, verdicts[key]))
+        # Days rest stated inside the lineups value conflicts
+        # with the rest entry: named, never replaced.
+        own_days = [dict(lineups[0], value={"players": ["Keeper"],
+                                            "rest_days": 3}),
+                    lineups[1]]
+        clash = [dict(rest[0], value={"rest_days": 9}), rest[1]]
+        _r, _p, verdicts = self.verdicts(
+            self._event_bundle(own_days + clash))
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+        self.assertTrue(any("days_rest_conflict" in problem
+                            for problem in
+                            verdicts[key]["problems"]),
+                        verdicts[key])
+        # Agreeing own days accepts and is transcribed even
+        # with no rest entry for that side.
+        records, _p, verdicts = self.verdicts(
+            self._event_bundle(own_days + [rest[1]]))
+        self.assertEqual(verdicts[key]["status"], "accepted",
+                         verdicts[key])
+        self.assertEqual(records[key]["home_days_rest"], 3)
