@@ -1943,6 +1943,7 @@ def canonical_xg_names(rec):
             reasons.append("xg_name_conflict")
         mapped[canonical] = value
     kinds = []
+    kind_sources = []
     for name in ("xg_basis", "metric_kind", "basis"):
         token = _xg_kind_token(rec.get(name))
         # Free-text basis, such as a goals-scored sentence, is not
@@ -1950,6 +1951,7 @@ def canonical_xg_names(rec):
         if token is not None and (name != "basis" or token in (
                 "measured_xg", "goals_estimate", "unavailable")):
             kinds.append(token)
+            kind_sources.append(name)
     unavailable = False
     if not kinds:
         mapped["metric_kind"] = None
@@ -1970,6 +1972,11 @@ def canonical_xg_names(rec):
         # discarded into a closure.
         mapped["metric_kind"] = None
         reasons.append("metric_kind_mismatch")
+        if kind_sources == ["xg_basis"]:
+            # Lane 688 legacy template spelling keeps its named
+            # unavailable reason beside quarantine; canonical
+            # metric_kind unavailable never stamps closure.
+            reasons.append("basis_unavailable_named")
     elif kinds[0] == "goals_estimate" and not reasons and all(
             mapped[field] is None for field in (
                 "xg_for", "xg_against", "xg_for_total",

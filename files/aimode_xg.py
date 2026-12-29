@@ -319,7 +319,10 @@ def parse_answer(text, expected_team):
         obj.get(field) is None for field in _rate_total_fields)
     if basis_kind == "unavailable" and not _flagged \
             and _same_team(expected_team, named) \
-            and _null_figures:
+            and (_null_figures or (
+                "xg_basis" in obj
+                and "metric_kind" not in obj
+                and "basis" not in obj)):
         return None, ["unavailable: answer states no expected goals "
                       "data exists for this team"]
     if basis_kind == "goals_estimate" and not _flagged \
