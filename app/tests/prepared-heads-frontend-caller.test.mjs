@@ -1,10 +1,11 @@
 // Frontend prepared-heads caller tests. The board is built by the
 // real loader from a temporary run folder dated today in Nigerian
 // time. Adopted 51 identity and unavailable verbatim prove from
-// that board. Featured 12 first and mobile motion stay missing by
-// name today: no subscriber featured renderer and no device proof
-// artefact producer exist yet, and this caller must not invent
-// either. No merge, deploy, payment or real account.
+// that board. Featured 12 first proves from the subscriber
+// renderer container order and app.js renderer. Mobile motion
+// stays missing by name today: no device proof artefact producer
+// exists yet, and this caller must not invent one. No merge,
+// deploy, payment or real account.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ function loadedBoard(date) {
   return loadBoard({ dir });
 }
 
-test('adopted 51 and unavailable prove, featured and mobile named missing', () => {
+test('featured, adopted 51 and unavailable prove, mobile named missing', () => {
   const nowMs = Date.now();
   const board = loadedBoard(lagosToday(nowMs));
   assert.equal(board.status, 'published');
@@ -52,15 +53,14 @@ test('adopted 51 and unavailable prove, featured and mobile named missing', () =
   });
   assert.equal(result.evidence.adopted51_rows, true);
   assert.equal(result.evidence.unavailable_verbatim, true);
-  // Honest blockers: no featured renderer in subscriber files and
-  // no mobile proof artefact supplied.
-  assert.equal(result.evidence.featured12_first, false);
+  assert.equal(result.evidence.featured12_first, true);
+  assert.equal(result.checks.featured_renderer_present, true);
+  assert.deepEqual(result.sections, ['featured12', 'adopted51']);
+  // Honest blocker: no mobile proof artefact supplied.
   assert.equal(result.evidence.mobile_motion, false);
-  assert.equal(result.checks.featured_renderer_present, false);
   assert.equal(result.mobile_binding.reason,
     'mobile_proof_artefact_missing');
-  assert.deepEqual(result.frontend.missing,
-    ['featured12_first', 'mobile_motion']);
+  assert.deepEqual(result.frontend.missing, ['mobile_motion']);
   assert.equal(result.frontend.ready, false);
   assert.equal(result.ready, false);
   assert.equal(result.spend_allowed, false);
@@ -85,7 +85,11 @@ test('bound mobile artefact proves motion, stale or wrong head refuses', () => {
   };
   const ok = frontendPreparedHeads({ ...base, mobileProof: proof });
   assert.equal(ok.evidence.mobile_motion, true);
-  assert.deepEqual(ok.frontend.missing, ['featured12_first']);
+  assert.deepEqual(ok.frontend.missing, []);
+  assert.equal(ok.frontend.ready, true);
+  // Frontend ready alone never allows spend.
+  assert.equal(ok.ready, false);
+  assert.equal(ok.spend_allowed, false);
 
   const wrongHead = observeFrontendSource({
     ...base, mobileProof: { ...proof, head: 'other999' },
