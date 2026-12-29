@@ -415,3 +415,82 @@ test('no-semicolon class field leaks no featured proof', () => {
     assert.equal(parseFeaturedRenderer(`${code}\n${live}`), true, code);
   }
 });
+
+// Fresh-review neighbours of the no-semicolon field boundary: a
+// field initializer ending in a value parenthesis (call,
+// grouping, optional call, arrow-body call) still ends the
+// field, a U+2028 or U+2029 inside a block comment still
+// separates field from member, and in or instanceof after a
+// bare field is the next member name, not a continuation.
+test('paren field, comment terminator, keyword name leak nothing',
+  () => {
+    const shape = "function featured12Cards(f){} "
+      + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+      + "$('boardSlips').innerHTML='';";
+    const asyncMethod = `async m() { await /${shape}/.test(x); }`;
+    const asyncGen = `async *m() { yield /${shape}/.test(x); }`;
+    const staticBlock = `static { await /${shape}/.test(x); }`;
+    const cases = [
+      [`class A { x = f(1)\n ${asyncGen} }`,
+        'async generator after call initializer'],
+      [`class A { x = f(1)\n ${staticBlock} }`,
+        'static block after call initializer'],
+      [`class A { x = (1 + 2)\n ${asyncMethod} }`,
+        'async method after grouping initializer'],
+      [`class A { x = f?.(1)\n ${asyncMethod} }`,
+        'async method after optional call initializer'],
+      [`class A { x = a.b(1)\n ${asyncMethod} }`,
+        'async method after member call initializer'],
+      [`class A { x = new F(1)\n ${asyncMethod} }`,
+        'async method after new initializer'],
+      [`class A { x = (() => 1)()\n ${asyncMethod} }`,
+        'async method after IIFE initializer'],
+      [`class A { x = () => f(1)\n ${asyncMethod} }`,
+        'async method after arrow-body call initializer'],
+      [`class A { x = async () => f(1)\n ${asyncGen} }`,
+        'async generator after async arrow call initializer'],
+      [`class A { x = 1 /*\u2028*/ ${asyncMethod} }`,
+        'async method after U+2028 in block comment'],
+      [`class A { x = 1 /*\u2029*/ ${asyncMethod} }`,
+        'async method after U+2029 in block comment'],
+      [`class A { x /*\u2028*/ ${asyncMethod} }`,
+        'async method after bare field and comment terminator'],
+      [`class A { x\n async in() { await /${shape}/.test(x); } }`,
+        'async method named in after bare field'],
+      [`class A { x\n async instanceof() {`
+        + ` await /${shape}/.test(x); } }`,
+        'async method named instanceof after bare field'],
+      [`class A { x\n *in() { yield /${shape}/.test(x); } }`,
+        'generator method named in after bare field'],
+      [`class A { x\n async *instanceof() {`
+        + ` yield /${shape}/.test(x); } }`,
+        'async generator named instanceof after bare field'],
+    ];
+    for (const [code, label] of cases) {
+      assert.equal(parseFeaturedRenderer(code), false, label);
+    }
+    // Live controls: continuations after a call initializer and
+    // after an open initializer still prove true, and control
+    // and parameter parens keep their bodies readable beside
+    // the live shape, so restoration refuses no lawful code.
+    const live = 'function featured12Cards(f){return "";}\n'
+      + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+      + "$('boardSlips').innerHTML='';";
+    const controls = [
+      'class A { x = f(1)\n .b\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n instanceof B\n'
+        + ' async m() { const y = x / 2; } }',
+      'class A { x = f\n (1)\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n [b]\n async m() { const y = x / 2; } }',
+      'class A { x = a\n in b\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n async m() { const y = x / 2; } }',
+      'class A { async m(a) { if (a) { const y = x / 2; } } }',
+      'function g(a) { while (a) { const y = x / 2; break; } }',
+      'class A { x = 1 /* note */\n async m() {'
+        + ' const y = x / 2; } }',
+    ];
+    for (const code of controls) {
+      assert.equal(parseFeaturedRenderer(`${code}\n${live}`),
+        true, code);
+    }
+  });
