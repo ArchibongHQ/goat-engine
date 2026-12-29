@@ -26,7 +26,7 @@ RESULTS_OK = {
     "second_source_delta": {"confirmed": 40, "filled": 2, "disputed": 0},
     "missing": [],
 }
-AUTHORITY = "Peter 2026-12-29 historical scoring 2026-12-24"
+AUTHORITY = guard.AUTHORITY_REF
 
 
 def valid_bundle_bytes(scored_days=22, latest=HISTORICAL):
@@ -160,6 +160,38 @@ class HistoricalGuardTests(unittest.TestCase):
     def test_all_guards_pass_for_21_to_22(self):
         self.assertEqual(21, len(TRACKER_21))
         self.assertIsNone(self.block())
+
+    def test_authority_values_filled_one_run_24_dec_only(self):
+        auth = guard.HISTORICAL_AUTHORITY
+        self.assertEqual("Peter Archibong", auth["authorised_by"])
+        self.assertEqual("2026-12-29 10:44 WAT (Africa/Lagos)",
+                         auth["authorised_on"])
+        self.assertIn("Approve all recommended Peter gates",
+                      auth["approval_reference"])
+        self.assertEqual("2026-12-24", auth["scope_date"])
+        self.assertEqual(1, auth["runs_allowed"])
+        self.assertEqual((21, 22),
+                         (auth["tracker_before"], auth["tracker_after"]))
+        joined = " ".join(auth["conditions"])
+        self.assertIn("guard landed", joined)
+        self.assertIn("second source named", joined)
+        self.assertIn("idempotent", joined)
+
+    def test_loose_reference_does_not_spend_approval(self):
+        loose = "Peter 2026-12-29 historical scoring 2026-12-24"
+        self.assertIn("one run only",
+                      self.block(authority_ref=loose))
+
+    def test_filled_authority_does_not_cover_other_dates(self):
+        block = guard.historical_pre_block(
+            "2026-12-23", TODAY, TRACKER_21[:20], AUTHORITY)
+        self.assertIn("2026-12-24 only", block)
+
+    def test_tracker_must_stand_at_21_for_approved_run(self):
+        self.assertIn("21 to 22",
+                      self.block(tracker_days=TRACKER_21[:20],
+                                 bundle_bytes=valid_bundle_bytes(
+                                     scored_days=21)))
 
     def test_once_guard_upsert_second_run_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:

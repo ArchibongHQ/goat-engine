@@ -20,12 +20,43 @@ refuses unless every condition holds:
 
 The guard decides only. It scores nothing and writes nothing, except
 upsert_historical_day, which inserts once and never replaces.
+
+Peter filled the authority values on 29 Dec 2026 (see
+HISTORICAL_AUTHORITY below): one run for 24 Dec 2026 only, tracker
+21 to 22, and only after this guard has landed through its serial
+slot and the second source is named in the run record. The approval
+alone runs nothing. It does not authorise any other date, a second
+run, or a run from this unlanded branch.
 """
 import json
 import os
 import re
 import sys
 from datetime import date, timedelta
+
+# Peter authority, filled 29 Dec 2026. Scope is exactly one run.
+HISTORICAL_AUTHORITY = {
+    "authorised_by": "Peter Archibong",
+    "authorised_on": "2026-12-29 10:44 WAT (Africa/Lagos)",
+    "approval_reference": (
+        "Peter gates batch item 5, Peter exact words: "
+        "\"Approve all recommended Peter gates\""),
+    "scope_date": "2026-12-24",
+    "runs_allowed": 1,
+    "tracker_before": 21,
+    "tracker_after": 22,
+    "conditions": [
+        "guard landed through its serial slot before the run",
+        "second source named in the run record",
+        "once only and idempotent: a second run refuses and "
+        "changes nothing",
+    ],
+}
+# The exact --historical-authority value for the approved run.
+AUTHORITY_REF = (
+    "Peter Archibong 2026-12-29 10:44 WAT Peter gates batch item 5: "
+    "one historical scoring run for 2026-12-24 only, tracker 21 to "
+    "22, after guard landed slot and second source named")
 
 SECRET_RE = re.compile(
     r"(secret|password|passwd|credential|cookie|api[-_]?key|"
@@ -72,6 +103,26 @@ def historical_pre_block(date_iso, today_iso, tracker_days,
                 "needs Peter's named authority reference "
                 "(--historical-authority \"Peter ...\"); no actual "
                 "historical scoring run happens without it" % date_iso)
+    if date_iso == HISTORICAL_AUTHORITY["scope_date"]:
+        # The filled approval is exact: one run, this date, tracker
+        # 21 to 22. A looser reference does not spend it.
+        if authority != AUTHORITY_REF:
+            return ("Peter authority gate: %s is approved for one "
+                    "run only under the filled authority reference "
+                    "recorded 2026-12-29 10:44 WAT (Peter gates "
+                    "batch item 5); pass it exactly with "
+                    "--historical-authority" % date_iso)
+        if len(tracker_days or []) != \
+                HISTORICAL_AUTHORITY["tracker_before"]:
+            return ("Peter authority gate: the approved run moves "
+                    "the tracker from 21 to 22 scored days, but "
+                    "the tracker holds %d days, so %s waits for a "
+                    "fresh decision"
+                    % (len(tracker_days or []), date_iso))
+    elif authority == AUTHORITY_REF:
+        return ("Peter authority gate: the filled authority covers "
+                "2026-12-24 only, one run, tracker 21 to 22; it "
+                "does not authorise %s" % date_iso)
     return None
 
 
