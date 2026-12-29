@@ -865,28 +865,96 @@ function destructuringAssigns(text, name) {
 // proof, but a scope nothing can reach earns no proof at all.
 function functionRanges(code) {
   const ranges = [];
-  const params = '\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)';
-  const patterns = [
-    new RegExp(
+  // Parameter lists are scanned with a balance counter, never
+  // matched by a fixed-depth pattern, so a default value nested
+  // at any depth still records its scope. A scope with no range
+  // would be judged reachable top-level code, and dead code
+  // would earn proof. Masked literals carry no parentheses, so
+  // the counter sees only real delimiters.
+  const balancedClose = (open) => {
+    let depth = 0;
+    for (let i = open; i < code.length; i += 1) {
+      if (code[i] === '(') depth += 1;
+      else if (code[i] === ')') {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  };
+  const candidates = [];
+  const headPatterns = [
+    // Function declaration or expression, generator or not.
+    [0, new RegExp(
       '(?:async\\s+)?function\\s*\\*?\\s*'
-      + `([A-Za-z_$][\\w$]*)?\\s*${params}\\s*\\{`, 'g'),
-    new RegExp(`(?:${params}|[A-Za-z_$][\\w$]*)\\s*=>\\s*\\{`, 'g'),
-    new RegExp(
-      '(?:^|[{,;}])\\s*(?:static\\s+)?'
-      + '(?:(?:async\\s+)?\\*\\s*|async\\s+|(?:get|set)\\s+)?'
+      + '([A-Za-z_$][\\w$]*)?\\s*\\(', 'g')],
+    // Method. The separator before it may be a newline alone,
+    // because a class field needs no semicolon before the next
+    // method. An async generator may be written async*name with
+    // no space. A computed, private or string name records no
+    // name and fails closed.
+    [2, new RegExp(
+      '(?:^|[{,;}\\n])\\s*(?:static\\s+)?'
+      + '(?:(?:async\\s*)?\\*\\s*|async\\s+|(?:get|set)\\s+)?'
       + '(?:([A-Za-z_$][\\w$]*)|#[A-Za-z_$][\\w$]*'
       + "|'[^'\\n]*'|\"[^\"\\n]*\"|\\d+(?:\\.\\d+)?"
       + '|\\[(?:[^\\[\\]]|\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\])*\\])'
-      + `\\s*${params}\\s*\\{`, 'g'),
-    new RegExp(
-      `(?:${params}|[A-Za-z_$][\\w$]*)\\s*=>\\s*(?!\\{)`, 'g'),
+      + '\\s*\\(', 'g')],
   ];
+  for (const [kind, pattern] of headPatterns) {
+    for (const match of code.matchAll(pattern)) {
+      const open = match.index + match[0].length - 1;
+      const close = balancedClose(open);
+      if (close < 0) continue;
+      let body = close + 1;
+      while (body < code.length && /\s/.test(code[body])) body += 1;
+      if (code[body] !== '{') continue;
+      candidates.push({
+        kind, index: match.index, name: match[1] || null,
+        bodyStart: body + 1,
+      });
+    }
+  }
+  // Arrows: the parameter list, when parenthesised, is found by
+  // scanning backwards from the closing parenthesis, so nested
+  // defaults at any depth stay inside the scope.
+  for (const match of code.matchAll(/=>/g)) {
+    let beforeArrow = match.index - 1;
+    while (beforeArrow >= 0 && /\s/.test(code[beforeArrow])) {
+      beforeArrow -= 1;
+    }
+    let start = -1;
+    if (code[beforeArrow] === ')') {
+      let depth = 0;
+      for (let i = beforeArrow; i >= 0; i -= 1) {
+        if (code[i] === ')') depth += 1;
+        else if (code[i] === '(') {
+          depth -= 1;
+          if (depth === 0) { start = i; break; }
+        }
+      }
+    } else {
+      const name = /[A-Za-z_$][\w$]*$/
+        .exec(code.slice(0, beforeArrow + 1));
+      if (name) start = beforeArrow + 1 - name[0].length;
+    }
+    if (start < 0) continue;
+    let body = match.index + 2;
+    while (body < code.length && /\s/.test(code[body])) body += 1;
+    const expr = code[body] !== '{';
+    candidates.push({
+      kind: expr ? 3 : 1, index: start, name: null,
+      bodyStart: expr ? body : body + 1,
+    });
+  }
   const keywords = new Set([
     'if', 'for', 'while', 'switch', 'catch', 'with', 'return',
     'typeof', 'function', 'else', 'do',
   ]);
-  for (const [kind, pattern] of patterns.entries()) {
-    for (const match of code.matchAll(pattern)) {
+  for (const candidate of candidates) {
+    const { kind } = candidate;
+    const match = { index: candidate.index, 1: candidate.name };
+    {
       // A keyword name is a method only inside an object or
       // class body with a nameable owner. Elsewhere the same
       // spelling is a control statement, whose block runs with
@@ -896,7 +964,8 @@ function functionRanges(code) {
       if (kind === 2 && keywords.has(match[1]) && !ownerInfo) {
         continue;
       }
-      const bodyStart = match.index + match[0].length;
+      const headText = code.slice(match.index, candidate.bodyStart);
+      const bodyStart = candidate.bodyStart;
       let end = bodyStart;
       if (kind === 3) {
         // An expression body ends at the first top-level
@@ -961,21 +1030,21 @@ function functionRanges(code) {
         // called, only when the iterator is advanced, which
         // this proof never sees, so it earns nothing.
         generator: (kind === 0
-          && /^(?:async\s+)?function\s*\*/.test(match[0]))
+          && /^(?:async\s+)?function\s*\*/.test(headText))
           || (kind === 2 && new RegExp(
-            '(?:^|[{,;}])\\s*(?:static\\s+)?(?:async\\s+)?\\*\\s*'
-            + "(?:[A-Za-z_$#\\['\"])").test(match[0])),
+            '(?:^|[{,;}\\n])\\s*(?:static\\s+)?(?:async\\s*)?\\*\\s*'
+            + "(?:[A-Za-z_$#\\['\"])").test(headText)),
         declared,
         staticMethod: kind === 2
           && new RegExp(
-            '(?:^|[{,;}])\\s*static\\s+'
-            + '(?:async\\s+|get\\s+|set\\s+|\\*\\s*)?'
-            + "(?:[A-Za-z_$#\\['\"])").test(match[0])
-          && !/(?:^|[{,;}])\s*static\s*\(/.test(match[0]),
+            '(?:^|[{,;}\\n])\\s*static\\s+'
+            + '(?:async\\s*\\*\\s*|async\\s+|get\\s+|set\\s+|\\*\\s*)?'
+            + "(?:[A-Za-z_$#\\['\"])").test(headText)
+          && !/(?:^|[{,;}\n])\s*static\s*\(/.test(headText),
         accessor: kind === 2
           && new RegExp(
-            '(?:^|[{,;}])\\s*(?:static\\s+)?(?:get|set)\\s+'
-            + "(?:[A-Za-z_$#\\['\"])").test(match[0]),
+            '(?:^|[{,;}\\n])\\s*(?:static\\s+)?(?:get|set)\\s+'
+            + "(?:[A-Za-z_$#\\['\"])").test(headText),
         inline: kind !== 2 && /[(,?]\s*(?:async\s*)?$/.test(before),
         stored,
         exported: /(?:^|[;{}])\s*export\s+(?:default\s+)?(?:async\s*)?$/
@@ -1134,6 +1203,124 @@ function reachableRanges(code, ranges) {
             if (outsideRange(match.index)) return true;
           }
         }
+      }
+      // A write through a computed segment, an alias or the
+      // global object can replace the owner, an intermediate
+      // or the method itself, and the masked key or the alias
+      // name hides which one. Every such write before the
+      // reference refuses credit, wrong in the safe direction.
+      // An alias is a plain binding of a target prefix, a
+      // destructured field of an intermediate, or a chain of
+      // those; writing the remaining path, any computed
+      // segment, a delete or a reflective write through it
+      // counts as writing the target.
+      const computedSeg = '\\s*\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]';
+      const anySeg = `(?:${computedSeg}|\\s*\\.\\s*[A-Za-z_$][\\w$]*)`;
+      const writeTail = `(?:\\s*(?:${COMPOUND_OPS}|=(?![=>])`
+        + '|\\+\\+|--))';
+      const reflective = '\\b(?:Object\\s*\\.\\s*(?:assign'
+        + '|defineProperty|defineProperties)|Reflect\\s*\\.\\s*'
+        + '(?:set|defineProperty|deleteProperty))\\s*\\(\\s*';
+      const pathWrite = (base, suffix, computedOnly) => {
+        const tail = suffix
+          ? suffix.split('.').map((part) =>
+            `(?:\\s*\\.\\s*${esc(part)}|${computedSeg})`).join('')
+          : '';
+        const patterns = [
+          new RegExp(`(?:^|[^\\w$.])${base}${tail}`
+            + `${computedOnly ? '' : ''}${writeTail}`, 'g'),
+          new RegExp(`\\bdelete\\s+${base}${tail}\\b`, 'g'),
+          new RegExp(`${reflective}${base}(?:\\s*[,)])`, 'g'),
+        ];
+        if (!suffix) {
+          patterns.push(new RegExp(
+            `(?:^|[^\\w$.])${base}${computedSeg}${anySeg}*`
+            + writeTail, 'g'));
+          patterns.push(new RegExp(
+            `\\bdelete\\s+${base}${computedSeg}`, 'g'));
+        }
+        return patterns.some((pattern) =>
+          [...segment.matchAll(pattern)]
+            .some((match) => outsideRange(match.index)));
+      };
+      const fullTarget = targets[targets.length - 1];
+      // Writing any prefix of the remaining path replaces
+      // everything below it, so every prefix is checked.
+      const writeThrough = (base, suffix, aliasBase = false) => {
+        const parts = suffix ? suffix.split('.') : [];
+        for (let at = 0; at <= parts.length; at += 1) {
+          // Rebinding an alias name, including its own
+          // declaration, writes nothing on the target. Only a
+          // computed, delete or reflective write through the
+          // bare alias counts.
+          if (pathWrite(base, parts.slice(0, at).join('.'),
+            aliasBase && at === 0)) return true;
+        }
+        return false;
+      };
+      for (const target of targets) {
+        const base = target.split('.').map(esc)
+          .join('\\s*\\.\\s*');
+        // Computed intermediate: a computed segment anywhere
+        // on a path starting at a target prefix, ending in a
+        // write, may name the next segment or the method.
+        if (new RegExp(`(?:^|[^\\w$.])${base}${computedSeg}`
+          + `${anySeg}*${writeTail}`).test(segment)) return true;
+        if (new RegExp(`\\bdelete\\s+${base}${computedSeg}`)
+          .test(segment)) return true;
+        // Global object: globalThis, window, self, global or
+        // this holding the root, by name or by computed key.
+        for (const holder of ['globalThis', 'window', 'self',
+          'global', 'this']) {
+          if (writeThrough(`${holder}\\s*\\.\\s*${base}`,
+            fullTarget.slice(target.length).replace(/^\./, ''))) {
+            return true;
+          }
+          if (pathWrite(`${holder}${computedSeg}`, '', false)) {
+            return true;
+          }
+        }
+      }
+      // Aliases, collected from every binding before the
+      // reference and followed through chains.
+      const aliasOf = new Map();
+      const beforeRef = text.slice(0, index);
+      for (let pass = 0; pass < 4; pass += 1) {
+        const known = [...targets, ...aliasOf.keys()];
+        for (const source of known) {
+          const canonical = aliasOf.get(source) || source;
+          const sourcePath = source.split('.').map(esc)
+            .join('\\s*\\.\\s*');
+          const plain = new RegExp(
+            '(?:^|[^\\w$.])(?:const|let|var)?\\s*'
+            + `([A-Za-z_$][\\w$]*)\\s*=(?![=>])\\s*${sourcePath}`
+            + '\\s*(?=[;,)\\n])', 'g');
+          for (const match of beforeRef.matchAll(plain)) {
+            if (!aliasOf.has(match[1])
+              && !targets.includes(match[1])) {
+              aliasOf.set(match[1], canonical);
+            }
+          }
+          const parts = canonical.split('.');
+          if (parts.length < fullTarget.split('.').length) {
+            const field = fullTarget.split('.')[parts.length];
+            const destructured = new RegExp(
+              `\\{[^}]*\\b${esc(field)}\\s*:\\s*`
+              + '([A-Za-z_$][\\w$]*)[^}]*\\}\\s*=(?![=>])\\s*'
+              + `${sourcePath}\\b`, 'g');
+            for (const match of beforeRef.matchAll(destructured)) {
+              if (!aliasOf.has(match[1])) {
+                aliasOf.set(match[1],
+                  `${canonical}.${field}`);
+              }
+            }
+          }
+        }
+      }
+      for (const [alias, canonical] of aliasOf) {
+        const suffix = fullTarget.slice(canonical.length)
+          .replace(/^\./, '');
+        if (writeThrough(esc(alias), suffix, true)) return true;
       }
       const root = targets[0].split('.')[0];
       if (destructuringAssigns(segment, root)) return true;
