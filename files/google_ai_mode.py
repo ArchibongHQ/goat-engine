@@ -1957,9 +1957,19 @@ def canonical_xg_names(rec):
     elif len(set(kinds)) > 1:
         mapped["metric_kind"] = None
         reasons.append("xg_name_conflict")
-    elif kinds[0] == "unavailable":
+    elif kinds[0] == "unavailable" and not reasons and all(
+            mapped[field] is None for field in (
+                "xg_for", "xg_against", "xg_for_total",
+                "xg_against_total")):
         mapped["metric_kind"] = None
         unavailable = True
+    elif kinds[0] == "unavailable":
+        # Lane 6058: plain unavailable beside a stated figure
+        # or a judged spelling conflict quarantines, exactly
+        # as goals estimate does. The figure is never
+        # discarded into a closure.
+        mapped["metric_kind"] = None
+        reasons.append("metric_kind_mismatch")
     elif kinds[0] == "goals_estimate" and not reasons and all(
             mapped[field] is None for field in (
                 "xg_for", "xg_against", "xg_for_total",
@@ -2861,6 +2871,14 @@ def collect_xg(teams, structured_table, cache_path: Path,
                     break
                 route_validator_reasons = _xg_reason_list(_why, "")
                 validator_reasons.extend(route_validator_reasons)
+                if any("unavailable" not in reason.lower()
+                       for reason in route_validator_reasons):
+                    # Lane 6058: validator quarantine retracts
+                    # the phrase stamp taken before it spoke.
+                    unavailable_reasons = [
+                        reason for reason in unavailable_reasons
+                        if reason not in route_unavailable]
+                    route_unavailable = []
                 route_unavailable = list(dict.fromkeys(
                     route_unavailable
                     + _xg_explicit_unavailable_reasons(

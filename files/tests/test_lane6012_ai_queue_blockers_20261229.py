@@ -18,7 +18,9 @@ producers agree on a numeric string card average.
 import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -307,6 +309,40 @@ class ParserClosureGuards(unittest.TestCase):
             "not publicly available", None,
             ["wrong_team: answer named Leeds United"])
         self.assertEqual(out, [])
+
+
+
+
+class BoundaryCollectClosureGuards(unittest.TestCase):
+    """Lane 6058: boundary stated figure, collect validator stamp."""
+
+    def test_plain_unavailable_stated_figure_quarantines(self):
+        for over in ({"xg_for_per_match": 1.4},
+                     {"xg_for_total": 28.0}):
+            payload, why = google_ai_mode.validated_xg_record(
+                _xg_answer(metric_kind="unavailable", **over),
+                "Hull City", kickoff="2026-12-29",
+                expected_competition="Championship",
+                expected_season="2026-2027")
+            self.assertIsNone(payload)
+            self.assertFalse(
+                any("unavailable" in r for r in why), why)
+
+    def test_collect_validator_quarantine_retracts_stamp(self):
+        answer = _xg_answer(
+            metric_kind="measured_xg", xg_for_per_match=1.4,
+            xg_against_per_match=1.1, competition="Premier League",
+            note="away figure not publicly available")
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = google_ai_mode.collect_xg(
+                ["Hull City"], {}, Path(tmp) / "cache.json",
+                lambda query: json.dumps(answer), sleep_s=0,
+                sleep=lambda seconds: None,
+                team_scopes={"Hull City": ("Championship",
+                                           "2026-2027")},
+                date="2026-12-29")
+        self.assertNotIn(
+            "Hull City", stats.get("explicit_unavailable") or [])
 
 
 if __name__ == "__main__":
