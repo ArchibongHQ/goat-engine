@@ -9,6 +9,7 @@ Outputs: pass or fail only. No network, booking or cron change.
 Failure behaviour: a clean check on an empty, missing, duplicate or
 generation mismatched population fails this suite by name.
 """
+import hashlib
 import json
 import sys
 import tempfile
@@ -54,6 +55,12 @@ class EndpointCensusCallerTest(unittest.TestCase):
         if envelope:
             doc.update(envelope)
         write(self.folder, "verdicts.json", doc)
+        # Producer artefacts bound to the exact events bytes, as the
+        # unavailable-reasons producer writes them before census.
+        write(self.folder, "endpoint_unavailable_reasons.json", {})
+        raw = Path(self.folder, "events.json").read_bytes()
+        write(self.folder, "endpoint_unavailable_reasons_report.json",
+              {"events_sha256": hashlib.sha256(raw).hexdigest()})
 
     def test_missing_artefacts_refuse_and_write_nothing(self):
         result = caller.run_endpoint_census(self.folder)
@@ -193,6 +200,18 @@ class EndpointCensusCallerTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(any("fixture universe" in r
                             for r in result["refusals"]))
+
+    def test_stale_reasons_report_hash_refuses(self):
+        self.seed()
+        write(self.folder, "endpoint_unavailable_reasons_report.json",
+              {"events_sha256": "0" * 64})
+        result = caller.run_endpoint_census(
+            self.folder, expected_generation_id="gen-test-1")
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("events_sha256 mismatch" in r
+                            for r in result["refusals"]))
+        self.assertFalse(
+            Path(self.folder, "endpoint_consumption_census.json").exists())
 
     def test_malformed_unavailable_family_shape_refuses(self):
         self.seed()

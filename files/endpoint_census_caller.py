@@ -8,8 +8,10 @@ verdict gates. Arrival is not use: only reader markers and decision
 contribution rows count as consumed, exactly as the wrappers judge.
 
 Inputs: a run folder holding events.json and verdicts.json, an
-optional endpoint_unavailable_reasons.json mapping family to event
-identifier to a lawful reason code from that family closed list, and
+required endpoint_unavailable_reasons.json mapping family to event
+identifier to a lawful reason code from that family closed list, its
+producer report binding the reasons to the exact events.json bytes by
+sha256, and
 the expected generation identity from an independent record. The
 generation is derived from the verdict rows themselves, because the
 real verdicts envelope may carry no top level generation field, and
@@ -23,6 +25,7 @@ no codes, no cron body change. Wiring this caller into a saved job
 body is a separate slot with its own gates.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -70,6 +73,7 @@ EVENTS_NAME = "events.json"
 VERDICTS_NAME = "verdicts.json"
 COVERAGE_NAME = "restored_endpoint_coverage.json"
 UNAVAILABLE_NAME = "endpoint_unavailable_reasons.json"
+REPORT_NAME = "endpoint_unavailable_reasons_report.json"
 CENSUS_NAME = "endpoint_consumption_census.json"
 GENERATION_KEYS = ("generation_id", "board_generation_id",
                    "artefact_generation_id", "artifact_generation_id")
@@ -310,7 +314,25 @@ def run_endpoint_census(run_dir, expected_generation_id=None):
     coverage = _load_json(
         os.path.join(run_dir, COVERAGE_NAME), refusals, required=False)
     unavailable = _load_json(
-        os.path.join(run_dir, UNAVAILABLE_NAME), refusals, required=False)
+        os.path.join(run_dir, UNAVAILABLE_NAME), refusals)
+    report = _load_json(
+        os.path.join(run_dir, REPORT_NAME), refusals)
+    if isinstance(report, dict):
+        # Bind reasons to the exact events bytes the producer read.
+        # A stale or hand-written reasons file has no matching report
+        # hash and refuses by name instead of being consumed silently.
+        try:
+            with open(os.path.join(run_dir, EVENTS_NAME), "rb") as fh:
+                events_sha = hashlib.sha256(fh.read()).hexdigest()
+        except OSError:
+            events_sha = None
+        if report.get("events_sha256") != events_sha:
+            refusals.append(
+                "unavailable reasons report events_sha256 mismatch: "
+                "reasons are stale or hand-written, rerun the "
+                "unavailable-reasons producer on current events.json")
+    elif report is not None:
+        refusals.append("unavailable reasons report shape refused")
     if refusals:
         return {"ok": False, "refusals": refusals, "census": None}
     if not isinstance(events, list) or not events:
