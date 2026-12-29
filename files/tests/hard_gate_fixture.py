@@ -60,10 +60,19 @@ def write_ready_gate(folder, board_date="2026-12-01",
     Zero tasks with positive fixtures and no queries remaining,
     named by empty-pack provenance, exact producer stamp
     coverage and events digest, manifest identity agreeing.
+
+    One resolved board date and generation identity is stamped
+    on every board record already in the folder, verdicts and
+    slips included, beside the manifest and the gate record.
+    A manifest alone never creates identity for unstamped
+    artefacts, so a fixture that wrote only the manifest left
+    the producer stamp refused with the board generation
+    identity missing. The gate itself is unchanged.
     """
     os.makedirs(folder, exist_ok=True)
     manifest_path = os.path.join(folder, "board_generation.json")
     verdicts_path = os.path.join(folder, "verdicts.json")
+    verdicts = None
     if os.path.exists(verdicts_path):
         try:
             with open(verdicts_path) as handle:
@@ -73,16 +82,40 @@ def write_ready_gate(folder, board_date="2026-12-01",
                     "generation_id") or generation_id
                 board_date = verdicts.get("date") or board_date
         except (OSError, ValueError):
-            pass
+            verdicts = None
+    manifest = None
     if os.path.exists(manifest_path):
         try:
             with open(manifest_path) as handle:
                 manifest = json.load(handle)
-            generation_id = manifest.get(
-                "generation_id") or generation_id
-            board_date = manifest.get("run_date") or board_date
+            if isinstance(manifest, dict):
+                generation_id = manifest.get(
+                    "generation_id") or generation_id
+                board_date = manifest.get("run_date") or board_date
+            else:
+                manifest = None
         except (OSError, ValueError):
-            pass
+            manifest = None
+    # Stamp the resolved identity on the board records the
+    # producer stamp reads, so verdicts, slips, manifest and
+    # gate record all agree on date and generation.
+    if isinstance(verdicts, dict):
+        verdicts["generation_id"] = generation_id
+        verdicts["date"] = board_date
+        with open(verdicts_path, "w") as handle:
+            json.dump(verdicts, handle)
+    slips_path = os.path.join(folder, "slips.json")
+    if os.path.exists(slips_path):
+        try:
+            with open(slips_path) as handle:
+                slips = json.load(handle)
+        except (OSError, ValueError):
+            slips = None
+        if isinstance(slips, dict):
+            slips["generation_id"] = generation_id
+            slips["date"] = board_date
+            with open(slips_path, "w") as handle:
+                json.dump(slips, handle)
     events_raw = json.dumps(
         [present_event(event_id)], sort_keys=True).encode()
     with open(os.path.join(folder, events_name), "wb") as handle:
@@ -129,10 +162,11 @@ def write_ready_gate(folder, board_date="2026-12-01",
     with open(os.path.join(
             folder, "aimode_owner_answers.json"), "w") as handle:
         json.dump({}, handle)
-    if os.path.exists(manifest_path):
-        return
+    manifest_doc = dict(manifest) if isinstance(manifest, dict) else {}
+    manifest_doc.setdefault("schema", "board-generation-v1")
+    manifest_doc["generation_id"] = generation_id
+    manifest_doc["run_date"] = board_date
+    manifest_doc.setdefault("pass", "main")
+    manifest_doc.setdefault("state", "provisional")
     with open(manifest_path, "w") as handle:
-        json.dump({"schema": "board-generation-v1",
-                   "generation_id": generation_id,
-                   "run_date": board_date, "pass": "main",
-                   "state": "provisional"}, handle)
+        json.dump(manifest_doc, handle)
