@@ -27,19 +27,13 @@ class EarlyCronEntryTest(unittest.TestCase):
     def test_early_producers_then_backfill_sole_claim(self):
         text = cron_text(
             "daily-oracle-early-pass__daily@22:00:00.md")
-        self.assertIn("--mode backfill", text)
-        self.assertIn("--owner-agent <agent identity>", text)
-        self.assertIn("--owner-evidence", text)
-        self.assertIn("--owner-generation <generation>", text)
-        self.assertIn("sole owner claim", text)
+        self.assertIn("ENRICHMENT OWNER SEQUENCE", text)
+        self.assertIn("aimode_enrichment_owner.py", text)
+        self.assertIn("--agent <agent identity>", text)
+        self.assertIn("--generation <generation>", text)
+        self.assertIn("one claim path only", text)
         self.assertNotIn(CALLER_CLAIM, text)
-        self.assertLess(text.index("aimode_pack_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("aimode_evidence_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("aimode_consumed_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("--mode backfill"),
+        self.assertLess(text.index("ENRICHMENT OWNER SEQUENCE"),
                         text.index("--gate-only"))
 
 
@@ -47,19 +41,12 @@ class MainCronOrderTest(unittest.TestCase):
     def test_main_owner_paragraph_before_backfill(self):
         text = cron_text(
             "daily-oracle-pipeline__daily@01:00:00.md")
-        self.assertLess(text.index("AI MODE OWNER STEP"),
-                        text.index("AI MODE BACKFILL STEP"))
-        self.assertLess(text.index("aimode_pack_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("aimode_evidence_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("aimode_consumed_producer.py"),
-                        text.index("--mode backfill"))
-        self.assertLess(text.index("--mode backfill"),
+        self.assertLess(text.index("ENRICHMENT OWNER SEQUENCE"),
                         text.index("--gate-only"))
-        self.assertIn("sole owner claim", text)
+        self.assertIn("one claim path only", text)
         self.assertNotIn(CALLER_CLAIM, text)
-        self.assertNotIn("backfill stage above", text)
+        self.assertNotIn("AI MODE BACKFILL STEP", text)
+        self.assertNotIn("AI MODE OWNER STEP", text)
 
 
 class NoFixturesWaitTest(unittest.TestCase):

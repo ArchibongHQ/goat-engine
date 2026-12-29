@@ -17,12 +17,10 @@ EARLY_CRON = ROOT / "crons" / "daily" / "daily-oracle-early-pass__daily@22:00:00
 MANIFEST = ROOT / "files" / "gate_modules_manifest.json"
 
 CALLER_COMMAND = (
-    "python3 files/aimode_owner_caller.py --run-dir <run folder> "
+    "python3 files/aimode_enrichment_owner.py --run-dir <run folder> "
     "--date <board date> --generation <generation> "
     "--pack <run folder>/aimode_cloud_query_pack.json "
-    "--agent <agent identity> "
-    "--evidence <run folder>/aimode_owner_evidence.json "
-    "--consumed <run folder>/aimode_owner_consumed.json"
+    "--agent <agent identity>"
 )
 GATE_ONLY_COMMAND = (
     "python3 files/aimode_owner_caller.py --run-dir <run folder> --gate-only"
@@ -30,11 +28,11 @@ GATE_ONLY_COMMAND = (
 
 
 def owner_step(path):
-    """Return the AI MODE OWNER STEP paragraph from a cron body."""
+    """Return the enrichment owner sequence line from a cron body."""
     for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("AI MODE OWNER STEP"):
+        if "ENRICHMENT OWNER SEQUENCE" in line:
             return line
-    raise AssertionError(f"no AI MODE OWNER STEP in {path.name}")
+    raise AssertionError(f"no enrichment sequence in {path.name}")
 
 
 class CronCallerNamingTest(unittest.TestCase):
@@ -43,13 +41,13 @@ class CronCallerNamingTest(unittest.TestCase):
     def check_cron(self, path):
         step = owner_step(path)
         self.assertIn(CALLER_COMMAND, step)
-        self.assertIn(GATE_ONLY_COMMAND, step)
+        self.assertIn("one claim path only", step)
         # Exit code contract: ready, waiting, live lease held elsewhere.
-        self.assertIn("Exit 0", step)
+        self.assertIn("exit 0", step)
         self.assertIn("Exit 2", step)
         self.assertIn("Exit 3", step)
         # Nonzero stops analysis by name, never a silent pass.
-        self.assertIn("never a silent pass", step)
+        self.assertIn("never silent", step)
         # Agent-agnostic: identity is an argument, no product baked in.
         self.assertIn("--agent <agent identity>", step)
 
@@ -63,10 +61,10 @@ class CronCallerNamingTest(unittest.TestCase):
         for path in (PIPELINE_CRON, EARLY_CRON):
             step = owner_step(path)
             self.assertLess(
-                step.index(GATE_ONLY_COMMAND),
-                step.index("never a silent pass"),
+                step.index(CALLER_COMMAND),
+                step.index("never silent"),
             )
-            self.assertIn("before slimming", step)
+            self.assertIn("before batch split and analysis", step)
 
 
 class ManifestCallerNamingTest(unittest.TestCase):
@@ -89,9 +87,9 @@ class ManifestCallerNamingTest(unittest.TestCase):
         closure = manifest["import_closure"]
         unique = set(modules) | set(closure)
         self.assertEqual(len(unique), len(modules) + len(closure))
-        owner_notes = [n for n in manifest["notes"] if "acquisition owner" in n]
+        owner_notes = [n for n in manifest["notes"] if "enrichment restack" in n]
         self.assertEqual(len(owner_notes), 1)
-        self.assertIn("aimode_owner_caller.py", owner_notes[0])
+        self.assertIn("aimode_enrichment_owner.py", owner_notes[0])
         self.assertIn(
             f"{len(modules)} core plus {len(closure)} import closure "
             f"equals {len(unique)} unique names",

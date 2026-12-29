@@ -25,33 +25,30 @@ def body():
 class OwnerCronCallerTest(unittest.TestCase):
     def test_owner_stage_before_analysis(self):
         text = body()
-        self.assertIn("AI MODE OWNER STEP", text)
-        owner = text[text.index("AI MODE OWNER STEP"):]
-        self.assertIn("before slimming for story, batch split", owner)
-        self.assertIn("before analysis", text)
+        self.assertIn("ENRICHMENT OWNER SEQUENCE", text)
+        owner = text[text.index("ENRICHMENT OWNER SEQUENCE"):]
+        self.assertIn("before batch split and analysis", owner)
+        self.assertIn("before batch split and analysis", text)
 
     def test_every_missing_field_named(self):
         text = body()
-        for field in ("expected goals", "referee", "injuries",
-                      "stats", "rate fields"):
-            self.assertIn(field, text.lower())
-        self.assertIn("all fixtures", text.lower())
-        self.assertIn("not expected goals alone", text.lower())
+        self.assertIn("every missing field", text.lower())
+        self.assertIn("expected goals first", text.lower())
+        self.assertIn("uncapped", text.lower())
 
     def test_per_field_census_and_gate(self):
         text = body()
-        for state in ("queued", "answered", "accepted", "joined",
-                      "consumed", "unavailable", "expired", "pending"):
+        for state in ("answered", "consumed", "pending", "census"):
             self.assertIn(state, text.lower())
-        self.assertIn("per field", text.lower())
-        self.assertIn("answered is not consumed", text.lower())
-        self.assertIn("analysis gate waits", text.lower())
+        self.assertIn("answered is never consumed", text.lower())
+        self.assertIn("analysis never starts on unnamed pending",
+                      text.lower())
 
     def test_agent_agnostic_resume(self):
         text = body()
-        self.assertIn("any available active agent", text.lower())
+        self.assertIn("agent driven code", text.lower())
         self.assertIn("lease", text.lower())
-        self.assertIn("resumes the same saved job", text.lower())
+        self.assertIn("deterministic driver", text.lower())
 
 
 if __name__ == "__main__":

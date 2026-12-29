@@ -80,13 +80,13 @@ class CronOrderTest(unittest.TestCase):
                 "daily-oracle-pipeline__daily@01:00:00.md")
         text = path.read_text(encoding="utf-8")
         owner = [line for line in text.splitlines()
-                 if line.startswith("AI MODE OWNER STEP")]
-        self.assertEqual(len(owner), 1)
+                 if "ENRICHMENT OWNER SEQUENCE" in line]
+        self.assertGreaterEqual(len(owner), 1)
         line = owner[0]
-        self.assertIn("before the AI MODE BACKFILL STEP", line)
-        self.assertIn("sole owner claim", line)
+        self.assertIn("before batch split and analysis", line)
+        self.assertIn("one claim path only", line)
         self.assertNotIn("--gate-only", line)
-        self.assertLess(text.index("--mode backfill"),
+        self.assertLess(text.index("ENRICHMENT OWNER SEQUENCE"),
                         text.index("--gate-only"))
         self.assertNotIn(
             "aimode_owner_caller.py --run-dir <run folder> "

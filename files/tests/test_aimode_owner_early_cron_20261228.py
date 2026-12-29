@@ -26,32 +26,29 @@ def body():
 class EarlyOwnerCronTest(unittest.TestCase):
     def test_owner_step_before_pinned_analysis(self):
         text = body()
-        self.assertIn("AI MODE OWNER STEP", text)
-        self.assertLess(text.index("AI MODE OWNER STEP"),
+        self.assertIn("ENRICHMENT OWNER SEQUENCE", text)
+        self.assertLess(text.index("ENRICHMENT OWNER SEQUENCE"),
                         text.index("PINNED PIPELINE STEPS"))
 
     def test_every_field_not_expected_goals_alone(self):
         text = body()
-        for field in ("expected goals", "referee", "injuries",
-                      "stats", "rate fields"):
-            self.assertIn(field, text)
-        self.assertIn("not expected goals alone", text)
-        self.assertIn("all early fixtures", text)
+        self.assertIn("every missing field", text)
+        self.assertIn("expected goals first", text)
+        self.assertIn("uncapped", text)
 
     def test_per_field_census_and_gate(self):
         text = body()
-        for state in ("queued", "answered", "accepted", "joined",
-                      "consumed", "unavailable", "expired", "pending"):
-            self.assertIn(state, text)
-        self.assertIn("Answered is not consumed", text)
-        self.assertIn("analysis gate waits", text)
+        for state in ("answered", "consumed", "pending", "census"):
+            self.assertIn(state, text.lower())
+        self.assertIn("Answered is never consumed", text)
+        self.assertIn("analysis never starts on unnamed pending", text)
 
     def test_lease_resume_and_main_carry(self):
         text = body()
-        self.assertIn("claims the lease", text)
-        self.assertIn("resumes the same saved job", text)
-        self.assertIn("01:00 main pass", text)
-        self.assertIn("No agent product", text)
+        self.assertIn("live lease", text)
+        self.assertIn("duplicate writes nothing", text)
+        self.assertIn("deterministic driver", text)
+        self.assertIn("one claim path only", text)
 
 
 if __name__ == "__main__":

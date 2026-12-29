@@ -104,19 +104,13 @@ class CronEntryNamingTest(unittest.TestCase):
         path = (ROOT / "crons" / "daily" /
                 "daily-oracle-pipeline__daily@01:00:00.md")
         text = path.read_text(encoding="utf-8")
-        backfill = [line for line in text.splitlines()
-                    if line.startswith("AI MODE BACKFILL STEP")]
-        self.assertEqual(len(backfill), 1)
-        line = backfill[0]
-        self.assertIn("--owner-agent <agent identity>", line)
-        self.assertIn(
-            "--owner-evidence <run folder>/aimode_owner_evidence.json",
-            line)
-        self.assertIn("--owner-generation <generation>", line)
-        owner = [line for line in text.splitlines()
-                 if line.startswith("AI MODE OWNER STEP")]
-        self.assertEqual(len(owner), 1)
-        self.assertIn("same agent identity and generation", owner[0])
+        self.assertIn("ENRICHMENT OWNER SEQUENCE", text)
+        self.assertIn("aimode_enrichment_owner.py", text)
+        self.assertIn("--agent <agent identity>", text)
+        self.assertIn("--generation <generation>", text)
+        self.assertIn("one claim path only", text)
+        self.assertNotIn("AI MODE BACKFILL STEP", text)
+        self.assertNotIn("AI MODE OWNER STEP", text)
 
 
 if __name__ == "__main__":

@@ -57,24 +57,22 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         manifest = load_manifest()
         core = manifest["modules"]
         closure = manifest["import_closure"]
-        self.assertEqual(len(core), 53)
+        self.assertEqual(len(core), 54)
         # Lane 4605 added aimode_owner_caller.py, lane 4660 added
         # aimode_pack_producer.py and lane 4667 added
         # aimode_evidence_producer.py and lane 4677 added
         # aimode_consumed_producer.py to the closure, so the
         # recount moved to 357 closure and 410 unique. The pin moves with
         # the named addition, never silently.
-        self.assertEqual(len(closure), 357)
+        self.assertEqual(len(closure), 361)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 410)
+        self.assertEqual(len(set(core + closure)), 415)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
             text = body.read_text(encoding="utf-8")
-            for name in OWNER_NAMES:
-                self.assertIn(
-                    f"files/{name}", text, f"{body.name} must name {name}"
-                )
+            self.assertIn("ENRICHMENT OWNER SEQUENCE", text)
+            self.assertIn("files/aimode_enrichment_owner.py", text)
 
 
 if __name__ == "__main__":

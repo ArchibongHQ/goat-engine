@@ -26,7 +26,7 @@ class PinnedGateTest(unittest.TestCase):
         para = pinned_paragraph(
             "daily-oracle-pipeline__daily@01:00:00.md")
         self.assertIn(GATE, para)
-        self.assertLess(para.index("AI MODE BACKFILL STEP"),
+        self.assertLess(para.index("ENRICHMENT OWNER SEQUENCE"),
                         para.index(GATE))
         self.assertLess(para.index(GATE),
                         para.index("events_story.json"))
@@ -40,7 +40,7 @@ class PinnedGateTest(unittest.TestCase):
         para = pinned_paragraph(
             "daily-oracle-early-pass__daily@22:00:00.md")
         self.assertIn(GATE, para)
-        self.assertLess(para.index("backfill stage entry"),
+        self.assertLess(para.index("ENRICHMENT OWNER SEQUENCE"),
                         para.index(GATE))
         self.assertLess(para.index(GATE),
                         para.index("events_story.json"))
