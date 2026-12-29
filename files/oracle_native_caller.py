@@ -254,7 +254,11 @@ def make_booker_mint(bind, create_code=None):
     bind(leg) returns a selection record (or a tuple whose first
     item is one). A refused leg raises by name before create_code
     runs, so a partial slip is never minted and a leg is never
-    silently dropped. create_code defaults to the existing
+    silently dropped. A bind that raises is converted to the
+    same named refusal with a bounded reason, because no mint
+    request ran and the leg set stays retryable. create_code
+    exceptions are not converted: a code may exist, so they
+    stay ambiguous. create_code defaults to the existing
     book_slips_api.create_code at call time.
     """
     def mint(bound_legs, category):
@@ -264,7 +268,24 @@ def make_booker_mint(bind, create_code=None):
             creator = _booker.create_code
         selections = []
         for bound in bound_legs:
-            result = bind(bound)
+            try:
+                result = bind(bound)
+            except BindRefused:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                # Only the bind call is wrapped. Binding runs
+                # before any mint request, so a raised bind
+                # created no code and stays retryable by name.
+                # create_code below is never wrapped: its
+                # exceptions stay ambiguous in the caller.
+                raw = str(exc)
+                bounded = "".join(
+                    char for char in raw
+                    if char.isalnum() or char in " _-:;,.'()")[:160]
+                raise BindRefused(
+                    "booker bind raised for %s: %s; "
+                    "no code minted, retryable" % (
+                        category, bounded or "bind raised")) from exc
             if type(result) is tuple:
                 selection = result[0] if result else None
                 reason = result[1] if len(result) > 1 else None
@@ -746,6 +767,27 @@ def book_oracle_native_daily(run_dir, journal_path, bind,
             "decision": "native_population_unreadable",
             "reason": "oracle_native_categories.json unreadable: "
                       "%s; nothing booked" % type(exc).__name__,
+            "rows": [], "counts": {}, "minted": 0, "verified": 0,
+        }
+    # Generation stamp compare: a stale native artefact from an
+    # earlier board must never mint under a new board. When the
+    # current generation is known, the artefact stamp must match
+    # it exactly; an absent stamp is unproven and holds. A
+    # stamped artefact with no current generation to compare
+    # against holds too. Both absent is the legacy injected
+    # test shape and proceeds to the population checks below.
+    doc_generation = doc.get("generation_id") \
+        if type(doc) is dict else None
+    if (generation_id is not None
+            and doc_generation != generation_id) or (
+            generation_id is None and doc_generation is not None):
+        return {
+            "decision": "native_generation_mismatch",
+            "reason": "oracle_native_categories.json generation "
+                      "stamp %r does not match current board "
+                      "generation %r; stale native categories "
+                      "held, nothing booked" % (
+                          doc_generation, generation_id),
             "rows": [], "counts": {}, "minted": 0, "verified": 0,
         }
     entries = None
