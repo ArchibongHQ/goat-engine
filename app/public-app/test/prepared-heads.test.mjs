@@ -24,8 +24,15 @@ const fullSources = () => ({
   frontend: {
     sections: ['featured12', 'adopted51'],
     adopted_rows: 51,
-    mobile_motion: { mobile_proven: true, reduced_motion_respected: true },
-    unavailable_text: 'Not publicly available',
+    adopted_categories: Array.from({ length: 51 },
+      (_, i) => `adopted_${i + 1}`),
+    mobile_motion: {
+      mobile_proven: true, reduced_motion_respected: true,
+      head: 'abc1234', captured_at: '2026-12-29T12:00:00.000Z',
+      viewport_width: 390,
+    },
+    unavailable_text: 'Not publicly available: story.',
+    unavailable_missing_fields: ['story'],
   },
   backend: {
     health: {
