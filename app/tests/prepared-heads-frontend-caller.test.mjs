@@ -390,8 +390,9 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
   // A tab section hidden by an element rule earns its order
   // only when the showing rule and the router toggle that
   // activates it are both present; either alone still hides.
-  const tabHtml = '<section id="board"><div id="featured12"></div>'
-    + '<div id="boardSlips"></div></section>';
+  const tabHtml = '<main><section id="board">'
+    + '<div id="featured12"></div>'
+    + '<div id="boardSlips"></div></section></main>';
   const tabCss = 'section{display:none}section.on{display:block}';
   const router = "document.querySelectorAll('main section')"
     + ".forEach(s=>s.classList.toggle('on',s.id===h));";
@@ -403,6 +404,125 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
     tabHtml, 'section{display:none}', router), []);
   assert.deepEqual(parseRenderedSections(tabHtml, tabCss,
     "s.classList.toggle('open',s.id===h);"), []);
+});
+
+test('tab allowance, showing context and final assignment refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const router = "document.querySelectorAll('main section')"
+    + ".forEach(s=>s.classList.toggle('on',s.id===h));";
+  const tab = (attrs) => '<main><section id="board" ' + attrs + '>'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  // Inline hiding or aria-hidden on the tab ancestor cannot be
+  // removed by adding the on class, so the allowance refuses.
+  for (const attrs of [
+    'style="display:none"', 'style="opacity:0"',
+    'style="visibility:hidden"', 'aria-hidden="true"',
+    'aria-hidden=true',
+  ]) {
+    assert.deepEqual(
+      parseRenderedSections(tab(attrs), tabCss, router), [], attrs);
+  }
+  // The router toggle must be live masked code tied to a section
+  // id: comment, string, untied toggle and id-less section refuse.
+  assert.deepEqual(parseRenderedSections(tab(''), tabCss,
+    "// s.classList.toggle('on',s.id===h)"), []);
+  assert.deepEqual(parseRenderedSections(tab(''), tabCss,
+    'const dead = "s.classList.toggle(\'on\',s.id===h)";'), []);
+  assert.deepEqual(parseRenderedSections(tab(''), tabCss,
+    "document.body.classList.toggle('on',x.id===h);"), []);
+  assert.deepEqual(parseRenderedSections(
+    '<main><section><div id="featured12"></div>'
+    + '<div id="boardSlips"></div></section></main>',
+    tabCss, router), []);
+  assert.deepEqual(parseRenderedSections(
+    '<section id="board"><div id="featured12"></div>'
+    + '<div id="boardSlips"></div></section>', tabCss, router), []);
+  assert.deepEqual(parseRenderedSections(tab(''), tabCss, router),
+    ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(tab(''), tabCss,
+    "document.getElementById('board').classList.add('on');"),
+  ['featured12', 'adopted51']);
+
+  // A showing rule earns the section back only when its full
+  // selector context can match. A descendant or child showing
+  // rule whose ancestor compound matches nothing earns nothing,
+  // and neither does a conditional showing rule.
+  const plain = '<div id="featured12"></div>'
+    + '<div id="boardSlips"></div>';
+  assert.deepEqual(parseRenderedSections(plain,
+    '#featured12{display:none}.wrap #featured12{display:block}'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div class="wrap">' + plain + '</div>',
+    '#featured12{display:none}.wrap #featured12{display:block}'),
+  ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div class="wrap"><div><div id="featured12"></div></div>'
+    + '<div id="boardSlips"></div></div>',
+    '#featured12{display:none}.wrap>#featured12{display:block}'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(plain,
+    '#featured12{display:none}'
+    + '@media (max-width:1px){#featured12{display:block}}'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(plain,
+    '#featured12{display:none}'
+    + '@supports (display:block){#featured12{display:block}}'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(plain,
+    '#featured12{display:none}#featured12{display:block}'),
+  ['featured12', 'adopted51']);
+
+  // The renderer length guard must read the featured rows, not
+  // an unrelated array, in the defined renderer and in the rows
+  // branch callee alike.
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const slips = featured.slips; const other = [1];'
+    + " if (!other.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const other = [1];'
+    + " if (!other.length) return '';"
+    + ' return featured.slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featured12Cards(b.featured12)"
+    + " : 'No featured picks today';"), false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards({ slips }) {'
+    + " if (!slips.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  true);
+
+  // The final assignment in the scope stands: a later overwrite
+  // with an empty string withdraws featured and adopted proof,
+  // and a final good assignment still earns it.
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';"
+    + "$('featured12').innerHTML = '';"), false);
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = '';"
+    + "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';"), true);
+  assert.equal(adoptedRendererBound(
+    "$('boardSlips').innerHTML = slipCards(b.board51);"
+    + "$('boardSlips').innerHTML = '';"), false);
+  assert.equal(adoptedRendererBound(
+    "function load() { $('boardSlips').innerHTML = '';"
+    + " $('boardSlips').innerHTML = slipCards(b.board51); }"),
+  true);
+  assert.equal(adoptedRendererBound(
+    "function load() { $('boardSlips').innerHTML"
+    + ' = slipCards(b.board51);'
+    + " $('boardSlips').innerHTML = ''; }"), false);
 });
 
 test('producer exact categories match the board contract', () => {

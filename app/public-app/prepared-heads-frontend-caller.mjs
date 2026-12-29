@@ -86,7 +86,7 @@ const stripHtmlComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
 const CONTAINER_IDS = new Set(['featured12', 'featuredSlips', 'boardSlips']);
 const EMPTY_STATE_TEXT = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i;
 
-function maskJsLiterals(text) {
+function maskJsLiterals(text, preserved = new Set()) {
   const src = typeof text === 'string' ? text : '';
   let out = '';
   let i = 0;
@@ -115,8 +115,10 @@ function maskJsLiterals(text) {
         if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; }
         else { content += src[j]; j += 1; }
       }
-      if (CONTAINER_IDS.has(content)) out += ch + content + ch;
-      else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
+      if (CONTAINER_IDS.has(content) || preserved.has(content)
+        || /^[a-z][\w\s.#>~+[\]=*'-]*\bsection\b[\w\s.#>~+[\]=*'-]*$/i.test(content)) {
+        out += ch + content + ch;
+      } else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
       else out += ch + ch;
       i = j + 1;
       regexAllowed = false;
@@ -135,7 +137,7 @@ function maskJsLiterals(text) {
         j += 1;
       }
       if (!hasExpr) {
-        if (CONTAINER_IDS.has(content)) out += '`' + content + '`';
+        if (CONTAINER_IDS.has(content) || preserved.has(content)) out += '`' + content + '`';
         else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
         else out += '``';
         i = closed ? j + 1 : j;
@@ -352,32 +354,187 @@ function compoundSpecificity(compound) {
   return [ids, mids, elements];
 }
 
+// Split one selector into compounds and the combinators between
+// them, respecting attribute brackets and functional pseudo
+// parentheses. Whitespace is the descendant combinator.
+function splitSelector(selector) {
+  const compounds = [];
+  const combinators = [];
+  let current = '';
+  let depth = 0;
+  let quote = '';
+  const text = String(selector).trim();
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+    if (ch === '[' || ch === '(') depth += 1;
+    if (ch === ']' || ch === ')') depth -= 1;
+    if (depth === 0 && '>+~'.includes(ch)) {
+      if (current.trim()) compounds.push(current.trim());
+      combinators.push(ch);
+      current = '';
+      continue;
+    }
+    if (depth === 0 && /\s/.test(ch)) {
+      if (current.trim()) {
+        compounds.push(current.trim());
+        combinators.push(' ');
+        current = '';
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) compounds.push(current.trim());
+  // A combinator written with spaces around it records twice;
+  // keep the explicit one and drop the descendant marker.
+  const clean = [];
+  for (const comb of combinators) {
+    if (comb === ' ' && clean.length
+      && '>+~'.includes(clean[clean.length - 1])) continue;
+    if (comb !== ' ' && clean[clean.length - 1] === ' ') {
+      clean[clean.length - 1] = comb;
+      continue;
+    }
+    clean.push(comb);
+  }
+  return { compounds, combinators: clean.slice(0, compounds.length - 1) };
+}
+
+function selectorSpecificity(compounds) {
+  return compounds.reduce((total, compound) => {
+    const spec = compoundSpecificity(compound);
+    return [total[0] + spec[0], total[1] + spec[1],
+      total[2] + spec[2]];
+  }, [0, 0, 0]);
+}
+
+// Whether the full selector context can match this element under
+// these ancestors, outermost first. The last compound must match
+// the element, a child combinator must match the immediate
+// ancestor, and a descendant combinator must match some ancestor
+// above the compounds already placed. Sibling combinators cannot
+// be proven from ancestors alone and never match here, so a
+// showing rule that needs a sibling earns nothing.
+function selectorContextMatches(selector, tag, ancestors = []) {
+  const { compounds, combinators } = splitSelector(selector);
+  if (compounds.length === 0) return false;
+  if (!compoundMatchesElement(compounds[compounds.length - 1], tag)) {
+    return false;
+  }
+  let limit = ancestors.length;
+  for (let i = compounds.length - 2; i >= 0; i -= 1) {
+    const comb = combinators[i] || ' ';
+    if (comb === '+' || comb === '~') return false;
+    if (comb === '>') {
+      if (limit === 0
+        || !compoundMatchesElement(compounds[i], ancestors[limit - 1])) {
+        return false;
+      }
+      limit -= 1;
+      continue;
+    }
+    let found = -1;
+    for (let j = limit - 1; j >= 0; j -= 1) {
+      if (compoundMatchesElement(compounds[i], ancestors[j])) {
+        found = j;
+        break;
+      }
+    }
+    if (found < 0) return false;
+    limit = found;
+  }
+  return true;
+}
+
+// Stylesheet rules with their conditional context. A rule inside
+// a media, supports, container, layer or scope block is marked
+// conditional: its hiding declarations still fail closed, but
+// its showing declarations earn nothing, because this static
+// proof cannot show the condition applies. Font, keyframe and
+// page blocks carry no element rules and are skipped whole.
+function parseCssRules(css) {
+  const rules = [];
+  let order = 0;
+  const parseBlock = (text, conditional) => {
+    let i = 0;
+    while (i < text.length) {
+      let j = i;
+      let quote = '';
+      while (j < text.length) {
+        const ch = text[j];
+        if (quote) { if (ch === quote) quote = ''; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '{' || ch === ';') break;
+        j += 1;
+      }
+      if (j >= text.length) break;
+      if (text[j] === ';') { i = j + 1; continue; }
+      const prelude = text.slice(i, j).trim();
+      let depth = 1;
+      let k = j + 1;
+      quote = '';
+      while (k < text.length && depth > 0) {
+        const ch = text[k];
+        if (quote) { if (ch === quote) quote = ''; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '{') depth += 1;
+        else if (ch === '}') depth -= 1;
+        k += 1;
+      }
+      const body = text.slice(j + 1, depth === 0 ? k - 1 : k);
+      i = k;
+      if (!prelude) continue;
+      if (prelude.startsWith('@')) {
+        const name = (/^@([\w-]+)/.exec(prelude) || [])[1] || '';
+        if (['font-face', 'keyframes', '-webkit-keyframes', 'page',
+          'property', 'counter-style'].includes(name.toLowerCase())) {
+          continue;
+        }
+        parseBlock(body, true);
+        continue;
+      }
+      order += 1;
+      rules.push({ selectorText: prelude, body, conditional, order });
+    }
+  };
+  parseBlock(String(css || '').replace(/\/\*[\s\S]*?\*\//g, ''), false);
+  return rules;
+}
+
 // Stylesheet hiding for one element, cascade included: a rule
 // whose last compound selector can match it contributes its
-// hiding-relevant declarations, and per property the winning
-// declaration decides, !important first, then specificity, then
-// source order. So section{display:none} hides a section
-// container or ancestor, section.on{display:block} shows one
-// carrying the on class, and a later showing rule at equal or
-// higher specificity earns the section back. Descendant rules
-// such as '#featured12 .card' target the card, not the
-// container, because only the last compound is read. An inline
-// declaration beats the stylesheet unless the stylesheet rule
-// is !important.
-function stylesheetHides(css, tag, inline = new Map()) {
-  const rules = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+// hiding declarations, and per property the winning declaration
+// decides, !important first, then full-selector specificity,
+// then source order. A showing declaration counts only when the
+// full selector context can match this element under its
+// ancestors, the rule is not conditional, and the selector
+// carries no pseudo class this proof cannot evaluate, so
+// .wrap #featured12{display:block} earns nothing without a wrap
+// ancestor and a media-query showing rule earns nothing at all.
+// Hiding declarations keep failing closed on the last compound
+// alone. An inline declaration beats the stylesheet unless the
+// stylesheet rule is !important.
+function stylesheetHides(css, tag, inline = new Map(), ancestors = []) {
   const winners = new Map();
-  let order = 0;
-  for (const rule of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    order += 1;
-    const decls = hidingDeclarations(rule[2]);
+  for (const rule of parseCssRules(css)) {
+    const decls = hidingDeclarations(rule.body);
     if (decls.size === 0) continue;
-    for (const selector of rule[1].split(',')) {
-      const compounds = selector.trim().split(/[\s>+~]+/).filter(Boolean);
+    for (const selector of rule.selectorText.split(',')) {
+      const { compounds } = splitSelector(selector);
       const last = compounds[compounds.length - 1] || '';
       if (!last || !compoundMatchesElement(last, tag)) continue;
-      const spec = compoundSpecificity(last);
+      const context = selectorContextMatches(selector, tag, ancestors);
+      const pseudo = compounds.some((compound) => compound.includes(':'));
+      const spec = selectorSpecificity(compounds);
       for (const [prop, decl] of decls) {
+        const showing = !declarationHides(prop, decl.value);
+        if (showing && (rule.conditional || !context || pseudo)) continue;
         const prev = winners.get(prop);
         const wins = !prev
           || (decl.important && !prev.important)
@@ -385,8 +542,10 @@ function stylesheetHides(css, tag, inline = new Map()) {
             && (spec[0] > prev.spec[0]
               || (spec[0] === prev.spec[0] && spec[1] > prev.spec[1])
               || (spec[0] === prev.spec[0] && spec[1] === prev.spec[1]
-                && spec[2] >= prev.spec[2])));
-        if (wins) winners.set(prop, { ...decl, spec, order });
+                && (spec[2] > prev.spec[2]
+                  || (spec[2] === prev.spec[2]
+                    && rule.order >= prev.order)))));
+        if (wins) winners.set(prop, { ...decl, spec, order: rule.order });
       }
     }
   }
@@ -403,7 +562,7 @@ function stylesheetHides(css, tag, inline = new Map()) {
 // stylesheet. Used for the container and every ancestor, so
 // moving the hiding class, element rule or attribute one level
 // up earns nothing either. Attributes count unquoted alike.
-function tagHidden(tag, css) {
+function tagHidden(tag, css, ancestors = []) {
   const attrs = tagAttributes(tag);
   const classes = (attrs.get('class') || '')
     .split(/\s+/).filter(Boolean);
@@ -413,7 +572,7 @@ function tagHidden(tag, css) {
     || [...inline].some(([prop, decl]) =>
       declarationHides(prop, decl.value))
     || classes.some((name) => HIDDEN_CLASSES.has(name.toLowerCase()))
-    || stylesheetHides(css, tag, inline);
+    || stylesheetHides(css, tag, inline, ancestors);
 }
 
 const VOID_TAGS = new Set([
@@ -421,31 +580,66 @@ const VOID_TAGS = new Set([
   'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
+// The router toggle that activates one tab section, read from
+// masked live code so a comment or string earns nothing. It must
+// be tied to this section: either a direct lookup by this
+// section id adding or toggling the on class, or an iteration
+// over a section selector whose context can match this section
+// under its ancestors, toggling on by comparing each section id
+// to the route. An untied toggle elsewhere earns nothing.
+function routerToggleBound(js, tag, ancestors) {
+  const id = tagAttribute(tag, 'id');
+  if (!id) return false;
+  const code = maskJsLiterals(js, new Set(['on', id]));
+  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const direct = new RegExp(
+    `(?:\\$\\(\\s*['"]${esc}['"]\\s*\\)`
+    + `|getElementById\\(\\s*['"]${esc}['"]\\s*\\))`
+    + `[^;{}]{0,40}\\.classList\\.(?:toggle|add)\\(\\s*['"]on['"]`);
+  if (direct.test(code)) return true;
+  const iterate = new RegExp(
+    "querySelectorAll\\(\\s*['\"]([^'\"]*\\bsection\\b[^'\"]*)['\"]\\s*\\)"
+    + "\\s*\\.forEach\\(\\s*(?:function\\s*)?\\(?\\s*"
+    + "([A-Za-z_$][\\w$]*)\\s*(?:,[^)]*)?\\)?\\s*(?:=>)?\\s*\\{?\\s*"
+    + "\\2\\.classList\\.toggle\\(\\s*['\"]on['\"]\\s*,\\s*"
+    + "(?:\\2\\.id\\s*===|[^,)]*===\\s*\\2\\.id\\b)", 'g');
+  for (const match of code.matchAll(iterate)) {
+    if (selectorContextMatches(match[1], tag, ancestors)) return true;
+  }
+  return false;
+}
+
 // A tab section hidden by an element rule is not permanently
 // hidden when the stylesheet shows it under an added class and
 // the router code toggles that class onto the section whose id
 // matches the route: the board section is reachable at its
 // hash, and order inside it is real order. Without both the
-// showing rule and the toggle code, the ancestor hides as
-// usual. The container itself never gets this allowance.
-function ancestorActivatable(tag, css, js) {
+// showing rule and the tied toggle code, the ancestor hides as
+// usual. Inline hiding and aria-hidden refuse outright, because
+// adding the on class removes neither. The container itself
+// never gets this allowance.
+function ancestorActivatable(tag, css, js, ancestors = []) {
   if (tagName(tag) !== 'section' || !js) return false;
   const attrs = tagAttributes(tag);
-  if (attrs.has('hidden')
+  const inline = hidingDeclarations(attrs.get('style') || '');
+  if (!attrs.get('id')
+    || attrs.has('hidden')
+    || (attrs.get('aria-hidden') || '').toLowerCase() === 'true'
+    || [...inline].some(([prop, decl]) =>
+      declarationHides(prop, decl.value))
     || (attrs.get('class') || '').split(/\s+/)
       .some((name) => HIDDEN_CLASSES.has(name.toLowerCase()))) {
     return false;
   }
-  if (!stylesheetHides(css, tag)) return false;
+  if (!stylesheetHides(css, tag, inline, ancestors)) return false;
   const shown = tag.replace(/^(<section\b[^>]*?)\/?>$/i,
     (whole, open) => (attrs.has('class')
       ? open.replace(/class=(["'])([^"']*)\1/i,
         (m, q, value) => `class=${q}${value} on${q}`)
         .replace(/class=([^\s>"']+)/i, 'class="$1 on"')
       : `${open} class="on"`) + '>');
-  if (stylesheetHides(css, shown)) return false;
-  return /classList\.toggle\(\s*['"]on['"]\s*,[^)]*\.id\s*===/
-    .test(js);
+  if (stylesheetHides(css, shown, inline, ancestors)) return false;
+  return routerToggleBound(js, tag, ancestors);
 }
 
 function visibleContainerAt(html, idPattern, css, js = '') {
@@ -460,19 +654,21 @@ function visibleContainerAt(html, idPattern, css, js = '') {
       if (at >= 0) stack.length = at;
       continue;
     }
+    const ancestors = stack.map((entry) => entry.tag);
     const id = tagAttribute(tag, 'id');
     const section = tagAttribute(tag, 'data-section');
     if ((id && idRe.test(id)) || (section && idRe.test(section))) {
       const hiddenByAncestor = stack.some((entry) => entry.hidden);
-      return hiddenByAncestor || tagHidden(tag, css)
+      return hiddenByAncestor || tagHidden(tag, css, ancestors)
         ? -1 : match.index;
     }
     if (!VOID_TAGS.has(name) && match[3] !== '/') {
       stack.push({
         name,
+        tag,
         hidden: name === 'template'
-          || (tagHidden(tag, css)
-            && !ancestorActivatable(tag, css, js)),
+          || (tagHidden(tag, css, ancestors)
+            && !ancestorActivatable(tag, css, js, ancestors)),
       });
     }
   }
@@ -510,12 +706,52 @@ export function parseRenderedSections(html, css = '', js = '') {
   return sections;
 }
 
+// Function body ranges in masked code, so assignments can be
+// grouped by the execution scope that contains them. A later
+// assignment in the same scope overwrites an earlier one; an
+// assignment in a separate handler scope, such as the adopted
+// loading skeleton, does not overwrite the board render scope.
+// Cross-scope execution order cannot be proven statically and
+// stays a named limit of this proof.
+function functionRanges(code) {
+  const ranges = [];
+  const patterns = [
+    /function\s*[A-Za-z_$]*\s*\([^)]*\)\s*\{/g,
+    /(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of code.matchAll(pattern)) {
+      const start = match.index + match[0].length;
+      let depth = 1;
+      let end = start;
+      while (end < code.length && depth > 0) {
+        if (code[end] === '{') depth += 1;
+        else if (code[end] === '}') depth -= 1;
+        end += 1;
+      }
+      ranges.push({ start: match.index, end });
+    }
+  }
+  return ranges;
+}
+
 // Every right-hand side assigned into a named container, read
-// from masked code. Proof is judged on the assignment itself,
-// never on fragments elsewhere in the file: an empty-string
-// assignment beside an unrelated board read and a dead empty
-// label is not a renderer.
+// from masked code with its execution scope. Proof is judged on
+// the assignment itself, never on fragments elsewhere in the
+// file: an empty-string assignment beside an unrelated board
+// read and a dead empty label is not a renderer.
 function containerAssignments(code, ids) {
+  const ranges = functionRanges(code);
+  const scopeAt = (index) => {
+    let best = null;
+    for (const range of ranges) {
+      if (index >= range.start && index < range.end
+        && (!best || range.end - range.start < best.end - best.start)) {
+        best = range;
+      }
+    }
+    return best ? best.start : 0;
+  };
   const pattern = new RegExp(
     `(?:\\$\\(\\s*['"](?:${ids})['"]\\s*\\)`
     + `|getElementById\\(\\s*['"](?:${ids})['"]\\s*\\))`
@@ -534,30 +770,55 @@ function containerAssignments(code, ids) {
       } else if (ch === ';' && depth === 0) break;
       end += 1;
     }
-    sides.push(code.slice(start, end));
+    sides.push({ side: code.slice(start, end), scope: scopeAt(match.index) });
   }
   return sides;
 }
 
-// The body of a named function definition in masked code, or
-// null. The real featured renderer keeps its empty state inside
-// the renderer function, so that body is part of the proof.
-function functionBody(code, name) {
-  const pattern = new RegExp(
-    `(?:function\\s+${name}\\s*\\([^)]*\\)`
-    + `|(?:const|let|var)\\s+${name}\\s*=\\s*`
-    + `(?:function\\s*)?\\([^)]*\\)\\s*(?:=>)?)\\s*\\{`);
-  const match = pattern.exec(code);
-  if (!match) return null;
-  let depth = 1;
-  let end = match.index + match[0].length;
-  const start = end;
-  while (end < code.length && depth > 0) {
-    if (code[end] === '{') depth += 1;
-    else if (code[end] === '}') depth -= 1;
-    end += 1;
+// The final assignment into a container in each execution
+// scope. Only that assignment stands in its scope, so a good
+// assignment overwritten by an empty string in the same scope
+// earns nothing, for featured and adopted alike.
+function finalContainerAssignments(code, ids) {
+  const byScope = new Map();
+  for (const entry of containerAssignments(code, ids)) {
+    byScope.set(entry.scope, entry.side);
   }
-  return depth === 0 ? code.slice(start, end - 1) : null;
+  return [...byScope.values()];
+}
+
+// The definition of a named renderer in masked code: its body
+// and its first parameter, block or arrow expression alike, or
+// null when it is defined elsewhere. The parameter names the
+// featured rows inside the body, so the length guard and the
+// mapped rows can be tied to the argument the caller passes.
+function rendererDefinition(code, name) {
+  const block = new RegExp(
+    `(?:function\\s+${name}\\s*\\(([^)]*)\\)`
+    + `|(?:const|let|var)\\s+${name}\\s*=\\s*`
+    + `(?:function\\s*)?\\(([^)]*)\\)\\s*(?:=>)?)\\s*\\{`);
+  const match = block.exec(code);
+  if (match) {
+    let depth = 1;
+    let end = match.index + match[0].length;
+    const start = end;
+    while (end < code.length && depth > 0) {
+      if (code[end] === '{') depth += 1;
+      else if (code[end] === '}') depth -= 1;
+      end += 1;
+    }
+    if (depth !== 0) return null;
+    return { body: code.slice(start, end - 1), params: match[1] ?? match[2] ?? '' };
+  }
+  const arrow = new RegExp(
+    `(?:const|let|var)\\s+${name}\\s*=\\s*`
+    + `(?:\\(([^)]*)\\)|([A-Za-z_$][\\w$]*))\\s*=>\\s*([^;]+);`);
+  const arrowMatch = arrow.exec(code);
+  if (!arrowMatch) return null;
+  return {
+    body: `return ${arrowMatch[3]};`,
+    params: arrowMatch[1] ?? arrowMatch[2] ?? '',
+  };
 }
 
 // A call in the assigned expression whose argument reads the
@@ -607,20 +868,36 @@ function splitTernary(expr) {
   return null;
 }
 
-// What a length condition means: 'empty' when true means no
-// rows, 'rows' when true means rows exist, null when the
-// condition says neither plainly. Fragments such as a bare
-// length read beside an empty label prove no path at all.
-function lengthCondition(condition) {
+const normalizePath = (path) => String(path)
+  .replace(/\?\./g, '.').replace(/[\s()]/g, '');
+
+// What a length condition means and which path it reads: kind
+// 'empty' when true means no rows, 'rows' when true means rows
+// exist, null when the condition says neither plainly. The path
+// is returned so callers can tie the guard to the featured rows
+// being rendered instead of any array that happens to be near.
+function parseLengthCondition(condition) {
   const cond = String(condition).trim()
     .replace(/^\((.*)\)$/s, '$1').trim();
-  if (/^!\s*[\w$.]+\.length$/.test(cond)
-    || /^[\w$.]+\.length\s*===?\s*0$/.test(cond)
-    || /^[\w$.]+\.length\s*<\s*1$/.test(cond)) return 'empty';
-  if (/^[\w$.]+\.length$/.test(cond)
-    || /^[\w$.]+\.length\s*>\s*0$/.test(cond)
-    || /^[\w$.]+\.length\s*!==?\s*0$/.test(cond)) return 'rows';
+  const path = '([\\w$]+(?:\\?\\.[\\w$]+|\\.[\\w$]+)*)';
+  let match = new RegExp(`^!\\s*${path}\\.length$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*===?\\s*0$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*<=?\\s*0$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*<\\s*1$`).exec(cond);
+  if (match) return { kind: 'empty', path: normalizePath(match[1]) };
+  match = new RegExp(`^${path}\\.length$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*>\\s*0$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*!==?\\s*0$`).exec(cond)
+    || new RegExp(`^${path}\\.length\\s*>=\\s*1$`).exec(cond);
+  if (match) return { kind: 'rows', path: normalizePath(match[1]) };
   return null;
+}
+
+function lengthCondition(condition, tied = null) {
+  const parsed = parseLengthCondition(condition);
+  if (!parsed) return null;
+  if (tied && !tied.has(parsed.path)) return null;
+  return parsed.kind;
 }
 
 const EMPTY_LITERAL = "'featured12-empty'";
@@ -665,121 +942,205 @@ function bodyStatements(body) {
   return statements.map((stmt) => stmt.trim()).filter(Boolean);
 }
 
-// A defined renderer proves itself only by reachable paths:
-// the empty state returned on the empty path, and rows mapped
-// on the non-empty path. An early unconditional return makes
-// everything after it dead, so empty and map fragments sitting
-// there earn nothing, and an unconditional empty label beside
-// a conversion earns nothing either.
-function rendererBodyBound(body) {
-  if (!body) return false;
+// The row paths a renderer parameter names. The caller passes
+// the featured section, so the parameter itself, its slips and
+// its nested featured section are the featured rows; a
+// destructured slips or featured section names them directly.
+// Any other array in the body is unrelated and earns no path.
+function initialTiedPaths(params) {
+  const tied = new Set();
+  const first = String(params || '').split(',')[0].trim()
+    .replace(/^\.\.\./, '').split('=')[0].trim();
+  if (first.startsWith('{')) {
+    for (const part of first.replace(/^\{|\}$/g, '').split(',')) {
+      const local = part.split(':').pop().trim().split('=')[0].trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(local)) {
+        tied.add(local);
+        tied.add(`${local}.slips`);
+      }
+    }
+    return tied;
+  }
+  if (/^[A-Za-z_$][\w$]*$/.test(first)) {
+    for (const suffix of ['', '.slips', '.rows', '.items',
+      '.featured12', '.featured12.slips',
+      '.featuredSlips', '.featuredSlips.slips']) {
+      tied.add(first + suffix);
+    }
+  }
+  return tied;
+}
+
+// Whether an expression is one of the tied row paths, allowing
+// a fallback to an empty array and a filter or slice of the
+// rows, which keeps the guard and the map on the same rows.
+function isTiedExpression(expr, tied) {
+  let text = String(expr).trim().replace(/;\s*$/, '');
+  text = text.split(/\|\||\?\?/)[0].trim();
+  while (text.startsWith('(') && text.endsWith(')')) {
+    text = text.slice(1, -1).trim();
+  }
+  if (tied.has(normalizePath(text))) return true;
+  const derived = /^([\w$]+(?:\?\.\w+|\.\w+)*)\.(?:filter|slice)\s*\(/.exec(text);
+  return Boolean(derived && tied.has(normalizePath(derived[1])));
+}
+
+// A local alias of the tied rows joins the tied set, so
+// const slips = featured.slips keeps the guard and the map
+// tied to the featured rows through the alias.
+function learnAlias(stmt, tied) {
+  const destructured = /^(?:const|let|var)\s*\{([^}]*)\}\s*=\s*([\s\S]+?);?$/
+    .exec(stmt);
+  if (destructured && isTiedExpression(destructured[2], tied)) {
+    for (const part of destructured[1].split(',')) {
+      const local = part.split(':').pop().trim().split('=')[0].trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(local)) {
+        tied.add(local);
+        tied.add(`${local}.slips`);
+      }
+    }
+    return true;
+  }
+  const alias = /^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+?);?$/
+    .exec(stmt);
+  if (alias && isTiedExpression(alias[2], tied)) {
+    tied.add(alias[1]);
+    tied.add(`${alias[1]}.slips`);
+    return true;
+  }
+  return false;
+}
+
+// Whether an expression maps the tied rows themselves, not some
+// other array that happens to sit beside a featured word.
+function mapsTiedRows(expr, tied) {
+  for (const match of String(expr).matchAll(
+    /([\w$]+(?:\?\.\w+|\.\w+)*)\s*(?:\?\.)?\.map\s*\(/g)) {
+    if (tied.has(normalizePath(match[1]))) return true;
+  }
+  for (const match of String(expr).matchAll(/\(([^()]*)\)\.map\s*\(/g)) {
+    if (isTiedExpression(match[1], tied)) return true;
+  }
+  return false;
+}
+
+// A defined renderer proves itself only by reachable paths tied
+// to the featured rows: the empty state returned when those
+// rows are empty, and those rows mapped when they exist. A
+// guard on an unrelated array, an unproven guarded return that
+// could pre-empt either path, and dead fragments after an
+// unconditional return all earn nothing.
+function rendererBodyBound(definition) {
+  if (!definition) return false;
+  const tied = initialTiedPaths(definition.params);
   let emptyPath = false;
   let rowsPath = false;
-  for (const stmt of bodyStatements(body)) {
+  for (const stmt of bodyStatements(definition.body)) {
+    if (learnAlias(stmt, tied)) continue;
     const guarded = /^if\s*\(([^)]*)\)\s*\{?\s*return\b([\s\S]*)$/
       .exec(stmt);
     if (guarded) {
-      const kind = lengthCondition(guarded[1]);
+      const kind = lengthCondition(guarded[1], tied);
       if (kind === 'empty' && isEmptyBranch(guarded[2])) {
         emptyPath = true;
+        continue;
       }
-      if (kind === 'rows' && /\.map\s*\(/.test(guarded[2])) {
+      if (kind === 'rows' && mapsTiedRows(guarded[2], tied)
+        && !guarded[2].includes(EMPTY_LITERAL)) {
         rowsPath = true;
+        continue;
       }
-      continue;
+      return false;
     }
     if (/^return\b/.test(stmt)) {
       const expr = stmt.replace(/^return\b/, '').replace(/;\s*$/, '');
       const ternary = splitTernary(expr);
-      if (ternary && lengthCondition(ternary.condition)) {
-        const kind = lengthCondition(ternary.condition);
+      if (ternary && lengthCondition(ternary.condition, tied)) {
+        const kind = lengthCondition(ternary.condition, tied);
         const emptySide = kind === 'empty'
           ? ternary.whenTrue : ternary.whenFalse;
         const rowsSide = kind === 'empty'
           ? ternary.whenFalse : ternary.whenTrue;
         if (isEmptyBranch(emptySide)) emptyPath = true;
-        if (/\.map\s*\(/.test(rowsSide)) rowsPath = true;
-      } else if (/\.map\s*\(/.test(expr)
+        if (mapsTiedRows(rowsSide, tied)) rowsPath = true;
+      } else if (mapsTiedRows(expr, tied)
         && !expr.includes(EMPTY_LITERAL)) {
         rowsPath = true;
       } else if (isEmptyBranch(expr) && rowsPath) {
-        // Rows returned under a rows guard above; this plain
-        // empty return is the empty path.
         emptyPath = true;
       }
-      break; // unconditional return: the rest is dead code
+      break;
     }
   }
   return emptyPath && rowsPath;
 }
 
-// The body of the renderer a call names, block or arrow
-// expression alike, or null when it is defined elsewhere.
-function rendererBody(code, name) {
-  const block = functionBody(code, name);
-  if (block) return block;
-  const pattern = new RegExp(
-    `(?:const|let|var)\\s+${name}\\s*=\\s*`
-    + `\\([^)]*\\)\\s*=>\\s*([^;]+);`);
-  const match = pattern.exec(code);
-  return match ? `return ${match[1]};` : null;
-}
-
-// The rows side of an assignment: a render call taking the
-// featured section, or the section rows mapped in place. When
-// the callee is defined in this file its body must render rows
-// on a reachable path; a known text conversion never does.
+// The rows side of an assignment: the featured rows mapped in
+// place, or a render call taking the featured section. When the
+// callee is defined in this file its reachable paths must map
+// the tied rows without an unrelated guard pre-empting them; a
+// known text conversion never does.
 function isRowsBranch(expr, code) {
-  if (/\.map\s*\(/.test(expr)
-    && /\b\w+\.(?:featured12|featuredSlips)\b/.test(expr)) return true;
+  const featuredPaths = new Set();
+  for (const match of String(expr).matchAll(
+    /\b([A-Za-z_$][\w$]*\.(?:featured12|featuredSlips)(?:\.slips)?)\b/g)) {
+    featuredPaths.add(match[1]);
+  }
+  if (mapsTiedRows(expr, featuredPaths)) return true;
   const callee = renderCall(expr, 'featured12|featuredSlips');
   if (!callee || NON_RENDERERS.has(callee)) return false;
-  const body = rendererBody(code, callee);
-  if (!body) return true; // defined elsewhere, named limit
-  for (const stmt of bodyStatements(body)) {
+  const definition = rendererDefinition(code, callee);
+  if (!definition) return true;
+  if (rendererBodyBound(definition)) return true;
+  const tied = initialTiedPaths(definition.params);
+  for (const stmt of bodyStatements(definition.body)) {
+    if (learnAlias(stmt, tied)) continue;
     const guarded = /^if\s*\(([^)]*)\)\s*\{?\s*return\b([\s\S]*)$/
       .exec(stmt);
     if (guarded) {
-      if (lengthCondition(guarded[1]) === 'rows'
-        && /\.map\s*\(/.test(guarded[2])) return true;
-      continue;
+      const kind = lengthCondition(guarded[1], tied);
+      if (kind === 'empty' && isEmptyBranch(guarded[2])) continue;
+      if (kind === 'rows' && mapsTiedRows(guarded[2], tied)) return true;
+      return false;
     }
     if (/^return\b/.test(stmt)) {
-      const ternary = splitTernary(
-        stmt.replace(/^return\b/, '').replace(/;\s*$/, ''));
-      if (ternary && lengthCondition(ternary.condition)) {
-        const rowsSide = lengthCondition(ternary.condition) === 'rows'
+      const expr2 = stmt.replace(/^return\b/, '').replace(/;\s*$/, '');
+      const ternary = splitTernary(expr2);
+      if (ternary && lengthCondition(ternary.condition, tied)) {
+        const rowsSide = lengthCondition(ternary.condition, tied) === 'rows'
           ? ternary.whenTrue : ternary.whenFalse;
-        return /\.map\s*\(/.test(rowsSide);
+        return mapsTiedRows(rowsSide, tied);
       }
-      return /\.map\s*\(/.test(stmt)
-        && !stmt.includes(EMPTY_LITERAL);
+      return mapsTiedRows(expr2, tied)
+        && !expr2.includes(EMPTY_LITERAL);
     }
   }
   return false;
 }
 
-// A renderer is bound only when rows render on the non-empty
-// path and the named empty state shows on the empty path and
-// nowhere else: either the assignment itself is a length
-// ternary with the render call on the rows side and the empty
-// state on the empty side, or it plainly calls a defined
-// renderer whose reachable paths do both. A conversion beside
-// an unconditional empty label, fragments assembled inside the
-// assignment, and dead code after an early return earn nothing.
+// A renderer is bound only when the final assignment in its
+// scope renders rows on the non-empty path and shows the named
+// empty state on the empty path and nowhere else: either the
+// assignment itself is a length ternary on the featured rows
+// with the render call on the rows side and the empty state on
+// the empty side, or it plainly calls a defined renderer whose
+// reachable tied paths do both. A conversion beside an
+// unconditional empty label, a guard on an unrelated array,
+// dead code after an early return, and a later overwrite in the
+// same scope all earn nothing.
 export function featuredRendererBound(js) {
   const code = maskJsLiterals(js);
-  return containerAssignments(code, 'featured12|featuredSlips')
+  return finalContainerAssignments(code, 'featured12|featuredSlips')
     .some((side) => {
       const ternary = splitTernary(side);
       if (ternary) {
-        if (!/\b\w+\.(?:featured12|featuredSlips)\b/
-          .test(ternary.condition)) return false;
-        const kind = lengthCondition(ternary.condition);
-        if (!kind) return false;
-        const emptySide = kind === 'empty'
+        const parsed = parseLengthCondition(ternary.condition);
+        if (!parsed
+          || !/^[A-Za-z_$][\w$]*\.(?:featured12|featuredSlips)(?:\.slips)?$/
+            .test(parsed.path)) return false;
+        const emptySide = parsed.kind === 'empty'
           ? ternary.whenTrue : ternary.whenFalse;
-        const rowsSide = kind === 'empty'
+        const rowsSide = parsed.kind === 'empty'
           ? ternary.whenFalse : ternary.whenTrue;
         return isEmptyBranch(emptySide)
           && isRowsBranch(rowsSide, code);
@@ -787,18 +1148,22 @@ export function featuredRendererBound(js) {
       if (side.includes(EMPTY_LITERAL)) return false;
       const callee = renderCall(side, 'featured12|featuredSlips');
       if (!callee || NON_RENDERERS.has(callee)) return false;
-      return rendererBodyBound(rendererBody(code, callee));
+      return rendererBodyBound(rendererDefinition(code, callee));
     });
 }
 
-// The adopted renderer is bound only when the assignment into
-// the board slips container itself renders the board51 rows
-// through a call taking them. A conditional empty string beside
-// a bare board51 word earns nothing.
+// The adopted renderer is bound only when the final assignment
+// in a scope into the board slips container itself renders the
+// board51 rows through a call taking them. A conditional empty
+// string beside a bare board51 word, and a later overwrite in
+// the same scope, earn nothing.
 export function adoptedRendererBound(js) {
   const code = maskJsLiterals(js);
-  return containerAssignments(code, 'boardSlips')
-    .some((side) => Boolean(renderCall(side, 'board51')));
+  return finalContainerAssignments(code, 'boardSlips')
+    .some((side) => {
+      const callee = renderCall(side, 'board51');
+      return Boolean(callee) && !NON_RENDERERS.has(callee);
+    });
 }
 
 // Observe the subscriber files on disk. Featured proof needs the
