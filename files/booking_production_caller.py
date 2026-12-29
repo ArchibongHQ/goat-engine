@@ -16,11 +16,15 @@ it beside the loop.
 This prep module therefore ships check mode only:
 
 - It loads the real run-folder artefacts the slot will book:
-  slips.json for GOAT entries and oracle_native_categories.json
-  for Oracle native entries.
+  slips.json for GOAT entries, oracle_native_categories.json
+  for Oracle native entries, and verdicts.json for the Arbiter
+  signed finals and acquired fixture universe.
 - It runs book_board with no mint and no reload seam, so the
   enrichment census gate, the signed-final guard and the seam
-  checks all run and refuse by name with zero side effects.
+  checks all run and refuse by name with zero side effects. An
+  empty or malformed population, an absent signed-final
+  artefact, and every other refusal exit nonzero from the
+  command line; a refused check never reads as success.
 - It never mints a code, sends a message, writes a journal or
   places a stake. The --book flag refuses by name until the
   serial slot wires the bind adapter and removes the old loop.
@@ -37,9 +41,10 @@ Slot wiring, in order, when Peter's queue reaches it:
    gate composition, journal lock, booking log and codes merge.
    One journal path, shared, so intent and ambiguous records
    from either era block duplicate mints.
-3. Feed signed finals from the Arbiter verdicts and acquired
-   fixture ids from the acquisition record, so the guard and
-   the census bind to the same generation.
+3. Signed finals and the acquired fixture universe already
+   load from verdicts.json in check mode; keep that binding
+   when the mint seam is wired, so the guard and the census
+   bind to the same generation.
 4. Send through send_board_once only after booking rows carry
    reload-verified codes and SportyBet links, then reconcile
    delivery receipts against delivery_ledger before any resend
@@ -58,6 +63,8 @@ import booking_delivery_caller as caller
 
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
+VERDICTS_NAME = "verdicts.json"
+PRINT_ONLY_NATIVE = frozenset({"NONSENIOR", "TOP39_PRICE_ONLY"})
 JOURNAL_NAME = "booking_journal.json"
 
 BOOK_REFUSAL = (
@@ -122,12 +129,123 @@ def load_native_entries(run_dir):
     doc = _load_json(run_dir, NATIVE_NAME)
     entries = None
     if type(doc) is dict:
-        entries = doc.get("entries") or doc.get("categories")
+        if "entries" in doc and "categories" in doc:
+            raise ArtefactRefused(
+                "%s carries both entries and categories; one "
+                "recorded shape must win by name, nothing booked"
+                % NATIVE_NAME)
+        entries = doc.get("entries") if "entries" in doc \
+            else doc.get("categories")
     if type(entries) is not list:
         raise ArtefactRefused(
             "%s carries no entries list; nothing booked"
             % NATIVE_NAME)
     return entries, None
+
+
+def _is_signed_final(row):
+    """Arbiter signed-final stamp, mirroring leg_parity."""
+    if type(row) is not dict:
+        return False
+    if row.get("arbiter_final") is True:
+        return True
+    if row.get("arbiter_final") is False:
+        return False
+    return row.get("source") == "arbiter_final"
+
+
+def load_signed_final_inputs(run_dir, *, board_date=None,
+                             generation_id=None):
+    """Signed finals and acquired ids from verdicts.json.
+
+    Output: (signed_finals, acquired_event_ids, blocker). An
+    absent, unreadable, unbound or final-free artefact returns
+    a named blocker instead of letting the guard pass
+    vacuously or silently skip.
+    """
+    path = os.path.join(run_dir, VERDICTS_NAME)
+    if not os.path.exists(path):
+        return None, None, (
+            "%s absent in the run folder; signed-final guard "
+            "cannot run, nothing booked" % VERDICTS_NAME)
+    try:
+        doc = _load_json(run_dir, VERDICTS_NAME)
+    except ArtefactRefused as exc:
+        return None, None, str(exc)
+    rows = None
+    acquired = None
+    if type(doc) is list:
+        rows = doc
+    elif type(doc) is dict:
+        for key, expected in (("board_date", board_date),
+                              ("generation_id", generation_id)):
+            recorded = doc.get(key)
+            if recorded and expected and recorded != expected:
+                return None, None, (
+                    "%s %s does not match the requested board; "
+                    "signed-final guard refused, nothing booked"
+                    % (VERDICTS_NAME, key))
+        rows = doc.get("verdicts")
+        universe = doc.get("fixture_universe_event_ids")
+        if type(universe) is list:
+            acquired = [row for row in universe
+                        if type(row) is str and row.strip()]
+    if type(rows) is not list:
+        return None, None, (
+            "%s carries no verdicts list; signed-final guard "
+            "cannot run, nothing booked" % VERDICTS_NAME)
+    if not any(_is_signed_final(row) for row in rows):
+        return None, None, (
+            "%s carries no Arbiter signed finals; the guard "
+            "never passes vacuously, nothing booked"
+            % VERDICTS_NAME)
+    return rows, acquired, None
+
+
+def _population_problems(goat_entries, native_entries):
+    """Named refusals for an empty or unmintable population.
+
+    Check mode must refuse these by name itself: book_board
+    seam checks skip entries that could not mint, and the
+    booking loops then raise on the missing seam instead of
+    returning a refusal record.
+    """
+    problems = []
+    mintable = 0
+    for label, entries in (("GOAT", goat_entries),
+                           ("Oracle native", native_entries)):
+        for index, entry in enumerate(entries):
+            where = "%s entry %d" % (label, index)
+            if type(entry) is not dict:
+                problems.append(
+                    "%s is not a record; check refused, "
+                    "nothing booked" % where)
+                continue
+            legs = entry.get("legs")
+            if label == "Oracle native" and entry.get(
+                    "category") in PRINT_ONLY_NATIVE:
+                continue
+            if type(legs) not in (list, tuple) or not legs:
+                problems.append(
+                    "%s carries no legs; check refused, "
+                    "nothing booked" % where)
+                continue
+            if any(type(leg) is not dict for leg in legs):
+                problems.append(
+                    "%s carries a leg that is not a record; "
+                    "check refused, nothing booked" % where)
+                continue
+            mintable += 1
+    if not goat_entries and not native_entries:
+        problems.append(
+            "booking population is empty: slips.json carries "
+            "no GOAT entries and no Oracle native population "
+            "was supplied; check refused, nothing booked")
+    elif not mintable and not problems:
+        problems.append(
+            "booking population carries no mintable entry; "
+            "check refused, nothing booked")
+    return problems
 
 
 def check_production_booking(run_dir, *, board_date, generation_id,
@@ -144,6 +262,33 @@ def check_production_booking(run_dir, *, board_date, generation_id,
     goat_entries = load_goat_entries(run_dir)
     native_entries, native_blocker = load_native_entries(run_dir)
     journal_path = os.path.join(run_dir, JOURNAL_NAME)
+    signed_blocker = None
+    if signed_finals is None:
+        signed_finals, loaded_acquired, signed_blocker = \
+            load_signed_final_inputs(
+                run_dir, board_date=board_date,
+                generation_id=generation_id)
+        if acquired_event_ids is None:
+            acquired_event_ids = loaded_acquired
+    problems = _population_problems(goat_entries, native_entries)
+    if signed_blocker:
+        problems.append(signed_blocker)
+    if problems:
+        return {
+            "mode": "check",
+            "board_date": board_date,
+            "generation_id": generation_id,
+            "goat_entries": len(goat_entries),
+            "native_entries": len(native_entries),
+            "native_blocker": native_blocker,
+            "signed_finals": len(signed_finals or []),
+            "journal_path": journal_path,
+            "minted": 0,
+            "verified": 0,
+            "refused": True,
+            "reasons": problems,
+            "report": None,
+        }
     result = caller.book_board(
         run_dir, board_date=board_date,
         generation_id=generation_id,
@@ -160,6 +305,7 @@ def check_production_booking(run_dir, *, board_date, generation_id,
         "goat_entries": len(goat_entries),
         "native_entries": len(native_entries),
         "native_blocker": native_blocker,
+        "signed_finals": len(signed_finals or []),
         "journal_path": journal_path,
         "minted": result.get("minted", 0),
         "verified": result.get("verified", 0),
@@ -194,10 +340,12 @@ def main(argv=None):
     print(json.dumps(
         {key: plan[key] for key in (
             "mode", "board_date", "generation_id", "goat_entries",
-            "native_entries", "native_blocker", "minted",
+            "native_entries", "native_blocker", "signed_finals",
+            "minted",
             "verified", "refused", "reasons")},
         indent=2, sort_keys=True))
-    return 0 if plan["minted"] == 0 else 2
+    return 2 if (plan["refused"] or plan["native_blocker"]
+                 or plan["minted"] != 0) else 0
 
 
 if __name__ == "__main__":
