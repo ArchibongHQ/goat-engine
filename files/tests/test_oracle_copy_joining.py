@@ -48,6 +48,8 @@ class CopiedOutputDecisionTest(unittest.TestCase):
         context = {"gemini_odds_gap_fill": {
             "status": "present",
             "source": records["gemini_odds_gap_fill"][0]["source"],
+            "retrieved_at": records["gemini_odds_gap_fill"][0][
+                "retrieved_at"],
             "value": records["gemini_odds_gap_fill"][0]["value"]}}
         votes = decision_sources.votes_from_context(context)
         self.assertTrue(votes)
