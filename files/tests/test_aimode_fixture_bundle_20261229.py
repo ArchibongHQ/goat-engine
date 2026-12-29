@@ -27,20 +27,20 @@ BUNDLE = {"event_id": "sr:match:1", "records": {
         "season": "2026/27", "matches_sample": 23,
         "xg_for_per_match": 1.31, "xg_against_per_match": 1.42,
         "xg_for_total": 30.13, "xg_against_total": 32.66,
-        "xg_basis": "expected_goals", "as_of": "2026-12-29",
+        "xg_basis": "expected_goals", "as_of": "2026-12-28",
         "source_urls": ["https://www.fotmob.com/teams/hull-city"]},
     "corners_for_against|leeds united|championship|": {
         "team": "Leeds United", "competition": "Championship",
         "season": "2026/27", "matches_sample": None,
         "for_per_match": None, "against_per_match": None,
-        "basis": "unavailable", "as_of": "2026-12-29",
+        "basis": "unavailable", "as_of": "2026-12-28",
         "source_urls": []},
     "referee_injuries|sr:match:1": {
         "status": "measured", "season": "2026/27",
         "referee": "Example Referee",
         "referee_yellow_cards_per_match": 4.1,
         "home_unavailable": [], "away_unavailable": [],
-        "as_of": "2026-12-29",
+        "as_of": "2026-12-28",
         "source_urls": ["https://www.soccerway.com/matches/example"]}}}
 
 
