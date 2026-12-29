@@ -10,7 +10,7 @@ const REQ = {
   admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
   frontend: ['featured12_first', 'adopted51_rows', 'mobile_motion', 'unavailable_verbatim'],
   backend: ['api_health', 'auth_session', 'persistence', 'board_pipeline'],
-  user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings'],
+  user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'],
   user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
 };
 const fullSources = () => ({
@@ -56,6 +56,7 @@ const fullSources = () => ({
   },
   user_dashboard: {
     tier_fence: { enforced: true },
+    featured12: { tier_fence_enforced: true },
     feeling_lucky_channel: 'whatsapp',
     history_rows: [{ kind: 'board' }],
     settings: { persisted: true },

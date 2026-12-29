@@ -63,9 +63,11 @@ test('signed payload allowlist carries featured 12, hostile stripped', () => {
     if (place === 'codes') raw.codes.featured12 = featuredRaw;
     if (place === 'verdicts') raw.verdicts.featured12 = featuredRaw;
     const clean = sanitizeBoardPayload(raw);
-    const featured = place === 'top' ? clean.featured12
-      : place === 'codes' ? clean.codes.featured12
-        : clean.verdicts.featured12;
+    // One canonical copy at the top level, whichever place the
+    // input carried it in; nested copies never ride along.
+    const featured = clean.featured12;
+    assert.equal(clean.codes.featured12, undefined, place);
+    assert.equal(clean.verdicts.featured12, undefined, place);
     assert.equal(featured.slips.length, 12, place);
     assert.equal(featured.slips[0].code, 'ABC123', place);
     assert.match(featured.slips[0].loadUrl,
@@ -165,4 +167,84 @@ test('tier read model carries featured paid, empty named free', () => {
   assert.equal(free.featured12.reason, 'free_trial_summary');
   assert.ok(free.featured12.slips.every(
     (x) => x.code === null && x.legs.length === 0));
+});
+
+const featuredWithCode = (code) => ({ slips: [
+  { key: 'single_pick', status: 'BOOKED', booking_code: code,
+    combined_odds: 1.9,
+    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+      specifier: '1.5', bookie_odds: 1.9 }] },
+] });
+
+test('conflicting featured copies resolve to one canonical code', () => {
+  const raw = payload({ featured12: featuredWithCode('CODE33') });
+  raw.codes.featured12 = featuredWithCode('CODE11');
+  raw.verdicts.featured12 = featuredWithCode('CODE22');
+  const clean = sanitizeBoardPayload(raw);
+  assert.equal(clean.featured12.slips[0].code, 'CODE33');
+  assert.equal(clean.codes.featured12, undefined);
+  assert.equal(clean.verdicts.featured12, undefined);
+  const paid = tierReadModel(
+    { ...raw, selections: [] }, 'jjc', { now: NOW.toISOString() });
+  assert.equal(paid.featured12.slips[0].code, 'CODE33');
+});
+
+test('empty featured container never shadows a booked copy', () => {
+  const raw = payload({ featured12: {} });
+  raw.codes.featured12 = featuredWithCode('CODE11');
+  const clean = sanitizeBoardPayload(raw);
+  assert.equal(clean.featured12.slips[0].code, 'CODE11');
+  const raw2 = payload({ featured12: { slips: [] } });
+  raw2.verdicts.featured12 = featuredWithCode('CODE22');
+  assert.equal(sanitizeBoardPayload(raw2).featured12.slips[0].code,
+    'CODE22');
+});
+
+test('dashboard service fences hand-made withheld and free boards', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dash-featured-fence-'));
+  try {
+    const db = createLocalDb({ path: join(dir, 'db.json') });
+    db.data.users.push({ id: 'u1', email: 'local@example.invalid',
+      createdAt: NOW.toISOString(), legalVersion: null, settings: {} });
+    db.save();
+    const hostile = { status: 'withheld', date: DATE, slips: [],
+      fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0,
+        bookedSlips: 0 },
+      featured12: { slips: [
+        { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
+          booking_code: 'LUCKY1',
+          sportybet_link: 'https://evil.example/LUCKY1',
+          legs: [{ fixture: 'E v F', market: 'Over',
+            bookie_odds: 2 }] },
+        { key: 'single_pick', status: 'BOOKED',
+          booking_code: 'ABC123',
+          legs: [{ fixture: 'A v B', market: 'Over',
+            bookie_odds: 1.9 }] },
+      ] } };
+    for (const tier of ['free-trial', 'jjc']) {
+      const dashboard = createDashboard({ db,
+        payments: { entitlementFor: () => ({ tier }) },
+        now: () => NOW.getTime(), boardFor: () => hostile });
+      const view = dashboard.get('u1');
+      const text = JSON.stringify(view.featured12)
+        + JSON.stringify(view.reports.featured12);
+      assert.equal(text.includes('LUCKY1'), false, tier);
+      assert.equal(text.includes('ABC123'), false, tier);
+      assert.equal(text.includes('evil.example'), false, tier);
+      assert.ok(view.featured12.slips.every(
+        (x) => x.code === null && x.legs.length === 0), tier);
+    }
+    // Published board served to free trial is emptied by name too,
+    // even when the provider hands the raw featured view through.
+    const published = { ...hostile, status: 'published' };
+    const freeDash = createDashboard({ db,
+      payments: { entitlementFor: () => ({ tier: 'free-trial' }) },
+      now: () => NOW.getTime(), boardFor: () => published });
+    const freeView = freeDash.get('u1');
+    assert.equal(freeView.featured12.reason, 'free_trial_summary');
+    assert.ok(freeView.featured12.slips.every(
+      (x) => x.code === null && x.legs.length === 0));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
