@@ -538,9 +538,14 @@ def _names_double_chance(value):
     the meaning, while unrelated words stay unmatched.
     """
     words = re.findall(r"[a-z0-9]+", str(value or "").lower())
-    if "doublechance" in words:
+    # The compact 1UP spelling glues the variant marker onto the
+    # label with no separator, so it tokenises as one word or as
+    # chance1up; naming it here keeps that shape refusing as the
+    # unruled variant instead of pricing as an ordinary market.
+    if "doublechance" in words or "doublechance1up" in words:
         return True
-    return any(words[index:index + 2] == ["double", "chance"]
+    return any(words[index:index + 2]
+               in (["double", "chance"], ["double", "chance1up"])
                for index in range(len(words) - 1))
 
 
@@ -578,6 +583,16 @@ def price_identity(bundle, event_id, market_name, specifier,
     expected source and board date where it holds them, so a
     foreign bundle refuses by name instead of pricing.
     """
+    # A required keyword alone does not bind the call: an explicit
+    # None, blank or non-string expectation is how a caller holding
+    # an unproven generation would call, and validate_bundle only
+    # checks a non-None expectation, so refuse it here by name
+    # before any price is read.
+    if not isinstance(expected_generation_id, str) \
+            or not expected_generation_id.strip():
+        raise RefreshBundleError(
+            "expected_generation_missing: %r"
+            % (expected_generation_id,))
     validate_bundle(bundle, expected_generation_id,
                     expected_source, expected_board_date)
     validate_freshness(bundle, [event_id], decision_time,

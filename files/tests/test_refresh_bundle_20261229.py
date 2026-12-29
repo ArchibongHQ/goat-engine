@@ -263,6 +263,20 @@ class PricingContractTest(unittest.TestCase):
                            "2.5", "Over", DECISION,
                            expected_generation_id=GENERATION)
 
+    def test_unproven_expected_generation_refuses(self):
+        # An explicit None, blank or non-string expectation is an
+        # unbound pricing call, not a matching one: a foreign
+        # bundle must refuse by name instead of pricing.
+        foreign = bundle(generation_id="gen-OTHER")
+        for expected in (None, "", "   ", 123):
+            with self.assertRaisesRegex(
+                    RefreshBundleError,
+                    "expected_generation_missing"):
+                price_identity(foreign, "sr:match:1",
+                               "Total Goals", "2.5", "Over",
+                               DECISION,
+                               expected_generation_id=expected)
+
     def test_specifier_mismatch_is_market_gone(self):
         with self.assertRaisesRegex(
                 RefreshBundleError, "market_gone"):
@@ -337,7 +351,12 @@ class PricingContractTest(unittest.TestCase):
                        double_chance("Double_Chance_1UP"),
                        double_chance("DoubleChance 1UP"),
                        double_chance("Match Result",
-                                     family="double-chance-1up")):
+                                     family="double-chance-1up"),
+                       double_chance("DoubleChance1UP"),
+                       double_chance("Double Chance1UP"),
+                       double_chance("Double-Chance1UP"),
+                       double_chance("Match Result",
+                                     family="doublechance1up")):
             doc = bundle({"sr:match:1": collected(
                 markets=[market])})
             with self.assertRaisesRegex(
