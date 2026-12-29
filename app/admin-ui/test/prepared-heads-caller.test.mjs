@@ -5,14 +5,19 @@ import { createApp } from '../server.mjs';
 
 const realArtefacts = () => ({
   auditEntries: [
-    { actor: 'owner-1', role: 'owner', action: 'operations.view' },
-    { actor: 'admin-1', role: 'admin', action: 'operations.view' },
+    { actor: 'owner-1', role: 'owner', action: 'incident.acknowledge' },
+    { actor: 'admin-1', role: 'admin', action: 'incident.acknowledge' },
   ],
+  auditChainVerified: true,
   boardRuns: [{ status: 'published' }, { status: 'withheld' }],
   incidents: [
     { status: 'acknowledged', acknowledgedBy: 'operator-1' },
     { status: 'fixed' },
   ],
+  incidentAckMechanism: {
+    method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge',
+    minRole: 'operator', permission: 'board:operate',
+  },
   stepUpWindowMs: 5 * 60 * 1000,
 });
 
@@ -36,6 +41,24 @@ test('open incident and non-owner audit fail closed by name', () => {
   assert.ok(r.admin_god_mode.missing.includes('owner_audit'));
 });
 
+test('clean queue, login-only audit and withheld board are judged honestly', () => {
+  const clean = realArtefacts();
+  clean.incidents = [{ status: 'fixed' }];
+  assert.equal(adminPreparedHeads(clean).admin_god_mode.ready, true);
+  clean.incidents = [];
+  assert.equal(adminPreparedHeads(clean).evidence.incident_ack, true);
+  const weak = realArtefacts();
+  weak.auditEntries = [{ actor: 'owner-1', role: 'owner', action: 'auth.login' }];
+  weak.boardRuns = [{ status: 'withheld' }];
+  const r = adminPreparedHeads(weak);
+  assert.equal(r.evidence.owner_audit, false);
+  assert.equal(r.evidence.board_runs, false);
+  assert.equal(r.admin_god_mode.ready, false);
+  const unverified = realArtefacts();
+  unverified.auditChainVerified = false;
+  assert.equal(adminPreparedHeads(unverified).evidence.owner_audit, false);
+});
+
 test('wrong step-up window and empty artefacts never pass', () => {
   const a = realArtefacts();
   a.stepUpWindowMs = 30 * 60 * 1000;
@@ -45,6 +68,7 @@ test('wrong step-up window and empty artefacts never pass', () => {
   assert.equal(empty.admin_god_mode.ready, false);
   assert.equal(empty.spend_allowed, false);
   assert.deepEqual(adminPreparedSource({}).incidents, []);
+  assert.equal(adminPreparedSource({}).audit_chain_verified, false);
 });
 
 test('server route serves admin readiness from real board history', async () => {
@@ -76,6 +100,8 @@ test('server route serves admin readiness from real board history', async () => 
     assert.equal(body.ok, true);
     assert.equal(body.evidence.step_up_5min, true);
     assert.equal(body.evidence.board_runs, true);
+    // Login plus route view is not an owner audit proof.
+    assert.equal(body.evidence.owner_audit, false);
     assert.equal(body.evidence.incident_ack, false);
     assert.ok(body.admin_god_mode.missing.includes('incident_ack'));
     assert.equal(body.spend_allowed, false);

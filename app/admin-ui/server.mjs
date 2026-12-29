@@ -2525,10 +2525,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // Real caller: admin evidence derives from the audit chain,
         // board run history, incident queue and step-up window this
         // server already owns. Other surfaces stay missing by name.
+        let auditChainVerified = false;
+        try { auditChainVerified = auditLog.verify().ok === true; }
+        catch { auditChainVerified = false; }
         return json(res, 200, adminPreparedHeads({
           auditEntries: state.audit,
+          auditChainVerified,
           boardRuns: allBoardRuns(),
           incidents: allBoardIncidents(),
+          incidentAckMechanism: ROUTES.find((route) => route.method === 'POST'
+            && route.path === '/api/board-runs/incidents/:id/acknowledge'),
           stepUpWindowMs: STEP_UP_WINDOW_MS,
         }));
       }

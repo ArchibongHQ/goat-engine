@@ -3,7 +3,9 @@
 // user dashboard and user chats before any domain, hosting or payment.
 // Missing evidence is named, never invented as ready. Evidence is
 // derived by the producer functions below from observed artefacts, so a
-// caller cannot pass readiness by asserting bare booleans it invented.
+// caller cannot pass readiness by asserting bare booleans it invented:
+// the boolean judge below is module-private, and the only exported
+// entry points derive evidence from source artefacts first.
 export const PREPARED_SURFACES = Object.freeze([
   'admin_god_mode', 'frontend', 'backend', 'user_dashboard', 'user_chats',
 ]);
@@ -17,19 +19,47 @@ const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 // Evidence producers. Each takes observed artefacts from its surface
 // owner and returns only exact booleans. Malformed or absent input
 // yields false for that proof, never a pass.
+// An owner audit proof needs a verified chain and at least one real
+// owner action. Sign-in, sign-out, step-up and page views prove only
+// that somebody arrived, so they never count on their own.
+const isOwnerAuditAction = (entry) => {
+  const e = obj(entry);
+  const action = typeof e.action === 'string' ? e.action.trim() : '';
+  return e.role === 'owner' && nonEmptyString(e.actor) && action.length > 0
+    && !action.startsWith('auth.') && action !== 'route.view'
+    && action !== 'access.denied' && !action.endsWith('.view')
+    && !action.endsWith('_view') && !action.endsWith('_view_refused');
+};
+
+// The acknowledgement mechanism is the gated operator route the admin
+// server registers. Its exact shape is the mechanism proof that lets
+// a clean queue, with no incident at all or only fixed incidents,
+// count as acknowledged-ready without inventing an incident.
+const ackMechanismProven = (mechanism) => {
+  const m = obj(mechanism);
+  return m.method === 'POST'
+    && m.path === '/api/board-runs/incidents/:id/acknowledge'
+    && m.min_role === 'operator' && m.permission === 'board:operate';
+};
+
 export function adminEvidence(source = {}) {
   const s = obj(source);
   const audit = arr(s.audit_entries);
   const runs = arr(s.board_runs);
   const incidents = arr(s.incidents);
+  const openIncident = incidents.some((i) => obj(i).status === 'open'
+    || (obj(i).status === 'acknowledged' && obj(i).acknowledged !== true));
+  const ackExercised = incidents.some((i) => obj(i).acknowledged === true
+    && (obj(i).status === 'acknowledged' || obj(i).status === 'fixed'));
   return {
-    owner_audit: audit.length > 0
-      && audit.every((e) => nonEmptyString(obj(e).actor) && nonEmptyString(obj(e).action)),
+    owner_audit: s.audit_chain_verified === true
+      && audit.some(isOwnerAuditAction),
     step_up_5min: s.step_up_minutes === ADMIN_STEP_UP_MINUTES,
-    board_runs: runs.length > 0
-      && runs.every((r) => nonEmptyString(obj(r).status)),
-    incident_ack: incidents.length > 0
-      && incidents.every((i) => obj(i).acknowledged === true),
+    // Only a published board proves the board path. Withheld, checked
+    // with no board, and no-record runs are named history, not proof.
+    board_runs: runs.some((r) => obj(r).status === 'published'),
+    incident_ack: !openIncident
+      && (ackExercised || ackMechanismProven(s.incident_ack_mechanism)),
   };
 }
 
@@ -106,11 +136,12 @@ export function collectEvidence(sources = {}) {
   );
 }
 
-// Inputs are evidence booleans from each surface owner. A surface is
-// ready only when every required proof is exactly true. Spend is a
-// separate owner decision: local readiness alone never allows spend,
-// so spend_allowed also requires exact owner_spend_approval.
-export function preparedHeads(evidence = {}, options = {}) {
+// Module-private boolean judge. It is deliberately not exported:
+// production readiness can only arrive through preparedHeadsFromSources
+// or a real surface caller, never through invented bare booleans.
+// Spend is a separate owner decision: local readiness alone never
+// allows spend, so spend_allowed also requires exact owner approval.
+function preparedHeads(evidence = {}, options = {}) {
   const e = obj(evidence);
   const req = {
     admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
