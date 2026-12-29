@@ -227,6 +227,10 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 import claimed_probability as _claimed_probability
 import one_engine  # Slice A: published score ranking
 import best40_builder as _best40
+try:
+    import featured12_builder as _featured12
+except Exception:  # featured view never takes down adopted 51
+    _featured12 = None
 import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
@@ -11324,6 +11328,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     return out
 
 
+def _featured12_safe(verdicts, regen_time=None):
+    """Featured failure isolated from adopted 51 board."""
+    if _featured12 is None:
+        return {"slips": [], "status": "UNAVAILABLE", "error": "featured12_import_failed"}
+    try:
+        return _featured12.build_featured12(verdicts, now=_parse_time(regen_time))
+    except Exception as exc:
+        return {"slips": [], "status": "UNAVAILABLE", "error": type(exc).__name__}
+
+
 def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 consensus=None, events=None, enrichment=None,
                 league_table=None, stakes_labels=None,
@@ -11394,6 +11408,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         if flags:
             flagged_slips[name] = list(flags)
     return {
+        # Featured 12 view first; adopted slips remain unchanged below.
+        "featured12": _featured12_safe(verdicts, regen_time),
         # D3 (19 Dec 2026): config hash printed with the board
         # record, so the recorded orders are checkable.
         "config_hash": hashlib.sha256(json.dumps(

@@ -217,7 +217,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Bundle note kept; native chosen recounts 54 plus 363."""
+        """Bundle/native notes kept; featured12 recounts 54 plus 364."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
@@ -227,12 +227,17 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(bundle_notes)
         self.assertIn("54 core plus 362 import closure equals 416",
                       bundle_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("oracle_native_chosen.py", note)
+        native_notes = [note for note in manifest["notes"]
+                        if note.startswith("Oracle native chosen")]
+        self.assertTrue(native_notes)
         self.assertIn("54 core plus 363 import closure equals 417",
+                      native_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("featured12_builder.py", note)
+        self.assertIn("54 core plus 364 import closure equals 418",
                       note)
         self.assertEqual(len(manifest["modules"]), 54)
-        self.assertEqual(len(manifest["import_closure"]), 363)
+        self.assertEqual(len(manifest["import_closure"]), 364)
 
 
 if __name__ == "__main__":
