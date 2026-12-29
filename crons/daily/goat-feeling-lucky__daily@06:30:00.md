@@ -1,7 +1,7 @@
 ---
 id: goat-feeling-lucky
 title: GOAT AI — Feeling Lucky slip, 06:30
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

@@ -1,7 +1,7 @@
 ---
 id: goat-30min-status-updates
 title: GOAT AI 30-minute status updates
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

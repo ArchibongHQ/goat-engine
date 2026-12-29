@@ -227,3 +227,48 @@ assignment, GitHub-token and `sk-` patterns): 0 matches.
 at the known 18, name-identical to the expected-18 list. The
 tonight-first merge hold on this PR still stands; this is a branch
 update, not a merge.
+
+## 29 Dec 2026 cron sync disposition and allowlist
+
+Dry-run before this disposition, repo origin/main c80576a9 against
+saved goal crons: 33 in-sync, 7 refuse-saved-only, 4
+refuse-repo-only and 1 refuse-schedule-mismatch. The schedule
+mismatch was the OddxG AI Mode acquisition owner: repo flat
+schedule daily@00:05:00 with top-level timezone Africa/Lagos,
+saved nested kind daily, timezone Africa/Lagos, time 00:05:00.
+The repo owner frontmatter now uses the nested shape, and the sync
+canonicalises flat and nested forms only when kind, time,
+timezone, interval and anchor all match.
+
+Repo-only history is disabled in the repo so a restore cannot
+fire it: daily Feeling Lucky 06:30, superseded by the live
+30-minute Feeling Lucky job, and 30-minute status updates, kept
+not live, now carry enabled false. Pipeline watchdog and temp
+guard already carried enabled false. Temp guard had no line in
+the older repo-only list above; it is recorded here as disabled
+history with no live counterpart, pending a coordinator decision
+to confirm it dead or restore it deliberately. Calibration
+dashboard refresh is no longer repo-only in the 29 Dec dry-run.
+
+The machine-read allowlist below is the only accepted drift.
+Each entry names the exact file, expected enabled state, owner,
+review date and reason. An expired entry, an unlisted file, a
+duplicate or malformed entry, or an enabled-state change returns
+to refusal. Repo-only entries accept only while disabled. No
+live job is edited, deleted, enabled, disabled or rescheduled by
+this record; disabled saved-only jobs still need one-by-one
+retire-or-record decisions before their review date.
+
+<!-- cron-sync-allowlist:start -->
+- saved-only | minutely/deepseek-goat-impl-progress-15min__interval@15m.md | enabled=true | owner=coordinator | review=2027-01-12 | reason=chat-bound coordinator progress job, retire when the DeepSeek queue closes
+- saved-only | minutely/goat-daily-ops-closeout-watch__interval@15m.md | enabled=true | owner=coordinator | review=2027-01-12 | reason=chat-bound operations closeout watch, keep live and review with the coordinator queue
+- saved-only | daily/apwin-xg-shadow-daily-coverage__daily@08:00:00.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only shadow job pending retire-or-record decision
+- saved-only | daily/oracle-audit-agent-daily__daily@15:00:00.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only audit job pending retire-or-record decision
+- saved-only | minutely/goat-ai-progress-5min__interval@5m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only progress job pending retire-or-record decision
+- saved-only | minutely/goat-backfill-resume-after-loader__interval@30m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only backfill job pending retire-or-record decision
+- saved-only | minutely/goat-today-board-2026-12-21__interval@5m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled date-named saved-only job pending retire-or-record decision
+- repo-only | daily/goat-feeling-lucky__daily@06:30:00.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history superseded by the live 30-minute Feeling Lucky job
+- repo-only | minutely/goat-30min-status-updates__interval@30m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
+- repo-only | minutely/goat-pipeline-watchdog__interval@30m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
+- repo-only | minutely/goat-temp-guard__interval@5m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history with no live counterpart pending confirm-dead or restore decision
+<!-- cron-sync-allowlist:end -->
