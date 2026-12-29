@@ -1,0 +1,2089 @@
+"""Booking and delivery caller with reload proof.
+
+Board priority task, 29 Dec 2026. One caller ties the daily flow
+to the Oracle native caller, the existing GOAT booking seam and
+the delivery receipt report, under Peter's hard gate: no booking,
+board or delivery without AI Mode enrichment readiness for every
+acquired fixture.
+
+Rules enforced here, in one place:
+
+- AI Mode enrichment readiness refuses with named reasons until
+  every acquired fixture and every missing field is answered or
+  unavailable verbatim, validated, ingested, joined,
+  reader-stamped and consumed, with pending zero and no expired
+  or rejected work. A missing, stale or wrong-generation census
+  refuses; no degraded proceed.
+- Oracle native entries and GOAT entries book once per distinct
+  leg set. Identical sets alias to the first code and never mint a
+  second code.
+- An intent record is journaled atomically before any mint. A
+  bind refusal raises before the mint call, so a partial slip is
+  never minted; a failed mint is journaled failed and never
+  retried; an ambiguous mint is held and never retried without
+  Peter's decision.
+- A minted code is journaled before reload. Code, SportyBet link
+  and bookmaker are exposed only after exact reload proof of
+  market name, specifier and outcome; odds drift is recorded and
+  never drops an open market.
+- Arbiter signed finals reach booking entries exactly; a
+  watchlisted, split, renamed or erased signed final refuses the
+  board before any mint. Specials keep exact identity.
+- Delivery receipts record once and never resend; a corrected
+  board supersedes the recorded withheld content and Telegram
+  must carry the superseded withheld message id.
+
+Every mint, reload, sender and clock is injectable; this module
+never calls a bookmaker, mints a code, sends a message or places
+a stake by itself.
+"""
+import hashlib
+import math
+import os
+from datetime import datetime, timezone
+
+import booking_journal
+import booking_links
+import delivery_guard
+import delivery_receipts
+import leg_parity
+import oracle_native_booking as native_booking
+from oracle_native_slips import DISPLAY
+
+MAPPED_PROVENANCE_PREFIX = "arbiter_final_confidence_mapped"
+A7_REASON = (
+    "mapped Arbiter confidence is not a native chosen population; "
+    "decision A7 waits for Peter, prints no code and no link")
+CENSUS_NAME = "aimode_enrichment_census.json"
+JOB_NAME = "aimode_owner_job.json"
+ANSWERS_NAME = "aimode_owner_answers.json"
+RECEIPTS_NAME = delivery_receipts.FILENAME
+
+
+class BindRefused(ValueError):
+    """Booker refused a leg before any code was minted."""
+
+
+class EnrichmentGateError(ValueError):
+    """AI Mode enrichment readiness gate refused booking or delivery."""
+
+
+class SignedFinalError(ValueError):
+    """An Arbiter signed final was watchlisted, split, renamed or erased."""
+
+
+def _now_utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _safe_text(value, fallback="refused"):
+    if value is None:
+        return fallback
+    try:
+        text = str(value)
+    except Exception:  # noqa: BLE001
+        return fallback
+    text = " ".join(text.split())
+    return text[:300] or fallback
+
+
+def _is_nonneg_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and value >= 0
+
+
+def _count(census, name):
+    value = census.get(name)
+    return value if _is_nonneg_int(value) else None
+
+
+def _fixture_ids_from_census(census):
+    covered = set()
+    rows = census.get("fixture_event_ids")
+    if rows is None:
+        rows = census.get("fixtures")
+    if rows is None:
+        rows = census.get("event_ids")
+    if isinstance(rows, (list, tuple)):
+        for row in rows:
+            if isinstance(row, str) and row.strip():
+                covered.add(row.strip())
+            elif isinstance(row, dict):
+                value = row.get("eventId") or row.get("event_id")
+                if isinstance(value, str) and value.strip():
+                    covered.add(value.strip())
+    return covered
+
+
+def _load_owner_job(run_dir):
+    path = os.path.join(str(run_dir), JOB_NAME)
+    if not os.path.exists(path):
+        return None, None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = booking_journal.strict_json_load(fh)
+    except Exception as exc:  # noqa: BLE001
+        return None, "AI Mode owner job is unreadable: %s" % _safe_text(
+            exc, "unreadable")
+    if not isinstance(doc, dict):
+        return None, "AI Mode owner job is not a record; readiness refused"
+    return doc, None
+
+
+def _load_answers(run_dir):
+    path = os.path.join(str(run_dir), ANSWERS_NAME)
+    if not os.path.exists(path):
+        return None, False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = booking_journal.strict_json_load(fh)
+    except Exception:  # noqa: BLE001
+        return None, False
+    return (doc, True) if isinstance(doc, dict) else (None, True)
+
+
+def _check_owner_job(run_dir, census, board_date, generation_id,
+                     reasons, covered):
+    """Job and verbatim answers proof when the owner job file exists."""
+    job, job_error = _load_owner_job(run_dir)
+    if job_error:
+        reasons.append(job_error)
+        return
+    if job is None:
+        return
+    expected_date = board_date if board_date is not None \
+        else census.get("board_date")
+    expected_gen = generation_id if generation_id is not None \
+        else census.get("generation_id")
+    if "board_date" in job and expected_date is not None \
+            and job.get("board_date") != expected_date:
+        reasons.append(
+            "AI Mode owner job board_date does not match the requested "
+            "board date %s" % expected_date)
+    if "generation_id" in job and expected_gen is not None \
+            and job.get("generation_id") != expected_gen:
+        reasons.append(
+            "AI Mode owner job generation does not match the current "
+            "board generation")
+    tasks = job.get("tasks")
+    if not isinstance(tasks, list):
+        reasons.append("AI Mode owner job carries no task list; readiness refused")
+        return
+    answers, answers_existed = _load_answers(run_dir)
+    if answers_existed and answers is None:
+        reasons.append(
+            "AI Mode owner answers file is unreadable; verbatim answers "
+            "are not proven")
+    other_states = {}
+    consumed = 0
+    unavailable = 0
+    bad_unavailable = 0
+    bad_milestones = 0
+    missing_answers = 0
+    needed = {"answered", "accepted", "joined", "consumed"}
+    for task in tasks:
+        if not isinstance(task, dict):
+            reasons.append("AI Mode owner job carries a task that is not a "
+                           "record; readiness refused")
+            continue
+        event_id = task.get("event_id") or task.get("eventId")
+        if isinstance(event_id, str) and event_id.strip():
+            covered.add(event_id.strip())
+        state = task.get("state")
+        if state not in ("consumed", "unavailable_named"):
+            key = _safe_text(state, "unknown")
+            other_states[key] = other_states.get(key, 0) + 1
+            continue
+        if state == "unavailable_named":
+            unavailable += 1
+            why = task.get("reason")
+            if not isinstance(why, str) or not why.strip():
+                bad_unavailable += 1
+            continue
+        consumed += 1
+        milestones = task.get("milestones")
+        seen = set(row for row in milestones
+                   if isinstance(row, str)) \
+            if isinstance(milestones, (list, tuple)) else set()
+        if not needed.issubset(seen):
+            bad_milestones += 1
+        query = task.get("query")
+        if not isinstance(query, str) or not query.strip():
+            missing_answers += 1
+        elif answers is None:
+            missing_answers += 1
+        else:
+            answer = answers.get(query)
+            if not isinstance(answer, str) or not answer.strip():
+                missing_answers += 1
+    if other_states:
+        summary = ", ".join(
+            "%s=%d" % (key, other_states[key])
+            for key in sorted(other_states))
+        reasons.append(
+            "AI Mode owner job holds non-terminal tasks (%s); every task "
+            "must be consumed or unavailable_named" % summary)
+    if bad_unavailable:
+        reasons.append(
+            "AI Mode owner job has %d unavailable_named task(s) with no "
+            "unavailable reason; every missing field must be answered or "
+            "unavailable verbatim" % bad_unavailable)
+    if bad_milestones:
+        reasons.append(
+            "AI Mode owner job has %d consumed task(s) missing "
+            "answered/accepted/joined/consumed milestones; readiness "
+            "refused" % bad_milestones)
+    if missing_answers:
+        reasons.append(
+            "AI Mode owner job has %d consumed task(s) with no verbatim "
+            "answer in aimode_owner_answers.json; every consumed field "
+            "needs its verbatim answer" % missing_answers)
+    census_consumed = _count(census, "consumed")
+    census_unavailable = _count(census, "unavailable")
+    census_queried = _count(census, "queried")
+    if census_consumed is not None and consumed != census_consumed:
+        reasons.append(
+            "AI Mode owner job consumed task count (%d) does not match "
+            "census consumed (%d)" % (consumed, census_consumed))
+    if census_unavailable is not None and unavailable != census_unavailable:
+        reasons.append(
+            "AI Mode owner job unavailable_named task count (%d) does not "
+            "match census unavailable (%d)"
+            % (unavailable, census_unavailable))
+    if census_queried is not None and len(tasks) != census_queried:
+        reasons.append(
+            "AI Mode owner job task count (%d) does not match census "
+            "queried (%d)" % (len(tasks), census_queried))
+
+
+def enrichment_readiness(run_dir, board_date=None, generation_id=None,
+                         acquired_event_ids=None):
+    """Readiness proof for booking, board and delivery.
+
+    Reads aimode_enrichment_census.json, and the owner job and
+    answers files when present, directly as data. Never imports
+    unlanded owner modules and never degrades: every acquired
+    fixture must be covered and every counter must reconcile.
+    """
+    reasons = []
+    base = str(run_dir or "")
+    census_path = os.path.join(base, CENSUS_NAME) if base \
+        else CENSUS_NAME
+    required = []
+    for row in acquired_event_ids or ():
+        text = str(row or "").strip()
+        if text and text not in required:
+            required.append(text)
+    coverage = {"required": list(required), "covered": [],
+                "missing": list(required)}
+    counts = {}
+    report = {
+        "ready": False,
+        "reasons": reasons,
+        "census_path": census_path,
+        "counts": counts,
+        "coverage": coverage,
+    }
+    if not os.path.exists(census_path):
+        reasons.append(
+            "AI Mode enrichment census is missing at %s; booking and "
+            "delivery refused" % census_path)
+        return report
+    try:
+        with open(census_path, encoding="utf-8") as fh:
+            census = booking_journal.strict_json_load(fh)
+    except Exception as exc:  # noqa: BLE001
+        reasons.append("AI Mode enrichment census is unreadable: %s"
+                       % _safe_text(exc, "unreadable"))
+        return report
+    if not isinstance(census, dict):
+        reasons.append(
+            "AI Mode enrichment census is not a record; booking and "
+            "delivery refused")
+        return report
+    if board_date is not None and census.get("board_date") != board_date:
+        reasons.append(
+            "AI Mode enrichment census board_date %r does not match the "
+            "requested board date %s"
+            % (census.get("board_date"), board_date))
+    if generation_id is not None \
+            and census.get("generation_id") != generation_id:
+        reasons.append(
+            "AI Mode enrichment census generation does not match the "
+            "current board generation %s" % generation_id)
+    names = ("queried", "answered", "accepted", "joined", "consumed",
+             "pending", "unavailable", "expired")
+    for name in names:
+        if not _is_nonneg_int(census.get(name)):
+            reasons.append(
+                "AI Mode enrichment census %s is not a non-negative "
+                "count" % name)
+    rejected = census.get("rejected")
+    if rejected is not None and not _is_nonneg_int(rejected):
+        reasons.append(
+            "AI Mode enrichment census rejected is not a non-negative "
+            "count")
+    counts.update({name: census.get(name) for name in names})
+    counts["rejected"] = rejected
+    for key in ("reader_stamped", "reader_consumed"):
+        if key in census:
+            counts[key] = census.get(key)
+    queried = _count(census, "queried")
+    answered = _count(census, "answered")
+    accepted = _count(census, "accepted")
+    joined = _count(census, "joined")
+    consumed = _count(census, "consumed")
+    pending = _count(census, "pending")
+    unavailable = _count(census, "unavailable")
+    expired = _count(census, "expired")
+    if queried is not None and queried <= 0:
+        reasons.append(
+            "AI Mode enrichment census recorded zero queried fields; "
+            "every acquired fixture needs its answered or unavailable "
+            "queries")
+    if pending is not None and pending != 0:
+        reasons.append(
+            "AI Mode enrichment census holds %d pending fields; pending "
+            "must be zero before booking or delivery" % pending)
+    if expired is not None and expired != 0:
+        reasons.append(
+            "AI Mode enrichment census holds %d expired fields; expired "
+            "work must be zero before booking or delivery" % expired)
+    if _is_nonneg_int(rejected) and rejected != 0:
+        reasons.append(
+            "AI Mode enrichment census holds %d rejected answers; every "
+            "answer must validate cleanly" % rejected)
+    if answered is not None and accepted is not None \
+            and accepted != answered:
+        reasons.append(
+            "AI Mode enrichment accepted (%d) does not equal answered "
+            "(%d); validation gap refused" % (accepted, answered))
+    if answered is not None and joined is not None and joined != answered:
+        reasons.append(
+            "AI Mode enrichment joined (%d) does not equal answered "
+            "(%d); ingestion gap refused" % (joined, answered))
+    if answered is not None and consumed is not None \
+            and consumed != answered:
+        reasons.append(
+            "AI Mode enrichment consumed (%d) does not equal answered "
+            "(%d); every answered field must be validated, ingested, "
+            "joined and consumed" % (consumed, answered))
+    if queried is not None and consumed is not None \
+            and unavailable is not None \
+            and consumed + unavailable != queried:
+        reasons.append(
+            "AI Mode enrichment consumed plus unavailable (%d) does not "
+            "equal queried (%d); every query must be consumed or "
+            "unavailable verbatim" % (consumed + unavailable, queried))
+    stamped = census.get("reader_stamped")
+    if not _is_nonneg_int(stamped):
+        reasons.append(
+            "AI Mode enrichment census carries no reader stamp proof "
+            "(reader_stamped); every consumed field must be "
+            "reader-stamped")
+    elif consumed is not None and stamped != consumed:
+        reasons.append(
+            "AI Mode enrichment census reader_stamped (%d) does not "
+            "prove the reader consumed every consumed field (%d)"
+            % (stamped, consumed))
+    if "reader_consumed" in census \
+            and census.get("reader_consumed") is not None:
+        value = census.get("reader_consumed")
+        if not _is_nonneg_int(value) or (
+                consumed is not None and value != consumed):
+            reasons.append(
+                "AI Mode enrichment census reader_consumed does not "
+                "prove the reader consumed every consumed field")
+    covered = _fixture_ids_from_census(census)
+    _check_owner_job(base, census, board_date, generation_id, reasons,
+                     covered)
+    missing = [event_id for event_id in required
+               if event_id not in covered]
+    coverage["covered"] = sorted(covered)
+    coverage["missing"] = missing
+    if missing:
+        reasons.append(
+            "AI Mode enrichment coverage is missing acquired fixture(s): "
+            "%s" % ", ".join(missing))
+    report["ready"] = not reasons
+    return report
+
+
+def require_enrichment_ready(run_dir, board_date=None, generation_id=None,
+                             acquired_event_ids=None):
+    """Raise EnrichmentGateError unless readiness is proven."""
+    report = enrichment_readiness(
+        run_dir, board_date=board_date, generation_id=generation_id,
+        acquired_event_ids=acquired_event_ids)
+    if not report["ready"]:
+        raise EnrichmentGateError("; ".join(report["reasons"]))
+    return report
+
+
+def _safe_error(value, fallback):
+    if value is None:
+        return fallback
+    try:
+        text = str(value)
+    except Exception:  # noqa: BLE001
+        return fallback
+    return native_booking._safe_reason(text, fallback)
+
+
+def is_mapped_entry(entry):
+    """True when the row or any of its legs came from mapped
+    Arbiter finals rather than a native chosen population."""
+    if type(entry) is not dict:
+        return False
+    provenance = entry.get("chance_provenance")
+    if type(provenance) is str and \
+            provenance.startswith(MAPPED_PROVENANCE_PREFIX):
+        return True
+    legs = entry.get("legs")
+    if type(legs) in (list, tuple):
+        for leg in legs:
+            if type(leg) is not dict:
+                continue
+            provenance = leg.get("chance_provenance")
+            if type(provenance) is str and \
+                    provenance.startswith(MAPPED_PROVENANCE_PREFIX):
+                return True
+    return False
+
+
+def to_booking_leg(leg):
+    """Exact bound leg for the existing booker seam.
+
+    Uses the resolver's own journal identity reader, so the leg
+    handed to the booker carries the same eventId, market,
+    specifier, outcome and odds the journal hash binds. Analysis
+    stamps (provenance, story chance, confidence) are dropped.
+    """
+    checked = native_booking.journal_leg(leg)
+    mid = leg.get("market_id")
+    if mid is None or mid == "":
+        mid = leg.get("mid")
+    booking_leg = {
+        "eventId": checked["eventId"],
+        "fixture": (leg.get("fixture")
+                    if type(leg.get("fixture")) is str else ""),
+        "home": checked["home"],
+        "away": checked["away"],
+        "market": checked["market"],
+        "specifier": checked["specifier"],
+        "outcome": checked["outcome"],
+        "odds": checked["odds"],
+        "market_id": (str(mid) if type(mid) in (str, int) else ""),
+    }
+    kickoff = leg.get("kickoff_wat")
+    if kickoff is None:
+        kickoff = leg.get("ko")
+    if kickoff is not None and type(kickoff) in (str, int, float):
+        booking_leg["kickoff_wat"] = kickoff
+    family = leg.get("market_family")
+    if family is None:
+        family = leg.get("family")
+    if family is not None and type(family) is str:
+        booking_leg["market_family"] = family
+    league = leg.get("league")
+    if league is not None and type(league) is str:
+        booking_leg["league"] = league
+    return booking_leg
+
+
+def _first_field(record, keys):
+    for key in keys:
+        value = record.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _finite_odds(value):
+    if value is None or type(value) is bool:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
+
+
+def normalise_reload_legs(payload):
+    """(legs, error) normalised from a reload payload.
+
+    Accepts the raw share-read response (bizCode 10000, data.ticket
+    selections and data.outcomes) or a record carrying "legs".
+    Each normalised leg carries eventId, market, specifier, outcome
+    and odds in the shape the landed reload check reads. An
+    unresolved selection stays in the list with None fields so the
+    reload proof refuses it by name; nothing is silently dropped.
+    """
+    if type(payload) is not dict:
+        return [], "reload payload is not a record"
+    if "bizCode" in payload:
+        biz = payload.get("bizCode")
+        if type(biz) is bool or biz != 10000:
+            return [], ("share_read_failed (bizCode=%s)"
+                        % booking_journal.safe_biz_code(payload))
+    data = payload.get("data")
+    if type(data) is dict and type(data.get("ticket")) is dict:
+        raw = data["ticket"].get("selections")
+        raw = raw if type(raw) is list else []
+        outcomes_by_eid = {}
+        outcomes = data.get("outcomes")
+        for outcome in outcomes if type(outcomes) is list else []:
+            if type(outcome) is dict and outcome.get("eventId"):
+                outcomes_by_eid[str(outcome["eventId"])] = outcome
+        legs = []
+        for sel in raw:
+            if type(sel) is not dict:
+                continue
+            sel_spec = sel.get("specifier")
+            row = {
+                "eventId": str(sel.get("eventId") or ""),
+                "market": None,
+                "outcome": None,
+                "odds": None,
+                "specifier": sel_spec,
+            }
+            event = outcomes_by_eid.get(row["eventId"])
+            if type(event) is dict:
+                markets = event.get("markets")
+                for market in markets if type(markets) is list else []:
+                    if type(market) is not dict:
+                        continue
+                    mid = sel.get("marketId", sel.get("market_id"))
+                    if str(market.get("id")) != str(mid):
+                        continue
+                    spec = market.get("specifier")
+                    if spec is not None and sel_spec is not None \
+                            and str(spec) != str(sel_spec):
+                        continue
+                    oid = sel.get("outcomeId", sel.get("outcome_id"))
+                    market_outcomes = market.get("outcomes")
+                    for outcome in market_outcomes \
+                            if type(market_outcomes) is list else []:
+                        if type(outcome) is not dict:
+                            continue
+                        if str(outcome.get("id")) == str(oid):
+                            row["market"] = (
+                                market.get("name")
+                                or market.get("desc")
+                                or market.get("marketName"))
+                            row["outcome"] = outcome.get("desc")
+                            row["specifier"] = (
+                                sel_spec if sel_spec is not None
+                                else spec)
+                            row["odds"] = _finite_odds(
+                                outcome.get("odds"))
+                            break
+                    if row["market"] is not None:
+                        break
+            legs.append(row)
+        return legs, None
+    raw = payload.get("legs")
+    if type(raw) is not list:
+        return [], "reload payload carries no legs"
+    legs = []
+    for sel in raw:
+        if type(sel) is not dict:
+            continue
+        market = _first_field(sel, (
+            "_market_name", "bound_market", "market", "marketName",
+            "market_name"))
+        outcome = _first_field(sel, (
+            "_outcome_desc", "bound_outcome", "outcome",
+            "outcomeDesc", "outcome_desc"))
+        specifier = sel.get("specifier")
+        if specifier is None:
+            specifier = sel.get("bound_specifier", "")
+        odds = None
+        for key in ("_odds", "odds", "bound_odds"):
+            odds = _finite_odds(sel.get(key))
+            if odds is not None:
+                break
+        legs.append({
+            "eventId": str(sel.get("eventId") or ""),
+            "market": market,
+            "outcome": outcome,
+            "specifier": "" if specifier is None else str(specifier),
+            "odds": odds,
+        })
+    return legs, None
+
+
+def make_booker_mint(bind, create_code=None):
+    """Build the production mint seam around the existing booker.
+
+    bind(leg) returns a selection record (or a tuple whose first
+    item is one). A refused leg raises BindRefused by name before
+    create_code runs, so a partial slip is never minted and a leg
+    is never silently dropped. create_code defaults to the existing
+    book_slips_api.create_code at call time.
+    """
+    def mint(bound_legs, category):
+        creator = create_code
+        if creator is None:
+            import book_slips_api as _booker
+            creator = _booker.create_code
+        selections = []
+        for bound in bound_legs:
+            try:
+                result = bind(bound)
+            except Exception as exc:  # noqa: BLE001
+                raise BindRefused(
+                    "booker bind refused a leg for %s: %s; no code "
+                    "minted" % (category, _safe_text(exc, "bind error"))
+                ) from exc
+            if type(result) is tuple:
+                selection = result[0] if result else None
+                reason = result[1] if len(result) > 1 else None
+            else:
+                selection, reason = result, None
+            if type(selection) is not dict or not selection:
+                raise BindRefused(
+                    "booker bind refused a native leg for %s: %s; "
+                    "no code minted"
+                    % (category, _safe_text(reason, "no selection")))
+            selections.append(selection)
+        result = creator(selections)
+        if type(result) is tuple:
+            code_info = result[0] if result else None
+        else:
+            code_info = result
+        if type(code_info) is not dict or not code_info.get("code"):
+            return {"code": None, "loadUrl": None}
+        return {"code": code_info.get("code"),
+                "loadUrl": code_info.get("loadUrl")}
+    return mint
+
+
+def make_booker_reload(share_read=None):
+    """Build the production reload seam around the existing
+    read-only share-read call."""
+    def reload(code):
+        reader = share_read
+        if reader is None:
+            import book_slips_api as _booker
+            reader = _booker._share_read
+        return reader(code)
+    return reload
+
+
+def journal_digest(journal_path):
+    """SHA-256 of the journal bytes, or None when absent."""
+    if not os.path.exists(journal_path):
+        return None
+    with open(journal_path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def _entry_name(entry, kind):
+    if type(entry) is dict:
+        name = entry.get("name")
+        if isinstance(name, str) and name.strip():
+            return name
+    if isinstance(kind, str) and kind in DISPLAY:
+        return DISPLAY[kind]
+    return kind if isinstance(kind, str) and kind else "unknown"
+
+
+def _leg_count(entry):
+    legs = entry.get("legs") if type(entry) is dict else None
+    return len(legs) if type(legs) in (list, tuple) else 0
+
+
+def _intent_record(entry, kind, now):
+    count = _leg_count(entry)
+    return {
+        "status": "intent",
+        "code": None,
+        "loadUrl": None,
+        "booked": 0,
+        "totalOdds": None,
+        "requested": count,
+        "requested_legs": count,
+        "category": kind,
+        "name": _entry_name(entry, kind),
+        "error": "intent journaled before mint; mint outcome unknown",
+        "note": "intent journaled before mint; never re-minted",
+        "verified": False,
+        "superseded": [],
+        "booked_at_utc": now,
+    }
+
+
+def _ambiguous_record(entry, kind, message, now):
+    count = _leg_count(entry)
+    return {
+        "status": "ambiguous",
+        "code": None,
+        "loadUrl": None,
+        "booked": 0,
+        "totalOdds": None,
+        "requested": count,
+        "requested_legs": count,
+        "category": kind,
+        "name": _entry_name(entry, kind),
+        "error": message,
+        "note": "mint outcome unknown; never retried without "
+                "Peter's decision",
+        "verified": False,
+        "superseded": [],
+        "booked_at_utc": now,
+    }
+
+
+def _failed_record(entry, kind, message, now):
+    count = _leg_count(entry)
+    return {
+        "status": "failed",
+        "code": None,
+        "loadUrl": None,
+        "booked": 0,
+        "totalOdds": None,
+        "requested": count,
+        "requested_legs": count,
+        "category": kind,
+        "name": _entry_name(entry, kind),
+        "error": message,
+        "verified": False,
+        "superseded": [],
+        "booked_at_utc": now,
+    }
+
+
+def _write_journal(path, journal):
+    booking_journal.atomic_write_json(path, journal)
+
+
+def _load_journal(path):
+    if os.path.exists(path):
+        journal = booking_journal.load_journal_file(path)
+        if type(journal) is not dict \
+                or type(journal.get("slips")) is not dict:
+            raise ValueError("booking journal corrupt")
+        return journal
+    return {"slips": {}}
+
+
+def _mapped_row(entry):
+    kind = entry.get("category") if type(entry) is dict else None
+    known = kind if type(kind) is str and kind in DISPLAY else None
+    count = _leg_count(entry)
+    return {
+        "category": known,
+        "name": DISPLAY.get(known),
+        "state": "held",
+        "decision": "awaiting_a7",
+        "bookable": False,
+        "reason": A7_REASON,
+        "code": None,
+        "sportybet_link": None,
+        "loadUrl": None,
+        "bookmaker": None,
+        "legs": count,
+        "leg_identities": [],
+        "reload_verified": False,
+        "reload_drift": [],
+        "alias_of": None,
+    }
+
+
+def _output_row(entry, resolved_row, journal, reload_errors,
+                mint_outcomes=None):
+    row = dict(resolved_row)
+    state = row.get("state")
+    row["loadUrl"] = row.get("sportybet_link")
+    row["bookable"] = False
+    decision = state
+    if state == "booked_verified":
+        decision = "booked"
+    elif state == "booked_unverified":
+        code = row.get("code")
+        why = reload_errors.get(code) or row.get("reason")
+        decision = "reload_failed"
+        row.update(
+            code=None, sportybet_link=None, loadUrl=None,
+            bookmaker=None, reload_verified=False,
+            reason="minted code journaled but reload identity proof "
+                   "failed: %s; no code or link printed" % why)
+    elif state == "alias":
+        if not row.get("reload_verified"):
+            row.update(
+                code=None, sportybet_link=None, loadUrl=None,
+                bookmaker=None, reload_verified=False,
+                reason="identical leg set to %s; canonical code not "
+                       "reload verified, no code or link printed"
+                       % row.get("alias_of"))
+    elif state == "ready_to_book":
+        row["bookable"] = True
+    elif state == "print_only":
+        if row.get("category") == "TOP39_PRICE_ONLY":
+            decision = "benchmark"
+    elif state == "held":
+        kind = row.get("category")
+        slips = journal.get("slips") if type(journal) is dict else None
+        record = (slips.get(kind)
+                  if type(kind) is str and type(slips) is dict
+                  else None)
+        if type(kind) is str and mint_outcomes \
+                and kind in mint_outcomes:
+            decision = mint_outcomes[kind]
+            if type(record) is dict and record.get("error"):
+                row["reason"] = record["error"]
+        elif type(record) is dict and not record.get("code"):
+            status = record.get("status")
+            if status in ("ambiguous", "intent", "pending"):
+                decision = "blocked_ambiguous"
+                row["reason"] = (
+                    "journal holds an %s entry for this category; "
+                    "never retried without Peter's decision" % status)
+            elif status in ("failed", "not_booked"):
+                decision = "blocked_failed"
+                row["reason"] = (
+                    "journal holds a failed entry for this category; "
+                    "no code was minted, never retried")
+    row["decision"] = decision
+    if decision not in ("booked", "alias"):
+        row.update(code=None, sportybet_link=None, loadUrl=None,
+                   bookmaker=None, reload_verified=False,
+                   reload_drift=[])
+    return row
+
+
+def book_native_entries(entries, journal_path, mint, reload=None,
+                        generation_id=None, clock=None):
+    """Book every eligible Oracle native entry exact, once.
+
+    mint(bound_legs, category) returns {"code", "loadUrl"} or
+    None (or raises when the mint outcome is ambiguous; BindRefused
+    means the booker refused before any mint). reload(code) returns
+    a raw share-read response or a record carrying "legs". The
+    journal is locked and read strictly before any mint; an intent
+    record is written atomically before each mint. Returns rows in
+    entry order plus named counts, minted and verified totals.
+    """
+    if type(entries) not in (list, tuple):
+        entries = [entries] if entries is not None else []
+    now = clock or _now_utc
+    mapped_flags = [
+        type(entry) is dict and is_mapped_entry(entry)
+        for entry in entries]
+    normal_indices = []
+    normal_entries = []
+    for index, entry in enumerate(entries):
+        if mapped_flags[index]:
+            continue
+        normal_indices.append(index)
+        normal_entries.append(entry)
+    max_entries = native_booking.MAX_NATIVE_ENTRIES
+    minted = 0
+    mint_outcomes = {}
+    lock_fh = booking_journal.acquire_journal_lock(journal_path)
+    try:
+        journal = _load_journal(journal_path)
+        slips = journal.setdefault("slips", {})
+        initial = native_booking.resolve_native_booking(
+            normal_entries, journal, reload_legs=None,
+            generation_id=generation_id)
+        for index in range(min(len(normal_entries), max_entries)):
+            entry = normal_entries[index]
+            if index >= len(initial):
+                break
+            row = initial[index]
+            if row.get("state") != "ready_to_book":
+                continue
+            kind = entry.get("category")
+            try:
+                intent = _intent_record(entry, kind, now())
+                booking_journal.validate_journal_entry(kind, intent)
+                slips[kind] = intent
+                _write_journal(journal_path, journal)
+            except Exception:
+                raise
+            try:
+                code_info = mint(
+                    [to_booking_leg(leg)
+                     for leg in entry.get("legs") or []],
+                    kind)
+            except BindRefused:
+                message = ("booker bind refused before mint; no code "
+                           "minted, never retried")
+                record = _failed_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                mint_outcomes[kind] = "bind_refused"
+                continue
+            except Exception as exc:  # noqa: BLE001
+                message = _safe_error(
+                    exc, "mint raised; outcome unknown")
+                record = _ambiguous_record(
+                    entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                mint_outcomes[kind] = "mint_ambiguous"
+                continue
+            code = (code_info.get("code")
+                    if type(code_info) is dict else None)
+            if type(code) is not str or not code:
+                message = _safe_error(
+                    (code_info.get("error")
+                     if type(code_info) is dict else None),
+                    "mint returned no code")
+                record = _failed_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                mint_outcomes[kind] = "mint_failed"
+                continue
+            try:
+                record = native_booking.journal_record_for(
+                    entry, code, reload_verified=False)
+                load_url = booking_links.load_url(
+                    code, code_info.get("loadUrl"))
+                record["loadUrl"] = load_url
+                record["error"] = "reload verification pending"
+                booking_journal.validate_journal_entry(kind, record)
+            except (ValueError, TypeError) as exc:
+                message = _safe_error(
+                    "minted code refused (%s); a code may exist "
+                    "server-side, never retried" % exc,
+                    "minted code refused; a code may exist "
+                    "server-side, never retried")
+                record = _ambiguous_record(
+                    entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                mint_outcomes[kind] = "mint_ambiguous"
+                continue
+            slips[kind] = record
+            _write_journal(journal_path, journal)
+            minted += 1
+        # Reload proof for every journaled code this run claims.
+        codes = []
+        seen_codes = set()
+        for entry in normal_entries[:max_entries]:
+            if type(entry) is not dict:
+                continue
+            kind = entry.get("category")
+            record = slips.get(kind) if type(kind) is str else None
+            if type(record) is not dict:
+                continue
+            code = record.get("code")
+            if type(code) is str and code and code not in seen_codes:
+                seen_codes.add(code)
+                codes.append(code)
+        reload_legs = {}
+        reload_errors = {}
+        for code in codes:
+            if reload is None:
+                reload_errors[code] = "reload verification not run"
+                continue
+            try:
+                payload = reload(code)
+            except Exception as exc:  # noqa: BLE001
+                payload = {"error": str(exc)}
+            legs, error = normalise_reload_legs(payload)
+            if error is None and type(payload) is dict \
+                    and payload.get("error") and not legs:
+                error = _safe_error(
+                    payload.get("error"),
+                    "reload call failed")
+            if error is not None:
+                reload_errors[code] = error
+            else:
+                reload_legs[code] = legs
+        final = native_booking.resolve_native_booking(
+            normal_entries, journal, reload_legs=reload_legs,
+            generation_id=generation_id)
+        # Record the reload proof on each journaled code.
+        changed = False
+        for index in range(min(len(normal_entries), max_entries)):
+            entry = normal_entries[index]
+            if type(entry) is not dict or index >= len(final):
+                continue
+            kind = entry.get("category")
+            record = slips.get(kind) if type(kind) is str else None
+            row = final[index]
+            if type(record) is not dict:
+                continue
+            code = record.get("code")
+            if type(code) is not str or not code:
+                continue
+            if row.get("state") not in (
+                    "booked_verified", "booked_unverified"):
+                continue
+            verified = row.get("state") == "booked_verified"
+            why = row.get("reason")
+            if not verified and code in reload_errors:
+                why = reload_errors[code]
+            error = None if verified else why
+            detail = {
+                "ok": verified,
+                "mismatch": None if verified else why,
+                "reload_legs": len(reload_legs.get(code, [])),
+                "drift": list(row.get("reload_drift") or []),
+            }
+            if record.get("verified") != verified \
+                    or record.get("error") != error \
+                    or record.get("reload") != detail:
+                record["verified"] = verified
+                record["error"] = error
+                record["reload"] = detail
+                changed = True
+        if changed:
+            _write_journal(journal_path, journal)
+    finally:
+        lock_fh.close()
+    rows = [None] * len(entries)
+    for index in range(min(len(normal_entries), max_entries)):
+        original = normal_indices[index]
+        rows[original] = _output_row(
+            normal_entries[index], final[index], journal,
+            reload_errors, mint_outcomes)
+    for index, flag in enumerate(mapped_flags):
+        if flag:
+            rows[index] = _mapped_row(entries[index])
+    excess = len(normal_entries) - max_entries
+    if excess > 0 and len(final) > max_entries:
+        rows.append(_output_row(
+            {}, final[max_entries], journal, reload_errors,
+            mint_outcomes))
+    counts = {}
+    for row in rows:
+        counts[row["decision"]] = counts.get(row["decision"], 0) + 1
+    return {
+        "generation_id": generation_id,
+        "journal_path": journal_path,
+        "rows": rows,
+        "counts": counts,
+        "minted": minted,
+        "verified": counts.get("booked", 0),
+    }
+
+
+def _goat_journal_legs(entry):
+    raw = entry.get("legs") if type(entry) is dict else None
+    if raw is None:
+        raw = []
+    if type(raw) not in (list, tuple):
+        raise ValueError("GOAT legs are not a list")
+    if len(raw) > native_booking.MAX_NATIVE_LEGS:
+        raise ValueError(
+            "GOAT category carries more than %d legs; held, never "
+            "booked" % native_booking.MAX_NATIVE_LEGS)
+    booked = []
+    for item in raw:
+        booked.append(to_booking_leg(item))
+    if not booked:
+        raise ValueError("empty GOAT category never books")
+    combined = 1.0
+    for item in booked:
+        combined *= item["odds"]
+        if not math.isfinite(combined):
+            raise ValueError(
+                "GOAT combined odds overflow; held, never booked")
+    return booked, combined
+
+
+def _shared_set_hash(raw_legs):
+    try:
+        journal_legs = [native_booking.journal_leg(row)
+                        for row in raw_legs or []]
+    except Exception:  # noqa: BLE001
+        return None
+    if not journal_legs:
+        return None
+    try:
+        return booking_journal.leg_set_hash(journal_legs, None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _goat_record_for(entry, kind, booked_legs, combined, code, now):
+    code = booking_links.validate_share_code(code)
+    journal_legs = [native_booking.journal_leg(row)
+                    for row in booked_legs]
+    return {
+        "category": kind,
+        "name": _entry_name(entry, kind),
+        "status": "booked",
+        "verified": False,
+        "code": code,
+        "loadUrl": booking_links.load_url(code),
+        "booked": len(journal_legs),
+        "requested": len(journal_legs),
+        "totalOdds": round(combined, 4),
+        "leg_identity_hash": booking_journal.leg_identity_hash(
+            journal_legs, None),
+        "leg_set_hash": booking_journal.leg_set_hash(journal_legs, None),
+        "error": "reload verification pending",
+        "superseded": [],
+        "booked_at_utc": now,
+    }
+
+
+def _goat_reload_check(booked_legs, code, supplied):
+    if supplied is None:
+        return False, "reload proof missing for the journal code", []
+    if not isinstance(supplied, (list, tuple)):
+        return False, "reload legs are not a list", []
+    if len(supplied) > native_booking.MAX_NATIVE_LEGS:
+        return False, ("reload legs carry more than %d legs; reload "
+                       "proof refused" % native_booking.MAX_NATIVE_LEGS), []
+    try:
+        reloaded = [native_booking.journal_leg(row) for row in supplied]
+        expected = [native_booking.journal_leg(row)
+                    for row in booked_legs]
+    except ValueError as exc:
+        return False, "reload legs unreadable: %s" % exc, []
+    except Exception:  # noqa: BLE001
+        return False, "reload legs unreadable", []
+    if len(reloaded) != len(expected) or \
+            booking_journal.leg_set_hash(reloaded, None) != \
+            booking_journal.leg_set_hash(expected, None):
+        return False, ("reload leg set does not match the journal leg "
+                       "identity exactly"), []
+
+    def ident(leg):
+        return (leg["eventId"],
+                booking_links.canonical_market_name(
+                    leg["market"], specifier=leg["specifier"],
+                    home=leg["home"], away=leg["away"]),
+                leg["specifier"], leg["outcome"])
+
+    by_identity = {ident(leg): leg for leg in reloaded}
+    drift = []
+    for leg in expected:
+        live = by_identity.get(ident(leg))
+        if live and live["odds"] != leg["odds"]:
+            drift.append({
+                "eventId": leg["eventId"],
+                "analysed_odds": leg["odds"],
+                "reload_odds": live["odds"],
+            })
+    return True, "reload leg set matches journal identity exactly", drift
+
+
+def _goat_row(kind, name, decision, reason, code=None, verified=False,
+              drift=None, alias_of=None, legs=0):
+    exposed = bool(code) and decision in ("booked", "alias") and verified
+    link = booking_links.load_url(code) if exposed else None
+    return {
+        "category": kind,
+        "name": name,
+        "state": decision,
+        "decision": decision,
+        "bookable": False,
+        "reason": reason,
+        "code": code if exposed else None,
+        "loadUrl": link,
+        "sportybet_link": link,
+        "bookmaker": booking_links.BOOKMAKER if exposed else None,
+        "legs": legs,
+        "leg_identities": [],
+        "alias_of": alias_of,
+        "reload_verified": bool(verified) if decision in (
+            "booked", "alias") else False,
+        "reload_drift": list(drift or []) if decision in (
+            "booked", "alias") else [],
+    }
+
+
+def _book_goat_entries(entries, journal_path, mint, reload=None,
+                       generation_id=None, clock=None,
+                       native_canonical=None):
+    """Book GOAT entries once per distinct leg set with reload proof."""
+    if not isinstance(entries, (list, tuple)):
+        entries = [entries] if entries is not None else []
+    now = clock or _now_utc
+    canonical = dict(native_canonical or {})
+    lock_fh = booking_journal.acquire_journal_lock(journal_path)
+    rows = [None] * len(entries)
+    try:
+        journal = _load_journal(journal_path)
+        slips = journal.setdefault("slips", {})
+        pending = []
+        alias_pending = []
+        minted = 0
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                rows[index] = _goat_row(
+                    None, None, "held",
+                    "GOAT entry is not a record; held, never booked")
+                continue
+            kind = entry.get("category")
+            name = _entry_name(entry, kind)
+            if not isinstance(kind, str) or not kind.strip():
+                rows[index] = _goat_row(
+                    None, name, "held",
+                    "GOAT category is not text; held, never booked")
+                continue
+            try:
+                booked_legs, combined = _goat_journal_legs(entry)
+            except Exception as exc:  # noqa: BLE001
+                rows[index] = _goat_row(
+                    kind, name, "held",
+                    _safe_text(exc, "GOAT legs unreadable; held, never "
+                               "booked"), legs=_leg_count(entry))
+                continue
+            shared_hash = _shared_set_hash(booked_legs)
+            count = len(booked_legs)
+            record = slips.get(kind)
+            if record is not None:
+                try:
+                    checked = booking_journal.validate_journal_entry(
+                        kind, dict(record) if isinstance(record, dict)
+                        else record)
+                except Exception as exc:  # noqa: BLE001
+                    rows[index] = _goat_row(
+                        kind, name, "held",
+                        "journal entry corrupt, booking blocked: %s"
+                        % _safe_text(exc, "corrupt journal entry"),
+                        legs=count)
+                    continue
+                code = checked.get("code")
+                if not code:
+                    status = checked.get("status")
+                    if status in ("ambiguous", "intent", "pending"):
+                        decision = "blocked_ambiguous"
+                        reason = (
+                            "journal holds an %s entry for this category; "
+                            "never retried without Peter's decision"
+                            % status)
+                    elif status in ("failed", "not_booked"):
+                        decision = "blocked_failed"
+                        reason = (
+                            "journal holds a failed entry for this "
+                            "category; no code was minted, never retried")
+                    else:
+                        decision = "held"
+                        reason = ("journal entry carries no code; never "
+                                  "re-minted beside it")
+                    rows[index] = _goat_row(
+                        kind, name, decision, reason, legs=count)
+                    continue
+                if checked.get("leg_set_hash") != shared_hash \
+                        or checked.get("booked") != count \
+                        or checked.get("requested") not in (None, count):
+                    rows[index] = _goat_row(
+                        kind, name, "held",
+                        "journal leg identity does not match the current "
+                        "legs; code not claimed", legs=count)
+                    continue
+                canonical.setdefault(shared_hash, {
+                    "source": "goat", "category": kind,
+                    "journal_code": code})
+                pending.append({
+                    "index": index, "entry": entry, "kind": kind,
+                    "name": name, "booked_legs": booked_legs,
+                    "code": code, "count": count})
+                continue
+            target = canonical.get(shared_hash)
+            if target is not None:
+                if not target.get("journal_code"):
+                    rows[index] = _goat_row(
+                        kind, name, "held",
+                        "identical leg set has a journal entry under %s "
+                        "with no code; never mints beside it"
+                        % target.get("category"), legs=count)
+                else:
+                    alias_pending.append({
+                        "index": index, "kind": kind, "name": name,
+                        "target": target, "count": count})
+                continue
+            # Intent journaled atomically before the mint call.
+            intent = _intent_record(entry, kind, now())
+            booking_journal.validate_journal_entry(kind, intent)
+            slips[kind] = intent
+            _write_journal(journal_path, journal)
+            try:
+                code_info = mint(booked_legs, kind)
+            except BindRefused:
+                message = ("booker bind refused before mint; no code "
+                           "minted, never retried")
+                record = _failed_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                rows[index] = _goat_row(
+                    kind, name, "bind_refused", message, legs=count)
+                continue
+            except Exception as exc:  # noqa: BLE001
+                message = _safe_error(exc, "mint raised; outcome unknown")
+                record = _ambiguous_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                rows[index] = _goat_row(
+                    kind, name, "mint_ambiguous", message, legs=count)
+                continue
+            code = (code_info.get("code")
+                    if isinstance(code_info, dict) else None)
+            if not isinstance(code, str) or not code:
+                message = _safe_error(
+                    (code_info.get("error")
+                     if isinstance(code_info, dict) else None),
+                    "mint returned no code")
+                record = _failed_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                rows[index] = _goat_row(
+                    kind, name, "mint_failed", message, legs=count)
+                continue
+            try:
+                record = _goat_record_for(
+                    entry, kind, booked_legs, combined, code, now())
+                booking_journal.validate_journal_entry(kind, record)
+            except (ValueError, TypeError) as exc:
+                message = _safe_error(
+                    "minted code refused (%s); a code may exist "
+                    "server-side, never retried" % exc,
+                    "minted code refused; a code may exist server-side, "
+                    "never retried")
+                record = _ambiguous_record(entry, kind, message, now())
+                booking_journal.validate_journal_entry(kind, record)
+                slips[kind] = record
+                _write_journal(journal_path, journal)
+                rows[index] = _goat_row(
+                    kind, name, "mint_ambiguous", message, legs=count)
+                continue
+            slips[kind] = record
+            _write_journal(journal_path, journal)
+            minted += 1
+            canonical[shared_hash] = {
+                "source": "goat", "category": kind,
+                "journal_code": record["code"]}
+            pending.append({
+                "index": index, "entry": entry, "kind": kind,
+                "name": name, "booked_legs": booked_legs,
+                "code": record["code"], "count": count})
+        # Reload proof for every journaled code this run claims.
+        codes = []
+        seen = set()
+        for item in pending:
+            if item["code"] not in seen:
+                seen.add(item["code"])
+                codes.append(item["code"])
+        reload_legs = {}
+        reload_errors = {}
+        for code in codes:
+            if reload is None:
+                reload_errors[code] = "reload verification not run"
+                continue
+            try:
+                payload = reload(code)
+            except Exception as exc:  # noqa: BLE001
+                payload = {"error": str(exc)}
+            legs, error = normalise_reload_legs(payload)
+            if error is None and isinstance(payload, dict) \
+                    and payload.get("error") and not legs:
+                error = _safe_error(payload.get("error"),
+                                    "reload call failed")
+            if error is not None:
+                reload_errors[code] = error
+            else:
+                reload_legs[code] = legs
+        go_details = {}
+        changed = False
+        for item in pending:
+            index = item["index"]
+            kind = item["kind"]
+            code = item["code"]
+            record = slips.get(kind)
+            if code in reload_errors:
+                verified = False
+                why = reload_errors[code]
+                drift = []
+            else:
+                verified, why, drift = _goat_reload_check(
+                    item["booked_legs"], code, reload_legs.get(code))
+            error = None if verified else why
+            detail = {
+                "ok": verified,
+                "mismatch": None if verified else why,
+                "reload_legs": len(reload_legs.get(code, [])),
+                "drift": list(drift),
+            }
+            if isinstance(record, dict):
+                if record.get("verified") != verified \
+                        or record.get("error") != error \
+                        or record.get("reload") != detail:
+                    record["verified"] = verified
+                    record["error"] = error
+                    record["reload"] = detail
+                    changed = True
+            if verified:
+                decision = "booked"
+                reason = why
+            else:
+                decision = "reload_failed"
+                reason = ("minted code journaled but reload identity "
+                          "proof failed: %s; no code or link printed"
+                          % why)
+            rows[index] = _goat_row(
+                kind, item["name"], decision, reason, code=code,
+                verified=verified, drift=drift, legs=item["count"])
+            go_details[kind] = {
+                "verified": verified,
+                "code": code if verified else None,
+                "loadUrl": (booking_links.load_url(code)
+                            if verified else None),
+                "drift": drift,
+                "reason": reason,
+                "decision": decision,
+            }
+        if changed:
+            _write_journal(journal_path, journal)
+        for item in alias_pending:
+            target = item["target"]
+            alias_of = target.get("category")
+            if target.get("source") == "goat":
+                detail = go_details.get(alias_of) or {}
+            else:
+                detail = {
+                    "verified": bool(target.get("reload_verified")),
+                    "code": target.get("code"),
+                    "loadUrl": target.get("loadUrl"),
+                    "drift": [],
+                    "reason": target.get("reason"),
+                }
+            if detail.get("verified") and detail.get("code"):
+                rows[item["index"]] = _goat_row(
+                    item["kind"], item["name"], "alias",
+                    "identical leg set to %s; one code, not booked "
+                    "separately" % alias_of,
+                    code=detail["code"], verified=True,
+                    drift=detail.get("drift") or [],
+                    alias_of=alias_of, legs=item["count"])
+            else:
+                rows[item["index"]] = _goat_row(
+                    item["kind"], item["name"], "alias",
+                    "identical leg set to %s; canonical code not reload "
+                    "verified, no code or link printed" % alias_of,
+                    code=None, verified=False, alias_of=alias_of,
+                    legs=item["count"])
+    finally:
+        lock_fh.close()
+    counts = {}
+    for row in rows:
+        counts[row["decision"]] = counts.get(row["decision"], 0) + 1
+    return {
+        "generation_id": generation_id,
+        "journal_path": journal_path,
+        "rows": rows,
+        "counts": counts,
+        "minted": minted,
+        "verified": counts.get("booked", 0),
+    }
+
+
+def _native_canonical(entries, result, journal_path):
+    """Identity-set map of native journaled codes for GOAT aliasing."""
+    canonical = {}
+    try:
+        doc = _load_journal(journal_path) if os.path.exists(
+            journal_path) else {"slips": {}}
+    except Exception:  # noqa: BLE001
+        doc = {"slips": {}}
+    slips = doc.get("slips", {}) if isinstance(doc, dict) else {}
+    entries_list = entries if isinstance(entries, (list, tuple)) \
+        else ([entries] if entries is not None else [])
+    rows = result.get("rows", []) if isinstance(result, dict) else []
+    blocked = ("bind_refused", "mint_failed", "mint_ambiguous",
+               "blocked_ambiguous", "blocked_failed", "held",
+               "reload_failed")
+    for index, entry in enumerate(entries_list):
+        if not isinstance(entry, dict) or is_mapped_entry(entry):
+            continue
+        if index >= len(rows) or not isinstance(rows[index], dict):
+            continue
+        row = rows[index]
+        decision = row.get("decision")
+        if decision == "awaiting_a7":
+            continue
+        category = row.get("alias_of") or row.get("category") \
+            or entry.get("category")
+        if not isinstance(category, str):
+            continue
+        record = slips.get(category) if isinstance(slips, dict) else None
+        record_code = record.get("code") if isinstance(record, dict) \
+            else None
+        shared = _shared_set_hash(entry.get("legs")) \
+            if isinstance(entry.get("legs"), (list, tuple)) else None
+        if not shared:
+            continue
+        if not isinstance(record_code, str) or not record_code:
+            if decision in blocked:
+                canonical.setdefault(shared, {
+                    "source": "native", "category": category,
+                    "journal_code": None, "code": None,
+                    "reload_verified": False, "loadUrl": None,
+                    "reason": row.get("reason")
+                    or "native entry carries no code; never mints "
+                       "beside it"})
+            continue
+        verified = bool(row.get("reload_verified"))
+        canonical.setdefault(shared, {
+            "source": "native",
+            "category": category,
+            "journal_code": record_code,
+            "code": row.get("code") if verified else None,
+            "reload_verified": verified,
+            "loadUrl": row.get("loadUrl") if verified else None,
+            "reason": row.get("reason"),
+        })
+    return canonical
+
+
+def _leg_identity_row(leg):
+    if not isinstance(leg, dict):
+        return None
+    book = leg.get("book_as") if isinstance(leg.get("book_as"), dict) \
+        else {}
+    book_camel = leg.get("bookAs") if isinstance(leg.get("bookAs"), dict) \
+        else {}
+
+    def pick(*values):
+        for value in values:
+            if value is not None and not (
+                    isinstance(value, str) and not value.strip()):
+                return value
+        return None
+
+    event = pick(leg.get("eventId"), leg.get("event_id"))
+    market = pick(book.get("market_name"), book_camel.get("market_name"),
+                  book_camel.get("market"), leg.get("market"),
+                  leg.get("market_name"), leg.get("_market"))
+    outcome = pick(book.get("selection_desc"),
+                   book_camel.get("selection_desc"),
+                   book_camel.get("outcome"), leg.get("outcome"),
+                   leg.get("selection_desc"), leg.get("_outcome"))
+    specifier = pick(book.get("specifier"), leg.get("specifier"),
+                     book_camel.get("specifier"))
+    row = {
+        "eventId": "" if event is None else str(event),
+        "market": "" if market is None else str(market),
+        "specifier": "" if specifier is None else str(specifier),
+        "outcome": "" if outcome is None else str(outcome),
+    }
+    for key in ("arbiter_final", "source", "watchlisted", "watchlist",
+                "watch_list", "_watchlisted"):
+        if key in leg:
+            row[key] = leg[key]
+    if isinstance(leg.get("parity"), dict):
+        row["parity"] = leg["parity"]
+    return row
+
+
+def _watchlisted(row):
+    if not isinstance(row, dict):
+        return False
+    return any(bool(row.get(key)) for key in (
+        "watchlisted", "watchlist", "watch_list", "_watchlisted"))
+
+
+def _flatten_guard_legs(*groups):
+    legs = []
+    for group in groups:
+        if group is None:
+            continue
+        items = group if isinstance(group, (list, tuple)) else [group]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            raw = item.get("legs")
+            is_entry = isinstance(raw, (list, tuple)) \
+                and not item.get("book_as") and not item.get("bookAs") \
+                and not item.get("eventId") and not item.get("event_id")
+            if is_entry:
+                entry_watch = _watchlisted(item)
+                for sub in raw:
+                    flat = _leg_identity_row(sub)
+                    if flat is None:
+                        continue
+                    if entry_watch:
+                        flat["watchlisted"] = True
+                    legs.append(flat)
+            else:
+                flat = _leg_identity_row(item)
+                if flat is not None:
+                    legs.append(flat)
+    return legs
+
+
+def guard_signed_final(legs, verdicts):
+    """Refuse a board whose signed finals are not exact and intact.
+
+    Every signed Arbiter final must reach the booking entries with
+    its exact event, market, specifier and outcome, exactly once,
+    never watchlisted and never erased. Raises SignedFinalError
+    naming each issue; returns {"ok": True, ...} when intact.
+    """
+    flat = _flatten_guard_legs(legs)
+    signed = [row for row in (verdicts or [])
+              if isinstance(row, dict) and leg_parity.arbiter_final(row)]
+    issues = []
+    for verdict in signed:
+        target = leg_parity.signed_leg_identity(verdict)
+        label = "%s %s %s" % (
+            verdict.get("eventId") or "unknown event",
+            verdict.get("market") or "unknown market",
+            verdict.get("outcome") or "unknown outcome")
+        if not target[0] or not target[1] or not target[3]:
+            issues.append(
+                "signed final verdict carries no complete identity (%s); "
+                "booking refused" % label)
+            continue
+        matches = []
+        for row in flat:
+            try:
+                same = leg_parity.signed_leg_identity(row) == target \
+                    or leg_parity.exact_signed_leg(row, verdict)
+            except Exception:  # noqa: BLE001
+                same = False
+            if same:
+                matches.append(row)
+        watched = False
+        for row in flat:
+            if not _watchlisted(row):
+                continue
+            try:
+                same = leg_parity.signed_leg_identity(row) == target \
+                    or leg_parity.exact_signed_leg(row, verdict) \
+                    or leg_parity.arbiter_final(row)
+            except Exception:  # noqa: BLE001
+                same = False
+            if same:
+                watched = True
+                break
+        if watched:
+            issues.append(
+                "signed final leg is watchlisted (%s); a signed final is "
+                "never watchlisted" % label)
+        if not matches:
+            issues.append(
+                "signed final leg is missing or erased from booking "
+                "entries (%s); a signed final is never erased" % label)
+        elif len(matches) > 1:
+            issues.append(
+                "signed final leg is split or duplicated across %d legs "
+                "(%s); a signed final is never split"
+                % (len(matches), label))
+    if issues:
+        raise SignedFinalError("; ".join(issues))
+    return {"ok": True, "issues": [], "signed_finals": len(signed),
+            "matched": len(signed)}
+
+
+def book_board(run_dir, *, board_date, generation_id, native_entries=None,
+               goat_entries=None, journal_path, mint, goat_mint=None,
+               reload=None, acquired_event_ids=None, signed_finals=None,
+               clock=None):
+    """Gate, protect signed finals, book native then GOAT, once per set.
+
+    Refuses with zero side effects when AI Mode enrichment is not
+    ready for every acquired fixture or when an Arbiter signed
+    final is watchlisted, split, renamed or erased.
+    """
+    readiness = enrichment_readiness(
+        run_dir, board_date=board_date, generation_id=generation_id,
+        acquired_event_ids=acquired_event_ids)
+    if not readiness["ready"]:
+        return {
+            "ready": False,
+            "refused": True,
+            "reasons": list(readiness["reasons"]),
+            "report": readiness,
+            "rows": [],
+            "counts": {},
+            "minted": 0,
+            "verified": 0,
+            "journal_path": journal_path,
+        }
+    if signed_finals is not None:
+        try:
+            guard_signed_final(
+                _flatten_guard_legs(native_entries, goat_entries),
+                signed_finals)
+        except SignedFinalError as exc:
+            return {
+                "ready": False,
+                "refused": True,
+                "reasons": [str(exc)],
+                "report": readiness,
+                "rows": [],
+                "counts": {},
+                "minted": 0,
+                "verified": 0,
+                "journal_path": journal_path,
+            }
+    cache = {}
+
+    def cached_reload(code):
+        if code not in cache:
+            cache[code] = reload(code)
+        return cache[code]
+
+    reload_fn = cached_reload if reload is not None else None
+    native_result = None
+    goat_result = None
+    native_entries_list = list(native_entries) if isinstance(
+        native_entries, (list, tuple)) else (
+        [native_entries] if native_entries is not None else [])
+    goat_entries_list = list(goat_entries) if isinstance(
+        goat_entries, (list, tuple)) else (
+        [goat_entries] if goat_entries is not None else [])
+    if native_entries_list:
+        if mint is None:
+            return {
+                "ready": False, "refused": True,
+                "reasons": ["native entries supplied with no mint seam"],
+                "report": readiness, "rows": [], "counts": {},
+                "minted": 0, "verified": 0,
+                "journal_path": journal_path,
+            }
+        native_result = book_native_entries(
+            native_entries_list, journal_path, mint, reload=reload_fn,
+            generation_id=generation_id, clock=clock)
+    if goat_entries_list:
+        goat_mint_fn = goat_mint if goat_mint is not None else mint
+        if goat_mint_fn is None:
+            return {
+                "ready": False, "refused": True,
+                "reasons": ["GOAT entries supplied with no mint seam"],
+                "report": readiness, "rows": [], "counts": {},
+                "minted": 0, "verified": 0,
+                "journal_path": journal_path,
+            }
+        canonical = _native_canonical(
+            native_entries_list, native_result, journal_path) \
+            if native_result is not None else {}
+        goat_result = _book_goat_entries(
+            goat_entries_list, journal_path, goat_mint_fn,
+            reload=reload_fn, generation_id=generation_id, clock=clock,
+            native_canonical=canonical)
+    rows = []
+    if native_result is not None:
+        rows.extend(native_result.get("rows") or [])
+    if goat_result is not None:
+        rows.extend(goat_result.get("rows") or [])
+    counts = {}
+    for row in rows:
+        decision = row.get("decision")
+        counts[decision] = counts.get(decision, 0) + 1
+    minted = (native_result or {}).get("minted", 0) \
+        + (goat_result or {}).get("minted", 0)
+    verified = (native_result or {}).get("verified", 0) \
+        + (goat_result or {}).get("verified", 0)
+    return {
+        "ready": True,
+        "refused": False,
+        "reasons": [],
+        "report": readiness,
+        "rows": rows,
+        "counts": counts,
+        "minted": minted,
+        "verified": verified,
+        "journal_path": journal_path,
+        "journal_digest": journal_digest(journal_path),
+        "native": native_result,
+        "goat": goat_result,
+    }
+
+
+def _refuse_send(reasons, report=None, allowed=False):
+    result = {
+        "sent": False,
+        "resend": False,
+        "already_recorded": False,
+        "allowed": bool(allowed),
+        "refused": True,
+        "reasons": list(reasons or ()),
+    }
+    if report is not None:
+        result["report"] = report
+    return result
+
+
+def send_board_once(run_dir, *, channel, kind, text, recipient, run_date,
+                    artifact, size_bytes, board_date, generation_id,
+                    sender, correction_id=None, supersedes_message_id=None,
+                    prior_receipts=(), limit_bytes=None):
+    """Send one board delivery, record its receipt once, never resend.
+
+    Refuses with zero side effects before enrichment readiness.
+    An exact repeat returns the recorded receipt without calling
+    the sender; a conflicting second send is refused; the delivery
+    guard blocks a duplicate key; a Telegram correction must carry
+    the declared prior withheld message id.
+    """
+    report = enrichment_readiness(
+        run_dir, board_date=board_date, generation_id=generation_id)
+    if not report["ready"]:
+        return _refuse_send(report["reasons"], report=report)
+    try:
+        doc = delivery_receipts.load_delivery_receipts(run_dir)
+    except delivery_receipts.ReceiptError as exc:
+        return _refuse_send([str(exc)])
+    if not isinstance(doc, dict):
+        doc = None
+    channel_norm = str(channel or "").strip().lower()
+    kind_norm = str(kind or "").strip().lower()
+    if channel_norm not in delivery_receipts.CHANNELS:
+        return _refuse_send(["unknown delivery channel; nothing sent"])
+    if kind_norm not in delivery_receipts.KINDS:
+        return _refuse_send(["unknown delivery kind; nothing sent"])
+    if text is not None and not isinstance(text, str):
+        return _refuse_send(["delivery text is not text; nothing sent"])
+    if supersedes_message_id is not None and (
+            isinstance(supersedes_message_id, bool)
+            or not isinstance(supersedes_message_id, int)):
+        return _refuse_send([
+            "supersedes_message_id is not a message number; nothing "
+            "sent"])
+    if correction_id is not None and (
+            isinstance(correction_id, bool)
+            or not isinstance(correction_id, (str, int))):
+        return _refuse_send([
+            "correction_id is not a name; nothing sent"])
+    if correction_id not in (None, ""):
+        effective_correction = correction_id
+    elif doc is not None:
+        effective_correction = doc.get("correction_id")
+    else:
+        effective_correction = None
+    declarations = delivery_receipts.correction_declarations(doc) \
+        if doc is not None else []
+    declaration = None
+    for row in declarations:
+        if isinstance(row, dict) and str(row.get("correction_id")) == \
+                str(effective_correction):
+            declaration = row
+            break
+    if kind_norm in tuple(delivery_receipts.BOARD_KINDS) + (
+            "feeling_lucky", "all_fixtures") and declaration is None:
+        return _refuse_send([
+            "no correction declared; declare the correction before "
+            "recording sent receipts"])
+    if effective_correction and declaration is None:
+        return _refuse_send([
+            "receipt correction is not declared; declare that "
+            "correction before recording its receipts"])
+    prior = declaration.get("prior_withheld_message_id") \
+        if isinstance(declaration, dict) else None
+    if kind_norm in delivery_receipts.BOARD_KINDS:
+        if not text:
+            return _refuse_send([
+                "sent board receipt carries no board text; nothing sent"])
+        if channel_norm == "telegram" and prior is not None \
+                and supersedes_message_id != prior:
+            return _refuse_send([
+                "Telegram board receipt must supersede prior withheld "
+                "message %s" % prior])
+        if supersedes_message_id is not None and prior is not None \
+                and supersedes_message_id != prior:
+            return _refuse_send([
+                "board receipt supersedes %s, not the declared prior "
+                "withheld message %s"
+                % (supersedes_message_id, prior)])
+    if kind_norm == "withheld":
+        if supersedes_message_id is not None:
+            return _refuse_send([
+                "withheld receipt supersedes nothing; the superseded "
+                "withheld message belongs on the Telegram correction "
+                "receipt"])
+        if not text:
+            return _refuse_send([
+                "sent withheld receipt carries no page text to hash; "
+                "nothing sent"])
+    if kind_norm == "feeling_lucky":
+        if channel_norm != "whatsapp":
+            return _refuse_send([
+                "Feeling Lucky is WhatsApp only; nothing sent"])
+        if any(isinstance(row, dict)
+               and row.get("status") == "sent"
+               and row.get("kind") == "feeling_lucky"
+               for row in (doc.get("receipts") if doc else []) or ()):
+            return _refuse_send([
+                "Feeling Lucky already recorded sent; once only"])
+        latest = (declarations[-1].get("correction_id")
+                  if declarations else
+                  (doc.get("correction_id") if doc else None))
+        if str(effective_correction) != str(latest):
+            return _refuse_send([
+                "Feeling Lucky must belong to the latest declared "
+                "correction; nothing sent"])
+        board_missing = delivery_receipts._board_gate_missing(
+            doc if doc is not None else {"receipts": []},
+            effective_correction)
+        if board_missing:
+            return _refuse_send([
+                "Feeling Lucky goes last; sent board receipts still "
+                "missing on %s" % ", ".join(board_missing)])
+    receipts = doc.get("receipts") if doc is not None else []
+    receipts = receipts if isinstance(receipts, list) else []
+    for existing in receipts:
+        if not isinstance(existing, dict) \
+                or existing.get("status") != "sent":
+            continue
+        if kind_norm == "withheld":
+            same_slot = (existing.get("channel") == channel_norm
+                         and existing.get("kind") == "withheld")
+        else:
+            same_slot = (
+                existing.get("channel") == channel_norm
+                and existing.get("kind") == kind_norm
+                and str(existing.get("correction_id"))
+                == str(effective_correction))
+        if not same_slot:
+            continue
+        stored_text = existing.get("text")
+        if stored_text is not None:
+            text_same = stored_text == text
+        else:
+            digest = hashlib.sha256(
+                str(text or "").encode("utf-8")).hexdigest()
+            text_same = existing.get("text_sha256") == digest
+        if text_same and existing.get("supersedes_message_id") \
+                == supersedes_message_id:
+            return {
+                "sent": False,
+                "resend": False,
+                "already_recorded": True,
+                "allowed": True,
+                "refused": False,
+                "reasons": [],
+                "receipt": existing,
+            }
+        return _refuse_send([
+            "a different sent %s receipt already stands for %s "
+            "correction %s; refusing a second send"
+            % (kind_norm, channel_norm, effective_correction)])
+    guard = delivery_guard.plan_delivery(
+        run_date=run_date, artifact=artifact, channel=channel,
+        recipient=recipient, size_bytes=size_bytes,
+        prior_receipts=prior_receipts, limit_bytes=limit_bytes)
+    if not guard["allowed"]:
+        result = _refuse_send(guard["reasons"])
+        result["guard"] = guard
+        return result
+    if sender is None:
+        return _refuse_send(["no sender seam supplied; nothing sent"])
+    try:
+        message_id = sender(text, channel, recipient)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "sent": False,
+            "resend": False,
+            "already_recorded": False,
+            "allowed": False,
+            "refused": False,
+            "reasons": ["sender failed: %s"
+                        % _safe_text(exc, "send error")],
+        }
+    if message_id in (None, "") or isinstance(message_id, bool):
+        return _refuse_send([
+            "sender returned no message identifier; receipt not recorded"])
+    try:
+        receipt = delivery_receipts.record_receipt(
+            run_dir, channel=channel, kind=kind, status="sent",
+            correction_id=effective_correction, text=text,
+            message_id=message_id,
+            supersedes_message_id=supersedes_message_id)
+    except delivery_receipts.ReceiptError as exc:
+        return {
+            "sent": True,
+            "resend": False,
+            "already_recorded": False,
+            "allowed": False,
+            "refused": False,
+            "reasons": [str(exc)],
+            "error": str(exc),
+        }
+    return {
+        "sent": True,
+        "resend": False,
+        "already_recorded": False,
+        "allowed": True,
+        "refused": False,
+        "reasons": [],
+        "receipt": receipt,
+    }
+
+
+def declare_corrected_board(run_dir, *, correction_id,
+                            prior_withheld_message_id, cancelled_codes=(),
+                            board_date=None, generation_id=None):
+    """Declare a corrected board only when readiness is ready and the
+    recorded withheld content is superseded by the exact message id."""
+    report = enrichment_readiness(
+        run_dir, board_date=board_date, generation_id=generation_id)
+    if not report["ready"]:
+        result = {
+            "declared": False,
+            "refused": True,
+            "reasons": list(report["reasons"]),
+            "report": report,
+        }
+        return result
+    try:
+        doc = delivery_receipts.load_delivery_receipts(run_dir)
+    except delivery_receipts.ReceiptError as exc:
+        return {"declared": False, "refused": True,
+                "reasons": [str(exc)]}
+    if not isinstance(doc, dict):
+        doc = {"receipts": []}
+    withheld_ids = []
+    for receipt in doc.get("receipts") or ():
+        if isinstance(receipt, dict) \
+                and receipt.get("status") == "sent" \
+                and receipt.get("kind") == "withheld" \
+                and receipt.get("message_id"):
+            withheld_ids.append(str(receipt.get("message_id")))
+    if not withheld_ids:
+        return {
+            "declared": False,
+            "refused": True,
+            "reasons": [
+                "no sent withheld receipt is recorded; a corrected board "
+                "must supersede withheld content"],
+        }
+    if isinstance(prior_withheld_message_id, bool) \
+            or not isinstance(prior_withheld_message_id, int) \
+            or str(prior_withheld_message_id) not in withheld_ids:
+        return {
+            "declared": False,
+            "refused": True,
+            "reasons": [
+                "prior withheld message %r does not match the recorded "
+                "withheld message; corrected board refused"
+                % (prior_withheld_message_id,)],
+        }
+    try:
+        delivery_receipts.declare_correction(
+            run_dir, correction_id=correction_id,
+            prior_withheld_message_id=prior_withheld_message_id,
+            cancelled_codes=list(cancelled_codes or ()),
+            generation_id=generation_id)
+    except delivery_receipts.ReceiptError as exc:
+        return {"declared": False, "refused": True,
+                "reasons": [str(exc)]}
+    return {
+        "declared": True,
+        "refused": False,
+        "reasons": [],
+        "correction_id": correction_id,
+        "prior_withheld_message_id": prior_withheld_message_id,
+        "cancelled_codes": list(cancelled_codes or ()),
+        "generation_id": generation_id,
+    }
+
