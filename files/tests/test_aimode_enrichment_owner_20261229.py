@@ -182,6 +182,79 @@ class EnrichmentOwnerTest(unittest.TestCase):
             self.assertEqual(result["census"]["consumed"], 0)
             self.assertNotEqual(result["exit_code"], 0)
 
+    def test_census_bound_shape_booking_gate_proceeds_gaps(self):
+        """Producer census binds date, generation, fixtures, gaps.
+
+        Answered-not-accepted is quarantined, so the
+        partition reconciles and the booking gate proceeds
+        with named gaps and zero consumed claim.
+        """
+        from booking_delivery_caller import enrichment_readiness
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1"),
+                      entry("sr:match:2", "q2")]), "agent-x",
+                evidence={"q1": "verbatim answer"},
+                now=1000.0)
+            census = result["census"]
+            self.assertTrue(census["enrichment_run_completed"])
+            self.assertEqual(census["board_date"], "2026-12-29")
+            self.assertEqual(census["generation_id"], "gen1")
+            self.assertEqual(census["fixture_event_ids"],
+                             ["sr:match:1", "sr:match:2"])
+            self.assertEqual(census["queried"], 2)
+            self.assertEqual(census["bundle_universe_fields"], 2)
+            self.assertEqual(census["accepted"], 0)
+            self.assertEqual(census["quarantined"], 1)
+            self.assertEqual(census["pending"], 1)
+            self.assertEqual(census["rejected"], 0)
+            self.assertEqual(
+                census["refused_unknown_queries"], 0)
+            self.assertTrue(census["gaps_named"])
+            self.assertEqual(census["named_gap_count"], 2)
+            self.assertEqual(census["reader_stamped"], 0)
+            partition = sum(census[key] for key in (
+                "accepted", "unavailable", "quarantined",
+                "pending", "expired", "rejected"))
+            self.assertEqual(partition, census["queried"])
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json"),
+                    encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), census)
+            report = enrichment_readiness(
+                run_dir, board_date="2026-12-29",
+                generation_id="gen1",
+                acquired_event_ids=["sr:match:1", "sr:match:2"])
+            self.assertTrue(report["ready"], report["reasons"])
+            self.assertTrue(report["proceed_with_gaps"])
+            self.assertEqual(report["consumed_claim"], 0)
+            self.assertFalse(report["pending_zero_claim"])
+
+    def test_refusal_census_never_claims_run_completed(self):
+        """Duplicate and empty-pack census stay unbound refusals."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            duplicate = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-y",
+                evidence={}, now=1001.0)
+            self.assertEqual(duplicate["exit_code"], 3)
+            self.assertFalse(
+                duplicate["census"]["enrichment_run_completed"])
+            self.assertFalse(duplicate["census"]["gaps_named"])
+        with tempfile.TemporaryDirectory() as run_dir:
+            empty = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1", pack([]),
+                "agent-x", evidence={}, now=1000.0)
+            self.assertEqual(empty["exit_code"], 4)
+            self.assertFalse(
+                empty["census"]["enrichment_run_completed"])
+            self.assertFalse(empty["census"]["gaps_named"])
+
     def test_cron_bodies_name_enrichment_entry(self):
         """Pipeline, early and owner crons name the entry command."""
         root = os.path.join(os.path.dirname(__file__), "..", "..")
