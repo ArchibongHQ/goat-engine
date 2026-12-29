@@ -20,8 +20,11 @@ import itertools
 import math
 import re
 
+import three_odds_optimizer as _three_odds_opt
+
 
 CONFIG_VERSION = "empty-majority-core-2026-12-28-v2"
+BAND_CATEGORIES = ("three_odds", "three_odds_enhanced")
 CORE_CATEGORIES = (
     "three_odds", "lottery_ticket", "steady_2", "steady_5",
     "bold_10", "bold_20", "long_50", "long_100",
@@ -325,84 +328,42 @@ def _best_product(legs, minimum, maximum):
             best = product if best is None else max(best, product)
     return best
 
-def _three_odds_feasible(legs):
-    by_fixture = {}
-    for leg in legs:
-        odds = _num(leg.get("odds")) or 0
-        if odds <= 1.0 or odds > 2.10:
+def _three_odds_feasible(legs, build=None):
+    """Mirror the optimizer contract for the three-to-below-four band.
+
+    Feasibility uses the same clean pool construction as the
+    optimizer: every priced option per fixture stays visible,
+    options for one fixture never combine with themselves, no
+    fixed 2.10 cap, and a combination counts only when its joint
+    meets the joint floor and any fifth leg meets the fifth floor.
+    """
+    rows = []
+    for leg in legs or []:
+        odds = _num(leg.get("odds"))
+        if odds is None or odds <= 1.0:
             continue
-        event_id = str(leg.get("eventId") or leg.get("event_id")
-                       or id(leg))
-        by_fixture.setdefault(event_id, []).append(leg)
-    candidates = []
-    for event_id, options in by_fixture.items():
-        keep = []
-        for leg in sorted(options,
-                          key=lambda x: -(_num(x.get("odds")) or 0))[:1] + \
-                sorted(options,
-                       key=lambda x: -(_num(x.get("p_model_pct"))
-                                        or _num(x.get("confidence"))
-                                        or 0))[:1]:
-            if leg not in keep:
-                keep.append(leg)
-        candidates.extend(keep)
-    candidates.sort(key=lambda leg: -(_num(leg.get("odds")) or 0))
-    best = _best_product(candidates, 2, 5)
-    # Depth-first proof search. Odds above one mean a product at
-    # or above four can never come back into the band by adding
-    # legs. The remaining-product bound prunes pools whose best
-    # lawful subset cannot reach three.
-    suffix_top = []
-    running = []
-    for leg in reversed(candidates):
-        running = sorted(running + [_num(leg.get("odds"))],
-                         reverse=True)[:5]
-        suffix_top.append(list(running))
-    suffix_top.reverse()
-
-    def search(index, chosen, used, product, joint, joint_known,
-               chances):
-        if len(chosen) >= 2 and 3.0 <= product < 4.0:
-            if joint_known and joint < 0.25:
-                pass
-            elif len(chosen) == 5 and all(
-                    c is not None for c in chances) and \
-                    min(chances) < 70.0:
-                pass
-            else:
-                return product
-        if len(chosen) >= 5 or index >= len(candidates):
-            return None
-        remaining_slots = 5 - len(chosen)
-        top = suffix_top[index][:remaining_slots]
-        ceiling = product
-        for odds in top:
-            ceiling *= odds
-        if ceiling < 3.0:
-            return None
-        leg = candidates[index]
-        event_id = str(leg.get("eventId") or leg.get("event_id")
-                       or id(leg))
-        if event_id not in used:
-            odds = _num(leg.get("odds"))
-            if product * odds < 4.0 or len(chosen) < 1:
-                chance = _num(leg.get("p_model_pct"))
-                if chance is None:
-                    chance = _num(leg.get("confidence"))
-                found = search(
-                    index + 1, chosen + [leg], used | {event_id},
-                    product * odds,
-                    joint * (chance / 100.0) if chance is not None
-                    else joint,
-                    joint_known and chance is not None,
-                    chances + [chance])
-                if found is not None:
-                    return found
-        return search(index + 1, chosen, used, product, joint,
-                      joint_known, chances)
-
-    found = search(0, [], set(), 1.0, 1.0, True, [])
-    return (found is not None), (found if found is not None else best)
+        row = dict(leg)
+        row["ft_over15_odds"] = odds
+        c_hat = _num(row.get("c_hat"))
+        if c_hat is None:
+            c_hat = _num(row.get("confidence"))
+        if c_hat is None:
+            c_hat = _num(row.get("p_model_pct"))
+        if c_hat is not None:
+            row["c_hat"] = c_hat
+        if _num(row.get("p_model_pct")) is None:
+            p_model = _num(row.get("confidence"))
+            if p_model is not None:
+                row["p_model_pct"] = p_model
+        rows.append(row)
+    result = _three_odds_opt.optimize(rows, build or {})
+    if result.get("book") and result.get("product") is not None:
+        return True, result.get("product")
+    build = build or {}
+    opt_cfg = build.get("optimizer") or {}
+    minimum = int(opt_cfg.get("min_legs") or build.get("min_legs") or 2)
+    maximum = int(build.get("cap") or opt_cfg.get("cap") or 5)
+    return False, _best_product(legs, minimum, maximum)
 
 def _feasibility(category, raw_pool, config):
     """(feasible, proof sentence). No pool record means feasible."""
@@ -415,8 +376,8 @@ def _feasibility(category, raw_pool, config):
     build = cat.get("build") or {}
     minimum = int(build.get("min_legs") or MINIMUM_LEGS.get(category, 1))
     maximum = int(cat.get("max_legs") or MAXIMUM_LEGS.get(category, 50))
-    if category == "three_odds":
-        feasible, proof = _three_odds_feasible(legs)
+    if category in BAND_CATEGORIES:
+        feasible, proof = _three_odds_feasible(legs, build)
         if feasible:
             return True, "a lawful two to five leg combination reaches %.4f odds inside the three to below four band" % proof
         return False, "best lawful subset proof number is %s odds from %d lawful leg(s), with no combination inside the three to below four band" % (
@@ -792,7 +753,9 @@ def frozen_record(board_type, eligible_count, lawful_pool,
         raise ValueError("unknown board type %r" % (board_type,))
     pool = {}
     fixtures = set()
-    for category in CORE_CATEGORIES:
+    frozen_categories = tuple(dict.fromkeys(
+        CORE_CATEGORIES + BAND_CATEGORIES))
+    for category in frozen_categories:
         raw_pool = (lawful_pool or {}).get(category)
         if raw_pool is None:
             # No recomputable proof was captured. The category
