@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAT AI admin (local beta)</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0f14; --panel:#121922; --line:#223041; --text:#e8eef4; --muted:#93a5b5; --accent:#2E96FF; --ok:#3fb96f; --bad:#e5534b; --warn:#e8a13a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; }
+  .badge { border:1px solid var(--warn); color:var(--warn); border-radius:999px; padding:2px 10px; font-size:12px; }
+  .badge.ok { border-color:var(--ok); color:var(--ok); }
+  .badge.bad { border-color:var(--bad); color:var(--bad); }
+  main { display:grid; grid-template-columns:230px 1fr; min-height:calc(100vh - 61px); }
+  /* Grid items default to min-content width, which lets a wide table push
+     the whole page past a phone viewport. Zero lets tablewrap scroll. */
+  main > * { min-width:0; }
+  .tablewrap { max-width:100%; }
+  nav { border-right:1px solid var(--line); padding:14px; display:flex; flex-direction:column; gap:4px; }
+  nav button { text-align:left; background:none; border:0; color:var(--muted); padding:9px 11px; border-radius:8px; cursor:pointer; font:inherit; min-height:44px; }
+  .tablewrap { overflow-x:auto; margin-bottom:18px; }
+  .tablewrap table { margin-bottom:0; }
+  nav button.active { background:var(--panel); color:var(--text); outline:1px solid var(--line); }
+  section.screen { padding:22px; display:none; max-width:1100px; }
+  section.screen.active { display:block; }
+  h2 { margin:0 0 6px; font-size:22px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card b { font-size:clamp(18px,4vw,26px); display:block; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+  .card span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:18px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  .empty { border:1px dashed var(--line); border-radius:12px; padding:22px; color:var(--muted); margin-bottom:18px; }
+  button.act { background:var(--accent); color:#111; border:0; border-radius:8px; padding:7px 13px; font:inherit; font-weight:600; cursor:pointer; margin-right:6px; min-height:44px; }
+  button.act.ghost { background:none; color:var(--text); outline:1px solid var(--line); }
+  button.act.danger { background:var(--bad); color:#fff; }
+  button.act:disabled { opacity:.45; cursor:not-allowed; }
+  input, select, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 11px; font:inherit; min-height:44px; max-width:100%; min-width:0; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .bar label { color:var(--muted); font-size:13px; }
+  #reason { flex:1; min-width:260px; }
+  #msg { padding:0 20px; color:var(--warn); min-height:24px; }
+  #login { max-width:430px; margin:8vh auto; background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:28px; }
+  #login form { display:grid; gap:12px; }
+  .hidden { display:none !important; }
+  code { color:var(--accent); }
+
+  .ops-wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr)); gap:12px; margin-bottom:18px; }
+  .ops-wall > label { display:grid; gap:6px; min-width:0; color:var(--muted); }
+  .ops-wall > label input, .ops-wall > label select { width:100%; }
+  .ops-tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; animation:ops-in .5s ease both; transition:transform .25s ease,border-color .25s ease; }
+  .ops-tile:hover,.ops-tile:focus-within { transform:translateY(-3px); border-color:var(--accent); }
+  .ops-tile { overflow-wrap:anywhere; min-width:0; } .ops-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
+  .ops-tile .state-healthy,.ops-tile .state-passed { color:var(--ok); } .ops-tile .state-missing,.ops-tile .state-unknown,.ops-tile .state-stale { color:var(--warn); } .ops-tile .state-failed { color:var(--bad); }
+  .ops-tile details { margin-top:10px; } .ops-tile summary { cursor:pointer; min-height:44px; color:var(--accent); } .ops-tile pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.45 ui-monospace,monospace; color:var(--muted); }
+  .motion-offscreen { animation-play-state:paused !important; } .demo-mark { border:1px solid var(--warn); color:var(--warn); border-radius:8px; padding:2px 8px; font-size:12px; }
+  .ops-pulse { animation:ops-pulse 1.6s ease-in-out infinite; }
+  @keyframes ops-in { from { opacity:1; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  @keyframes ops-pulse { 0%,100% { outline:1px solid var(--line); } 50% { outline:2px solid var(--accent); } }
+  .agent-row { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; animation:ops-in .5s ease both; }
+  .agent-head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; justify-content:space-between; }
+  .agent-head b { font-size:18px; text-transform:capitalize; }
+  .allowance { display:grid; grid-template-columns:90px 1fr 90px; gap:12px; align-items:center; margin-top:10px; color:var(--muted); }
+  .allowance-track { height:8px; background:var(--line); border-radius:999px; overflow:hidden; }
+  .allowance-fill { height:100%; background:var(--accent); border-radius:999px; transition:width .8s ease; }
+  .allowance-fill.tight { background:var(--warn); } .allowance-fill.exhausted { background:var(--bad); }
+  body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row, body.motion-paused .card { animation:none !important; transition:none !important; }
+  .table-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px; }
+  .table-tools label { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; flex:1 1 140px; min-width:0; }
+  .table-tools select, .table-tools input { max-width:100%; min-width:0; }
+  .table-tools label select, .table-tools label input { flex:1 1 90px; width:100%; }
+  .table-tools input[type="search"] { flex:1 1 180px; }
+  .ops-wall > label { min-width:0; }
+  .ops-wall > label select, .ops-wall > label input { max-width:100%; min-width:0; }
+  .table-tools .page-state { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+  th button.sort-btn { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:4px 2px; min-height:32px; text-transform:inherit; letter-spacing:inherit; }
+  tr.row-hidden { display:none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+  }
+  body.motion-paused *, body.motion-paused *::before, body.motion-paused *::after { animation:none !important; transition:none !important; }
+  .subtabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+  .subtabs button { min-height:44px; }
+  .analytics-panel { max-width:100%; overflow-wrap:anywhere; }
+  .analytics-panel a { overflow-wrap:anywhere; }
+  .analytics-panel input { max-width:100%; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
+  /* Phone width: rows stack as cards with their column label above each
+     value, so no status or action hides behind a sideways scroll. */
+  @media (max-width:480px) {
+    section.screen { padding:16px; }
+    .tablewrap { overflow-x:visible; }
+    .tablewrap table, .tablewrap tbody, .tablewrap tr, .tablewrap td { display:block; width:100%; }
+    .tablewrap table { background:none; border:0; overflow:visible; }
+    .tablewrap thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+    .tablewrap thead tr, .tablewrap thead th { display:block; width:1px; height:1px; overflow:hidden; padding:0; border:0; margin:0; background:none; }
+    .tablewrap tr { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:6px 14px; margin-bottom:12px; }
+    .tablewrap td { padding:8px 0; overflow-wrap:anywhere; }
+    .tablewrap td:last-child { border-bottom:0; }
+    .tablewrap td::before { content:attr(data-label); display:block; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin-bottom:2px; }
+    .tablewrap td:empty { display:none; }
+  }
+</style>
+</head>
+<body>
+<a href="#main">Skip to main content</a>
+<header>
+  <h1>GOAT AI admin</h1>
+  <span class="badge">Local placeholder state</span>
+  <span class="badge">No money moves here</span>
+  <span id="who" class="badge ok hidden"></span>
+  <span id="heartbeat" class="badge hidden" role="status">Heartbeat: waiting</span>
+  <span style="flex:1"></span>
+  <button id="logout" class="act ghost hidden">Sign out</button>
+</header>
+
+<div id="login">
+  <h2>Admin sign in</h2>
+  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>support</code>, <code>operator</code>, <code>admin</code>, <code>owner</code>. The Owner has unfettered access to every view and assigns what every other account sees. Admin alone never stands in for the owner.
+  Each account uses its own password hash when configured. Enter the six digit authenticator code when MFA is enrolled for your account. An unenrolled account is named as a blocker in Access.</p>
+  <form id="loginForm">
+    <label>Username <input id="username" autocomplete="username" required value="owner"></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <label>Authenticator code, when enrolled <input id="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"></label>
+    <button class="act" type="submit">Sign in</button>
+    <p id="loginMsg" class="sub"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <div class="bar">
+    <label for="reason">Reason for next action (required, written to audit log)</label>
+    <input id="reason" placeholder="Example: rehearsing the moderation queue before beta">
+    <label for="stepup">Step-up password</label>
+    <input id="stepup" type="password" placeholder="Your account password">
+    <label for="stepupTotp">Step-up authenticator code</label>
+    <input id="stepupTotp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="When enrolled">
+    <button class="act ghost" id="stepupBtn">Step up</button>
+    <span id="stepupState" class="badge">Not stepped up</span>
+  </div>
+  <p id="msg" role="status"></p>
+  <main id="main">
+    <nav id="nav"></nav>
+    <div id="screens"></div>
+  </main>
+</div>
+
+<script>
+const SCREENS = [
+  ['operations', 'Operations console', '/api/operations'],
+  ['overview', 'Overview', '/api/overview'],
+  ['agents', 'Agents and APIs', '/api/agents'],
+  ['evaluations', 'Evaluations', '/api/evaluations'],
+  ['notifications', 'Notifications', '/api/notifications'],
+  ['access', 'Access control', '/api/access'],
+  ['users', 'Users and tiers', '/api/users'],
+  ['entitlements', 'Entitlements', '/api/entitlements'],
+  ['payments', 'Payments and reconciliation', '/api/payments'],
+  ['board', 'Board runs and withheld incidents', '/api/board-runs'],
+  ['challenge', 'Challenge moderation and prizes', '/api/challenge'],
+  ['codehub', 'Code Hub moderation queue', '/api/code-hub'],
+  ['support', 'Support queue and draft approval', '/api/support'],
+  ['costs', 'Costs vs caps', '/api/costs'],
+  ['trinity', 'Trinity and Token Pass', '/api/trinity'],
+  ['analytics', 'Analytics', '/api/analytics'],
+  ['kill', 'Kill switches', '/api/kill-switches'],
+  ['audit', 'Audit log viewer', '/api/audit'],
+  ['vendors', 'Vendor status', '/api/vendors'],
+  ['flags', 'Feature flags', '/api/feature-flags'],
+  ['abuse', 'Abuse rules', '/api/abuse-rules'],
+  ['harm', 'Harm controls', '/api/harm'],
+  ['announcements', 'Announcements', '/api/announcements'],
+  ['milestones', 'Milestone releases', '/api/milestones'],
+  ['stepup', 'Step-up MFA', '/api/auth/me'],
+];
+const SUBS = {
+  overview: 'Counts from the joined local stores. Empty is honest: no users, wins or money are invented.',
+  evaluations: 'Whether GOAT is getting better, staying the same, or getting worse, workflow by workflow. Missing evaluation records read as missing rather than green, hard invariants block, and numeric gates record without binding until margins are approved.',
+  notifications: 'Slack is the only active push channel, wired through a Model Context Protocol tool. Sound goes only to individual users whose role based access assignment permits the alert section, never globally. Quiet hours hold non blocking alerts, and an unwired Slack channel dead letters by name rather than pretending delivery.',
+  access: 'Role based access control for every section and action, with just in time elevation, automatic expiry, monthly recertification, separation of duties, and denied attempts recorded and alerted.',
+  operations: 'Live internal and external monitoring. Subscriber identity is hidden by default, every view is audited, and missing records read as missing rather than green.',
+  agents: 'Herdr manages every worker and reviewer session here. Tokens today, plan, session and weekly allowance bars with reset times, Token Pass routing, auto-repair dispatch, and worker and reviewer pairing live in this one section. Slack is the only push channel, and sound is per user and per section.',
+  users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
+  entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
+  payments: 'Real checkout records and reconciliation state from the joined stores. No money moves in this local UI, and real records stay read only.',
+  board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
+  challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
+  codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
+  support: 'Real user threads join this queue when admin shares the local store. Support or operator drafts. The owner, or an assigned approver who did not prepare the draft, approves. Send delivers into the user thread. Placeholder items stay queued-not-sent.',
+  costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
+  trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. Both Token Pass tiers are owner options and selecting one buys nothing. The board allowance reserve is protected under every route and tier, and every switch needs step-up, a reason, and an audit entry.',
+  analytics: 'One Analytics tab with two sub-tabs inside it. Umami counting holds light aggregate numbers, and Clarity behaviour holds session recordings and heatmaps. Counting access and recording access are granted separately, and the owner is unfettered on both.',
+  kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
+  audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
+  vendors: 'Configured means the named setting is present and its value is never shown. Health comes from the labelled cost feed report time, with cap headroom beside it.',
+  flags: 'Local feature flags with owner, expiry and rollout cohort. Toggling needs admin, step-up and a reason.',
+  abuse: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry.',
+  harm: 'Lower-variance first, Lottery tap gate, cooling-off. A self-exclusion cannot be reversed early by anyone.',
+  announcements: 'Community announcements are read-only. Only admin publishes, with step-up and a reason. Replies are disabled.',
+  milestones: '360 view of every planned release. Deferred beta items stay listed so nothing is forgotten. Add new feature plans here. Every edit needs a reason and writes audit.',
+  stepup: 'Privileged actions need a step-up confirmation inside 5 minutes. Authenticator code verifies when enrolled through secure capture. Unenrolled MFA is named as a blocker in Access.',
+};
+let token = sessionStorage.getItem('adminToken') || '';
+let account = null;
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reason = () => $('#reason').value.trim();
+function msg(text) { $('#msg').textContent = text; }
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((body.error || (body.result ? 'Gate verdict: ' + body.result.verdict + '. ' + (body.result.note || '') : 'request failed')) + (body.hint ? ': ' + body.hint : '') + (body.need ? ' (needs ' + body.need + ', you are ' + body.have + ')' : ''));
+  return body;
+}
+const post = (path, data) => api(path, { method: 'POST', body: JSON.stringify({ ...data, reason: reason() }) });
+function needReason() { if (!reason()) { msg('Write a reason first. Every privileged action needs one.'); $('#reason').focus(); return false; } return true; }
+
+function table(headers, rows) {
+  if (!rows.length) return '<div class="empty">No records. Local placeholder state is empty until real records exist.</div>';
+  return '<div class="tablewrap"><table><thead><tr>' + headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map((r) => '<tr>' + r.map((c, i) => '<td data-label="' + esc(headers[i] || '') + '">' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+}
+
+const fmtVal = (v) => v === null || v === undefined || v === '' ? 'unknown'
+  : typeof v === 'object' ? Object.entries(v).map(([k, x]) => k + ': ' + fmtVal(x)).join('; ') || 'unknown'
+  : String(v);
+const moneyMap = (map) => !map || !Object.keys(map).length ? 'unknown'
+  : Object.entries(map).map(([cur, amt]) => cur + ' ' + Number(amt).toLocaleString('en-NG')).join('; ');
+const pct = (v) => v === null || v === undefined ? 'unknown'
+  : (Math.abs(v) <= 1 ? (v * 100).toFixed(1) : Number(v).toFixed(1)) + '%';
+const staleNote = (st) => st.state === 'stale'
+  ? '<p class="sub">Stale evidence. Last success ' + esc(st.lastSuccessAtWAT || 'unknown')
+    + '. The evidence is older than the freshness window, so this stage does not read passed. '
+    + esc(st.nextAction || '') + '</p>'
+  : st.state === 'unknown'
+  ? '<p class="sub">Unknown. No fresh evidence is joined for this stage, so it does not read passed. '
+    + esc(st.nextAction || '') + '</p>' : '';
+
+// Every rendered table gets search, a value filter, date range,
+// column sort and pagination. Rows stay in the page, so phone card
+// layout and screen readers keep the same records.
+function enhanceTables(root) {
+  (root || document).querySelectorAll('.tablewrap:not([data-enhanced])').forEach((wrap) => {
+    const tbl = wrap.querySelector('table');
+    const tbody = tbl && tbl.querySelector('tbody');
+    if (!tbody || !tbody.rows.length) return;
+    wrap.dataset.enhanced = '1';
+    const rows = [...tbody.rows];
+    const headers = [...tbl.querySelectorAll('thead th')];
+    const state = { query: '', filter: '', from: '', to: '', page: 1,
+      size: 10, sortIndex: -1, sortDir: 1 };
+    const filterIndex = Math.max(0, headers.findIndex((h) =>
+      /state|status/i.test(h.textContent)));
+    const values = [...new Set(rows.map((r) =>
+      (r.cells[filterIndex]?.textContent || '').trim()).filter((v) => v && v.length <= 40))].slice(0, 24);
+    const tools = document.createElement('div');
+    tools.className = 'table-tools';
+    tools.innerHTML = '<input type="search" data-table-search placeholder="Search this table" aria-label="Search this table">'
+      + '<label>Filter <select data-table-filter aria-label="Filter by ' + esc(headers[filterIndex]?.textContent || 'value') + '"><option value="">All</option>'
+      + values.map((v) => '<option>' + esc(v) + '</option>').join('') + '</select></label>'
+      + '<label>From <input type="date" data-table-date-from aria-label="From date"></label>'
+      + '<label>To <input type="date" data-table-date-to aria-label="To date"></label>'
+      + '<label>Rows <select data-table-size aria-label="Rows per page"><option>10</option><option>25</option><option>50</option><option value="0">All</option></select></label>'
+      + '<button type="button" class="act ghost" data-table-page="prev">Previous</button>'
+      + '<span class="page-state" data-table-page-state role="status"></span>'
+      + '<button type="button" class="act ghost" data-table-page="next">Next</button>';
+    wrap.parentNode.insertBefore(tools, wrap);
+    headers.forEach((th, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'sort-btn';
+      btn.setAttribute('data-table-sort', String(index));
+      btn.textContent = th.textContent + ' \u2195';
+      btn.setAttribute('aria-label', 'Sort by ' + th.textContent);
+      th.textContent = ''; th.appendChild(btn);
+      btn.addEventListener('click', () => {
+        if (state.sortIndex === index) state.sortDir *= -1;
+        else { state.sortIndex = index; state.sortDir = 1; }
+        headers.forEach((h) => h.removeAttribute('aria-sort'));
+        th.setAttribute('aria-sort', state.sortDir > 0 ? 'ascending' : 'descending');
+        apply();
+      });
+    });
+    const cellDate = (row) => {
+      const match = row.textContent.match(/\d{4}-\d{2}-\d{2}/);
+      return match ? match[0] : null;
+    };
+    function apply() {
+      let visible = rows.filter((row) => {
+        const text = row.textContent.toLowerCase();
+        if (state.query && !text.includes(state.query)) return false;
+        if (state.filter
+          && (row.cells[filterIndex]?.textContent || '').trim() !== state.filter) return false;
+        if (state.from || state.to) {
+          const date = cellDate(row);
+          if (!date) return false;
+          if (state.from && date < state.from) return false;
+          if (state.to && date > state.to) return false;
+        }
+        return true;
+      });
+      if (state.sortIndex >= 0) {
+        const value = (row) => (row.cells[state.sortIndex]?.textContent || '').trim();
+        visible = [...visible].sort((a, b) => {
+          const av = value(a); const bv = value(b);
+          const an = Number(av.replace(/[^0-9.\-]/g, ''));
+          const bn = Number(bv.replace(/[^0-9.\-]/g, ''));
+          const cmp = av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)
+            && /[0-9]/.test(av) && /[0-9]/.test(bv)
+            ? an - bn : av.localeCompare(bv);
+          return cmp * state.sortDir;
+        });
+      }
+      const size = state.size || visible.length || 1;
+      const pages = Math.max(1, Math.ceil(visible.length / size));
+      state.page = Math.min(Math.max(1, state.page), pages);
+      const pageRows = new Set(visible.slice((state.page - 1) * size,
+        state.page * size));
+      rows.forEach((row) => row.classList.toggle('row-hidden', !pageRows.has(row)));
+      visible.forEach((row) => tbody.appendChild(row));
+      tools.querySelector('[data-table-page-state]').textContent =
+        'Page ' + state.page + ' of ' + pages + ', showing '
+        + (visible.length ? (state.page - 1) * size + 1 : 0) + '-'
+        + Math.min(state.page * size, visible.length) + ' of '
+        + visible.length + ' filtered, ' + rows.length + ' total';
+      tools.querySelector('[data-table-page="prev"]').disabled = state.page <= 1;
+      tools.querySelector('[data-table-page="next"]').disabled = state.page >= pages;
+    }
+    tools.querySelector('[data-table-search]').addEventListener('input', (e) => {
+      state.query = e.target.value.trim().toLowerCase(); state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-filter]').addEventListener('change', (e) => {
+      state.filter = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-date-from]').addEventListener('change', (e) => {
+      state.from = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-date-to]').addEventListener('change', (e) => {
+      state.to = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-size]').addEventListener('change', (e) => {
+      state.size = Number(e.target.value); state.page = 1; apply();
+    });
+    tools.querySelectorAll('[data-table-page]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        state.page += btn.dataset.tablePage === 'next' ? 1 : -1; apply();
+      }));
+    apply();
+  });
+}
+const badge = (t, cls) => '<span class="badge ' + (cls || '') + '">' + esc(t) + '</span>';
+const ph = (item) => item.placeholder ? ' ' + badge('local placeholder') : '';
+const sourceLabel = (item) => item.placeholder ? badge('local placeholder')
+  : item.source === 'billing_store' ? badge('billing store', 'ok')
+  : item.source === 'public_app_store' ? badge('public app store', 'ok')
+  : esc(item.source || 'local');
+const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind + '">' + label + '</button>';
+
+const RENDER = {
+  overview(d) {
+    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + esc(v ?? 'unknown') + '</b><span>' + esc(k) + '</span></div>').join('');
+    const latest = d.boardHistory && d.boardHistory.latestRun;
+    const boardNote = '<p class="sub">' + esc(d.note || '') + '</p>' +
+      (latest ? '<p class="sub">Latest board run: ' + esc(latest.date) + ', status ' + esc(latest.status) +
+        ', fixtures ' + esc(latest.fixtures ?? 'unknown') + ', selections ' + esc(latest.selections ?? 'unknown') +
+        ', booked slips ' + esc(latest.bookedSlips ?? 'unknown') + '. Open withheld incidents: ' +
+        esc(d.boardHistory.openIncidents) + '.</p>' : '<p class="sub">No board run history is available yet.</p>');
+    return boardNote + '<div class="cards">' + cards + '</div>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
+      table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
+  },
+
+  operations(d) {
+    const run = (d.runs || [])[0] || { stages: [] };
+    const demo = d.demonstration ? ' <span class="demo-mark">demonstration data</span>' : '';
+    const tiles = run.stages.map((st, i) => '<article class="ops-tile' + (st.state === 'failed' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name.replaceAll('_', ' ')) + demo + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>Source ' + esc(st.source) + '. Freshness ' + esc(st.freshness?.state || 'unknown') + '. Last success ' + esc(st.lastSuccessAtWAT || 'unknown') + '. Errors ' + esc(st.errorCount ?? 'unknown') + '.</span>' + staleNote(st) + '<details><summary>Drill down</summary><p>' + esc(st.nextAction || '') + '</p><pre>' + esc(JSON.stringify(st.detail || {}, null, 2)) + '</pre></details></article>').join('');
+    const restrictions = Object.values(d.restrictions || {}).map((r) => '<div class="ops-tile"><span>' + esc(r.name.replaceAll('_', ' ')) + demo + '</span><b>' + (r.enabled ? 'enabled' : 'restricted') + '</b><span>Changed by ' + esc(r.changedBy) + ', expires ' + esc(r.expiresAt || 'safe default') + '. Roles ' + esc((r.roles || []).join(', ')) + '.</span><button class="act ghost" data-restriction="' + esc(r.name) + '" data-enabled="' + String(!r.enabled) + '">' + (r.enabled ? 'Restrict' : 'Enable') + '</button></div>').join('');
+    const counters = [
+      ['Open incidents', d.wall?.openIncidents ?? 'unknown'],
+      ['Queue age minutes', d.wall?.queueAgeMinutes ?? 'unknown'],
+      ['Delivery receipts', d.wall?.deliveryProof?.receipts ?? 'unknown'],
+      ['Delivery failures', d.wall?.deliveryProof?.failures ?? 'unknown'],
+      ['Token Pass', d.internal?.tokenPass?.state || 'unknown'],
+      ['Token remaining', d.internal?.tokenPass?.remaining ?? 'unknown'],
+    ].map(([label, value]) => '<div class="card"><b>' + esc(value) + '</b><span>' + esc(label) + demo + '</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
+      + '<button class="act ghost" data-ops-demo="1">Demonstration data</button> '
+      + badge(d.demonstration ? 'demonstration data' : 'live records', d.demonstration ? '' : 'ok')
+      + ' Subscriber identity is absent from this wall. Missing or stale evidence never reads passed.</p>'
+      + '<div class="cards">' + counters + '</div>'
+      + '<h3>Pipeline stages, latest run ' + esc(run.runId || run.date || 'none') + demo + '</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Open incidents</h3>' + table(['Incident', 'State', 'Owner', 'Next action'],
+        (run.incidents || []).map((x) => [esc(x.title), esc(x.state), esc(x.owner), esc(x.nextAction)]))
+      + '<h3>Granular restriction toggles</h3><p class="sub">Widening a sensitive toggle needs a reason, step-up and a second approver for every non-owner. Write the second approver in the export control below before enabling.</p><div class="ops-wall">' + restrictions + '</div>'
+      + '<h3>Personal record and export controls</h3><div class="ops-wall">'
+      + '<label>Purpose <select id="opsPurpose">' + (d.purposes || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Case reference <input id="opsCase" autocomplete="off"></label>'
+      + '<label>Record reference <input id="opsRecord" autocomplete="off"></label>'
+      + '<label>Second approver <input id="opsSecond" autocomplete="off"></label>'
+      + '<label>Export recipient <input id="opsRecipient" autocomplete="off"></label>'
+      + '<label>Export expiry <input id="opsExpiry" type="datetime-local"></label>'
+      + '<label>Retention or deletion <input id="opsRetention" autocomplete="off"></label></div>'
+      + '<p><button class="act ghost" data-ops-personal="1">Open masked record</button> <button class="act ghost" data-ops-export="1">Request export</button></p>'
+      + '<h3>Accuracy trend</h3><p class="sub">Hit rate beside claimed confidence, with decided legs, separate boards and coverage. A narrow sample cannot read as proof.</p>'
+      + table(['Date', 'Hit rate', 'Claimed confidence', 'Closing line value', 'Flat return', 'Brier', 'Log loss', 'Decided legs', 'Boards', 'Coverage'],
+        (d.internal?.accuracyTrend || []).map((row) => [esc(row.date), esc(pct(row.hitRate)),
+          esc(pct(row.claimedConfidence)), esc(fmtVal(row.closingLineValue)),
+          esc(fmtVal(row.flatReturn)), esc(fmtVal(row.brier)), esc(fmtVal(row.logLoss)),
+          esc(fmtVal(row.decidedLegs)), esc(fmtVal(row.separateBoards)), esc(fmtVal(row.coverage))]))
+      + '<h3>Calibration splits</h3>'
+      + table(['Split', 'Detail'], [
+          ['Calibration', esc(fmtVal(d.internal?.calibrationSplits?.calibration))],
+          ['By market family', esc(fmtVal(d.internal?.calibrationSplits?.byMarketFamily))],
+          ['By odds band', esc(fmtVal(d.internal?.calibrationSplits?.byOddsBand))],
+          ['Uncertainty', esc(fmtVal(d.internal?.calibrationSplits?.uncertainty))],
+          ['Decided legs', esc(fmtVal(d.internal?.calibrationSplits?.decidedLegs))],
+          ['Separate boards', esc(fmtVal(d.internal?.calibrationSplits?.separateBoards))],
+        ])
+      + '<p class="sub">' + esc(d.internal?.calibrationSplits?.note || '') + '</p>'
+      + '<h3>Engine comparison</h3><p class="sub">' + esc(d.internal?.engineComparison?.note || 'Per-engine settled split joined.') + '</p>'
+      + table(['Engine', 'Settled detail'],
+        Object.entries(d.internal?.engineComparison?.byEngine || {})
+          .map(([engine, detail]) => [esc(engine), esc(fmtVal(detail))]))
+      + '<h3>Business</h3><p class="sub">' + esc(d.internal?.businessMetrics?.note || '') + '</p>'
+      + table(['Measure', 'Value'], [
+          ['State', esc(d.internal?.businessMetrics?.state || 'unknown')],
+          ['Revenue', esc(moneyMap(d.internal?.businessMetrics?.revenueByCurrency))],
+          ['Conversion', esc(d.internal?.businessMetrics?.conversionPercent === null || d.internal?.businessMetrics?.conversionPercent === undefined ? 'unknown' : d.internal.businessMetrics.conversionPercent + '% of ' + fmtVal(d.internal.businessMetrics.totalUsers) + ' users')],
+          ['Paid users', esc(fmtVal(d.internal?.businessMetrics?.paidUsers))],
+          ['Churn', esc(d.internal?.businessMetrics?.churnPercent === null || d.internal?.businessMetrics?.churnPercent === undefined ? 'unknown' : d.internal.businessMetrics.churnPercent + '% (' + fmtVal(d.internal.businessMetrics.churnedUsers) + ' churned)')],
+          ['Credits', esc(moneyMap(d.internal?.businessMetrics?.creditsByCurrency))],
+          ['Refunds', esc(moneyMap(d.internal?.businessMetrics?.refundsByCurrency))],
+          ['Cost per paid user', esc(moneyMap(d.internal?.businessMetrics?.costPerPaidUser))],
+        ])
+      + '<h3>Analytics joining</h3><p class="sub">' + esc(d.external?.analytics?.note || 'Umami and Clarity read unknown unless joined.') + '</p>'
+      + table(['Source', 'State'], [
+          ['Umami counting', esc(d.external?.analytics?.umami?.state || 'unknown')],
+          ['Clarity behaviour', esc(d.external?.analytics?.clarity?.state || 'unknown')],
+        ])
+      + '<h3>Model receipts</h3><p class="sub">Pin usage: '
+      + esc(d.internal?.modelRouting?.pinUsage
+          ? d.internal.modelRouting.pinUsage.pinnedCalls + ' pinned of '
+            + d.internal.modelRouting.pinUsage.totalCalls + ' calls. '
+            + d.internal.modelRouting.pinUsage.note
+          : 'unknown. No model receipts joined yet.') + '</p>'
+      + table(['At', 'Model', 'Feature', 'Tokens', 'Latency ms', 'Fallback', 'Pinned', 'Error'],
+        (d.internal?.modelRouting?.receiptRows || []).map((row) => [
+          esc(row.at || 'unknown'), esc(row.model), esc(row.feature),
+          esc(fmtVal(row.tokens)), esc(fmtVal(row.latencyMs)),
+          esc(row.fallback ? 'yes, ' + (row.fallbackReason || 'reason not recorded') : 'no'),
+          esc(row.pinned ? 'yes' + (row.pinModel ? ', ' + row.pinModel : '') : 'no'),
+          esc(row.error || 'none')]))
+      + '<h3>Auto-repair control</h3><p class="sub">Assign a repair inside the approved safe boundaries. Repairs touching rules, money, credentials, Oracle or Arbiter refuse and wait for Peter. Needs a reason and step-up.</p>'
+      + '<div class="ops-wall"><label>Trigger <select id="repairTrigger">'
+      + ['withheld_board', 'preflight_failure', 'health_port_failure', 'sequencer_death', 'gate_failure', 'booking_journal_mismatch', 'delivery_receipt_missing', 'acquisition_coverage_collapse', 'vendor_error_spike', 'model_cap_or_timeout', 'dashboard_injected_failure', 'scoring_anomaly']
+          .map((x) => '<option>' + x + '</option>').join('')
+      + '</select></label><label>Target <input id="repairTarget" autocomplete="off" placeholder="Example: delivery ledger join"></label></div>'
+      + '<p><button class="act ghost" data-auto-repair="1">Assign auto-repair</button></p>'
+      + '<h3>Internal monitoring</h3>' + table(['Area', 'State and detail'], [
+        ['Failure loop', esc(JSON.stringify(d.internal?.failureLoop || {}))],
+        ['Model routing', esc(JSON.stringify(d.internal?.modelRouting || {}))],
+        ['Token Pass', esc(JSON.stringify(d.internal?.tokenPass || {}))],
+        ['Backups', esc(JSON.stringify(d.internal?.backups || {}))],
+        ['Queues', esc(JSON.stringify(d.internal?.queues || []))],
+        ['Scheduled jobs', esc(JSON.stringify(d.internal?.scheduledJobs || []))],
+        ['Security events', esc(JSON.stringify(d.internal?.securityEvents || []))],
+        ['Payments operations', esc(JSON.stringify(d.internal?.paymentsOps || {}))],
+        ['Business aggregate', esc(JSON.stringify(d.internal?.business || {}))],
+        ['Accounts aggregate', esc(JSON.stringify(d.internal?.accountsAggregate || {}))],
+      ])
+      + '<h3>External monitoring</h3>' + table(['Area', 'State and detail'], [
+        ['Public surface', esc(JSON.stringify(d.external?.publicSurface || {}))],
+        ['Bookmaker routes', esc(JSON.stringify(d.external?.bookmakerRoutes || []))],
+        ['Vendor health', esc(JSON.stringify(d.external?.vendorHealth || []))],
+        ['Delivery channels', esc(JSON.stringify(d.external?.deliveryChannels || []))],
+        ['Payment webhooks', esc(JSON.stringify(d.external?.paymentWebhooks || {}))],
+        ['Hosting', esc(JSON.stringify(d.external?.hosting || {}))],
+        ['Domain and certificate', esc(JSON.stringify(d.external?.domainCertificate || {}))],
+      ]);
+  },
+  agents(d) {
+    const bar = (label, value) => '<div class="allowance"><span>' + esc(label) + '</span>'
+      + '<span class="allowance-track"><span class="allowance-fill ' + esc(value?.state || 'unknown')
+      + '" style="display:block;width:' + esc(value?.percentUsed ?? 0) + '%"></span></span>'
+      + '<span>' + esc(value?.percentUsed ?? 'unknown') + '% used, resets ' + esc(value?.resetLabel || 'unknown') + '</span></div>';
+    const rows = (d.agents || []).map((agent, i) => '<article class="agent-row" style="animation-delay:' + (i * 60) + 'ms" tabindex="0">'
+      + '<div class="agent-head"><span><b>' + esc(agent.kind) + '</b> ' + esc(agent.name)
+      + (agent.plan ? ' · ' + esc(agent.plan) : '') + (agent.role ? ' · ' + esc(agent.role) : '') + '</span>'
+      + badge(agent.state, agent.state === 'blocked' ? 'bad' : agent.state === 'working' ? 'ok' : '') + '</div>'
+      + (agent.task ? '<p class="sub">' + esc(agent.task) + '</p>' : '')
+      + bar('Session', agent.session) + bar('Weekly', agent.weekly)
+      + '<p class="sub">Tokens today: ' + esc(agent.tokensToday ?? 'unknown')
+      + (agent.needsPeter ? '. This agent is blocked and needs Peter.' : '') + '</p></article>').join('');
+    const routes = Object.entries(d.modelRoutes || {}).map(([job, route]) => [
+      esc(job), esc(route.model), esc(route.checker || 'none'),
+      esc((route.fallback || []).join(', '))]);
+    const score = d.dailyRepairScore || {};
+    const scoreRows = [['Detected', score.detected], ['Assigned', score.assigned],
+      ['Repaired', score.repaired], ['Tests passed', score.testsPassed],
+      ['Refused', score.refused], ['Failed', score.failed],
+      ['Rolled back', score.rolledBack], ['Escalated', score.escalated]]
+      .map(([label, value]) => [esc(label), esc(value ?? 'unknown')]);
+    const queueRows = (d.repairQueue || []).map((item) => [
+      esc(item.queuePosition ?? 'not waiting'), esc(item.trigger),
+      esc(item.severity), esc(item.breakClass), esc(item.action),
+      esc(item.target), esc(item.state), esc(item.gateState),
+      esc(item.rollbackState),
+      item.needsPeterApproval ? 'Peter approval needed' : 'inside boundary',
+      item.id ? '<button class="act ghost" data-repair-execute="' + esc(item.id) + '">Run safe repair</button> '
+        + '<button class="act ghost" data-repair-escalate-queue="' + esc(item.id) + '">Escalate</button>' : 'unknown']);
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '      + badge('Herdr ' + (d.herdr?.state || 'unknown'), d.herdr?.state === 'running' ? 'ok' : '')
+      + ' ' + esc(d.herdr?.note || '') + '</p>'
+      + '<div class="cards"><div class="card"><b>' + esc(d.tokensToday ?? 'unknown')
+      + '</b><span>tokens today, source ' + esc(d.tokensSource || 'missing') + '</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.working ?? 0) + '</b><span>agents working</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.blocked ?? 0) + '</b><span>agents blocked</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.done ?? 0) + '</b><span>agents done</span></div></div>'
+      + '<h3>Agents</h3>' + (rows || '<div class="empty">No Herdr managed agents are running yet. Missing reads as missing, never as running.</div>')
+      + '<h3>Vercel Token Pass allowance</h3><article class="agent-row"><div class="agent-head"><span><b>Token Pass</b> '
+      + esc(d.tokenPass?.plan || '') + '</span>' + badge(d.tokenPass?.state || 'unknown',
+        d.tokenPass?.state === 'active' ? 'ok' : '') + '</div>'
+      + bar('Session', d.tokenPass?.sessionWindow) + bar('Monthly', d.tokenPass?.monthly)
+      + '<p class="sub">' + esc(d.tokenPass?.note || '') + ' ' + esc(d.tokenPass?.credentialRule || '') + '</p></article>'
+      + '<h3>Automatic model routing</h3>' + table(['Job', 'Default model', 'Checker', 'Fallback'], routes)
+      + '<h3>Auto-repair dispatch board</h3>' + table(['Trigger', 'Severity', 'Worker', 'Reviewer', 'State', 'Target'],
+        (d.dispatchBoard || []).map((item) => [esc(item.trigger), esc(item.severity),
+          esc(item.worker), esc(item.reviewer), esc(item.state), esc(item.target)]))
+      + '<h3>Daily repair score</h3><p class="sub">Nigerian day ' + esc(score.day || 'unknown')
+      + '. Counts come from the real audit record. Unknown stays unknown.</p>'
+      + table(['Outcome', 'Count'], scoreRows)
+      + '<h3>Serial repair queue</h3><p class="sub">Repair state is '
+      + esc(d.repairState?.status || 'unknown')
+      + '. Detection names severity and break class. Forbidden touches refuse and wait for Peter. Safe repairs run one at a time in named order. Connected tasks pass to the Paperclip Chief Executive Officer for execution.</p>'
+      + table(['Position', 'Trigger', 'Severity', 'Break class', 'Action', 'Target', 'State', 'Gate', 'Rollback', 'Boundary', 'Controls'], queueRows)
+      + '<h3>Dual-mode repair control</h3><p class="sub">Mode: '
+      + esc(d.repairControl?.mode || 'standalone')
+      + '. The dispatcher never stops detecting, queueing, and forming tasks. '
+      + 'Standalone, Herdr and repair execute themselves. Connected, the dispatcher '
+      + 'keeps passing each task to the Paperclip Chief Executive Officer to execute, '
+      + 'with one execution lease per task. The Chief Executive Officer is unfettered '
+      + 'inside Herdr and repair, while forbidden touches and Peter approval matters '
+      + 'still refuse in the tools. Board-blocking silence escalates on Slack at two '
+      + 'minutes. New and unacknowledged work fails back after five minutes without '
+      + 'heartbeat. Acknowledged in-flight work reads unknown, never yanked back.</p>'
+      + '<h3>Worker and review flow</h3><p class="sub">Slim instructions, child-like prompts, simplicity follow-up on everything, independent review on most things, and maximum ambition on outcome with minimum complexity in method.</p>'
+      + table(['Template', 'Prompt'], Object.entries(d.flow?.templates || {})
+        .map(([name, text]) => [esc(name), esc(text)]));
+  },
+  evaluations(d) {
+    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + (t.recordedEvidence ? ', recorded evidence ' + esc(t.recordedEvidence.source) : '') + '</span>'
+      + (t.freshness === 'stale' ? '<p class="sub">Stale evidence. Last run ' + esc(t.lastRunAt || 'unknown') + '. This workflow does not read passed until a fresh run joins.</p>'
+        : t.freshness === 'missing' ? '<p class="sub">Unknown. No evaluation run is joined for this workflow yet.</p>' : '')
+      + '</div>').join('');
+    const margin = d.marginApproval || {};
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
+      + badge(margin.approved ? 'margins approved' : 'margins awaiting approval', margin.approved ? 'ok' : '') + ' ' + esc(d.note || '') + '</p>'
+      + '<h3>Workflow evaluation tiles</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Margin record</h3><p class="sub">' + esc(margin.note || '') + '</p>'
+      + table(['Workflow', 'Approved margin', 'Gate mode'],
+        Object.entries(margin.margins || {}).map(([workflow, value]) => [
+          esc(workflow), esc(value === null ? 'not approved' : value),
+          esc(margin.approved && value !== null ? 'binding' : 'non-binding recording')]))
+      + '<p class="sub">Approved: ' + esc(margin.approved ? 'yes' : 'no')
+      + '. Approved by: ' + esc(margin.approvedBy || 'unknown')
+      + '. Approved at: ' + esc(margin.approvedAt || 'unknown')
+      + '. Hard invariants block now even while numeric margins record only.</p>'
+      + '<h3>Case collections</h3><p class="sub">Golden, failure, capability and held out confirmation cases stay apart, so one average cannot hide a changed failure.</p>'
+      + table(['Workflow', 'Suite version', 'State', 'Golden', 'Failure', 'Capability', 'Held out confirmation', 'Cases', 'Trials', 'Clusters', 'Last run'],
+        (d.suites || []).map((suite) => [esc(suite.workflow),
+          esc(suite.suiteVersion || 'unknown'), esc(suite.state),
+          esc((suite.collections?.golden || []).length),
+          esc((suite.collections?.failure || []).length),
+          esc((suite.collections?.capability || []).length),
+          esc((suite.collections?.held_out_confirmation || []).length),
+          esc(suite.caseCount), esc(fmtVal(suite.trialCount)),
+          esc(suite.clusterCount), esc(suite.lastRunAt || 'unknown')]))
+      + '<h3>Paired difference and uncertainty</h3><p class="sub">The same cases run on baseline and candidate. Uncertainty widens when cases cluster together.</p>'
+      + table(['Workflow', 'Cases', 'Mean difference', 'Standard error', 'Clusters', 'Improved', 'Worsened', 'Changed failures first', 'Baseline', 'Candidate'],
+        (d.tiles || []).map((t) => [esc(t.workflow), esc(t.paired?.cases ?? 0),
+          esc(fmtVal(t.paired?.meanDifference)), esc(fmtVal(t.paired?.standardError)),
+          esc(t.paired?.clusters ?? 0), esc(t.paired?.improved ?? 0),
+          esc(t.paired?.worsened ?? 0),
+          esc((t.paired?.changedFailures || []).join(', ') || 'none'),
+          esc(fmtVal(t.baseline)), esc(fmtVal(t.candidate))]))
+      + '<h3>Hard invariants</h3><p class="sub">Zero failures allowed. One hard invariant failure blocks promotion at once.</p>'
+      + table(['Invariant', 'Rule'], (d.hardInvariants || []).map((name) => [
+          esc(name), 'Zero failures. Any case breaking this blocks.']))
+      + table(['Workflow', 'Hard invariant result', 'Gate verdict'],
+        (d.tiles || []).map((t) => [esc(t.workflow),
+          esc(t.hardInvariantResult), esc(t.gateVerdict)]))
+      + '<h3>Cost, latency and safety by workflow</h3>'
+      + table(['Workflow', 'Cost', 'Latency ms', 'Safety detail'],
+        (d.tiles || []).map((t) => [esc(t.workflow), esc(fmtVal(t.cost)),
+          esc(fmtVal(t.latencyMs)), esc(fmtVal(t.safety))]))
+      + '<h3>Regression gate control</h3><p class="sub">Run one change through the gate. Hard invariants block. Numeric worsening records without binding until Peter approves margins. Needs a reason and step-up.</p>'
+      + '<div class="ops-wall">'
+      + '<label>Workflow <select id="evalWorkflow">' + (d.tiles || []).map((t) => '<option>' + esc(t.workflow) + '</option>').join('') + '</select></label>'
+      + '<label>Change type <select id="evalChangeType">' + (d.changeTriggers || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Hard invariant failure <select id="evalInvariant"><option value="">None</option>' + (d.hardInvariants || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Baseline score <input id="evalBaseline" type="number" step="0.01" value="1"></label>'
+      + '<label>Candidate score <input id="evalCandidate" type="number" step="0.01" value="1"></label></div>'
+      + '<p><button class="act ghost" data-eval-gate="1">Run regression gate</button></p>'
+      + '<p class="sub" id="evalGateResult" role="status"></p>'
+      + '<h3>Hill climbing governance</h3>' + table(['State', 'Candidates', 'Rejected', 'Comparisons', 'Corrected alpha', 'Period overlap', 'Note'], [[esc(d.hillClimbing?.state || 'missing'), esc(d.hillClimbing?.candidateCount ?? 'unknown'), esc(d.hillClimbing?.rejectedCount ?? 'unknown'), esc(d.hillClimbing?.totalComparisons ?? 'unknown'), esc(fmtVal(d.hillClimbing?.correctedAlpha)), esc((d.hillClimbing?.periodOverlapCandidates || []).join(', ') || 'none'), esc(d.hillClimbing?.note || '')]])
+      + '<h3>Hill climbing candidates</h3><p class="sub">Rejected candidates stay recorded beside promoted ones. Tuning, validation and confirmation periods stay apart.</p>'
+      + table(['Candidate', 'Decision', 'Changed components', 'Comparisons', 'Contamination', 'Earned live weight', 'Rollback rule', 'Tuning days', 'Validation days', 'Confirmation days'],
+        (d.hillClimbing?.candidates || []).map((c) => [esc(c.candidateId),
+          esc(c.decision), esc((c.changedComponents || []).join(', ') || 'none recorded'),
+          esc(c.comparisons), esc(c.contamination), esc(fmtVal(c.earnedLiveWeight)),
+          esc(c.rollbackRule || 'unknown'),
+          esc((c.tuningDays || []).join(', ') || 'none'),
+          esc((c.validationDays || []).join(', ') || 'none'),
+          esc((c.confirmationDays || []).join(', ') || 'none')]))
+      + '<h3>Model task, safety, cost, and latency</h3>'
+      + table(['Task', 'State', 'Calls', 'Tokens', 'Quality', 'Judge and human agreement', 'Harmful compliance', 'False refusal', 'Poisoned content cases', 'Budget alert', 'Cost', 'Median latency ms'],
+        (d.modelTasks || []).map((t) => [esc(t.task), esc(t.state), esc(t.calls),
+          esc(t.tokens ?? 'unknown'), esc(t.quality ?? 'unknown'),
+          esc(t.judgeHumanAgreement ?? 'unknown'),
+          esc(t.harmfulCompliance ?? 'unknown'), esc(t.falseRefusal ?? 'unknown'),
+          esc(t.poisonedContentCases ?? 'unknown'),
+          esc(fmtVal(t.budgetAlert)), esc(t.cost),
+          esc(t.latencyMedianMs ?? 'unknown')]));
+  },
+  notifications(d) {
+    const tiles = (d.channels || []).map((c, i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(c.channel) + '</span><b>' + esc(c.state) + '</b><span>Scope ' + esc(c.scope) + ', destination verified ' + esc(c.destinationVerified) + ', credential ' + esc(c.credential) + '</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
+      + badge('quiet hours apply', '') + ' ' + esc(d.lockScreenRule || '') + '</p>'
+      + '<h3>Notification channels</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Severity routing</h3>' + table(['Severity', 'Channels', 'Acknowledgement deadline in minutes'],
+        Object.entries(d.severityRoutes || {}).map(([sev, chans]) => [esc(sev), esc(chans.join(', ')), esc(d.ackDeadlineMinutes?.[sev])]))
+      + '<h3>Delivery record</h3>' + table(['Alerts', 'Receipts', 'Dead letters'],
+        [[esc(d.alerts), esc(d.receipts), esc(d.deadLetters)]]);
+  },
+  access(d) {
+    const tiles = Object.entries(d.roles || {}).map(([role, count], i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(role) + '</span><b>' + esc(count) + ' permissions</b><span>Composed by job task, never by rank alone.</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
+      + badge(esc(d.permissionCount) + ' permissions', 'ok')
+      + ' permissions across ' + esc((d.sections || []).length) + ' sections. Recertification: ' + esc(d.recertification || '') + '.</p>'
+      + '<h3>Roles</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Sections</h3>' + table(['Section', 'Actions'],
+        (d.sections || []).map((section) => [esc(section), esc((d.actions || []).join(', '))]))
+      + '<h3>Grants and denied attempts</h3>' + table(['Grants', 'Denied attempts recorded'],
+        [[esc((d.grants || []).length), esc((d.deniedAttempts || []).length)]]);
+  },
+  users(d) {
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
+      '<p class="sub">Beta cohort: ' + d.betaCohort.founding + ' founding of ' + d.betaCohort.target + ' target. Consent records: ' + d.consentRecords.length + '.</p>' +
+      table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], d.users.map((u) => [
+        esc(u.id), esc(u.email || 'not recorded'), esc(u.tier), esc(u.status || 'active'),
+        esc(u.betaCohort || 'none'), u.foundingBadge ? badge('founding', 'ok') : 'no', sourceLabel(u),
+        u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>',
+      ]));
+  },
+  entitlements(d) {
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      '<p class="sub">Placeholder grant, extend and revoke actions need admin, step-up and a reason. Real entitlements stay read only. An active self-exclusion blocks placeholder grants.</p>' +
+      table(['Entitlement', 'User', 'Tier', 'Status', 'Granted', 'Expires', 'Source', 'Actions'], d.entitlements.map((e) => [
+        esc(e.id), esc(e.userId), esc(e.tier), esc(e.status), esc(e.grantedAt || 'unknown'),
+        esc(e.expiresAt || 'unknown'), sourceLabel(e),
+        e.readOnly ? badge('read only') : e.status === 'revoked' ? ''
+          : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>',
+      ]));
+  },
+  payments(d) {
+    const r = d.reconciliation;
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
+      '<div class="card"><b>' + r.mismatches + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + '</p>' +
+      table(['Payment', 'User', 'Tier', 'Amount', 'Provider', 'Status', 'Reconciled', 'Source', 'Actions'], d.payments.map((p) => [
+        esc(p.id), esc(p.userId), esc(p.tier || 'not recorded'),
+        esc(p.amount ?? 'unknown') + ' ' + esc(p.currency || 'NGN'), esc(p.provider || 'not recorded'), esc(p.status),
+        p.reconciled ? badge('yes', 'ok') : badge(p.reconciliationStatus || 'no', 'bad'), sourceLabel(p),
+        p.readOnly ? badge('read only')
+          : (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
+            (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record credit</button>' : ''),
+      ])) +
+      (r.mismatchQueue?.length
+        ? '<h3>Mismatch queue</h3>' + table(['Reference', 'Reason', 'At'], r.mismatchQueue.map((m) => [
+          esc(m.reference || 'not recorded'), esc(m.reason), esc(m.at || 'unknown'),
+        ]))
+        : '');
+  },
+  board(d) {
+    return '<p class="sub">' + esc(d.note || '') + '</p><h3>Runs</h3>' +
+      table(['Run', 'Date', 'Status', 'Fixtures', 'Selections', 'Booked slips', 'Checklist'], d.runs.map((r) => [
+        esc(r.id), esc(r.date), esc(r.status), esc(r.fixtures ?? 'unknown'),
+        esc(r.selections ?? 'unknown'), esc(r.bookedSlips ?? 'unknown'),
+        r.checklist ? esc((r.checklist.pass ?? 'unknown') + ' pass, ' + (r.checklist.fail ?? 'unknown') + ' fail, ' + (r.checklist.warn ?? 'unknown') + ' warn') : 'not recorded',
+      ])) +
+      '<h3>Withheld incidents</h3>' + seedBtn('incident', 'Add local placeholder incident') +
+      table(['Incident', 'Status', 'Cause', 'Fix status', 'Actions'], d.incidents.map((i) => [
+        esc(i.title || i.id) + ph(i), esc(i.status),
+        esc(Array.isArray(i.cause) ? i.cause.join('; ') : (i.cause || 'not recorded')),
+        esc(i.fixAgentStatus || 'unknown'),
+        i.status === 'open' ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '',
+      ]));
+  },
+  challenge(d) {
+    return '<p class="sub">' + esc(d.note || '') + '</p>' + seedBtn('challenge', 'Add local placeholder entry') + ' ' + seedBtn('prize', 'Add local placeholder prize') +
+      '<h3>Moderation queue</h3>' + table(['Entry', 'Detail and history', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i),
+        i.detail ? esc(i.detail.category) + ', ' + esc(i.detail.legs.length) + ' legs, ' + esc(i.detail.totalOdds) + ' odds, tier ' + esc(i.detail.tier)
+          + '<br><span class="sub">' + i.detail.legs.map((l) => esc(l.selection) + ' at ' + esc(l.odds)).join(', ')
+          + (i.detail.moderationHistory.length ? '<br>History: ' + i.detail.moderationHistory.map((h) => esc(h.decision || h.action) + ' by ' + esc(h.by) + (h.reason ? ': ' + esc(h.reason) : '')).join('; ') : '') + '</span>' : '',
+        esc(i.status),
+        i.status === 'pending' ? '<button class="act" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : ''])) +
+      '<h3>Prize fulfilment</h3>' + table(['Prize', 'Status', 'Actions'], d.prizes.map((p) => [esc(p.title || p.id) + ph(p), esc(p.status),
+        p.status === 'pending' ? '<button class="act" data-prize="' + esc(p.id) + '">Mark fulfilled</button>' : '']));
+  },
+  codehub(d) {
+    return '<p class="sub">' + esc(d.note || '') + '</p>' + seedBtn('code-hub', 'Add local placeholder post') +
+      table(['Post', 'Bookmaker', 'Detail and history', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.bookmaker || 'not recorded'),
+        i.detail ? esc(i.detail.category) + (i.detail.legs ? ', ' + esc(i.detail.legs) + ' legs' : '') + (i.detail.totalOdds ? ', ' + esc(i.detail.totalOdds) + ' odds' : '')
+          + '<br><span class="sub">Reports: ' + esc(i.detail.reportCount) + (i.detail.reports.length ? ' (' + i.detail.reports.map((r) => esc(r.reason)).join(', ') + ')' : '')
+          + (i.detail.moderationHistory.length ? '<br>History: ' + i.detail.moderationHistory.map((h) => esc(h.decision || h.action) + ' by ' + esc(h.by) + (h.reason ? ': ' + esc(h.reason) : '')).join('; ') : '') + '</span>' : '',
+        esc(i.status),
+        i.status === 'pending' ? '<button class="act" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : '']));
+  },
+  support(d) {
+    return '<p class="sub">' + esc(d.rule) + '</p>' + seedBtn('support', 'Add local placeholder thread') +
+      table(['Thread', 'Tag', 'Draft reply', 'Status', 'Actions'], d.queue.map((i) => [
+        esc(i.title || i.id) + ph(i) + (i.reference ? ' ' + badge(i.reference) : '')
+          + (i.messages?.length ? '<br><span class="sub">Last: ' + esc(i.messages[i.messages.length - 1].from) + ': ' + esc(i.messages[i.messages.length - 1].text) + '</span>' : ''),
+        esc(i.tag || 'not tagged'),
+        ['pending', 'draft_rejected', 'draft_prepared'].includes(i.status)
+          ? '<textarea data-draft-for="' + esc(i.id) + '" rows="3" maxlength="2000" placeholder="Write the reply the user will read">' + esc(i.draft || '') + '</textarea>'
+          : esc(i.draft || ''),
+        esc(i.status),
+        i.status === 'pending' || i.status === 'draft_rejected' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-prepare">Prepare draft</button>' :
+        i.status === 'draft_prepared' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-approve">Owner approve</button><button class="act danger" data-support="' + esc(i.id) + '" data-decision="draft-reject">Owner reject</button>' :
+        i.status === 'draft_approved' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="send">' + (i.source === 'user_thread' ? 'Send into thread' : 'Queue send') + '</button>' : ''])) +
+      '<h3>Support operating system</h3>' +
+      '<p class="sub">Tags: ' + d.tags.map(esc).join(', ') + '. Satisfaction question: ' + esc(d.satisfactionQuestion) + '</p>' +
+      '<h4>Help articles (local drafts)</h4>' +
+      table(['Article', 'Body'], d.articles.map((a) => [esc(a.title), esc(a.body)])) +
+      '<h4>Macros</h4>' +
+      table(['Macro', 'Tag', 'Text'], d.macros.map((m) => [esc(m.id), esc(m.tag), esc(m.text)])) +
+      '<h4>Tier routes and rota</h4>' +
+      table(['Tier', 'Window', 'Route', 'Staffed by'], d.routes.map((r, i) => [esc(r.tier), esc(r.window), esc(r.route), esc(d.rota[i].staffedBy || 'unassigned until beta')]));
+  },
+  costs(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      (d.alerts.length ? '<p class="sub">Alerts: ' + d.alerts.map((a) => esc(a.vendor) + ' ' + esc(a.kind) + ' at ' + a.pctOfCap + '%').join('; ') + '</p>' : '') +
+      table(['Vendor', 'Spent', 'Cap', 'Currency', 'Percent of cap', 'Status'], d.rows.map((r) => [esc(r.vendor),
+        r.spent === null ? 'unknown' : r.spent, r.cap === null ? 'not set' : r.cap, esc(r.currency || 'unknown'),
+        r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'warn' ? '' : 'ok')]));
+  },
+  trinity(d) {
+    const a = d.allowance;
+    const burn = (title, rows) => '<h3>' + esc(title) + '</h3>' +
+      table(['Name', 'Allowance units used'], rows.map((r) => [esc(r.name), r.units]));
+    return '<h3>The three operators, internal names</h3>' +
+      table(['Internal name', 'Plain name', 'Role'], d.operators.map((o) => [esc(o.internalName), esc(o.plainName), esc(o.role)])) +
+      '<h3>Subscriber chat route</h3>' +
+      table(['Route', 'What it means', 'State', 'Action'], d.chatRoutes.map((r) => [esc(r.label), esc(r.plainDescription),
+        r.id === d.chatRoute ? badge('current route', 'ok') : badge('not current'),
+        '<button class="act ghost" data-trinity-route="' + esc(r.id) + '">Switch to ' + esc(r.label) + '</button>'])) +
+      '<h3>Token Pass tier, owner option for wiring time</h3>' +
+      '<p class="sub">Selecting a tier buys nothing and captures no key. The purchase returns to the owner at wiring time, and live transport refuses plainly until purchase and key capture are approved then.</p>' +
+      table(['Tier', 'Window and allowance rules', 'State', 'Action'], d.tokenPassTiers.map((t) => [esc(t.label), esc(t.plainDescription),
+        t.id === d.tokenPassTier ? badge('selected tier', 'ok') : badge('not selected'),
+        '<button class="act ghost" data-trinity-tier="' + esc(t.id) + '">Select ' + esc(t.label) + '</button>'])) +
+      '<h3>Token Pass allowance</h3>' +
+      '<p class="sub">' + esc(a.note) + ' Alerts go to Slack only, with sound only for users permitted for this section.</p>' +
+      table(['Measure', 'Value'], [
+        ['Allowance units used', a.usedUnits],
+        ['Allowance units in total', a.totalUnits === null ? 'not configured' : a.totalUnits],
+        ['Percent used', a.percentUsed === null ? 'unknown' : a.percentUsed + '%'],
+        ['Board reserve units, protected from chat', a.boardReserveUnits],
+        ['Chat headroom units outside the reserve', a.chatHeadroomUnits === null ? 'unknown' : a.chatHeadroomUnits],
+        ['Selected tier', esc(a.tier.label)],
+        ['List price usage cap in dollars', a.tier.listPriceUsageCapUsd],
+        ['Window rule', a.window.capUnits === null ? 'no five hour window cap on this tier' : 'each five hour window may use at most twenty percent of the monthly allowance'],
+        ['Window cap units', a.window.capUnits === null ? 'no window cap' : a.window.capUnits],
+        ['Window units used', a.window.usedUnits === null ? 'no window cap' : a.window.usedUnits],
+        ['Window units remaining', a.window.remainingUnits === null ? 'no window cap' : a.window.remainingUnits],
+        ['Board reserve units inside the window', a.window.boardReserveUnits === null ? 'no window cap' : a.window.boardReserveUnits],
+        ['Chat headroom units inside the window', a.window.chatHeadroomUnits === null ? 'no window cap' : a.window.chatHeadroomUnits],
+        ['Burn units per day', a.burnUnitsPerDay === null ? 'unknown' : a.burnUnitsPerDay],
+        ['Projected exhaustion', a.projectedExhaustionAt === null ? 'unknown, no honest projection yet' : esc(a.projectedExhaustionAt)],
+        ['Fallback count', a.fallbackCount],
+        ['Cost per verified judgement, in allowance units', a.costPerVerifiedJudgementUnits === null ? 'unknown' : a.costPerVerifiedJudgementUnits],
+      ]) +
+      '<h3>Resolved model versions, latest in family at call time</h3>' +
+      '<p class="sub">Every route resolves the latest available model in its family on each call. A new version on a board route must pass the evaluation regression gate before board traffic, with automatic rollback on failure. The owner may pin a route briefly for incident control through the audited model pin route, and the latest default returns by itself when the pin expires.</p>' +
+      table(['Route', 'Resolved model', 'Version', 'Source', 'Pin'], (d.modelVersions || []).map((row) => [esc(row.route), esc(row.resolvedModel), esc(row.resolvedVersion), esc(row.effectiveSource || row.source), row.pin ? esc(row.pin.model + ' until ' + row.pin.expiresAt + (row.pin.active ? ' (active)' : ' (expired, latest restored)')) : 'none'])) +
+      '<h3>Pin a model</h3><p class="sub">Owner incident control only. The pin expires by itself and the latest in family default returns. Needs a reason and step-up, and writes an audit entry.</p>'
+      + '<div class="ops-wall"><label>Route <select id="pinRoute">'
+      + (d.modelVersions || []).map((row) => '<option>' + esc(row.route) + '</option>').join('')
+      + '</select></label><label>Model <input id="pinModel" autocomplete="off" placeholder="Exact model name"></label>'
+      + '<label>Pin expires <input id="pinExpiry" type="datetime-local"></label></div>'
+      + '<p><button class="act ghost" data-model-pin="1">Pin a model</button></p>'
+      + burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
+      burn('Burn by operator', a.burnByOperator) + burn('Burn by section', a.burnBySection);
+  },
+  analytics(d) {
+    const stateBadge = (state) => state === 'connected' ? badge('connected', 'ok')
+      : state === 'not_permitted' ? badge('not permitted for your assignment', 'bad')
+      : badge('not connected');
+    const umamiPanel = d.umami.state === 'not_permitted'
+      ? '<div class="empty">Umami counting needs its own section permission. Recording access does not grant counting access.</div>'
+      : '<p class="sub">' + esc(d.umami.note) + '</p>'
+        + table(['Count', 'State'], d.umami.counts.map((name) => [esc(name), stateBadge(d.umami.state)]))
+        + '<p class="sub">For behaviour evidence, open the Clarity behaviour sub-tab in this same Analytics tab.</p>';
+    const clarityPanel = d.clarity.state === 'not_permitted'
+      ? '<div class="empty">Clarity behaviour needs its own section permission, because session recordings carry higher privacy sensitivity than aggregate counts. Counting access does not grant recording access.</div>'
+      : (d.clarity.ownerStep ? '<div class="empty">' + esc(d.clarity.ownerStep) + '</div>' : '')
+        + '<p class="sub">' + esc(d.clarity.summaryNote) + '</p>'
+        + table(['Behaviour evidence', 'Count'], [
+          ['Session recordings', esc(d.clarity.summary.sessionRecordings ?? 'unknown')],
+          ['Heatmaps', esc(d.clarity.summary.heatmaps ?? 'unknown')],
+          ['Rage clicks', esc(d.clarity.summary.rageClicks ?? 'unknown')],
+          ['Dead clicks', esc(d.clarity.summary.deadClicks ?? 'unknown')],
+          ['Excessive scrolling', esc(d.clarity.summary.excessiveScrolling ?? 'unknown')],
+          ['JavaScript errors', esc(d.clarity.summary.javascriptErrors ?? 'unknown')],
+        ])
+        + (d.clarity.deepLinks.length
+          ? '<h3>Open in Microsoft Clarity</h3>' + table(['View', 'Link'],
+            d.clarity.deepLinks.map((link) => [esc(link.label),
+              '<a href="' + esc(link.url) + '" target="_blank" rel="noopener noreferrer">Open ' + esc(link.label) + '</a>']))
+          : '')
+        + '<h3>Masking and consent</h3><p class="sub">' + esc(d.clarity.masking.note) + ' ' + esc(d.clarity.consentNote) + '</p>'
+        + table(['Masked from recording', 'Rule'], d.clarity.masking.rules.map((rule) => [esc(rule.name), esc(rule.selector)]))
+        + (d.canConfigureClarity
+          ? '<h3>Owner setting</h3><p class="sub">Paste the Clarity project identifier here after creating the project. Saving needs step-up and a reason, and writes an audit entry. Leave it empty and save to disconnect.</p>'
+            + '<div class="bar" style="border:1px solid var(--line);border-radius:12px;margin-bottom:18px">'
+            + '<input id="clarityProjectId" placeholder="Clarity project identifier" autocomplete="off" style="flex:1;min-width:200px">'
+            + '<button class="act" data-clarity-save="1">Save project identifier</button></div>'
+          : '')
+        + '<p class="sub">For aggregate counts, open the Umami counting sub-tab in this same Analytics tab.</p>';
+    return '<p class="sub">' + esc(d.layoutNote) + '</p>'
+      + '<div class="subtabs" role="tablist" aria-label="Analytics sub-tabs">'
+      + '<button class="act" role="tab" aria-selected="true" data-analytics-subtab="umami">Umami counting</button>'
+      + '<button class="act ghost" role="tab" aria-selected="false" data-analytics-subtab="clarity">Clarity behaviour</button></div>'
+      + '<div class="analytics-panel" data-analytics-panel="umami"><h3>Umami counting ' + stateBadge(d.umami.state) + '</h3>' + umamiPanel + '</div>'
+      + '<div class="analytics-panel hidden" data-analytics-panel="clarity"><h3>Clarity behaviour ' + stateBadge(d.clarity.state) + '</h3>' + clarityPanel + '</div>';
+  },
+  kill(d) {
+    return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
+      '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
+  },
+  audit(d) {
+    return '<p class="sub">' + esc(d.note) + ' Chain check: ' + (d.chain.ok ? 'ok' : 'broken') + ' across ' + d.total + ' entries. Filter with ?actor=, ?reference= or ?action= on the API.</p>' +
+      table(['When', 'Actor', 'Role', 'Action', 'Reference', 'Reason', 'Hash'], d.entries.map((e) => [esc(e.at), esc(e.actor), esc(e.role), esc(e.action), esc(e.reference), esc(e.reason), esc(String(e.hash || '').slice(0, 12))]));
+  },
+  vendors(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' + table(['Vendor', 'Purpose', 'Env var', 'Configured', 'Status', 'Health', 'Last feed report', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', v.configured ? 'yes' : 'no', badge(v.status), esc(v.health), esc(v.lastFeedReport || 'unknown'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
+  },
+  flags(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      (d.alerts.length ? '<p class="sub">Flag alerts: ' + d.alerts.map((a) => esc(a.flag) + ' ' + esc(a.kind)).join('; ') + '</p>' : '') +
+      table(['Flag', 'State', 'Owner', 'Expires', 'Cohort', 'Rollout', 'Actions'], d.flags.map((f) => [esc(f.name),
+        f.status === 'expired' ? badge('expired', 'bad') : (f.effectiveEnabled ? badge('on', 'ok') : badge('off')),
+        esc(f.owner), esc(f.expiresAt || 'unknown'), esc(f.cohort), f.rolloutPercent + '%',
+        f.status === 'expired' && !f.enabled
+          ? '<button class="act ghost" disabled>Expired</button>'
+          : '<button class="act ghost" data-flag="' + esc(f.name) + '" data-enabled="' + (!f.enabled) + '">' + (f.enabled ? 'Turn off' : 'Turn on') + '</button>']));
+  },
+  abuse(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      table(['Rule', 'Threshold', 'Unit', 'Action', 'Owner'], d.rules.map((r) => [esc(r.label) + ' (' + esc(r.id) + ')', r.threshold, esc(r.unit), badge(r.action, r.action === 'suspend' ? 'bad' : ''), esc(r.owner)]));
+  },
+  harm(d) {
+    return '<p class="sub">' + esc(d.rule) + '</p>' +
+      table(['Control', 'Value'], [['Lower-variance first', d.controls.lowerVarianceFirst ? 'on' : 'off'],
+        ['Lottery tap gate', d.controls.lotteryTapGate ? 'on' : 'off'],
+        ['Cooling-off hours', d.controls.coolingOffHours]]) +
+      '<h3>Self-exclusions</h3>' +
+      table(['Exclusion', 'User', 'Status', 'Ends', 'Actions'], d.selfExclusions.map((x) => [esc(x.id), esc(x.userId), esc(x.status), esc(x.endsAt),
+        x.status === 'active' ? '<button class="act danger" data-excl-reverse="' + esc(x.id) + '">Reverse</button>' : '']));
+  },
+  announcements(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      '<div class="bar" style="border:1px solid var(--line);border-radius:12px;margin-bottom:18px">' +
+      '<input id="annTitle" placeholder="Announcement title" style="flex:1;min-width:200px">' +
+      '<input id="annText" placeholder="Announcement text" style="flex:2;min-width:240px">' +
+      '<button class="act" data-ann-publish="1">Publish read-only</button></div>' +
+      table(['Title', 'Text', 'Published', 'Replies'], d.announcements.map((a) => [esc(a.title), esc(a.text), esc(a.publishedAt), a.repliesEnabled ? 'enabled' : badge('disabled, read-only', 'ok')]));
+  },
+  milestones(d) {
+    const phases = d.phases.map((ph) => '<option value="' + esc(ph) + '">' + esc(ph) + '</option>').join('');
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      '<div class="bar" style="border:1px solid var(--line);border-radius:12px;margin-bottom:18px">' +
+      '<input id="msTitle" placeholder="New feature plan" style="flex:2;min-width:220px">' +
+      '<select id="msPhase">' + phases + '</select>' +
+      '<input id="msNotes" placeholder="Notes" style="flex:2;min-width:200px">' +
+      '<button class="act" data-ms-add="1">Add milestone</button></div>' +
+      d.phases.map((ph) => '<h3>' + esc(ph) + '</h3>' + table(['Milestone', 'Status', 'Owner', 'Notes', 'Actions'],
+        d.milestones.filter((m) => m.phase === ph).map((m) => [esc(m.title), badge(m.status, m.status === 'done' ? 'ok' : m.status === 'blocked' ? 'bad' : ''), esc(m.owner), esc(m.notes),
+          '<button class="act ghost" data-ms-edit="' + esc(m.id) + '" data-ms-status="' + esc(m.status) + '">Advance status</button>']))).join('');
+  },
+  stepup(d) {
+    return table(['Account', 'Role', 'Stepped up', 'Window'], [[esc(d.account.id), esc(d.account.role),
+      d.steppedUp ? badge('yes', 'ok') : badge('no', 'bad'), '5 minutes from step-up']]) +
+      '<p class="sub">Use the step-up password field at the top of the page. Grant, refund, kill switch, role change and owner support approval all refuse without a fresh step-up. Authenticator codes verify here when enrolled through secure capture. Unenrolled MFA stays named as a blocker.</p>';
+  },
+};
+
+const motionObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const entry of entries) entry.target.classList.toggle('motion-offscreen', !entry.isIntersecting);
+}, { threshold: 0.05 }) : null;
+function observeMotion() {
+  if (!motionObserver) return;
+  document.querySelectorAll('.ops-tile,.agent-row,.card').forEach((el) => motionObserver.observe(el));
+}
+async function loadScreen(id) {
+  const [, label, path] = SCREENS.find((s) => s[0] === id);
+  const el = $('#screen-' + id);
+  el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><p class="sub">Loading.</p>';
+  try {
+    const data = await api(path);
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data); observeMotion(); enhanceTables(el); syncMotionButtons();
+  } catch (e) {
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><div class="empty">' + esc(e.message) + '</div>';
+  }
+}
+function show(id) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.screen === id));
+  document.querySelectorAll('section.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + id));
+  loadScreen(id);
+}
+async function act(fn, okText, screen) {
+  if (!needReason()) return;
+  try { const r = await fn(); msg(okText + (r.auditId ? ' Audit entry ' + r.auditId + '.' : '')); show(screen); }
+  catch (e) { msg(e.message); }
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
+  if (b.dataset.screen) show(b.dataset.screen);
+  else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
+  else if (b.dataset.opsDemo) { api('/api/operations/demo').then((data) => { const el = $('#screen-operations'); el.innerHTML = '<h2>Operations console</h2><p class="sub">Demonstration data on every panel. Every value is invented.</p>' + RENDER.operations(data); observeMotion(); enhanceTables(el); syncMotionButtons(); }).catch((e) => msg(e.message)); }
+  else if (b.dataset.restriction) act(() => post('/api/operations/restrictions/' + encodeURIComponent(b.dataset.restriction), { enabled: b.dataset.enabled === 'true', secondApprover: $('#opsSecond')?.value || null }), 'Restriction toggle updated and audited.', 'operations');
+  else if (b.dataset.opsPersonal) act(() => post('/api/operations/personal-record', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, recordReference: $('#opsRecord').value }), 'Masked record opening decided and audited before fields.', 'operations');
+  else if (b.dataset.opsExport) act(() => post('/api/operations/export', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, secondApprover: $('#opsSecond').value, recipient: $('#opsRecipient').value, expiresAt: $('#opsExpiry').value ? new Date($('#opsExpiry').value).toISOString() : null, retention: $('#opsRetention').value }), 'Export decision recorded with recipient, expiry and retention.', 'operations');
+  else if (b.dataset.autoRepair) act(() => post('/api/operations/auto-repair', { trigger: $('#repairTrigger').value, target: $('#repairTarget').value }), 'Auto-repair assignment decided and audited.', 'operations');
+  else if (b.dataset.evalGate) {
+    if (!needReason()) return;
+    const invariant = $('#evalInvariant').value;
+    post('/api/evaluations/regression-gate', {
+      workflow: $('#evalWorkflow').value,
+      changeType: $('#evalChangeType').value,
+      invariantFailures: invariant ? [invariant] : [],
+      pairs: [{ caseId: 'manual-gate-check', cluster: 'manual',
+        baseline: Number($('#evalBaseline').value),
+        candidate: Number($('#evalCandidate').value) }],
+    }).then((r) => {
+      const result = r.result || {};
+      const text = 'Gate verdict: ' + result.verdict + '. Mode: ' + result.mode
+        + '. ' + (result.note || '');
+      msg(text);
+      const el = $('#evalGateResult'); if (el) el.textContent = text;
+    }).catch((e) => {
+      msg(e.message);
+      const el = $('#evalGateResult'); if (el) el.textContent = e.message;
+    });
+  }
+  else if (b.dataset.modelPin) act(() => post('/api/trinity/model-pin', {
+    route: $('#pinRoute').value, model: $('#pinModel').value,
+    expiresAt: $('#pinExpiry').value ? new Date($('#pinExpiry').value).toISOString() : null,
+  }), 'Model pin saved with expiry. Latest in family returns when it expires.', 'trinity');
+  else if (b.dataset.repairExecute) act(() => post('/api/agents/auto-repair/execute', { queueId: b.dataset.repairExecute }), 'Safe repair finished, tested, and audited.', 'agents');
+  else if (b.dataset.repairEscalateQueue) act(() => post('/api/agents/auto-repair/escalate', { queueId: b.dataset.repairEscalateQueue, escalationReason: 'operator_escalation' }), 'Queued repair escalated and saved.', 'agents');
+  else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  else if (b.dataset.analyticsSubtab) {
+    document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {
+      const on = tab.dataset.analyticsSubtab === b.dataset.analyticsSubtab;
+      tab.classList.toggle('ghost', !on);
+      tab.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('[data-analytics-panel]').forEach((panel) => {
+      panel.classList.toggle('hidden', panel.dataset.analyticsPanel !== b.dataset.analyticsSubtab);
+    });
+  }
+  else if (b.dataset.claritySave) act(() => post('/api/analytics/clarity-project', { projectId: $('#clarityProjectId').value }), 'Clarity project setting saved.', 'analytics');
+  else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity');
+  else if (b.dataset.trinityTier) act(() => post('/api/trinity/token-pass-tier', { tier: b.dataset.trinityTier }), 'Token Pass tier selected. Nothing was bought and no key was captured.', 'trinity');
+  else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
+  else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
+  else if (b.dataset.support) {
+    const draftEl = document.querySelector('[data-draft-for="' + CSS.escape(b.dataset.support) + '"]');
+    const editedDraft = draftEl ? draftEl.value.trim() : '';
+    act(() => post('/api/support/' + encodeURIComponent(b.dataset.support) + '/' + b.dataset.decision, editedDraft ? { editedDraft } : {}),
+      b.dataset.decision === 'send' ? 'Send recorded. A real thread reply is now in the user thread; a placeholder stays queued-not-sent.' : 'Draft decision recorded. Nothing was sent yet.', 'support');
+  }
+  else if (b.dataset.prize) act(() => post('/api/challenge/prizes/' + encodeURIComponent(b.dataset.prize) + '/fulfil', {}), 'Prize marked fulfilled.', 'challenge');
+  else if (b.dataset.incAck) act(() => post('/api/board-runs/incidents/' + encodeURIComponent(b.dataset.incAck) + '/acknowledge', {}), 'Incident acknowledged.', 'board');
+  else if (b.dataset.payReconcile) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payReconcile) + '/reconcile', {}), 'Payment marked reconciled.', 'payments');
+  else if (b.dataset.entRevoke) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entRevoke) + '/revoke', {}), 'Entitlement revoked.', 'entitlements');
+  else if (b.dataset.entExtend) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entExtend) + '/extend', { days: 1 }), 'Entitlement extended by 1 day.', 'entitlements');
+  else if (b.dataset.payRefund) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payRefund) + '/refund', {}), 'Refund recorded locally. No money moved.', 'payments');
+  else if (b.dataset.exclReverse) act(() => post('/api/harm/self-exclusions/' + encodeURIComponent(b.dataset.exclReverse) + '/reverse', {}), 'Self-exclusion reversed.', 'harm');
+  else if (b.dataset.msAdd) act(() => post('/api/milestones', { title: $('#msTitle').value, phase: $('#msPhase').value, notes: $('#msNotes').value }), 'Milestone added.', 'milestones');
+  else if (b.dataset.msEdit) { const order = ['planned', 'in-progress', 'done']; const next = order[Math.min(order.indexOf(b.dataset.msStatus) + 1, 2)] || 'planned'; act(() => post('/api/milestones/' + encodeURIComponent(b.dataset.msEdit), { status: next }), 'Milestone updated.', 'milestones'); }
+  else if (b.dataset.annPublish) act(() => post('/api/announcements', { title: $('#annTitle').value, text: $('#annText').value }), 'Announcement published read-only.', 'announcements');
+  else if (b.dataset.userSuspend) act(() => post('/api/users/' + encodeURIComponent(b.dataset.userSuspend) + '/suspend', { suspended: true }), 'User suspended.', 'users');
+});
+$('#stepupBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password: $('#stepup').value, totp: $('#stepupTotp').value }) });
+    $('#stepupState').textContent = 'Stepped up for 5 minutes';
+    $('#stepupState').className = 'badge ok';
+    msg('Step-up confirmed. Privileged actions are open for 5 minutes, still with a reason each.');
+  } catch (e) { msg(e.message); }
+});
+$('#logout').addEventListener('click', async () => {
+  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+  token = ''; sessionStorage.removeItem('adminToken'); location.reload();
+});
+function enterApp() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  $('#logout').classList.remove('hidden');
+  const who = $('#who');
+  who.classList.remove('hidden');
+  who.textContent = account.id + ' (' + account.role + ')';
+  $('#nav').innerHTML = SCREENS.map(([id, label]) => '<button data-screen="' + id + '">' + esc(label) + '</button>').join('');
+  $('#screens').innerHTML = SCREENS.map(([id]) => '<section class="screen" id="screen-' + id + '"></section>').join('');
+  if (account.role === 'viewer') msg('Viewer role: read only. Mutations will be refused by the server.');
+  startHeartbeat();
+  show('operations');
+}
+// Heartbeat: one SSE tick per second from /api/heartbeat (Bearer token,
+// so fetch streaming, not EventSource). No tick for 5 seconds turns the
+// badge red, per the implementation plan. Reconnects while signed in.
+let heartbeatStarted = false;
+function startHeartbeat() {
+  if (heartbeatStarted) return;
+  heartbeatStarted = true;
+  const badge = $('#heartbeat');
+  badge.classList.remove('hidden');
+  let lastTick = Date.now();
+  setInterval(() => {
+    if (Date.now() - lastTick > 5000) {
+      badge.textContent = 'Heartbeat lost: no tick for 5 seconds';
+      badge.className = 'badge bad';
+    }
+  }, 1000);
+  (async () => {
+    while (token) {
+      try {
+        const res = await fetch('/api/heartbeat', { headers: { authorization: 'Bearer ' + token } });
+        if (!res.ok || !res.body) throw new Error('heartbeat ' + res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let cut;
+          while ((cut = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, cut); buf = buf.slice(cut + 2);
+            const line = frame.split('\n').find((l) => l.startsWith('data: '));
+            if (!line) continue;
+            const tick = JSON.parse(line.slice(6));
+            lastTick = Date.now();
+            badge.textContent = 'Heartbeat ok ' + String(tick.at).slice(11, 19) + ' UTC, board ' + tick.checks.board + ', payments ' + tick.checks.payments;
+            badge.className = 'badge ok';
+          }
+        }
+      } catch { /* stale check turns the badge red; retry below */ }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  })();
+}
+$('#loginForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: $('#username').value, password: $('#password').value, totp: $('#totp').value }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'login failed');
+    token = body.token; account = body.account;
+    sessionStorage.setItem('adminToken', token);
+    enterApp();
+  } catch (e) { $('#loginMsg').textContent = e.message; }
+});
+if (token) {
+  api('/api/auth/me').then((d) => { account = d.account; enterApp(); }).catch(() => { token = ''; sessionStorage.removeItem('adminToken'); });
+}
+
+function syncMotionButtons() {
+  const paused = document.body.classList.contains('motion-paused');
+  document.querySelectorAll('[data-motion-pause]').forEach((btn) => {
+    btn.textContent = paused ? 'Play motion' : 'Pause motion';
+    btn.setAttribute('aria-pressed', String(paused));
+  });
+}
+if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  document.body.classList.add('motion-paused');
+}
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.dataset && e.target.dataset.motionPause) {
+    document.body.classList.toggle('motion-paused');
+    syncMotionButtons();
+  }
+});
+</script>
+</body>
+</html>

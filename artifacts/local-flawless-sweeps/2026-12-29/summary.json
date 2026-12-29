@@ -1,0 +1,14 @@
+{
+  "head": "a8debd0eff690bb273bbbb703d94a840fe57be87",
+  "date": "2026-12-29",
+  "runId": "ae3c4d4face4",
+  "spend": false,
+  "surfaces": [
+    "frontend",
+    "backend",
+    "user-chats",
+    "dashboard",
+    "god-mode"
+  ],
+  "overallReady": false
+}

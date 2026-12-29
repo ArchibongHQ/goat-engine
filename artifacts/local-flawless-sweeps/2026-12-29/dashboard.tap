@@ -1,0 +1,100 @@
+TAP version 13
+# Subtest: tier meters carry quotas, usage and Lagos reset time
+ok 1 - tier meters carry quotas, usage and Lagos reset time
+  ---
+  duration_ms: 41.1543
+  type: 'test'
+  ...
+# Subtest: reports by tier: early and corners top tier only, no board no codes
+ok 2 - reports by tier: early and corners top tier only, no board no codes
+  ---
+  duration_ms: 2.1468
+  type: 'test'
+  ...
+# Subtest: split maths: balanced parts, even stake, honest null codes
+ok 3 - split maths: balanced parts, even stake, honest null codes
+  ---
+  duration_ms: 1.2808
+  type: 'test'
+  ...
+# Subtest: reshape keeps subset closest to target, edit-swap reprices
+ok 4 - reshape keeps subset closest to target, edit-swap reprices
+  ---
+  duration_ms: 1.2328
+  type: 'test'
+  ...
+# Subtest: typed picks parse and report per-line errors
+ok 5 - typed picks parse and report per-line errors
+  ---
+  duration_ms: 0.7828
+  type: 'test'
+  ...
+# Subtest: responsible controls: pause blocks, cannot shorten, limits cool down
+ok 6 - responsible controls: pause blocks, cannot shorten, limits cool down
+  ---
+  duration_ms: 4.8224
+  type: 'test'
+  ...
+# Subtest: self-exclude needs phrase and blocks ticket tools
+ok 7 - self-exclude needs phrase and blocks ticket tools
+  ---
+  duration_ms: 2.0984
+  type: 'test'
+  ...
+# Subtest: export shape is complete and carries no secrets
+ok 8 - export shape is complete and carries no secrets
+  ---
+  duration_ms: 3.3202
+  type: 'test'
+  ...
+# Subtest: delete requires confirm phrase and erases state
+ok 9 - delete requires confirm phrase and erases state
+  ---
+  duration_ms: 2.0173
+  type: 'test'
+  ...
+# Subtest: slip saving needs bookmaker and a code or legs, never invents
+ok 10 - slip saving needs bookmaker and a code or legs, never invents
+  ---
+  duration_ms: 1.511
+  type: 'test'
+  ...
+# Subtest: performance page: empty honest, then real scoring maths
+ok 11 - performance page: empty honest, then real scoring maths
+  ---
+  duration_ms: 0.667
+  type: 'test'
+  ...
+# Subtest: strategy search and priority queue ordering by tier
+ok 12 - strategy search and priority queue ordering by tier
+  ---
+  duration_ms: 1.7706
+  type: 'test'
+  ...
+# Subtest: telegram link flow shape: code, expiry, confirm
+ok 13 - telegram link flow shape: code, expiry, confirm
+  ---
+  duration_ms: 1.9398
+  type: 'test'
+  ...
+# Subtest: HTTP: dashboard, feeling lucky never invents, blocked tools, delete gate
+ok 14 - HTTP: dashboard, feeling lucky never invents, blocked tools, delete gate
+  ---
+  duration_ms: 198.7399
+  type: 'test'
+  ...
+# Subtest: HTTP: board feed wired, tier fence, codes only from the bundle
+ok 15 - HTTP: board feed wired, tier fence, codes only from the bundle
+  ---
+  duration_ms: 50.1781
+  type: 'test'
+  ...
+1..15
+# tests 15
+# suites 0
+# pass 15
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 568.8835

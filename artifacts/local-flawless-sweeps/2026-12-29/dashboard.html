@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAT AI user dashboard (local beta)</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--card:#141b24;--line:#263242;--text:#e8eef5;--muted:#9fb0c1;--accent:#35c759;--warn:#ffb340;--bad:#ff6b5e}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 8px}
+.sub{color:var(--muted);font-size:13px}.wrap{display:grid;grid-template-columns:220px 1fr;min-height:calc(100vh - 73px)}
+nav{border-right:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:4px}
+nav button{text-align:left;background:none;border:0;color:var(--text);padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+nav button.active,nav button:hover{background:var(--card)}
+main{padding:20px;max-width:980px}section{display:none}section.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:12px;color:var(--muted)}
+.pill.good{color:var(--accent);border-color:var(--accent)}.pill.warn{color:var(--warn);border-color:var(--warn)}
+button.act{background:var(--accent);color:#06280f;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+button.ghost{background:none;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.danger{background:var(--bad);color:#2b0703;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+input,select,textarea{width:100%;background:#0e141d;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;margin:4px 0 10px;font:inherit}
+label{font-size:13px;color:var(--muted)}pre{background:#0e141d;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;white-space:pre-wrap}
+.meter{height:10px;background:#0e141d;border-radius:999px;overflow:hidden}.meter i{display:block;height:100%;background:var(--accent)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.empty{color:var(--muted);border:1px dashed var(--line);border-radius:12px;padding:18px}
+code.big{font-size:18px;letter-spacing:1px}.menu{position:relative}.menu div{position:absolute;right:0;top:44px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:210px;display:none;z-index:5}
+.menu div button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);padding:8px;cursor:pointer}
+@media(max-width:760px){.wrap{grid-template-columns:1fr}nav{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>GOAT AI dashboard</h1><div class="sub">Local beta. No money moves. Times in WAT (Africa/Lagos). Placeholders say so plainly.</div></div>
+  <div class="row"><span class="pill" id="tierPill">Tier: loading</span><span class="pill warn" id="blockPill" hidden></span>
+  <div class="menu"><button class="ghost" id="accountBtn" aria-haspopup="true">Account menu</button>
+    <div id="accountMenu">
+      <button data-go="profile">Profile</button><button data-go="subscription">Subscription</button>
+      <button data-go="settings">Settings</button><button data-go="responsible">Responsible betting</button>
+      <button data-go="help">Help</button><button id="menuExport">Export my data</button>
+    </div></div></div>
+</header>
+<div class="wrap">
+<nav id="nav" aria-label="Dashboard">
+  <button data-go="reports" class="active">Reports</button><button data-go="slips">Slip codes</button>
+  <button data-go="lucky">Feeling Lucky</button><button data-go="board">Board feed</button>
+  <button data-go="tools">Ticket tools</button><button data-go="live">Live scores</button>
+  <button data-go="performance">Scored performance</button><button data-go="history">History</button>
+  <button data-go="subscription">Subscription</button><button data-go="profile">Profile</button>
+  <button data-go="settings">Settings</button><button data-go="telegram">Telegram link</button>
+  <button data-go="community">Community</button><button data-go="responsible">Responsible betting</button>
+  <button data-go="help">Help</button>
+</nav>
+<main>
+<section id="reports" class="active"><h2>Reports by tier</h2>
+  <p class="sub">Daily report and all fixtures open inside this dashboard only, view only. No download.</p>
+  <div class="card"><label>Preview a tier locally (grants nothing, charges nothing)
+  <select id="tierPreview"><option value="free-trial">Free Trial</option><option value="jjc">JJC</option>
+  <option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select></label>
+  <button class="act" id="tierPreviewBtn">Preview tier</button> <span class="sub" id="deliveryNote"></span></div>
+  <div class="grid" id="reportGrid"></div></section>
+
+<section id="slips"><h2>Slip codes</h2>
+  <div class="card"><h3>Save a code or typed legs of your own</h3>
+  <label>Bookmaker (compulsory)<select id="slipBookmaker"></select></label>
+  <label>Code from your bookmaker (optional if you add legs)<input id="slipCode" placeholder="Your own code"></label>
+  <label>Label<input id="slipLabel" placeholder="For example: my Saturday slip"></label>
+  <button class="act" id="saveSlipBtn">Save slip</button><pre id="slipOut" hidden></pre></div>
+  <div id="slipList"></div></section>
+
+<section id="lucky"><h2>Feeling Lucky</h2><div class="card" id="luckyCard"></div></section>
+
+<section id="board"><h2>Board feed</h2><div id="boardFeed">
+  <div class="empty">Loading the delivered daily board. Empty means no board received, never a hidden board.</div></div></section>
+
+<section id="tools"><h2>Ticket tools</h2>
+  <div class="card"><h3>Typed picks</h3><p class="sub">One pick per line: Fixture | Market | Selection | Odds</p>
+  <label>Bookmaker<select id="typedBookmaker"></select></label>
+  <textarea id="typedText" rows="4" placeholder="Team A vs Team B | Over 2.5 goals | Over | 1.85"></textarea>
+  <button class="act" id="typedBtn">Parse typed picks</button><pre id="typedOut" hidden></pre></div>
+
+  <div class="card"><h3>Split slip</h3><p class="sub">Uses the typed picks above. Balances combined odds across parts. Stake splits evenly.</p>
+  <label>Parts<input id="splitParts" type="number" value="2" min="2"></label>
+  <label>Stake in naira<input id="splitStake" type="number" value="1000" min="0"></label>
+  <button class="act" id="splitBtn">Split</button><pre id="splitOut" hidden></pre></div>
+
+  <div class="card"><h3>Edit or swap a market</h3><p class="sub">Uses the typed picks above. Leg numbers start at 1.</p>
+  <label>Leg number<input id="swapIndex" type="number" value="1" min="1"></label>
+  <label>New market<input id="swapMarket" placeholder="Both teams to score"></label>
+  <label>New selection<input id="swapSelection" placeholder="Yes"></label>
+  <label>New odds<input id="swapOdds" type="number" step="0.01" placeholder="1.72"></label>
+  <button class="act" id="swapBtn">Swap market</button><pre id="swapOut" hidden></pre></div>
+
+  <div class="card"><h3>Reshape slip</h3><p class="sub">Keeps the legs that land closest to your target combined odds.</p>
+  <label>Target combined odds<input id="reshapeTarget" type="number" step="0.1" value="3"></label>
+  <label>Maximum legs<input id="reshapeMax" type="number" value="10" min="1" max="50"></label>
+  <button class="act" id="reshapeBtn">Reshape</button><pre id="reshapeOut" hidden></pre></div>
+
+  <div class="card"><h3>Screenshot import</h3><p class="sub">Placeholder. The file shape is checked locally. OCR plugs in at deploy and no legs are guessed.</p>
+  <input id="shotFile" type="file" accept="image/png,image/jpeg,image/webp">
+  <button class="ghost" id="shotBtn">Check screenshot</button><pre id="shotOut" hidden></pre></div>
+
+  <div class="card"><h3>X import</h3><p class="sub">Placeholder. The post link shape is checked locally. Fetching plugs in at deploy.</p>
+  <label>X post link<input id="xUrl" placeholder="https://x.com/handle/status/1234567890"></label>
+  <button class="ghost" id="xBtn">Check link</button><pre id="xOut" hidden></pre></div>
+
+  <div class="card"><h3>Strategy search</h3>
+  <label>Search<input id="strategyQ" placeholder="goals, lottery, pivot"></label>
+  <label>Risk<select id="strategyRisk"><option value="">Any risk</option><option>low</option><option>balanced</option><option>high</option></select></label>
+  <button class="act" id="strategyBtn">Search strategies</button><div id="strategyOut"></div></div>
+
+  <div class="card"><h3>Priority queue</h3><p class="sub">Higher tiers go first, first in first out inside a tier. Ordering is real; workers plug in at deploy.</p>
+  <label>Job<select id="queueKind"><option>chat</option><option>analyse</option><option>convert</option><option>book</option></select></label>
+  <button class="act" id="queueBtn">Join queue</button><pre id="queueOut" hidden></pre></div>
+</section>
+
+<section id="live"><h2>Live scores and ticket tracking</h2>
+  <div class="empty">Scores provider not connected in local beta. No scores are invented.
+  When wired, your saved slips track here leg by leg.</div></section>
+
+<section id="performance"><h2>Scored performance</h2><div class="card" id="perfCard"></div>
+  <div class="card"><h3>Record a scored pick of your own</h3>
+  <label>Claimed confidence percent<input id="perfConf" type="number" min="0" max="100" value="70"></label>
+  <label>Odds<input id="perfOdds" type="number" step="0.01" value="1.80"></label>
+  <label>Result<select id="perfWon"><option value="true">Won</option><option value="false">Lost</option></select></label>
+  <button class="act" id="perfBtn">Record</button><pre id="perfOut" hidden></pre></div></section>
+
+<section id="history"><h2>History</h2><div id="historyList"></div></section>
+
+<section id="subscription"><h2>Subscription and meters</h2><div id="meters"></div>
+  <div class="card"><h3>Plans</h3><div id="plans"></div>
+  <p class="sub">Checkout lives in the public app. Entitlement comes only from the signed payment webhook, never from this page.</p></div></section>
+
+<section id="profile"><h2>Profile</h2><div class="card" id="profileCard"></div>
+  <div class="card"><label>Display name<input id="profileName"></label>
+  <label>Email<input id="profileEmail" type="email" placeholder="you@example.com"></label>
+  <button class="act" id="profileBtn">Save profile</button><pre id="profileOut" hidden></pre></div></section>
+
+<section id="settings"><h2>Settings</h2><div class="card">
+  <label><input type="checkbox" id="setBoard" style="width:auto"> Board alerts</label><br>
+  <label><input type="checkbox" id="setLucky" style="width:auto"> Feeling Lucky alerts</label><br>
+  <label><input type="checkbox" id="setDigest" style="width:auto"> Email digest</label>
+  <label>Language<select id="setLang"><option value="en">English</option><option value="pcm">Pidgin</option></select></label>
+  <p class="sub">Timezone is fixed to Africa/Lagos so resets and board times match Nigerian time.</p>
+  <button class="act" id="settingsBtn">Save settings</button><pre id="settingsOut" hidden></pre></div></section>
+
+<section id="telegram"><h2>Telegram link</h2><div class="card" id="telegramCard"></div>
+  <div class="card"><button class="act" id="linkStartBtn">Start /link</button><pre id="linkOut" hidden></pre>
+  <label>Link code<input id="linkCode" inputmode="numeric"></label>
+  <label>Telegram handle<input id="linkHandle" placeholder="@yourhandle"></label>
+  <button class="ghost" id="linkConfirmBtn">Confirm link locally</button><pre id="linkConfirmOut" hidden></pre></div></section>
+
+<section id="community"><h2>Community</h2><div class="empty">
+  Community opens with the founding cohort of 50. No members, posts or wins are invented here.
+  Founding members get the founding badge and the price lock when the cohort opens.</div></section>
+
+<section id="responsible"><h2>Responsible betting</h2>
+  <div class="card" id="responsibleState"></div>
+  <div class="card"><h3>Pause my account</h3><p class="sub">1 to 90 days. A pause cannot be shortened or undone early.</p>
+  <label>Days<input id="pauseDays" type="number" value="7" min="1" max="90"></label>
+  <button class="ghost" id="pauseBtn">Pause</button><pre id="pauseOut" hidden></pre></div>
+  <div class="card"><h3>Self-exclude</h3><p class="sub">6, 12 or 60 months. Cannot be undone early, here or by support.</p>
+  <label>Months<select id="excludeMonths"><option>6</option><option>12</option><option>60</option></select></label>
+  <label>Type SELF EXCLUDE to confirm<input id="excludeConfirm"></label>
+  <button class="danger" id="excludeBtn">Self-exclude</button><pre id="excludeOut" hidden></pre></div>
+  <div class="card"><h3>Spend limits in naira</h3><p class="sub">Lowering applies at once. Raising or removing waits 24 hours.</p>
+  <label>Daily<input id="limitDaily" type="number" min="0" placeholder="No limit"></label>
+  <label>Weekly<input id="limitWeekly" type="number" min="0" placeholder="No limit"></label>
+  <label>Monthly<input id="limitMonthly" type="number" min="0" placeholder="No limit"></label>
+  <button class="act" id="limitsBtn">Save limits</button><pre id="limitsOut" hidden></pre></div>
+  <div class="card"><h3>My data</h3>
+  <button class="ghost" id="exportBtn">Export my data as JSON</button>
+  <h3>Delete my account</h3><p class="sub">Erases local account data. Type DELETE to confirm.</p>
+  <label>Confirm<input id="deleteConfirm"></label>
+  <button class="danger" id="deleteBtn">Delete account</button><pre id="deleteOut" hidden></pre></div>
+  <div class="card"><h3>Get help now</h3><p class="sub">If betting stops being fun, pause or self-exclude above, and talk to someone you trust.
+  Support windows by tier are on the Subscription screen.</p></div></section>
+
+<section id="help"><h2>Help</h2><div class="card">
+  <h3>How reports work</h3><p>Every fixture is analysed. The data story assigns the market.
+  You get a plain selection or No bet with the reason. Clean slips ship short or empty, never padded.
+  Negative value legs ship only on the labelled Lottery slip.</p>
+  <h3>Why is a screen empty?</h3><p>Local beta placeholders stay empty until the real feed or provider is wired.
+  Empty is honest. Nothing here invents users, wins, scores or codes.</p>
+  <h3>Support</h3><p>Free Trial has no support. JJC replies within 24 hours, Ọbọñg Owo within 4 hours,
+  Òdógwú instant. Paid tiers get an instant acknowledgement.</p>
+  <h3>Age and risk</h3><p>18+ only. Betting can lose money. Set limits before you stake, not after.</p>
+</div></section>
+</main></div>
+<script>
+const $=(id)=>document.getElementById(id);
+let state=null,lastLegs=[];
+async function api(path,body){const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});return r.json();}
+function show(id,data){const el=$(id);el.hidden=false;el.textContent=typeof data==='string'?data:JSON.stringify(data,null,2);}
+function esc(s){return String(s??'').replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function go(id){document.querySelectorAll('main section').forEach(s=>s.classList.toggle('active',s.id===id));
+ document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===id));$('accountMenu').style.display='none';}
+document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
+$('accountBtn').addEventListener('click',()=>{const m=$('accountMenu');m.style.display=m.style.display==='block'?'none':'block';});
+async function copyText(text,btn){try{await navigator.clipboard.writeText(text);btn.textContent='Copied';}
+ catch{const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();btn.textContent='Copied';}
+ setTimeout(()=>btn.textContent='Copy code',1600);}
+function meterHtml(name,m){return '<div class="card"><h3>'+name+'</h3><div class="meter"><i style="width:'+m.percentUsed+'%"></i></div>'+
+ '<p>'+m.used+' used of '+m.limit+' today. '+m.remaining+' left.</p><p class="sub">Resets '+esc(m.resetAtWAT)+'.</p></div>';}
+async function load(){
+ state=await api('/api/dashboard');
+ const tiers=await api('/api/tiers');
+ const opts=tiers.bookmakers.map(b=>'<option>'+esc(b)+'</option>').join('');
+ $('slipBookmaker').innerHTML=opts;$('typedBookmaker').innerHTML=opts;
+ $('tierPill').textContent='Tier: '+(state.meters?state.meters.displayName:'deleted');
+ if(state.accessBlock){$('blockPill').hidden=false;$('blockPill').textContent='Blocked: '+state.accessBlock;}
+ if(state.meters){$('tierPreview').value=state.meters.tier;$('deliveryNote').textContent=state.meters.deliveryNote;}
+ $('reportGrid').innerHTML=state.reports.map(r=>'<div class="card"><h3>'+esc(r.name)+'</h3><span class="pill '+(r.included?'good':'')+'">'+esc(r.status)+'</span><p class="sub">'+esc(r.note)+'</p><p class="sub">'+(r.slipCode?'Slip code: <code>'+esc(r.slipCode)+'</code> <button class="ghost" data-copy="'+esc(r.slipCode)+'">Copy code</button>':'Slip code: none today. Empty ships empty, never padded.')+'</p></div>').join('');
+ $('slipList').innerHTML=state.slips.length?state.slips.map(s=>'<div class="card"><span class="pill">'+esc(s.bookmaker)+'</span> '+
+   (s.label?esc(s.label):'')+'<p>'+(s.code?'<code class="big">'+esc(s.code)+'</code> <button class="ghost" data-copy="'+esc(s.code)+'">Copy code</button>':'No code. Legs only, rebook to get one.')+
+   '</p><p class="sub">'+s.legs.length+' legs'+(s.combinedOdds?', combined odds '+s.combinedOdds:'')+'. Saved '+esc(s.savedAtWAT)+'.</p></div>').join('')
+   :'<div class="empty">No saved slips yet. Board codes are on the Board feed screen. Your own codes can be saved above.</div>';
+ document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b.dataset.copy,b)));
+ const bf=state.boardFeed||{items:[]};
+ $('boardFeed').innerHTML=(bf.items&&bf.items.length?bf.items.map(i=>'<div class="card"><h3>'+esc(i.name)+'</h3><span class="pill '+(i.code?'good':'')+'">'+esc(i.status)+'</span><p>'+(i.code?'<code class="big">'+esc(i.code)+'</code> <button class="ghost" data-copy="'+esc(i.code)+'">Copy code</button>':'No code today. Empty ships empty, never padded.')+'</p><p class="sub">'+(i.legs||0)+' legs'+(i.combinedOdds?', combined odds '+i.combinedOdds:'')+(i.bookmaker?', '+esc(i.bookmaker):'')+'.</p></div>').join('')
+   :'<div class="empty">'+esc(bf.note||'No board received yet.')+'</div>')
+   +'<p class="sub">'+esc(bf.note||'')+(bf.date?' Board date: '+esc(bf.date)+'.':'')+'</p>';
+ document.querySelectorAll('#boardFeed [data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b.dataset.copy,b)));
+ $('luckyCard').innerHTML='<p><span class="pill warn">WhatsApp only</span></p><p>'+esc(state.feelingLucky.note)+'</p><p class="sub">Code: never shown here. Feeling Lucky goes to WhatsApp once daily.</p>';
+ $('historyList').innerHTML=state.history.length?state.history.map(h=>'<div class="card"><strong>'+esc(h.action)+'</strong><div class="sub">'+esc(h.atWAT)+'</div></div>').join('')
+   :'<div class="empty">No history yet. Actions you take here are recorded here.</div>';
+ $('meters').innerHTML=state.meters?'<div class="grid">'+meterHtml('Queries today',state.meters.queries)+meterHtml('Conversions today',state.meters.conversions)+
+   '<div class="card"><h3>Chat and support</h3><p>Chat delay: '+(state.meters.chatDelayMs===null?'no chat on this tier':(state.meters.chatDelayMs/1000)+' seconds')+
+   '</p><p>Support window: '+(state.meters.supportWindowMs===null?'none':state.meters.supportWindowMs===0?'instant':(state.meters.supportWindowMs/3600000)+' hours')+
+   '</p><p class="sub">Priority queue rank '+state.meters.queueRank+' (1 goes first).</p></div></div>':'<div class="empty">Account deleted.</div>';
+ $('plans').innerHTML=tiers.tiers.map(t=>'<p><strong>'+esc(t.displayName)+'</strong>: '+t.prices.map(p=>p.naira===0?'free for '+p.days+' day':'NGN '+p.naira.toLocaleString()+' for '+p.days+' days').join(', ')+'</p>').join('');
+ const p=state.profile;
+ $('profileCard').innerHTML='<p><strong>'+esc(p.displayName||'Deleted')+'</strong></p><p class="sub">'+esc(p.email||'No email set locally')+'</p>'+
+  '<p>'+(p.foundingBadge?'<span class="pill good">Founding member</span>':'<span class="pill">Founding badge: not granted</span>')+'</p><p class="sub">'+esc(p.foundingNote||'')+'</p>';
+ $('profileName').value=p.displayName||'';$('profileEmail').value=p.email||'';
+ $('setBoard').checked=state.settings.boardAlerts;$('setLucky').checked=state.settings.feelingLuckyAlerts;
+ $('setDigest').checked=state.settings.emailDigest;$('setLang').value=state.settings.language;
+ $('telegramCard').innerHTML=state.telegram.linked?'<p><span class="pill good">Linked</span> '+esc(state.telegram.handle)+'</p><p class="sub">Same account, tier and quotas on web and Telegram.</p>'
+  :'<p><span class="pill warn">Not linked</span></p><p class="sub">Start /link, send the code to the bot, confirm the card. Bot is not connected in local beta, so confirm here to test the flow shape.</p>';
+ const r=state.responsible;
+ $('responsibleState').innerHTML='<h3>Current controls</h3><p>Paused until: '+esc(r.pausedUntil||'not paused')+'</p><p>Self-excluded until: '+esc(r.selfExcludedUntil||'not excluded')+
+  '</p><p>Limits: daily '+esc(r.limits.dailyNaira??'none')+', weekly '+esc(r.limits.weeklyNaira??'none')+', monthly '+esc(r.limits.monthlyNaira??'none')+' naira.</p>'+
+  (r.pendingLimitRaise?'<p class="sub">Limit raise pending until '+esc(r.pendingLimitRaise.appliesAt)+'.</p>':'');
+ const perf=await api('/api/performance');
+ $('perfCard').innerHTML=perf.performance.scored===0?'<div class="empty">'+esc(perf.performance.note)+'</div>'
+  :'<p>Scored: '+perf.performance.scored+'. Hit rate '+perf.performance.hitRate+' percent against mean claimed confidence '+
+   perf.performance.meanClaimedConfidence+' percent. Calibration gap '+perf.performance.calibrationGap+' points. Brier score '+perf.performance.brierScore+'.</p><p class="sub">'+esc(perf.performance.note)+'</p>';
+}
+$('tierPreviewBtn').onclick=async()=>{await api('/api/tier-preview',{tier:$('tierPreview').value});load();};
+$('saveSlipBtn').onclick=async()=>{show('slipOut',await api('/api/slips',{bookmaker:$('slipBookmaker').value,code:$('slipCode').value||null,label:$('slipLabel').value,legs:lastLegs}));load();};
+async function parseTyped(){const r=await api('/api/tools/typed-picks',{bookmaker:$('typedBookmaker').value,text:$('typedText').value});if(r.ok)lastLegs=r.legs;return r;}
+$('typedBtn').onclick=async()=>show('typedOut',await parseTyped());
+$('splitBtn').onclick=async()=>{await parseTyped();show('splitOut',await api('/api/tools/split',{legs:lastLegs,parts:Number($('splitParts').value),stakeNaira:Number($('splitStake').value)}));load();};
+$('swapBtn').onclick=async()=>{await parseTyped();show('swapOut',await api('/api/tools/edit-swap',{legs:lastLegs,index:Number($('swapIndex').value)-1,market:$('swapMarket').value,selection:$('swapSelection').value,odds:Number($('swapOdds').value)}));load();};
+$('reshapeBtn').onclick=async()=>{await parseTyped();show('reshapeOut',await api('/api/tools/reshape',{legs:lastLegs,targetOdds:Number($('reshapeTarget').value),maxLegs:Number($('reshapeMax').value)}));load();};
+$('shotBtn').onclick=async()=>{const f=$('shotFile').files[0];show('shotOut',f?await api('/api/tools/screenshot-import',{fileName:f.name,mimeType:f.type,sizeBytes:f.size}):'Choose an image first.');};
+$('xBtn').onclick=async()=>show('xOut',await api('/api/tools/x-import',{url:$('xUrl').value}));
+$('strategyBtn').onclick=async()=>{const r=await api('/api/strategies?q='+encodeURIComponent($('strategyQ').value)+'&risk='+encodeURIComponent($('strategyRisk').value));
+ $('strategyOut').innerHTML=r.strategies.length?r.strategies.map(s=>'<div class="card"><h3>'+esc(s.name)+'</h3><span class="pill">'+esc(s.risk)+' risk</span><p class="sub">'+esc(s.description)+'</p></div>').join(''):'<div class="empty">No strategy matches. Nothing invented.</div>';};
+$('queueBtn').onclick=async()=>{show('queueOut',await api('/api/queue/enqueue',{kind:$('queueKind').value}));load();};
+$('perfBtn').onclick=async()=>{show('perfOut',await api('/api/performance/record',{claimedConfidence:Number($('perfConf').value),odds:Number($('perfOdds').value),won:$('perfWon').value==='true'}));load();};
+$('profileBtn').onclick=async()=>{show('profileOut',await api('/api/profile',{displayName:$('profileName').value,email:$('profileEmail').value}));load();};
+$('settingsBtn').onclick=async()=>{show('settingsOut',await api('/api/settings',{boardAlerts:$('setBoard').checked,feelingLuckyAlerts:$('setLucky').checked,emailDigest:$('setDigest').checked,language:$('setLang').value}));load();};
+$('linkStartBtn').onclick=async()=>{const r=await api('/api/telegram/link-start',{});show('linkOut',r);if(r.linkCode)$('linkCode').value=r.linkCode;};
+$('linkConfirmBtn').onclick=async()=>{show('linkConfirmOut',await api('/api/telegram/link-confirm',{code:$('linkCode').value,handle:$('linkHandle').value}));load();};
+$('pauseBtn').onclick=async()=>{show('pauseOut',await api('/api/responsible/pause',{days:Number($('pauseDays').value)}));load();};
+$('excludeBtn').onclick=async()=>{show('excludeOut',await api('/api/responsible/self-exclude',{months:Number($('excludeMonths').value),confirm:$('excludeConfirm').value}));load();};
+const lim=(id)=>$(id).value===''?null:Number($(id).value);
+$('limitsBtn').onclick=async()=>{show('limitsOut',await api('/api/responsible/limits',{dailyNaira:lim('limitDaily'),weeklyNaira:lim('limitWeekly'),monthlyNaira:lim('limitMonthly')}));load();};
+async function doExport(){const r=await api('/api/account/export',{});const blob=new Blob([JSON.stringify(r.export||r,null,2)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='goat-ai-my-data.json';a.click();URL.revokeObjectURL(a.href);}
+$('exportBtn').onclick=doExport;$('menuExport').onclick=doExport;
+$('deleteBtn').onclick=async()=>{show('deleteOut',await api('/api/account/delete',{confirm:$('deleteConfirm').value}));load();};
+load();
+</script>
+</body>
+</html>

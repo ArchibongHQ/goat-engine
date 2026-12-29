@@ -1,0 +1,2116 @@
+TAP version 13
+# Subtest: an applied abuse suspension and warning survive restart
+ok 1 - an applied abuse suspension and warning survive restart
+  ---
+  duration_ms: 238.075
+  type: 'test'
+  ...
+# Subtest: a failed records write rolls the abuse action back
+ok 2 - a failed records write rolls the abuse action back
+  ---
+  duration_ms: 69.9398
+  type: 'test'
+  ...
+# Subtest: admin account screens read real local and billing records without private fields
+ok 3 - admin account screens read real local and billing records without private fields
+  ---
+  duration_ms: 245.8903
+  type: 'test'
+  ...
+# Subtest: real account records stay read only until write-through proof exists
+ok 4 - real account records stay read only until write-through proof exists
+  ---
+  duration_ms: 96.4267
+  type: 'test'
+  ...
+# Subtest: unjoined and corrupt account stores stay honest and fail closed
+ok 5 - unjoined and corrupt account stores stay honest and fail closed
+  ---
+  duration_ms: 117.0154
+  type: 'test'
+  ...
+# Subtest: localhost supervisor shares the billing store path with both processes
+ok 6 - localhost supervisor shares the billing store path with both processes
+  ---
+  duration_ms: 0.8519
+  type: 'test'
+  ...
+# Subtest: auth gate: no token and bad login are refused
+ok 7 - auth gate: no token and bad login are refused
+  ---
+  duration_ms: 98.7314
+  type: 'test'
+  ...
+# Subtest: honest empty state: no invented users, payments or wins
+ok 8 - honest empty state: no invented users, payments or wins
+  ---
+  duration_ms: 58.4269
+  type: 'test'
+  ...
+# Subtest: role gate: viewer is read only, operator cannot use admin actions
+ok 9 - role gate: viewer is read only, operator cannot use admin actions
+  ---
+  duration_ms: 124.6745
+  type: 'test'
+  ...
+# Subtest: step-up gate: admin without step-up cannot toggle a kill switch
+ok 10 - step-up gate: admin without step-up cannot toggle a kill switch
+  ---
+  duration_ms: 15.4702
+  type: 'test'
+  ...
+# Subtest: reason required: stepped-up admin with no reason is refused
+ok 11 - reason required: stepped-up admin with no reason is refused
+  ---
+  duration_ms: 47.2412
+  type: 'test'
+  ...
+# Subtest: kill switch toggle changes state and writes an audit entry
+ok 12 - kill switch toggle changes state and writes an audit entry
+  ---
+  duration_ms: 77.6555
+  type: 'test'
+  ...
+# Subtest: moderation action: placeholder item approved once, second decision refused
+ok 13 - moderation action: placeholder item approved once, second decision refused
+  ---
+  duration_ms: 61.5019
+  type: 'test'
+  ...
+# Subtest: code hub moderation reject and support draft approve are real state changes
+ok 14 - code hub moderation reject and support draft approve are real state changes
+  ---
+  duration_ms: 94.6741
+  type: 'test'
+  ...
+# Subtest: feature flag toggle needs admin plus step-up and audits
+ok 15 - feature flag toggle needs admin plus step-up and audits
+  ---
+  duration_ms: 61.1178
+  type: 'test'
+  ...
+# Subtest: vendor status is placeholder only and carries no secret values
+ok 16 - vendor status is placeholder only and carries no secret values
+  ---
+  duration_ms: 16.4878
+  type: 'test'
+  ...
+# Subtest: unknown switch and unknown routes fail cleanly
+ok 17 - unknown switch and unknown routes fail cleanly
+  ---
+  duration_ms: 31.4361
+  type: 'test'
+  ...
+# Subtest: index page carries every admin screen and no banned writing
+ok 18 - index page carries every admin screen and no banned writing
+  ---
+  duration_ms: 2.5502
+  type: 'test'
+  ...
+# Subtest: owner is unfettered in every view and still audited
+ok 19 - owner is unfettered in every view and still audited
+  ---
+  duration_ms: 199.7893
+  type: 'test'
+  ...
+# Subtest: owner assigns and revokes admin access through the server
+ok 20 - owner assigns and revokes admin access through the server
+  ---
+  duration_ms: 77.7491
+  type: 'test'
+  ...
+# Subtest: all 24 admin screens plus login fit 390px and 360px with no horizontal scroll
+ok 21 - all 24 admin screens plus login fit 390px and 360px with no horizontal scroll # SKIP no Chromium found (set CHROME_PATH); overflow not measured
+  ---
+  duration_ms: 2.7936
+  type: 'test'
+  ...
+# Subtest: one Analytics tab holds two sub-tabs, not two separate tabs
+ok 22 - one Analytics tab holds two sub-tabs, not two separate tabs
+  ---
+  duration_ms: 2.6504
+  type: 'test'
+  ...
+# Subtest: counting and recording permissions are separate, owner unfettered
+ok 23 - counting and recording permissions are separate, owner unfettered
+  ---
+  duration_ms: 0.4032
+  type: 'test'
+  ...
+# Subtest: not connected state names the exact owner step and invents no numbers
+ok 24 - not connected state names the exact owner step and invents no numbers
+  ---
+  duration_ms: 1.9464
+  type: 'test'
+  ...
+# Subtest: connected state deep links into Clarity and keeps Umami beside it
+ok 25 - connected state deep links into Clarity and keeps Umami beside it
+  ---
+  duration_ms: 0.627
+  type: 'test'
+  ...
+# Subtest: tag loads only with consent and configuration, masking always named
+ok 26 - tag loads only with consent and configuration, masking always named
+  ---
+  duration_ms: 0.6165
+  type: 'test'
+  ...
+# Subtest: routes are in the manifest with admin minimum and step-up configure
+ok 27 - routes are in the manifest with admin minimum and step-up configure
+  ---
+  duration_ms: 0.381
+  type: 'test'
+  ...
+# Subtest: server filters sub-tabs by permission and audits the view
+ok 28 - server filters sub-tabs by permission and audits the view
+  ---
+  duration_ms: 198.2819
+  type: 'test'
+  ...
+# Subtest: owner setting captures the project identifier, never hard coded
+ok 29 - owner setting captures the project identifier, never hard coded
+  ---
+  duration_ms: 89.9945
+  type: 'test'
+  ...
+# Subtest: phone layout rules keep the Analytics tab free of sideways overflow
+ok 30 - phone layout rules keep the Analytics tab free of sideways overflow
+  ---
+  duration_ms: 0.4801
+  type: 'test'
+  ...
+# Subtest: reviewer: four processes appending at once still make one chain
+ok 31 - reviewer: four processes appending at once still make one chain
+  ---
+  duration_ms: 717.157
+  type: 'test'
+  ...
+# Subtest: reviewer: ADMIN_AUDIT_LOG_PATH wires the file store; corrupt log refuses boot
+ok 32 - reviewer: ADMIN_AUDIT_LOG_PATH wires the file store; corrupt log refuses boot
+  ---
+  duration_ms: 21.9274
+  type: 'test'
+  ...
+# Subtest: reviewer: tamper under a running server blocks mutations, state unchanged
+ok 33 - reviewer: tamper under a running server blocks mutations, state unchanged
+  ---
+  duration_ms: 185.4249
+  type: 'test'
+  ...
+# Subtest: reviewer: mobile layout cannot be pushed wide by tables
+ok 34 - reviewer: mobile layout cannot be pushed wide by tables
+  ---
+  duration_ms: 1.4364
+  type: 'test'
+  ...
+# Subtest: file audit chain survives restart and continues from the last hash
+ok 35 - file audit chain survives restart and continues from the last hash
+  ---
+  duration_ms: 36.929
+  type: 'test'
+  ...
+# Subtest: tampering with the file is detected and appends then fail closed
+ok 36 - tampering with the file is detected and appends then fail closed
+  ---
+  duration_ms: 20.0442
+  type: 'test'
+  ...
+# Subtest: corrupt file fails closed: garbage, truncated tail, broken link
+ok 37 - corrupt file fails closed: garbage, truncated tail, broken link
+  ---
+  duration_ms: 26.2227
+  type: 'test'
+  ...
+# Subtest: concurrent appends from two store instances keep one chain
+ok 38 - concurrent appends from two store instances keep one chain
+  ---
+  duration_ms: 222.6327
+  type: 'test'
+  ...
+# Subtest: memory store is the unchanged default shape
+ok 39 - memory store is the unchanged default shape
+  ---
+  duration_ms: 0.8376
+  type: 'test'
+  ...
+# Subtest: Neon seam fails closed, never silently falls back to memory
+ok 40 - Neon seam fails closed, never silently falls back to memory
+  ---
+  duration_ms: 0.5902
+  type: 'test'
+  ...
+# Subtest: admin app with a file store keeps its audit log across restarts
+ok 41 - admin app with a file store keeps its audit log across restarts
+  ---
+  duration_ms: 263.7221
+  type: 'test'
+  ...
+# Subtest: every approved detection trigger and severity class exists
+ok 42 - every approved detection trigger and severity class exists
+  ---
+  duration_ms: 4.2703
+  type: 'test'
+  ...
+# Subtest: dual mode assignment: standalone executes, connected passes to CEO runtime-neutral
+ok 43 - dual mode assignment: standalone executes, connected passes to CEO runtime-neutral
+  ---
+  duration_ms: 1.4888
+  type: 'test'
+  ...
+# Subtest: forbidden touches refuse and wait for Peter
+ok 44 - forbidden touches refuse and wait for Peter
+  ---
+  duration_ms: 0.6278
+  type: 'test'
+  ...
+# Subtest: escalation keeps standalone ladder and connected CEO then Peter
+ok 45 - escalation keeps standalone ladder and connected CEO then Peter
+  ---
+  duration_ms: 2.0227
+  type: 'test'
+  ...
+# Subtest: injected break repairs inside boundaries, tests, and audits
+ok 46 - injected break repairs inside boundaries, tests, and audits
+  ---
+  duration_ms: 4.0379
+  type: 'test'
+  ...
+# Subtest: agent repair executes standalone and hands over connected without double execution
+ok 47 - agent repair executes standalone and hands over connected without double execution
+  ---
+  duration_ms: 1.3166
+  type: 'test'
+  ...
+# Subtest: failed tests roll back and never become merge ready
+ok 48 - failed tests roll back and never become merge ready
+  ---
+  duration_ms: 0.8357
+  type: 'test'
+  ...
+# Subtest: outside boundary repair refuses, runs nothing, and audits refusal
+ok 49 - outside boundary repair refuses, runs nothing, and audits refusal
+  ---
+  duration_ms: 0.6702
+  type: 'test'
+  ...
+# Subtest: injected break proof and daily score name outcomes
+ok 50 - injected break proof and daily score name outcomes
+  ---
+  duration_ms: 3.2624
+  type: 'test'
+  ...
+# Subtest: autonomy levels are enforced by action name
+ok 51 - autonomy levels are enforced by action name
+  ---
+  duration_ms: 2.3243
+  type: 'test'
+  ...
+# Subtest: board window and high load pause the sweep explicitly
+ok 52 - board window and high load pause the sweep explicitly
+  ---
+  duration_ms: 0.6368
+  type: 'test'
+  ...
+# Subtest: morning sweep forms deduplicated tasks from every named source
+ok 53 - morning sweep forms deduplicated tasks from every named source
+  ---
+  duration_ms: 8.3558
+  type: 'test'
+  ...
+# Subtest: quality note scores the board and names unknown fields
+ok 54 - quality note scores the board and names unknown fields
+  ---
+  duration_ms: 1.7123
+  type: 'test'
+  ...
+# Subtest: digest record is honest about spend, delivery and Peter items
+ok 55 - digest record is honest about spend, delivery and Peter items
+  ---
+  duration_ms: 0.9333
+  type: 'test'
+  ...
+# Subtest: existing incident work is referenced, never duplicated as a task
+ok 56 - existing incident work is referenced, never duplicated as a task
+  ---
+  duration_ms: 1.2048
+  type: 'test'
+  ...
+# Subtest: peter only and ask first proposals never open as agent work
+ok 57 - peter only and ask first proposals never open as agent work
+  ---
+  duration_ms: 1.2439
+  type: 'test'
+  ...
+# Subtest: deduplication survives rerun and restart, paused sweep creates none
+ok 58 - deduplication survives rerun and restart, paused sweep creates none
+  ---
+  duration_ms: 25.099
+  type: 'test'
+  ...
+# Subtest: server routes refuse anonymous, sweep once, and name health
+ok 59 - server routes refuse anonymous, sweep once, and name health
+  ---
+  duration_ms: 404.8773
+  type: 'test'
+  ...
+# Subtest: Peter timing: sweep 06:30, digest 20:00, incidents immediate
+ok 60 - Peter timing: sweep 06:30, digest 20:00, incidents immediate
+  ---
+  duration_ms: 8.5068
+  type: 'test'
+  ...
+# Subtest: digest finality waits for scoring and names unscored boards
+ok 61 - digest finality waits for scoring and names unscored boards
+  ---
+  duration_ms: 4.9881
+  type: 'test'
+  ...
+# Subtest: RBAC manifest: every route refuses anonymous and under-role callers
+ok 62 - RBAC manifest: every route refuses anonymous and under-role callers
+  ---
+  duration_ms: 6020.775
+  type: 'test'
+  ...
+# Subtest: privilege escalation attempts fail: role in body or header is ignored
+ok 63 - privilege escalation attempts fail: role in body or header is ignored
+  ---
+  duration_ms: 55.501
+  type: 'test'
+  ...
+# Subtest: step-up challenge expires after the window
+ok 64 - step-up challenge expires after the window
+  ---
+  duration_ms: 19.2201
+  type: 'test'
+  ...
+# Subtest: reason required for grant, refund, kill switch and role change
+ok 65 - reason required for grant, refund, kill switch and role change
+  ---
+  duration_ms: 72.0357
+  type: 'test'
+  ...
+# Subtest: entitlement grant and extend, refund record and role change are audited
+ok 66 - entitlement grant and extend, refund record and role change are audited
+  ---
+  duration_ms: 79.9806
+  type: 'test'
+  ...
+# Subtest: audit is append-only, hash chained, filterable and tamper evident
+ok 67 - audit is append-only, hash chained, filterable and tamper evident
+  ---
+  duration_ms: 113.1819
+  type: 'test'
+  ...
+# Subtest: support draft cannot send without owner approval, and never auto-sends
+ok 68 - support draft cannot send without owner approval, and never auto-sends
+  ---
+  duration_ms: 120.2529
+  type: 'test'
+  ...
+# Subtest: support operating system: articles, macros, routes, rota and report intake
+ok 69 - support operating system: articles, macros, routes, rota and report intake
+  ---
+  duration_ms: 49.3661
+  type: 'test'
+  ...
+# Subtest: FinOps feed shape drives warn and breach alerts, unknown stays unknown
+ok 70 - FinOps feed shape drives warn and breach alerts, unknown stays unknown
+  ---
+  duration_ms: 43.9428
+  type: 'test'
+  ...
+# Subtest: feature flags carry owner, expiry and cohort, with expiry alerts
+ok 71 - feature flags carry owner, expiry and cohort, with expiry alerts
+  ---
+  duration_ms: 77.3997
+  type: 'test'
+  ...
+# Subtest: abuse rules: thresholds, actions, owner and audited application
+ok 72 - abuse rules: thresholds, actions, owner and audited application
+  ---
+  duration_ms: 77.7276
+  type: 'test'
+  ...
+# Subtest: harm controls: self-exclusion cannot be reversed early by anyone
+ok 73 - harm controls: self-exclusion cannot be reversed early by anyone
+  ---
+  duration_ms: 108.4058
+  type: 'test'
+  ...
+# Subtest: founding badge, beta cohort and beta consent record
+ok 74 - founding badge, beta cohort and beta consent record
+  ---
+  duration_ms: 87.4472
+  type: 'test'
+  ...
+# Subtest: community announcement is read-only and admin published
+ok 75 - community announcement is read-only and admin published
+  ---
+  duration_ms: 84.4159
+  type: 'test'
+  ...
+# Subtest: challenge prize fulfilment is blocked until the prize budget gate opens
+ok 76 - challenge prize fulfilment is blocked until the prize budget gate opens
+  ---
+  duration_ms: 33.039
+  type: 'test'
+  ...
+# Subtest: board incidents carry fix agent status, unknown when not recorded
+ok 77 - board incidents carry fix agent status, unknown when not recorded
+  ---
+  duration_ms: 11.626
+  type: 'test'
+  ...
+# Subtest: private admin separation: public app carries no admin surface
+not ok 78 - private admin separation: public app carries no admin surface
+  ---
+  duration_ms: 1.1225
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\beta-admin-support.test.mjs:552:1'
+  failureType: 'testCodeFailure'
+  error: "ENOENT: no such file or directory, scandir 'C:\\C:\\Users\\HP%20PC\\Documents\\ORACLE\\goat-engine\\app\\public-app\\'"
+  code: 'ENOENT'
+  stack: |-
+    readdirSync (node:fs:1631:26)
+    walk (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/beta-admin-support.test.mjs:559:24)
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/beta-admin-support.test.mjs:565:3)
+    Test.runInAsyncScope (node:async_hooks:227:14)
+    Test.run (node:internal/test_runner/test:1397:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:969:18)
+    Test.postRun (node:internal/test_runner/test:1537:19)
+    Test.run (node:internal/test_runner/test:1462:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.processPendingSubtests (node:internal/test_runner/test:969:7)
+  ...
+# Subtest: admin screens cover abuse, harm, announcements and step-up, mobile ready
+ok 79 - admin screens cover abuse, harm, announcements and step-up, mobile ready
+  ---
+  duration_ms: 1.6715
+  type: 'test'
+  ...
+# Subtest: login lockout after repeated failures, and FinOps feed ingest is gated
+ok 80 - login lockout after repeated failures, and FinOps feed ingest is gated
+  ---
+  duration_ms: 219.861
+  type: 'test'
+  ...
+# Subtest: board history reads real run summaries without codes or picks
+ok 81 - board history reads real run summaries without codes or picks
+  ---
+  duration_ms: 91.6787
+  type: 'test'
+  ...
+# Subtest: board history stays honest when the folder is missing
+ok 82 - board history stays honest when the folder is missing
+  ---
+  duration_ms: 0.7573
+  type: 'test'
+  ...
+# Subtest: admin overview and board runs routes serve the real history
+ok 83 - admin overview and board runs routes serve the real history
+  ---
+  duration_ms: 396.5278
+  type: 'test'
+  ...
+# Subtest: board history includes latest suffixed withheld run by calendar date
+ok 84 - board history includes latest suffixed withheld run by calendar date
+  ---
+  duration_ms: 114.4149
+  type: 'test'
+  ...
+# Subtest: cancel request opens a referenced thread the queue can answer
+not ok 85 - cancel request opens a referenced thread the queue can answer
+  ---
+  duration_ms: 170.7463
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\cancellation-support-queue.test.mjs:70:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"server_error"}
+    
+    500 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/cancellation-support-queue.test.mjs:74:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: legacy bare cancellation record joins the queue and gains a thread
+ok 86 - legacy bare cancellation record joins the queue and gains a thread
+  ---
+  duration_ms: 125.172
+  type: 'test'
+  ...
+# Subtest: challenge entry joins admin queue for real, second decision 409
+not ok 87 - challenge entry joins admin queue for real, second decision 409
+  ---
+  duration_ms: 186.4957
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\challenge-queue-b39.test.mjs:43:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"server_error"}
+    
+    500 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/challenge-queue-b39.test.mjs:47:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: admin controls survive restart through the durable controls file
+ok 88 - admin controls survive restart through the durable controls file
+  ---
+  duration_ms: 346.8748
+  type: 'test'
+  ...
+# Subtest: a corrupt controls file blocks changes instead of resetting safety settings
+ok 89 - a corrupt controls file blocks changes instead of resetting safety settings
+  ---
+  duration_ms: 81.6223
+  type: 'test'
+  ...
+# Subtest: settings fields exist, save, and prefill from the dashboard
+not ok 90 - settings fields exist, save, and prefill from the dashboard
+  ---
+  duration_ms: 156.7432
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\dashboard-gaps-b24.test.mjs:42:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"server_error"}
+    
+    500 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/dashboard-gaps-b24.test.mjs:60:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: code hub survives restart, has copy button, moderates for real
+not ok 91 - code hub survives restart, has copy button, moderates for real
+  ---
+  duration_ms: 17.1164
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\dashboard-gaps-b24.test.mjs:72:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"auth_required"}
+    
+    401 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 401
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/dashboard-gaps-b24.test.mjs:81:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:969:7)
+  ...
+# Subtest: extending an entitlement for a self-excluded user is refused and audited, like a new grant
+ok 92 - extending an entitlement for a self-excluded user is refused and audited, like a new grant
+  ---
+  duration_ms: 149.0423
+  type: 'test'
+  ...
+# Subtest: extending an entitlement after the exclusion has ended still works
+ok 93 - extending an entitlement after the exclusion has ended still works
+  ---
+  duration_ms: 49.4888
+  type: 'test'
+  ...
+# Subtest: a local entitlement whose end date has passed reads expired, like a real one
+ok 94 - a local entitlement whose end date has passed reads expired, like a real one
+  ---
+  duration_ms: 122.2299
+  type: 'test'
+  ...
+# Subtest: revoking an already revoked or expired entitlement is refused, never decided twice
+ok 95 - revoking an already revoked or expired entitlement is refused, never decided twice
+  ---
+  duration_ms: 72.1478
+  type: 'test'
+  ...
+# Subtest: extending an expired entitlement renews it from today, extending a revoked one stays refused
+ok 96 - extending an expired entitlement renews it from today, extending a revoked one stays refused
+  ---
+  duration_ms: 45.4521
+  type: 'test'
+  ...
+# Subtest: home view covers every workflow with honest missing states
+ok 97 - home view covers every workflow with honest missing states
+  ---
+  duration_ms: 8.7686
+  type: 'test'
+  ...
+# Subtest: suites keep case collections apart with frozen hashes
+ok 98 - suites keep case collections apart with frozen hashes
+  ---
+  duration_ms: 2.1277
+  type: 'test'
+  ...
+# Subtest: paired difference names changed failures before averages
+ok 99 - paired difference names changed failures before averages
+  ---
+  duration_ms: 1.986
+  type: 'test'
+  ...
+# Subtest: numeric gate records without binding until margins are approved
+ok 100 - numeric gate records without binding until margins are approved
+  ---
+  duration_ms: 0.6658
+  type: 'test'
+  ...
+# Subtest: hard invariant blocks now and approved margin binds later
+ok 101 - hard invariant blocks now and approved margin binds later
+  ---
+  duration_ms: 0.5675
+  type: 'test'
+  ...
+# Subtest: hill climbing records rejected candidates and period overlap
+ok 102 - hill climbing records rejected candidates and period overlap
+  ---
+  duration_ms: 0.72
+  type: 'test'
+  ...
+# Subtest: model task evaluation joins safety both directions cost latency
+ok 103 - model task evaluation joins safety both directions cost latency
+  ---
+  duration_ms: 0.6127
+  type: 'test'
+  ...
+# Subtest: injected regressions block or alert with suite and case named
+ok 104 - injected regressions block or alert with suite and case named
+  ---
+  duration_ms: 0.88
+  type: 'test'
+  ...
+# Subtest: dashboard page carries evaluations screen with pause control
+ok 105 - dashboard page carries evaluations screen with pause control
+  ---
+  duration_ms: 2.6172
+  type: 'test'
+  ...
+# Subtest: an exclusion whose end date has passed reads expired and stops counting as active
+ok 106 - an exclusion whose end date has passed reads expired and stops counting as active
+  ---
+  duration_ms: 159.9922
+  type: 'test'
+  ...
+# Subtest: a second active exclusion for the same user is refused and audited, an ended one does not block a new one
+ok 107 - a second active exclusion for the same user is refused and audited, an ended one does not block a new one
+  ---
+  duration_ms: 90.3166
+  type: 'test'
+  ...
+# Subtest: starting an exclusion for a real public app user is refused as read only, never user not found
+ok 108 - starting an exclusion for a real public app user is refused as read only, never user not found
+  ---
+  duration_ms: 60.8569
+  type: 'test'
+  ...
+# Subtest: setup mode: page serves the set-password panel, CSP safe, no external assets
+ok 109 - setup mode: page serves the set-password panel, CSP safe, no external assets
+  ---
+  duration_ms: 108.4277
+  type: 'test'
+  ...
+# Subtest: setup mode: anonymous milestones and heartbeat are 401, login refused
+ok 110 - setup mode: anonymous milestones and heartbeat are 401, login refused
+  ---
+  duration_ms: 66.8007
+  type: 'test'
+  ...
+# Subtest: setup rejects mismatch and short passwords, stores nothing
+ok 111 - setup rejects mismatch and short passwords, stores nothing
+  ---
+  duration_ms: 29.9407
+  type: 'test'
+  ...
+# Subtest: setup stores only the hash at mode 0600, locks forever, login then works
+not ok 112 - setup stores only the hash at mode 0600, locks forever, login then works
+  ---
+  duration_ms: 114.1922
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\first-run-setup.test.mjs:59:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    438 !== 384
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 384
+  actual: 438
+  operator: 'strictEqual'
+  stack: |-
+    file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/first-run-setup.test.mjs:65:12
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async withServer (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/first-run-setup.test.mjs:16:16)
+    async TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/first-run-setup.test.mjs:61:3)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:969:7)
+  ...
+# Subtest: restart loads the hash file when the env hash is unset
+ok 113 - restart loads the hash file when the env hash is unset
+  ---
+  duration_ms: 177.0181
+  type: 'test'
+  ...
+# Subtest: setup is disabled when the env hash exists
+ok 114 - setup is disabled when the env hash exists
+  ---
+  duration_ms: 89.5176
+  type: 'test'
+  ...
+# Subtest: a malformed hash file fails closed at boot, never reopens setup
+ok 115 - a malformed hash file fails closed at boot, never reopens setup
+  ---
+  duration_ms: 5.3486
+  type: 'test'
+  ...
+# Subtest: a feature flag whose expiry has passed reads expired and not effectively enabled
+ok 116 - a feature flag whose expiry has passed reads expired and not effectively enabled
+  ---
+  duration_ms: 164.3092
+  type: 'test'
+  ...
+# Subtest: enabling an expired flag is refused and audited until its expiry is extended
+ok 117 - enabling an expired flag is refused and audited until its expiry is extended
+  ---
+  duration_ms: 82.3909
+  type: 'test'
+  ...
+# Subtest: extending the expiry in the same change re-enables the flag, and disabling an expired flag still works
+ok 118 - extending the expiry in the same change re-enables the flag, and disabling an expired flag still works
+  ---
+  duration_ms: 84.161
+  type: 'test'
+  ...
+# Subtest: deployment contract isolates stacks and keeps Paperclip private
+ok 119 - deployment contract isolates stacks and keeps Paperclip private
+  ---
+  duration_ms: 6.9539
+  type: 'test'
+  ...
+# Subtest: tool surface is narrow, named, and policy defaults are safe
+ok 120 - tool surface is narrow, named, and policy defaults are safe
+  ---
+  duration_ms: 1.2146
+  type: 'test'
+  ...
+# Subtest: server authentication, role, and scope are all required
+ok 121 - server authentication, role, and scope are all required
+  ---
+  duration_ms: 1.9976
+  type: 'test'
+  ...
+# Subtest: read handler result is sanitised and audited
+ok 122 - read handler result is sanitised and audited
+  ---
+  duration_ms: 4.3408
+  type: 'test'
+  ...
+# Subtest: writes need approval and forbidden arguments never reach handlers
+ok 123 - writes need approval and forbidden arguments never reach handlers
+  ---
+  duration_ms: 1.5962
+  type: 'test'
+  ...
+# Subtest: CEO ship and deploy is automatic only after proof and provisioning policy
+ok 124 - CEO ship and deploy is automatic only after proof and provisioning policy
+  ---
+  duration_ms: 5.9358
+  type: 'test'
+  ...
+# Subtest: missing handlers default off and raw tools refuse by name
+ok 125 - missing handlers default off and raw tools refuse by name
+  ---
+  duration_ms: 0.9054
+  type: 'test'
+  ...
+# Subtest: routines are read only, report anomalies to the CEO, and duplicate nothing
+ok 126 - routines are read only, report anomalies to the CEO, and duplicate nothing
+  ---
+  duration_ms: 0.8361
+  type: 'test'
+  ...
+# Subtest: Herdr repair subsystem is exposed wholly to CEO with tool protections
+ok 127 - Herdr repair subsystem is exposed wholly to CEO with tool protections
+  ---
+  duration_ms: 0.8794
+  type: 'test'
+  ...
+# Subtest: protocol surface lists tools, resources and prompts for the Chief Executive Officer
+ok 128 - protocol surface lists tools, resources and prompts for the Chief Executive Officer
+  ---
+  duration_ms: 15.6012
+  type: 'test'
+  ...
+# Subtest: anonymous and wrong identity calls are refused and audited
+ok 129 - anonymous and wrong identity calls are refused and audited
+  ---
+  duration_ms: 5.577
+  type: 'test'
+  ...
+# Subtest: boundary refusal happens inside the tools, not only at dispatch
+ok 130 - boundary refusal happens inside the tools, not only at dispatch
+  ---
+  duration_ms: 2.3227
+  type: 'test'
+  ...
+# Subtest: fake Paperclip connects, acknowledges handover once, and assigns back through tools
+ok 131 - fake Paperclip connects, acknowledges handover once, and assigns back through tools
+  ---
+  duration_ms: 10.9932
+  type: 'test'
+  ...
+# Subtest: heartbeat loss escalates board blocking work at two minutes and fails back at five
+ok 132 - heartbeat loss escalates board blocking work at two minutes and fails back at five
+  ---
+  duration_ms: 5.7109
+  type: 'test'
+  ...
+# Subtest: standalone stays default and Peter can force either mode
+ok 133 - standalone stays default and Peter can force either mode
+  ---
+  duration_ms: 2.0171
+  type: 'test'
+  ...
+# Subtest: restart recovery never double dispatches acknowledged or unacknowledged work
+ok 134 - restart recovery never double dispatches acknowledged or unacknowledged work
+  ---
+  duration_ms: 26.5471
+  type: 'test'
+  ...
+# Subtest: repair tools pause, resume, retry, escalate, record outcome and name missing proof honestly
+ok 135 - repair tools pause, resume, retry, escalate, record outcome and name missing proof honestly
+  ---
+  duration_ms: 4.8499
+  type: 'test'
+  ...
+# Subtest: live admin route refuses anonymous Model Context Protocol calls
+ok 136 - live admin route refuses anonymous Model Context Protocol calls
+  ---
+  duration_ms: 126.3062
+  type: 'test'
+  ...
+# Subtest: in-flight work cannot be paused, retried, requeued, or dispatched twice through tools
+ok 137 - in-flight work cannot be paused, retried, requeued, or dispatched twice through tools
+  ---
+  duration_ms: 4.9337
+  type: 'test'
+  ...
+# Subtest: canonical wall has identity and release stages and honest states
+ok 138 - canonical wall has identity and release stages and honest states
+  ---
+  duration_ms: 50.6284
+  type: 'test'
+  ...
+# Subtest: fresh suffix run is discovered and stale evidence is not green
+ok 139 - fresh suffix run is discovered and stale evidence is not green
+  ---
+  duration_ms: 20.5305
+  type: 'test'
+  ...
+# Subtest: canonical access count, export controls and widening separation
+ok 140 - canonical access count, export controls and widening separation
+  ---
+  duration_ms: 1.631
+  type: 'test'
+  ...
+# Subtest: small groups are suppressed and demonstration panels are marked
+ok 141 - small groups are suppressed and demonstration panels are marked
+  ---
+  duration_ms: 4.8128
+  type: 'test'
+  ...
+# Subtest: latest suffixed withheld record wins over touched plain folder
+ok 142 - latest suffixed withheld record wins over touched plain folder
+  ---
+  duration_ms: 24.0895
+  type: 'test'
+  ...
+# Subtest: unreadable withheld record in suffixed folder reads open, never green
+ok 143 - unreadable withheld record in suffixed folder reads open, never green
+  ---
+  duration_ms: 13.9296
+  type: 'test'
+  ...
+# Subtest: every route declares a catalogue permission and support is a real role
+ok 144 - every route declares a catalogue permission and support is a real role
+  ---
+  duration_ms: 286.7086
+  type: 'test'
+  ...
+# Subtest: admin is not an owner stand-in for Trinity, Analytics or support approval
+ok 145 - admin is not an owner stand-in for Trinity, Analytics or support approval
+  ---
+  duration_ms: 166.3719
+  type: 'test'
+  ...
+# Subtest: support preparer cannot approve or send own draft
+ok 146 - support preparer cannot approve or send own draft
+  ---
+  duration_ms: 71.256
+  type: 'test'
+  ...
+# Subtest: elevation derives requester and permissions from the session
+ok 147 - elevation derives requester and permissions from the session
+  ---
+  duration_ms: 115.739
+  type: 'test'
+  ...
+# Subtest: separation of duties and recertification suspension bind grants
+ok 148 - separation of duties and recertification suspension bind grants
+  ---
+  duration_ms: 0.9316
+  type: 'test'
+  ...
+# Subtest: restriction toggles are consumed and personal opening can be closed
+ok 149 - restriction toggles are consumed and personal opening can be closed
+  ---
+  duration_ms: 0.5273
+  type: 'test'
+  ...
+# Subtest: grants, restrictions, denied attempts, exports and router state persist
+not ok 150 - grants, restrictions, denied attempts, exports and router state persist
+  ---
+  duration_ms: 122.4238
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\god-mode-hardening.test.mjs:230:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"ok":false,"error":"export_expiry_required"}
+    
+    422 !== 200
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 200
+  actual: 422
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/god-mode-hardening.test.mjs:259:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:969:7)
+  ...
+# Subtest: quiet queue releases after quiet hours and escalation is server driven
+ok 151 - quiet queue releases after quiet hours and escalation is server driven
+  ---
+  duration_ms: 4.2506
+  type: 'test'
+  ...
+# Subtest: per account password and TOTP replace the shared secret locally
+ok 152 - per account password and TOTP replace the shared secret locally
+  ---
+  duration_ms: 690.0972
+  type: 'test'
+  ...
+# Subtest: dual-mode contract keeps Herdr surfaces and dispatcher never stops
+ok 153 - dual-mode contract keeps Herdr surfaces and dispatcher never stops
+  ---
+  duration_ms: 3.605
+  type: 'test'
+  ...
+# Subtest: full trigger detection names severity and break class
+ok 154 - full trigger detection names severity and break class
+  ---
+  duration_ms: 5.6247
+  type: 'test'
+  ...
+# Subtest: daily repair score can be limited to one Nigerian calendar day
+ok 155 - daily repair score can be limited to one Nigerian calendar day
+  ---
+  duration_ms: 39.0268
+  type: 'test'
+  ...
+# Subtest: repair queue store persists dual-mode lease fields and corrupt state blocks
+ok 156 - repair queue store persists dual-mode lease fields and corrupt state blocks
+  ---
+  duration_ms: 15.9101
+  type: 'test'
+  ...
+# Subtest: server detects, serially repairs, refuses forbidden touch, and escalates to Peter
+ok 157 - server detects, serially repairs, refuses forbidden touch, and escalates to Peter
+  ---
+  duration_ms: 455.9341
+  type: 'test'
+  ...
+# Subtest: agents page shows dual-mode repair without removing Herdr surfaces
+ok 158 - agents page shows dual-mode repair without removing Herdr surfaces
+  ---
+  duration_ms: 2.1009
+  type: 'test'
+  ...
+# Subtest: server hands connected task to CEO and dispatches standalone agent task through Herdr
+ok 159 - server hands connected task to CEO and dispatches standalone agent task through Herdr
+  ---
+  duration_ms: 105.3841
+  type: 'test'
+  ...
+# Subtest: business summary computes joined metrics and keeps unknowns unknown
+ok 160 - business summary computes joined metrics and keeps unknowns unknown
+  ---
+  duration_ms: 3.5451
+  type: 'test'
+  ...
+# Subtest: operations joins accuracy trend, receipts, pin usage and analytics state
+ok 161 - operations joins accuracy trend, receipts, pin usage and analytics state
+  ---
+  duration_ms: 2.7759
+  type: 'test'
+  ...
+# Subtest: page tables search, filter, sort, paginate and date-filter
+ok 162 - page tables search, filter, sort, paginate and date-filter
+  ---
+  duration_ms: 0.3681
+  type: 'test'
+  ...
+# Subtest: page renders evaluations, accuracy, business and write controls
+ok 163 - page renders evaluations, accuracy, business and write controls
+  ---
+  duration_ms: 0.5847
+  type: 'test'
+  ...
+# Subtest: run record joins all eleven canonical stages with honest missing states
+ok 164 - run record joins all eleven canonical stages with honest missing states
+  ---
+  duration_ms: 73.8071
+  type: 'test'
+  ...
+# Subtest: operations cover internal and external monitoring areas
+ok 165 - operations cover internal and external monitoring areas
+  ---
+  duration_ms: 11.3525
+  type: 'test'
+  ...
+# Subtest: restriction toggles default safe, expire, and need a reason
+ok 166 - restriction toggles default safe, expire, and need a reason
+  ---
+  duration_ms: 2.0569
+  type: 'test'
+  ...
+# Subtest: personal opening needs purpose and case, export needs second approver
+ok 167 - personal opening needs purpose and case, export needs second approver
+  ---
+  duration_ms: 3.4628
+  type: 'test'
+  ...
+# Subtest: injected failures are named by the console proof
+ok 168 - injected failures are named by the console proof
+  ---
+  duration_ms: 4.8045
+  type: 'test'
+  ...
+# Subtest: dashboard page carries animated operations wall with pause control
+ok 169 - dashboard page carries animated operations wall with pause control
+  ---
+  duration_ms: 2.2685
+  type: 'test'
+  ...
+# Subtest: owner has unfettered view and edit in every audience view
+ok 170 - owner has unfettered view and edit in every audience view
+  ---
+  duration_ms: 0.8082
+  type: 'test'
+  ...
+# Subtest: owner assigns what an admin sees, admin cannot widen assignment
+ok 171 - owner assigns what an admin sees, admin cannot widen assignment
+  ---
+  duration_ms: 0.6918
+  type: 'test'
+  ...
+# Subtest: a public app self-exclusion joins the harm screen and the overview count read only
+ok 172 - a public app self-exclusion joins the harm screen and the overview count read only
+  ---
+  duration_ms: 225.2308
+  type: 'test'
+  ...
+# Subtest: a beta consent record survives restart in the durable records file
+ok 173 - a beta consent record survives restart in the durable records file
+  ---
+  duration_ms: 91.4007
+  type: 'test'
+  ...
+# Subtest: a records file written before consent records were saved still loads
+ok 174 - a records file written before consent records were saved still loads
+  ---
+  duration_ms: 48.0536
+  type: 'test'
+  ...
+# Subtest: a wrong-shaped saved consent record is named corrupt in health
+ok 175 - a wrong-shaped saved consent record is named corrupt in health
+  ---
+  duration_ms: 24.2667
+  type: 'test'
+  ...
+# Subtest: heartbeat SSE requires auth and ticks with status
+ok 176 - heartbeat SSE requires auth and ticks with status
+  ---
+  duration_ms: 115.3531
+  type: 'test'
+  ...
+# Subtest: admin UI consumes the heartbeat and turns red after 5s without a tick
+ok 177 - admin UI consumes the heartbeat and turns red after 5s without a tick
+  ---
+  duration_ms: 5.7352
+  type: 'test'
+  ...
+# Subtest: allowance bars show percent used and reset label like the screenshot
+ok 178 - allowance bars show percent used and reset label like the screenshot
+  ---
+  duration_ms: 3.4036
+  type: 'test'
+  ...
+# Subtest: agents console is honest when Herdr and Token Pass are absent
+ok 179 - agents console is honest when Herdr and Token Pass are absent
+  ---
+  duration_ms: 2.451
+  type: 'test'
+  ...
+# Subtest: agents console joins plans, bars, tokens, and blocked state
+ok 180 - agents console joins plans, bars, tokens, and blocked state
+  ---
+  duration_ms: 0.8887
+  type: 'test'
+  ...
+# Subtest: worker and reviewer pairing is independent with simplicity follow-up
+ok 181 - worker and reviewer pairing is independent with simplicity follow-up
+  ---
+  duration_ms: 0.5123
+  type: 'test'
+  ...
+# Subtest: repair dispatch opens worker and reviewer panes through Herdr
+ok 182 - repair dispatch opens worker and reviewer panes through Herdr
+  ---
+  duration_ms: 2.7829
+  type: 'test'
+  ...
+# Subtest: forbidden repair refuses before any Herdr pane opens
+ok 183 - forbidden repair refuses before any Herdr pane opens
+  ---
+  duration_ms: 0.3634
+  type: 'test'
+  ...
+# Subtest: Herdr client uses argument arrays and never a shell
+ok 184 - Herdr client uses argument arrays and never a shell
+  ---
+  duration_ms: 1.1378
+  type: 'test'
+  ...
+# Subtest: injected agents proof passes
+ok 185 - injected agents proof passes
+  ---
+  duration_ms: 2.3986
+  type: 'test'
+  ...
+# Subtest: agents section sits inside role based access control
+ok 186 - agents section sits inside role based access control
+  ---
+  duration_ms: 0.7633
+  type: 'test'
+  ...
+# Subtest: dashboard page carries the dedicated agents section
+ok 187 - dashboard page carries the dedicated agents section
+  ---
+  duration_ms: 1.6342
+  type: 'test'
+  ...
+# Subtest: server gates agents view and dispatch by role and step-up
+ok 188 - server gates agents view and dispatch by role and step-up
+  ---
+  duration_ms: 253.2001
+  type: 'test'
+  ...
+# Subtest: home record joins ring, grid, hours and origin without codes or picks
+ok 189 - home record joins ring, grid, hours and origin without codes or picks
+  ---
+  duration_ms: 93.174
+  type: 'test'
+  ...
+# Subtest: money panel joins only with payments permission or owner
+ok 190 - money panel joins only with payments permission or owner
+  ---
+  duration_ms: 55.277
+  type: 'test'
+  ...
+# Subtest: missing records read unknown, never green, and headline says so
+ok 191 - missing records read unknown, never green, and headline says so
+  ---
+  duration_ms: 10.1572
+  type: 'test'
+  ...
+# Subtest: injected withheld board turns headline and feed to warning
+ok 192 - injected withheld board turns headline and feed to warning
+  ---
+  duration_ms: 39.2217
+  type: 'test'
+  ...
+# Subtest: home route refuses anonymous, filters money, audits the view
+ok 193 - home route refuses anonymous, filters money, audits the view
+  ---
+  duration_ms: 252.0938
+  type: 'test'
+  ...
+# Subtest: detectors cover every named trigger with evidence references
+ok 194 - detectors cover every named trigger with evidence references
+  ---
+  duration_ms: 5.4231
+  type: 'test'
+  ...
+# Subtest: sweep raises and dispatches without any operator call
+ok 195 - sweep raises and dispatches without any operator call
+  ---
+  duration_ms: 8.4787
+  type: 'test'
+  ...
+# Subtest: duplicate detector firing and retry raise one task one lease
+ok 196 - duplicate detector firing and retry raise one task one lease
+  ---
+  duration_ms: 2.2084
+  type: 'test'
+  ...
+# Subtest: forbidden touch refuses before dispatch and waits for Peter
+ok 197 - forbidden touch refuses before dispatch and waits for Peter
+  ---
+  duration_ms: 1.0656
+  type: 'test'
+  ...
+# Subtest: connected mode passes the formed task to the CEO seam under one lease
+ok 198 - connected mode passes the formed task to the CEO seam under one lease
+  ---
+  duration_ms: 1.7503
+  type: 'test'
+  ...
+# Subtest: connected mode without an approved seam queues honestly, never fakes handover
+ok 199 - connected mode without an approved seam queues honestly, never fakes handover
+  ---
+  duration_ms: 1.0297
+  type: 'test'
+  ...
+# Subtest: failback: board blocking escalates at two minutes, standalone resumes at five
+ok 200 - failback: board blocking escalates at two minutes, standalone resumes at five
+  ---
+  duration_ms: 2.704
+  type: 'test'
+  ...
+# Subtest: acknowledged in-flight work reads unknown on failback, never yanked
+ok 201 - acknowledged in-flight work reads unknown on failback, never yanked
+  ---
+  duration_ms: 2.4237
+  type: 'test'
+  ...
+# Subtest: restart recovers the queue with no double dispatch
+ok 202 - restart recovers the queue with no double dispatch
+  ---
+  duration_ms: 40.0582
+  type: 'test'
+  ...
+# Subtest: outcome recording closes the task and frees the serial queue
+ok 203 - outcome recording closes the task and frees the serial queue
+  ---
+  duration_ms: 3.07
+  type: 'test'
+  ...
+# Subtest: server sweep raises with no operator call and manual endpoint still works
+ok 204 - server sweep raises with no operator call and manual endpoint still works
+  ---
+  duration_ms: 315.481
+  type: 'test'
+  ...
+# Subtest: server detector reads latest suffixed withheld folder, no false green
+ok 205 - server detector reads latest suffixed withheld folder, no false green
+  ---
+  duration_ms: 51.0247
+  type: 'test'
+  ...
+# Subtest: the dashboard view shows the resolved model version for every route
+ok 206 - the dashboard view shows the resolved model version for every route
+  ---
+  duration_ms: 3.1992
+  type: 'test'
+  ...
+# Subtest: only the owner may pin a model, the pin is audited, and expiry returns to latest
+ok 207 - only the owner may pin a model, the pin is audited, and expiry returns to latest
+  ---
+  duration_ms: 3.2948
+  type: 'test'
+  ...
+# Subtest: a local grant, suspension, and recorded credit survive restart
+ok 208 - a local grant, suspension, and recorded credit survive restart
+  ---
+  duration_ms: 209.8171
+  type: 'test'
+  ...
+# Subtest: a records file written before local accounts were saved still loads
+ok 209 - a records file written before local accounts were saved still loads
+  ---
+  duration_ms: 37.196
+  type: 'test'
+  ...
+# Subtest: a wrong-shaped saved local account list is named corrupt in health
+ok 210 - a wrong-shaped saved local account list is named corrupt in health
+  ---
+  duration_ms: 29.6348
+  type: 'test'
+  ...
+# Subtest: a sign-in lock survives restart and still expires on time
+ok 211 - a sign-in lock survives restart and still expires on time
+  ---
+  duration_ms: 259.3142
+  type: 'test'
+  ...
+# Subtest: a step-up lock survives restart
+ok 212 - a step-up lock survives restart
+  ---
+  duration_ms: 168.579
+  type: 'test'
+  ...
+# Subtest: a records file written before lockouts were saved still loads
+ok 213 - a records file written before lockouts were saved still loads
+  ---
+  duration_ms: 21.8387
+  type: 'test'
+  ...
+# Subtest: a wrong-shaped saved lockout is named corrupt in health
+ok 214 - a wrong-shaped saved lockout is named corrupt in health
+  ---
+  duration_ms: 29.3369
+  type: 'test'
+  ...
+# Subtest: the sign-in lockout expires after fifteen minutes instead of lasting until restart
+ok 215 - the sign-in lockout expires after fifteen minutes instead of lasting until restart
+  ---
+  duration_ms: 278.8933
+  type: 'test'
+  ...
+# Subtest: step-up failures lock the step-up for fifteen minutes and then expire
+ok 216 - step-up failures lock the step-up for fifteen minutes and then expire
+  ---
+  duration_ms: 170.1838
+  type: 'test'
+  ...
+# Subtest: failures older than the fifteen minute window stop counting
+ok 217 - failures older than the fifteen minute window stop counting
+  ---
+  duration_ms: 212.4863
+  type: 'test'
+  ...
+# Subtest: a sign-in that started before the lock cannot test its password after the lock
+ok 218 - a sign-in that started before the lock cannot test its password after the lock
+  ---
+  duration_ms: 167.3657
+  type: 'test'
+  ...
+# Subtest: a step-up that started before the lock cannot test its password after the lock
+ok 219 - a step-up that started before the lock cannot test its password after the lock
+  ---
+  duration_ms: 196.8581
+  type: 'test'
+  ...
+# Subtest: milestones: auth gated, seeded deferred items, 360 phases
+ok 220 - milestones: auth gated, seeded deferred items, 360 phases
+  ---
+  duration_ms: 98.8771
+  type: 'test'
+  ...
+# Subtest: milestones: operator adds and edits, viewer cannot, audit written
+ok 221 - milestones: operator adds and edits, viewer cannot, audit written
+  ---
+  duration_ms: 153.7934
+  type: 'test'
+  ...
+# Subtest: board blocking alert pushes to Slack only
+ok 222 - board blocking alert pushes to Slack only
+  ---
+  duration_ms: 7.3574
+  type: 'test'
+  ...
+# Subtest: lock screen payload strips identity, slip code, and pick
+ok 223 - lock screen payload strips identity, slip code, and pick
+  ---
+  duration_ms: 0.3473
+  type: 'test'
+  ...
+# Subtest: quiet hours hold non blocking alerts and never board blocking
+ok 224 - quiet hours hold non blocking alerts and never board blocking
+  ---
+  duration_ms: 38.191
+  type: 'test'
+  ...
+# Subtest: duplicate alerts deduplicate and acknowledgement stops escalation
+ok 225 - duplicate alerts deduplicate and acknowledgement stops escalation
+  ---
+  duration_ms: 2.4102
+  type: 'test'
+  ...
+# Subtest: unwired Slack dead letters by name, never pretend delivery
+ok 226 - unwired Slack dead letters by name, never pretend delivery
+  ---
+  duration_ms: 0.9319
+  type: 'test'
+  ...
+# Subtest: credential values are refused, vault references accepted
+ok 227 - credential values are refused, vault references accepted
+  ---
+  duration_ms: 0.332
+  type: 'test'
+  ...
+# Subtest: permission catalogue covers every section and action
+ok 228 - permission catalogue covers every section and action
+  ---
+  duration_ms: 1.3521
+  type: 'test'
+  ...
+# Subtest: elevation needs second approver, expiry bound, separation of duties
+ok 229 - elevation needs second approver, expiry bound, separation of duties
+  ---
+  duration_ms: 0.6358
+  type: 'test'
+  ...
+# Subtest: monthly recertification names overdue records
+ok 230 - monthly recertification names overdue records
+  ---
+  duration_ms: 0.629
+  type: 'test'
+  ...
+# Subtest: attempted misuse matrix covers every role, section, and action
+ok 231 - attempted misuse matrix covers every role, section, and action
+  ---
+  duration_ms: 3.8582
+  type: 'test'
+  ...
+# Subtest: non Slack push channels are inactive and refused at registration
+ok 232 - non Slack push channels are inactive and refused at registration
+  ---
+  duration_ms: 0.6504
+  type: 'test'
+  ...
+# Subtest: injected non Slack tools are never called, even if hand wired
+ok 233 - injected non Slack tools are never called, even if hand wired
+  ---
+  duration_ms: 0.6383
+  type: 'test'
+  ...
+# Subtest: sound goes only to users permitted for the alert section
+ok 234 - sound goes only to users permitted for the alert section
+  ---
+  duration_ms: 1.2048
+  type: 'test'
+  ...
+# Subtest: sound is never global without a section and named users
+ok 235 - sound is never global without a section and named users
+  ---
+  duration_ms: 0.7621
+  type: 'test'
+  ...
+# Subtest: escalation stays Slack only with section scoped sound
+ok 236 - escalation stays Slack only with section scoped sound
+  ---
+  duration_ms: 0.6949
+  type: 'test'
+  ...
+# Subtest: owner is unfettered in every section and action
+ok 237 - owner is unfettered in every section and action
+  ---
+  duration_ms: 0.4011
+  type: 'test'
+  ...
+# Subtest: owner assigns and revokes admin access with expiry
+ok 238 - owner assigns and revokes admin access with expiry
+  ---
+  duration_ms: 0.8376
+  type: 'test'
+  ...
+# Subtest: the overview open incident count agrees with the board screen after acknowledgement
+ok 239 - the overview open incident count agrees with the board screen after acknowledgement
+  ---
+  duration_ms: 135.5098
+  type: 'test'
+  ...
+# Subtest: a dead session ended by sign-out is audited as expired, not as a sign-out
+ok 240 - a dead session ended by sign-out is audited as expired, not as a sign-out
+  ---
+  duration_ms: 60.0089
+  type: 'test'
+  ...
+# Subtest: a dead session purged at the next sign-in is audited as expired
+ok 241 - a dead session purged at the next sign-in is audited as expired
+  ---
+  duration_ms: 27.8968
+  type: 'test'
+  ...
+# Subtest: Paperclip task creation defaults off and only named classes opt in
+ok 242 - Paperclip task creation defaults off and only named classes opt in
+  ---
+  duration_ms: 2.0666
+  type: 'test'
+  ...
+# Subtest: task creation off and forbidden repairs create no Paperclip issue
+ok 243 - task creation off and forbidden repairs create no Paperclip issue
+  ---
+  duration_ms: 1.788
+  type: 'test'
+  ...
+# Subtest: fake dispatch is idempotent across retry and store restart
+ok 244 - fake dispatch is idempotent across retry and store restart
+  ---
+  duration_ms: 18.2079
+  type: 'test'
+  ...
+# Subtest: failed dispatch is recorded and a later retry can succeed once
+ok 245 - failed dispatch is recorded and a later retry can succeed once
+  ---
+  duration_ms: 0.9368
+  type: 'test'
+  ...
+# Subtest: issue body carries evidence by reference and strips sensitive fields
+ok 246 - issue body carries evidence by reference and strips sensitive fields
+  ---
+  duration_ms: 1.8668
+  type: 'test'
+  ...
+# Subtest: client is company scoped, private only, timed, and never returns its credential
+ok 247 - client is company scoped, private only, timed, and never returns its credential
+  ---
+  duration_ms: 3.2821
+  type: 'test'
+  ...
+# Subtest: client failures read unknown or unavailable, never healthy
+ok 248 - client failures read unknown or unavailable, never healthy
+  ---
+  duration_ms: 1.8853
+  type: 'test'
+  ...
+# Subtest: corrupt mapping store blocks dispatch instead of risking a duplicate
+ok 249 - corrupt mapping store blocks dispatch instead of risking a duplicate
+  ---
+  duration_ms: 5.5255
+  type: 'test'
+  ...
+# Subtest: injected Paperclip proof covers held, refused, duplicate, and down states
+ok 250 - injected Paperclip proof covers held, refused, duplicate, and down states
+  ---
+  duration_ms: 1.2787
+  type: 'test'
+  ...
+# Subtest: server exposes Paperclip as not configured and dispatch held by default
+ok 251 - server exposes Paperclip as not configured and dispatch held by default
+  ---
+  duration_ms: 233.5673
+  type: 'test'
+  ...
+# Subtest: dual-mode owners and sync back carries freshness without task text
+ok 252 - dual-mode owners and sync back carries freshness without task text
+  ---
+  duration_ms: 6.1969
+  type: 'test'
+  ...
+# Subtest: hash-only boot: correct password logs in, milestones open
+ok 253 - hash-only boot: correct password logs in, milestones open
+  ---
+  duration_ms: 154.1772
+  type: 'test'
+  ...
+# Subtest: hash-only boot: wrong password and anonymous are refused
+ok 254 - hash-only boot: wrong password and anonymous are refused
+  ---
+  duration_ms: 100.1501
+  type: 'test'
+  ...
+# Subtest: step-up accepts the same password under hash-only boot
+ok 255 - step-up accepts the same password under hash-only boot
+  ---
+  duration_ms: 171.7402
+  type: 'test'
+  ...
+# Subtest: malformed hash fails closed at boot
+ok 256 - malformed hash fails closed at boot
+  ---
+  duration_ms: 1.5389
+  type: 'test'
+  ...
+# Subtest: hash and plaintext together fail closed at boot
+ok 257 - hash and plaintext together fail closed at boot
+  ---
+  duration_ms: 66.1041
+  type: 'test'
+  ...
+# Subtest: no credential at all boots setup-only, never open
+ok 258 - no credential at all boots setup-only, never open
+  ---
+  duration_ms: 23.2546
+  type: 'test'
+  ...
+# Subtest: absurd scrypt parameters fail closed at boot, not at first login
+ok 259 - absurd scrypt parameters fail closed at boot, not at first login
+  ---
+  duration_ms: 2.5526
+  type: 'test'
+  ...
+# Subtest: pbkdf2 hash import: browser-made hash boots, login works, setup locked
+ok 260 - pbkdf2 hash import: browser-made hash boots, login works, setup locked
+  ---
+  duration_ms: 1682.9824
+  type: 'test'
+  ...
+# Subtest: weak or absurd pbkdf2 parameters fail closed at boot
+ok 261 - weak or absurd pbkdf2 parameters fail closed at boot
+  ---
+  duration_ms: 1.4838
+  type: 'test'
+  ...
+# Subtest: reconciling a paid payment once works, and a second reconcile is refused as already decided
+ok 262 - reconciling a paid payment once works, and a second reconcile is refused as already decided
+  ---
+  duration_ms: 169.5979
+  type: 'test'
+  ...
+# Subtest: a payment already reconciled before this session cannot be reconciled again
+ok 263 - a payment already reconciled before this session cannot be reconciled again
+  ---
+  duration_ms: 40.6599
+  type: 'test'
+  ...
+# Subtest: a payment that is not paid cannot be marked reconciled
+ok 264 - a payment that is not paid cannot be marked reconciled
+  ---
+  duration_ms: 52.2132
+  type: 'test'
+  ...
+# Subtest: a payment recorded with the success spelling of paid reconciles the same way
+ok 265 - a payment recorded with the success spelling of paid reconciles the same way
+  ---
+  duration_ms: 31.8259
+  type: 'test'
+  ...
+# Subtest: credit is recorded for every settled spelling of paid, and only once
+ok 266 - credit is recorded for every settled spelling of paid, and only once
+  ---
+  duration_ms: 113.6393
+  type: 'test'
+  ...
+# Subtest: a payment that is not settled cannot be credited
+ok 267 - a payment that is not settled cannot be credited
+  ---
+  duration_ms: 44.9746
+  type: 'test'
+  ...
+# Subtest: reviewer: stepped operator cannot approve, reject or send a support draft
+ok 268 - reviewer: stepped operator cannot approve, reject or send a support draft
+  ---
+  duration_ms: 183.8805
+  type: 'test'
+  ...
+# Subtest: reviewer: admin approval needs step-up and a written reason, then audits the owner decision
+ok 269 - reviewer: admin approval needs step-up and a written reason, then audits the owner decision
+  ---
+  duration_ms: 139.9834
+  type: 'test'
+  ...
+# Subtest: reviewer: an empty or blank draft cannot be approved or queued for send
+ok 270 - reviewer: an empty or blank draft cannot be approved or queued for send
+  ---
+  duration_ms: 90.9398
+  type: 'test'
+  ...
+# Subtest: reviewer: prize gate opens only on boolean budget approval
+ok 271 - reviewer: prize gate opens only on boolean budget approval
+  ---
+  duration_ms: 294.8868
+  type: 'test'
+  ...
+# Subtest: reviewer: RBAC matrix agrees across admin routes and liveproof policy
+ok 272 - reviewer: RBAC matrix agrees across admin routes and liveproof policy
+  ---
+  duration_ms: 1.3833
+  type: 'test'
+  ...
+# Subtest: reviewer: liveproof MUTATIONS inventory covers every admin POST route exactly once
+ok 273 - reviewer: liveproof MUTATIONS inventory covers every admin POST route exactly once
+  ---
+  duration_ms: 2.5927
+  type: 'test'
+  ...
+# Subtest: off-port proof: anon 401s, hash-only login, milestones and heartbeat tick
+ok 274 - off-port proof: anon 401s, hash-only login, milestones and heartbeat tick
+  ---
+  duration_ms: 413.9898
+  type: 'test'
+  ...
+# Subtest: off-port proof CLI exits 0 and prints the same proof as JSON
+not ok 275 - off-port proof CLI exits 0 and prints the same proof as JSON
+  ---
+  duration_ms: 171.7022
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\proof-off-port.test.mjs:28:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Command failed: C:\Program Files\nodejs\node.exe /C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/scripts/proof-off-port.mjs
+    node:internal/modules/cjs/loader:1568
+      throw err;
+      ^
+    
+    Error: Cannot find module 'C:\C:\Users\HP%20PC\Documents\ORACLE\goat-engine\app\admin-ui\scripts\proof-off-port.mjs'
+        at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+        at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+        at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+        at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+        at Module._load (node:internal/modules/cjs/loader:1341:5)
+        at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+        at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+        at node:internal/main/run_main_module:33:47 {
+      code: 'MODULE_NOT_FOUND',
+      requireStack: []
+    }
+    
+    Node.js v24.20.0
+    
+  code: 1
+  stack: |-
+    Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    Module._load (node:internal/modules/cjs/loader:1341:5)
+    wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    node:internal/main/run_main_module:33:47 {
+    genericNodeError (node:internal/errors:986:15)
+    wrappedFn (node:internal/errors:540:14)
+    ChildProcess.exithandler (node:child_process:417:12)
+    ChildProcess.emit (node:events:514:28)
+    maybeClose (node:internal/child_process:1141:16)
+    ChildProcess._handle.onexit (node:internal/child_process:306:5)
+  ...
+# Subtest: admin queue items and their decisions survive restart
+ok 276 - admin queue items and their decisions survive restart
+  ---
+  duration_ms: 286.3061
+  type: 'test'
+  ...
+# Subtest: a records file written before queues were saved still loads
+ok 277 - a records file written before queues were saved still loads
+  ---
+  duration_ms: 24.7961
+  type: 'test'
+  ...
+# Subtest: a wrong-shaped saved queue blocks queue changes and is named in health
+ok 278 - a wrong-shaped saved queue blocks queue changes and is named in health
+  ---
+  duration_ms: 52.6109
+  type: 'test'
+  ...
+# Subtest: a real withheld incident can be acknowledged and the acknowledgement survives restart
+ok 279 - a real withheld incident can be acknowledged and the acknowledgement survives restart
+  ---
+  duration_ms: 343.3031
+  type: 'test'
+  ...
+# Subtest: admin records survive restart through the durable records file
+ok 280 - admin records survive restart through the durable records file
+  ---
+  duration_ms: 247.951
+  type: 'test'
+  ...
+# Subtest: a corrupt records file blocks record changes and is named in health
+ok 281 - a corrupt records file blocks record changes and is named in health
+  ---
+  duration_ms: 34.0512
+  type: 'test'
+  ...
+# Subtest: dispatcher never stops: standalone executes, connected passes to CEO
+ok 282 - dispatcher never stops: standalone executes, connected passes to CEO
+  ---
+  duration_ms: 5.7329
+  type: 'test'
+  ...
+# Subtest: failback: Slack at two minutes, unacknowledged back at five, in-flight unknown
+ok 283 - failback: Slack at two minutes, unacknowledged back at five, in-flight unknown
+  ---
+  duration_ms: 2.2059
+  type: 'test'
+  ...
+# Subtest: Peter can force either mode and CEO scope keeps tool protections
+ok 284 - Peter can force either mode and CEO scope keeps tool protections
+  ---
+  duration_ms: 0.9712
+  type: 'test'
+  ...
+# Subtest: the sixth sign-in for one account ends its oldest session
+ok 285 - the sixth sign-in for one account ends its oldest session
+  ---
+  duration_ms: 220.9202
+  type: 'test'
+  ...
+# Subtest: the session cap is per account, so another account keeps its sessions
+ok 286 - the session cap is per account, so another account keeps its sessions
+  ---
+  duration_ms: 91.8963
+  type: 'test'
+  ...
+# Subtest: expired sessions do not count against the cap
+ok 287 - expired sessions do not count against the cap
+  ---
+  duration_ms: 173.2163
+  type: 'test'
+  ...
+# Subtest: a session idle for thirty minutes ends even inside its eight hours
+ok 288 - a session idle for thirty minutes ends even inside its eight hours
+  ---
+  duration_ms: 133.3292
+  type: 'test'
+  ...
+# Subtest: real use refreshes the idle clock, so an active session survives
+ok 289 - real use refreshes the idle clock, so an active session survives
+  ---
+  duration_ms: 115.7577
+  type: 'test'
+  ...
+# Subtest: the automatic heartbeat does not refresh the idle clock
+ok 290 - the automatic heartbeat does not refresh the idle clock
+  ---
+  duration_ms: 4036.4952
+  type: 'test'
+  ...
+# Subtest: an idle-expired session does not count against the session cap
+ok 291 - an idle-expired session does not count against the session cap
+  ---
+  duration_ms: 217.7084
+  type: 'test'
+  ...
+# Subtest: sign-in, failed sign-in, and sign-out each write an audit entry
+ok 292 - sign-in, failed sign-in, and sign-out each write an audit entry
+  ---
+  duration_ms: 142.4925
+  type: 'test'
+  ...
+# Subtest: the heartbeat stream ends when the session signs out
+ok 293 - the heartbeat stream ends when the session signs out
+  ---
+  duration_ms: 1041.3961
+  type: 'test'
+  ...
+# Subtest: an expired session is refused and removed
+ok 294 - an expired session is refused and removed
+  ---
+  duration_ms: 36.5378
+  type: 'test'
+  ...
+# Subtest: signing out everywhere ends every session for the account
+ok 295 - signing out everywhere ends every session for the account
+  ---
+  duration_ms: 185.6873
+  type: 'test'
+  ...
+# Subtest: signing out everywhere needs the password confirmed again
+ok 296 - signing out everywhere needs the password confirmed again
+  ---
+  duration_ms: 64.4878
+  type: 'test'
+  ...
+# Subtest: signing out everywhere is audited with the count ended
+ok 297 - signing out everywhere is audited with the count ended
+  ---
+  duration_ms: 47.4411
+  type: 'test'
+  ...
+# Subtest: a failed step-up confirmation is audited like a failed sign-in
+ok 298 - a failed step-up confirmation is audited like a failed sign-in
+  ---
+  duration_ms: 168.5787
+  type: 'test'
+  ...
+# Subtest: a failed sign out everywhere confirmation is audited and ends nothing
+ok 299 - a failed sign out everywhere confirmation is audited and ends nothing
+  ---
+  duration_ms: 79.2994
+  type: 'test'
+  ...
+# Subtest: support queue fits 390px and 360px with no horizontal scroll or clipped status
+ok 300 - support queue fits 390px and 360px with no horizontal scroll or clipped status # SKIP no Chromium found (set CHROME_PATH); overflow not measured
+  ---
+  duration_ms: 2.9354
+  type: 'test'
+  ...
+# Subtest: staff reply lands in the user thread under the same reference
+not ok 301 - staff reply lands in the user thread under the same reference
+  ---
+  duration_ms: 165.2874
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\support-thread-join.test.mjs:54:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"server_error"}
+    
+    500 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/support-thread-join.test.mjs:58:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: placeholder items stay queued-not-sent and unjoined admin says so
+ok 302 - placeholder items stay queued-not-sent and unjoined admin says so
+  ---
+  duration_ms: 116.3595
+  type: 'test'
+  ...
+# Subtest: corrupt shared store fails closed, never an empty queue claim
+ok 303 - corrupt shared store fails closed, never an empty queue claim
+  ---
+  duration_ms: 24.1388
+  type: 'test'
+  ...
+# Subtest: account delete removes the thread and the save merge cannot resurrect it
+not ok 304 - account delete removes the thread and the save merge cannot resurrect it
+  ---
+  duration_ms: 77.3337
+  type: 'test'
+  location: 'C:\\Users\\HP PC\\Documents\\ORACLE\\goat-engine\\app\\admin-ui\\test\\support-thread-join.test.mjs:166:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    {"error":"server_error"}
+    
+    500 !== 201
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 201
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/HP%20PC/Documents/ORACLE/goat-engine/app/admin-ui/test/support-thread-join.test.mjs:170:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1404:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:969:7)
+  ...
+# Subtest: Gemini is the default subscriber chat route for testing until launch
+ok 305 - Gemini is the default subscriber chat route for testing until launch
+  ---
+  duration_ms: 18.5201
+  type: 'test'
+  ...
+# Subtest: the owner switches the chat route and every change writes an audit entry
+ok 306 - the owner switches the chat route and every change writes an audit entry
+  ---
+  duration_ms: 1.9713
+  type: 'test'
+  ...
+# Subtest: an assigned admin may switch, and a non-owner without the permission is refused
+ok 307 - an assigned admin may switch, and a non-owner without the permission is refused
+  ---
+  duration_ms: 0.5487
+  type: 'test'
+  ...
+# Subtest: the allowance view maths cover percent, burn splits, fallbacks, and judgement cost
+ok 308 - the allowance view maths cover percent, burn splits, fallbacks, and judgement cost
+  ---
+  duration_ms: 1.9931
+  type: 'test'
+  ...
+# Subtest: projected exhaustion walks the remaining allowance forward at the burn rate
+ok 309 - projected exhaustion walks the remaining allowance forward at the burn rate
+  ---
+  duration_ms: 0.7087
+  type: 'test'
+  ...
+# Subtest: no burn yet means the projected exhaustion date stays honestly unknown
+ok 310 - no burn yet means the projected exhaustion date stays honestly unknown
+  ---
+  duration_ms: 1.8194
+  type: 'test'
+  ...
+# Subtest: chat never borrows the board reserve under any route
+ok 311 - chat never borrows the board reserve under any route
+  ---
+  duration_ms: 2.4651
+  type: 'test'
+  ...
+# Subtest: threshold alerts go to Slack only, with sound for this section only
+ok 312 - threshold alerts go to Slack only, with sound for this section only
+  ---
+  duration_ms: 0.9947
+  type: 'test'
+  ...
+# Subtest: the allowance view refuses a non-owner without the assigned permission
+ok 313 - the allowance view refuses a non-owner without the assigned permission
+  ---
+  duration_ms: 0.5654
+  type: 'test'
+  ...
+# Subtest: server wiring: owner switch is audited and under-role callers are refused
+ok 314 - server wiring: owner switch is audited and under-role callers are refused
+  ---
+  duration_ms: 284.6813
+  type: 'test'
+  ...
+# Subtest: both Token Pass tiers are owner options with plain window rules
+ok 315 - both Token Pass tiers are owner options with plain window rules
+  ---
+  duration_ms: 0.9258
+  type: 'test'
+  ...
+# Subtest: the owner selects the five dollar tier and the window view follows
+ok 316 - the owner selects the five dollar tier and the window view follows
+  ---
+  duration_ms: 0.8796
+  type: 'test'
+  ...
+# Subtest: chat spend respects the five dollar window and the board reserve
+ok 317 - chat spend respects the five dollar window and the board reserve
+  ---
+  duration_ms: 0.3478
+  type: 'test'
+  ...
+# Subtest: the tier switch route needs step-up and writes an audit entry
+ok 318 - the tier switch route needs step-up and writes an audit entry
+  ---
+  duration_ms: 81.3034
+  type: 'test'
+  ...
+# Subtest: vendor status joins setting presence and feed freshness without leaking values
+ok 319 - vendor status joins setting presence and feed freshness without leaking values
+  ---
+  duration_ms: 134.4462
+  type: 'test'
+  ...
+1..319
+# tests 319
+# suites 0
+# pass 307
+# fail 10
+# cancelled 0
+# skipped 2
+# todo 0
+# duration_ms 29670.8035

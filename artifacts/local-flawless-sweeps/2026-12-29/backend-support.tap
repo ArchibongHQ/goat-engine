@@ -1,0 +1,358 @@
+TAP version 13
+# Subtest: Q31 ten articles, each tagged and slugged
+ok 1 - Q31 ten articles, each tagged and slugged
+  ---
+  duration_ms: 2.0372
+  type: 'test'
+  ...
+# Subtest: Q31 macros tagged, satisfaction and report shape
+ok 2 - Q31 macros tagged, satisfaction and report shape
+  ---
+  duration_ms: 1.4932
+  type: 'test'
+  ...
+# Subtest: Q31 no never-say or credential asks in support copy
+ok 3 - Q31 no never-say or credential asks in support copy
+  ---
+  duration_ms: 0.935
+  type: 'test'
+  ...
+# Subtest: working window is documented Lagos hours
+ok 4 - working window is documented Lagos hours
+  ---
+  duration_ms: 3.3728
+  type: 'test'
+  ...
+# Subtest: weekend does not count: Friday 16:00 to Monday 10:00 is 2 working hours
+ok 5 - weekend does not count: Friday 16:00 to Monday 10:00 is 2 working hours
+  ---
+  duration_ms: 0.5969
+  type: 'test'
+  ...
+# Subtest: after hours does not count: Monday 18:00 to Tuesday 10:00 is 1 working hour
+ok 6 - after hours does not count: Monday 18:00 to Tuesday 10:00 is 1 working hour
+  ---
+  duration_ms: 0.2972
+  type: 'test'
+  ...
+# Subtest: answered inside the 4 working hour window across a weekend
+ok 7 - answered inside the 4 working hour window across a weekend
+  ---
+  duration_ms: 1.2507
+  type: 'test'
+  ...
+# Subtest: answered late reads as answered-breached, never inside window
+ok 8 - answered late reads as answered-breached, never inside window
+  ---
+  duration_ms: 0.5625
+  type: 'test'
+  ...
+# Subtest: unanswered thread reads as waiting with age, then breached, never answered
+ok 9 - unanswered thread reads as waiting with age, then breached, never answered
+  ---
+  duration_ms: 0.4356
+  type: 'test'
+  ...
+# Subtest: top tier unanswered threads surface first in the reply queue
+ok 10 - top tier unanswered threads surface first in the reply queue
+  ---
+  duration_ms: 1.9304
+  type: 'test'
+  ...
+# Subtest: instant tier answered at once is inside window
+ok 11 - instant tier answered at once is inside window
+  ---
+  duration_ms: 0.3028
+  type: 'test'
+  ...
+# Subtest: first reply is recorded once, by staff, not before creation
+ok 12 - first reply is recorded once, by staff, not before creation
+  ---
+  duration_ms: 1.1591
+  type: 'test'
+  ...
+# Subtest: answered thread no longer lists as breached
+ok 13 - answered thread no longer lists as breached
+  ---
+  duration_ms: 0.6069
+  type: 'test'
+  ...
+# Subtest: reviewer: role spoof variants cannot draft, approve, or reject
+ok 14 - reviewer: role spoof variants cannot draft, approve, or reject
+  ---
+  duration_ms: 9.945
+  type: 'test'
+  ...
+# Subtest: reviewer: queueOutbound blocked before draft, after draft, and after rejection
+ok 15 - reviewer: queueOutbound blocked before draft, after draft, and after rejection
+  ---
+  duration_ms: 0.8983
+  type: 'test'
+  ...
+# Subtest: reviewer: queueOutbound (the send step) requires the owner role
+ok 16 - reviewer: queueOutbound (the send step) requires the owner role
+  ---
+  duration_ms: 0.5504
+  type: 'test'
+  ...
+# Subtest: reviewer: mutating the returned ticket cannot forge approval
+ok 17 - reviewer: mutating the returned ticket cannot forge approval
+  ---
+  duration_ms: 0.4859
+  type: 'test'
+  ...
+# Subtest: reviewer: mutating get()/pending() results cannot alter tier, dueAt, or status
+ok 18 - reviewer: mutating get()/pending() results cannot alter tier, dueAt, or status
+  ---
+  duration_ms: 0.5978
+  type: 'test'
+  ...
+# Subtest: reviewer: extra submit fields cannot preset id, status, ownerOnly, or dueAt
+ok 19 - reviewer: extra submit fields cannot preset id, status, ownerOnly, or dueAt
+  ---
+  duration_ms: 0.328
+  type: 'test'
+  ...
+# Subtest: reviewer: double-approve, double-queue, approve/reject after queue all throw
+ok 20 - reviewer: double-approve, double-queue, approve/reject after queue all throw
+  ---
+  duration_ms: 0.777
+  type: 'test'
+  ...
+# Subtest: reviewer: drafter cannot overwrite a draft already awaiting owner approval
+ok 21 - reviewer: drafter cannot overwrite a draft already awaiting owner approval
+  ---
+  duration_ms: 0.547
+  type: 'test'
+  ...
+# Subtest: reviewer: drafter cannot re-draft after approval or after queueing
+ok 22 - reviewer: drafter cannot re-draft after approval or after queueing
+  ---
+  duration_ms: 0.6371
+  type: 'test'
+  ...
+# Subtest: reviewer: failed draft/approve/queue attempts leave status and audit unchanged
+ok 23 - reviewer: failed draft/approve/queue attempts leave status and audit unchanged
+  ---
+  duration_ms: 0.8818
+  type: 'test'
+  ...
+# Subtest: reviewer: legal drafting blocked for every role; mailbox case variants fail closed
+ok 24 - reviewer: legal drafting blocked for every role; mailbox case variants fail closed
+  ---
+  duration_ms: 0.8522
+  type: 'test'
+  ...
+# Subtest: reviewer: legal ticket is not exposed in the drafter pending queue
+ok 25 - reviewer: legal ticket is not exposed in the drafter pending queue
+  ---
+  duration_ms: 2.8585
+  type: 'test'
+  ...
+# Subtest: reviewer: mutating ownerOnly cannot enable legal drafting
+ok 26 - reviewer: mutating ownerOnly cannot enable legal drafting
+  ---
+  duration_ms: 0.3781
+  type: 'test'
+  ...
+# Subtest: reviewer: legal ticket cannot be approved or queued without a draft
+ok 27 - reviewer: legal ticket cannot be approved or queued without a draft
+  ---
+  duration_ms: 0.866
+  type: 'test'
+  ...
+# Subtest: reviewer: breach boundary is exact at dueAt for 4h and 24h tiers
+ok 28 - reviewer: breach boundary is exact at dueAt for 4h and 24h tiers
+  ---
+  duration_ms: 3.6917
+  type: 'test'
+  ...
+# Subtest: reviewer: odogwu dueAt is creation time and breaches 1ms later
+ok 29 - reviewer: odogwu dueAt is creation time and breaches 1ms later
+  ---
+  duration_ms: 0.3532
+  type: 'test'
+  ...
+# Subtest: reviewer: approved / queued-not-sent past due is still breached (nothing was sent)
+ok 30 - reviewer: approved / queued-not-sent past due is still breached (nothing was sent)
+  ---
+  duration_ms: 0.3391
+  type: 'test'
+  ...
+# Subtest: reviewer: prototype-chain tier names are rejected, not resolved
+ok 31 - reviewer: prototype-chain tier names are rejected, not resolved
+  ---
+  duration_ms: 0.6046
+  type: 'test'
+  ...
+# Subtest: reviewer: non-string tier (array / toString object) is rejected
+ok 32 - reviewer: non-string tier (array / toString object) is rejected
+  ---
+  duration_ms: 0.4032
+  type: 'test'
+  ...
+# Subtest: reviewer: unknown tier case/whitespace/type variants rejected in ack and submit
+ok 33 - reviewer: unknown tier case/whitespace/type variants rejected in ack and submit
+  ---
+  duration_ms: 1.3663
+  type: 'test'
+  ...
+# Subtest: reviewer: TIER_WINDOWS cannot be mutated to widen a window
+ok 34 - reviewer: TIER_WINDOWS cannot be mutated to widen a window
+  ---
+  duration_ms: 0.4881
+  type: 'test'
+  ...
+# Subtest: reviewer: body length boundary 20000 accepted, 20001 rejected
+ok 35 - reviewer: body length boundary 20000 accepted, 20001 rejected
+  ---
+  duration_ms: 0.3446
+  type: 'test'
+  ...
+# Subtest: reviewer: FIFO within tier at identical timestamps holds past 9 tickets
+ok 36 - reviewer: FIFO within tier at identical timestamps holds past 9 tickets
+  ---
+  duration_ms: 0.7477
+  type: 'test'
+  ...
+# Subtest: reviewer: priority order at identical timestamps across all tiers
+ok 37 - reviewer: priority order at identical timestamps across all tiers
+  ---
+  duration_ms: 0.2777
+  type: 'test'
+  ...
+# Subtest: reviewer: tier priority beats age; FIFO within tier across timestamps
+ok 38 - reviewer: tier priority beats age; FIFO within tier across timestamps
+  ---
+  duration_ms: 0.3581
+  type: 'test'
+  ...
+# Subtest: reviewer: approved ticket stays pending until it is queued (owner still has an action)
+ok 39 - reviewer: approved ticket stays pending until it is queued (owner still has an action)
+  ---
+  duration_ms: 0.2453
+  type: 'test'
+  ...
+# Subtest: reviewer: every operation on an unknown ticket throws and logs nothing
+ok 40 - reviewer: every operation on an unknown ticket throws and logs nothing
+  ---
+  duration_ms: 1.4681
+  type: 'test'
+  ...
+# Subtest: reviewer: unknown mailbox types rejected; known mailboxes accepted
+ok 41 - reviewer: unknown mailbox types rejected; known mailboxes accepted
+  ---
+  duration_ms: 0.7369
+  type: 'test'
+  ...
+# Subtest: reviewer: failed submits do not consume ticket ids
+ok 42 - reviewer: failed submits do not consume ticket ids
+  ---
+  duration_ms: 0.3243
+  type: 'test'
+  ...
+# Subtest: reviewer: ack is receipt-only for every tier, no guarantee/resolution/sent claim
+ok 43 - reviewer: ack is receipt-only for every tier, no guarantee/resolution/sent claim
+  ---
+  duration_ms: 0.6136
+  type: 'test'
+  ...
+# Subtest: reviewer: odogwu ack states an instant response clearly, not a resolution
+ok 44 - reviewer: odogwu ack states an instant response clearly, not a resolution
+  ---
+  duration_ms: 0.2424
+  type: 'test'
+  ...
+# Subtest: reviewer: legal ack does not promise a support-team response window
+ok 45 - reviewer: legal ack does not promise a support-team response window
+  ---
+  duration_ms: 0.4579
+  type: 'test'
+  ...
+# Subtest: reviewer: ack never interpolates subject, body, or contactRef
+ok 46 - reviewer: ack never interpolates subject, body, or contactRef
+  ---
+  duration_ms: 0.2684
+  type: 'test'
+  ...
+# Subtest: reviewer: audit log contains no subject/body/draft/note/contact content
+ok 47 - reviewer: audit log contains no subject/body/draft/note/contact content
+  ---
+  duration_ms: 0.4122
+  type: 'test'
+  ...
+# Subtest: tier windows: odogwu instant, obong-owo 4h, jjc 24h
+ok 48 - tier windows: odogwu instant, obong-owo 4h, jjc 24h
+  ---
+  duration_ms: 3.1097
+  type: 'test'
+  ...
+# Subtest: instant acknowledgement for every tier, truthful window wording
+ok 49 - instant acknowledgement for every tier, truthful window wording
+  ---
+  duration_ms: 1.0136
+  type: 'test'
+  ...
+# Subtest: submit creates ticket with ack, due time from tier window, awaiting draft
+ok 50 - submit creates ticket with ack, due time from tier window, awaiting draft
+  ---
+  duration_ms: 0.8983
+  type: 'test'
+  ...
+# Subtest: unknown tier and empty/oversize body rejected
+ok 51 - unknown tier and empty/oversize body rejected
+  ---
+  duration_ms: 1.1248
+  type: 'test'
+  ...
+# Subtest: queue order: odogwu first, then obong-owo, then jjc, FIFO within tier
+ok 52 - queue order: odogwu first, then obong-owo, then jjc, FIFO within tier
+  ---
+  duration_ms: 1.7748
+  type: 'test'
+  ...
+# Subtest: drafter drafts, owner approves; no send before approval; no live sending ever
+ok 53 - drafter drafts, owner approves; no send before approval; no live sending ever
+  ---
+  duration_ms: 1.3856
+  type: 'test'
+  ...
+# Subtest: owner rejection returns ticket to awaiting-draft with note
+ok 54 - owner rejection returns ticket to awaiting-draft with note
+  ---
+  duration_ms: 0.7876
+  type: 'test'
+  ...
+# Subtest: legal mailbox is owner-only: no drafting allowed
+ok 55 - legal mailbox is owner-only: no drafting allowed
+  ---
+  duration_ms: 0.5758
+  type: 'test'
+  ...
+# Subtest: SLA breach listing by tier window
+ok 56 - SLA breach listing by tier window
+  ---
+  duration_ms: 1.2278
+  type: 'test'
+  ...
+# Subtest: ticket body is data, never interpolated into acknowledgement
+ok 57 - ticket body is data, never interpolated into acknowledgement
+  ---
+  duration_ms: 0.7364
+  type: 'test'
+  ...
+# Subtest: audit log records lifecycle without body content
+ok 58 - audit log records lifecycle without body content
+  ---
+  duration_ms: 1.1336
+  type: 'test'
+  ...
+1..58
+# tests 58
+# suites 0
+# pass 58
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 505.2331

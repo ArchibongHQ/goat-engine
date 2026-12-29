@@ -1,0 +1,73 @@
+{
+  "surface": "dashboard",
+  "kind": "live-probe",
+  "head": "a8debd0eff690bb273bbbb703d94a840fe57be87",
+  "date": "2026-12-29",
+  "runId": "ae3c4d4face4",
+  "spend": false,
+  "checks": [
+    {
+      "name": "page-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "page-title",
+      "ok": true,
+      "detail": "26962 bytes"
+    },
+    {
+      "name": "health-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "api-dashboard-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "board-feed-200",
+      "ok": true,
+      "detail": "status 200"
+    }
+  ],
+  "rawFiles": [
+    {
+      "file": "dashboard.html",
+      "sha256": "fa275f00e7c6a523cee4197a456389de15633eca54e9665de4373e0dbab9903c",
+      "bytes": 26962
+    },
+    {
+      "file": "dashboard-health.json",
+      "sha256": "f3eddf172c8832dfd01e60356d5a0bdc5767984edb075041b46434363278a417",
+      "bytes": 191
+    },
+    {
+      "file": "dashboard-api.json",
+      "sha256": "304abf0257125c76ddde7aae4d29de996befadc96640e87894250ad7b22f77c6",
+      "bytes": 4415
+    },
+    {
+      "file": "dashboard-board-feed.json",
+      "sha256": "dc2acdb0f1cf557e02c3e8a3be50d4db9462a13547ca7969e8e878bcd9d69a93",
+      "bytes": 862
+    },
+    {
+      "file": "dashboard.tap",
+      "sha256": "ecc8a8a5b80020a33b36f99be9cf1177bdba60f85c9b26e6808f264e6960f959",
+      "bytes": 2839
+    }
+  ],
+  "tests": {
+    "command": "node --test --test-concurrency=2 app/user-dashboard/test/dashboard.test.mjs",
+    "total": 15,
+    "pass": 15,
+    "fail": 0,
+    "skipped": 0,
+    "exitCode": 0,
+    "failedTests": []
+  },
+  "verdict": "pass",
+  "reasons": []
+}

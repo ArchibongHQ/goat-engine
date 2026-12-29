@@ -1,0 +1,83 @@
+{
+  "surface": "backend",
+  "kind": "live-probe",
+  "head": "a8debd0eff690bb273bbbb703d94a840fe57be87",
+  "date": "2026-12-29",
+  "runId": "ae3c4d4face4",
+  "spend": false,
+  "checks": [
+    {
+      "name": "health-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "health-app-public",
+      "ok": true,
+      "detail": "public"
+    },
+    {
+      "name": "health-no-money",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "health-no-subscriber-data",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "board-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "board-app-produced-access",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "name": "vendors-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "vendors-returns-names-not-values",
+      "ok": true,
+      "detail": "auth,database,payments,bachs,email,cache,errors,storage,analytics,ai"
+    }
+  ],
+  "rawFiles": [
+    {
+      "file": "backend-health.json",
+      "sha256": "18be5e9870a04107088bc19acb3f300fc2634fdd164ef89829ceae7e91685f25",
+      "bytes": 232
+    },
+    {
+      "file": "backend-board.json",
+      "sha256": "559ef5345bf707b2fc081873a5bd3620c221a78f583c084dbe9c6c30192690b6",
+      "bytes": 28659
+    },
+    {
+      "file": "backend-vendors.json",
+      "sha256": "42c4646428b0cd3ba8205ff6d7924336a463aeac20218acdc66f92cad592a0a9",
+      "bytes": 2038
+    },
+    {
+      "file": "backend-support.tap",
+      "sha256": "76d6bdfb38be105b8f90436b36a22d3fea2b1d2710da9aa3bfe352c0b3ee7c05",
+      "bytes": 11555
+    }
+  ],
+  "tests": {
+    "command": "node --test --test-concurrency=2 app/support/test/articles.test.js app/support/test/reply-clock.test.js app/support/test/reviewer.test.js app/support/test/support.test.js",
+    "total": 58,
+    "pass": 58,
+    "fail": 0,
+    "skipped": 0,
+    "exitCode": 0,
+    "failedTests": []
+  },
+  "verdict": "pass",
+  "reasons": []
+}

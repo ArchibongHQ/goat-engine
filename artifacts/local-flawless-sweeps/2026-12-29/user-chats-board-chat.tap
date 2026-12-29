@@ -1,0 +1,208 @@
+TAP version 13
+# Subtest: verified bundle feeds chat: template answer carries picks and tier slips, no model call
+ok 1 - verified bundle feeds chat: template answer carries picks and tier slips, no model call
+  ---
+  duration_ms: 69.4735
+  type: 'test'
+  ...
+# Subtest: explain uses signed bundle numbers only
+ok 2 - explain uses signed bundle numbers only
+  ---
+  duration_ms: 8.1819
+  type: 'test'
+  ...
+# Subtest: tampered, expired and replayed bundles are rejected before chat exists
+ok 3 - tampered, expired and replayed bundles are rejected before chat exists
+  ---
+  duration_ms: 12.2188
+  type: 'test'
+  ...
+# Subtest: rejected bundle does not consume its sequence; valid retry succeeds
+ok 4 - rejected bundle does not consume its sequence; valid retry succeeds
+  ---
+  duration_ms: 9.4185
+  type: 'test'
+  ...
+# Subtest: tier fencing: Free Trial and unpaid and queued replies carry no codes
+ok 5 - tier fencing: Free Trial and unpaid and queued replies carry no codes
+  ---
+  duration_ms: 12.1407
+  type: 'test'
+  ...
+# Subtest: jjc sees slips but not Feeling Lucky; obong-owo and odogwu see it
+ok 6 - jjc sees slips but not Feeling Lucky; obong-owo and odogwu see it
+  ---
+  duration_ms: 11.2761
+  type: 'test'
+  ...
+# Subtest: model prompt carries no slip codes, and disallowed codes are scrubbed from model text
+ok 7 - model prompt carries no slip codes, and disallowed codes are scrubbed from model text
+  ---
+  duration_ms: 9.2231
+  type: 'test'
+  ...
+# Subtest: telegram parity: same read model, same slips per tier, secret and dedupe held
+ok 8 - telegram parity: same read model, same slips per tier, secret and dedupe held
+  ---
+  duration_ms: 9.7075
+  type: 'test'
+  ...
+# Subtest: confirm flow still works through the adapter and carries no codes
+ok 9 - confirm flow still works through the adapter and carries no codes
+  ---
+  duration_ms: 8.221
+  type: 'test'
+  ...
+# Subtest: empty selections board stays honest: no invented pick, no empty confirm card
+ok 10 - empty selections board stays honest: no invented pick, no empty confirm card
+  ---
+  duration_ms: 15.6969
+  type: 'test'
+  ...
+# Subtest: stale board is labelled stale in chat, never as today
+ok 11 - stale board is labelled stale in chat, never as today
+  ---
+  duration_ms: 8.9429
+  type: 'test'
+  ...
+# Subtest: sequence store path comes from the env name, with a local data default
+ok 12 - sequence store path comes from the env name, with a local data default
+  ---
+  duration_ms: 2.7645
+  type: 'test'
+  ...
+# Subtest: entry point persists sequence: restart replay rejected, next sequence accepted
+ok 13 - entry point persists sequence: restart replay rejected, next sequence accepted
+  ---
+  duration_ms: 97.4798
+  type: 'test'
+  ...
+# Subtest: missing or invalid store path fails closed before billing
+ok 14 - missing or invalid store path fails closed before billing
+  ---
+  duration_ms: 20.0097
+  type: 'test'
+  ...
+# Subtest: callers cannot bypass the persisted store through the entry point
+ok 15 - callers cannot bypass the persisted store through the entry point
+  ---
+  duration_ms: 8.08
+  type: 'test'
+  ...
+# Subtest: local server serves board-chat with no code leak to Free Trial
+ok 16 - local server serves board-chat with no code leak to Free Trial
+  ---
+  duration_ms: 161.0224
+  type: 'test'
+  ...
+# Subtest: fixture is synthetic and board carries that label through
+ok 17 - fixture is synthetic and board carries that label through
+  ---
+  duration_ms: 4.171
+  type: 'test'
+  ...
+# Subtest: synthetic codes are labelled not bookable in chat, telegram and read model
+ok 18 - synthetic codes are labelled not bookable in chat, telegram and read model
+  ---
+  duration_ms: 92.6542
+  type: 'test'
+  ...
+# Subtest: tier fencing: synthetic codes and Feeling Lucky never leak to fenced tiers
+ok 19 - tier fencing: synthetic codes and Feeling Lucky never leak to fenced tiers
+  ---
+  duration_ms: 14.5319
+  type: 'test'
+  ...
+# Subtest: tamper and replay on the synthetic board are rejected before billing or provider
+ok 20 - tamper and replay on the synthetic board are rejected before billing or provider
+  ---
+  duration_ms: 16.6151
+  type: 'test'
+  ...
+# Subtest: model prompt carries no synthetic codes
+ok 21 - model prompt carries no synthetic codes
+  ---
+  duration_ms: 9.6519
+  type: 'test'
+  ...
+# Subtest: attacker signed with wrong key or unknown key id is rejected
+ok 22 - attacker signed with wrong key or unknown key id is rejected
+  ---
+  duration_ms: 17.567
+  type: 'test'
+  ...
+# Subtest: unsigned plain board object cannot be injected as a bundle
+ok 23 - unsigned plain board object cannot be injected as a bundle
+  ---
+  duration_ms: 0.8701
+  type: 'test'
+  ...
+# Subtest: code smuggled into a selection rationale does not reach a fenced tier
+ok 24 - code smuggled into a selection rationale does not reach a fenced tier
+  ---
+  duration_ms: 55.6982
+  type: 'test'
+  ...
+# Subtest: tier spoof strings do not unlock codes
+ok 25 - tier spoof strings do not unlock codes
+  ---
+  duration_ms: 8.4459
+  type: 'test'
+  ...
+# Subtest: raw agent and raw board are not exposed for fencing bypass
+ok 26 - raw agent and raw board are not exposed for fencing bypass
+  ---
+  duration_ms: 5.025
+  type: 'test'
+  ...
+# Subtest: screenshot and paste confirm cards carry no board codes
+ok 27 - screenshot and paste confirm cards carry no board codes
+  ---
+  duration_ms: 7.5547
+  type: 'test'
+  ...
+# Subtest: sequence survives restart: replay rejected, next sequence accepted, write is atomic
+ok 28 - sequence survives restart: replay rejected, next sequence accepted, write is atomic
+  ---
+  duration_ms: 51.6895
+  type: 'test'
+  ...
+# Subtest: board chat wired to a sequence store path rejects replay after restart
+ok 29 - board chat wired to a sequence store path rejects replay after restart
+  ---
+  duration_ms: 69.3199
+  type: 'test'
+  ...
+# Subtest: corrupt store fails closed: no chat, store file untouched
+ok 30 - corrupt store fails closed: no chat, store file untouched
+  ---
+  duration_ms: 36.1931
+  type: 'test'
+  ...
+# Subtest: rejected bundle does not consume its sequence in the persisted store
+ok 31 - rejected bundle does not consume its sequence in the persisted store
+  ---
+  duration_ms: 19.0438
+  type: 'test'
+  ...
+# Subtest: key rotation overlap preserved across restart; retired key rejected without consuming
+ok 32 - key rotation overlap preserved across restart; retired key rejected without consuming
+  ---
+  duration_ms: 62.1903
+  type: 'test'
+  ...
+# Subtest: concurrent consume of the same sequence: exactly one process wins
+ok 33 - concurrent consume of the same sequence: exactly one process wins
+  ---
+  duration_ms: 401.274
+  type: 'test'
+  ...
+1..33
+# tests 33
+# suites 0
+# pass 33
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1760.8541

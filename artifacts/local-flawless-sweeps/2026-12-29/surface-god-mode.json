@@ -1,0 +1,96 @@
+{
+  "surface": "god-mode",
+  "kind": "live-probe",
+  "head": "a8debd0eff690bb273bbbb703d94a840fe57be87",
+  "date": "2026-12-29",
+  "runId": "ae3c4d4face4",
+  "spend": false,
+  "checks": [
+    {
+      "name": "setup-panel-served",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "setup-created",
+      "ok": true,
+      "detail": "status 201"
+    },
+    {
+      "name": "owner-login-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "admin-page-title",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "overview-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "trinity-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "operations-200",
+      "ok": true,
+      "detail": "status 200"
+    }
+  ],
+  "rawFiles": [
+    {
+      "file": "god-mode.html",
+      "sha256": "8c3216a23f5b3901bd55b2b6110ca604954e13593f35660933b578ff052edc07",
+      "bytes": 91877
+    },
+    {
+      "file": "god-mode-overview.json",
+      "sha256": "ec5badb323df10e4e84025e9f7a13dd13c1e416f23e16d30717febb7900643ee",
+      "bytes": 1976
+    },
+    {
+      "file": "god-mode-trinity.json",
+      "sha256": "6d67f3d8b53cf33adc9116fdf93b53ab0bfc4a49ec2221c28935431df8e483ba",
+      "bytes": 6185
+    },
+    {
+      "file": "god-mode-operations.json",
+      "sha256": "2efb582c6da4c75a0bc32a3f7b8efb79cf2ff30e17213e0227c0f30fcd1056a4",
+      "bytes": 6536
+    },
+    {
+      "file": "god-mode-admin.tap",
+      "sha256": "d42bac502c16114c634d02623bf310fd27b3fde5182a07e4814eb100e6bcfdb0",
+      "bytes": 72807
+    }
+  ],
+  "tests": {
+    "command": "node --test --test-concurrency=2 app/admin-ui/test/abuse-action-durable.test.mjs app/admin-ui/test/account-records.test.mjs app/admin-ui/test/admin-ui.test.mjs app/admin-ui/test/all-screens-mobile.test.mjs app/admin-ui/test/analytics-clarity.test.mjs app/admin-ui/test/audit-store-reviewer.test.mjs app/admin-ui/test/audit-store.test.mjs app/admin-ui/test/auto-repair-router.test.mjs app/admin-ui/test/autonomous-operations.test.mjs app/admin-ui/test/beta-admin-support.test.mjs app/admin-ui/test/board-runs.test.mjs app/admin-ui/test/cancellation-support-queue.test.mjs app/admin-ui/test/challenge-queue-b39.test.mjs app/admin-ui/test/controls-durable.test.mjs app/admin-ui/test/dashboard-gaps-b24.test.mjs app/admin-ui/test/entitlement-extend-exclusion.test.mjs app/admin-ui/test/entitlement-lifecycle.test.mjs app/admin-ui/test/evaluations.test.mjs app/admin-ui/test/exclusion-lifecycle.test.mjs app/admin-ui/test/first-run-setup.test.mjs app/admin-ui/test/flag-lifecycle.test.mjs app/admin-ui/test/goat-mcp-policy.test.mjs app/admin-ui/test/goat-mcp-server.test.mjs app/admin-ui/test/god-mode-canonical.test.mjs app/admin-ui/test/god-mode-hardening.test.mjs app/admin-ui/test/god-mode-herdr-repair.test.mjs app/admin-ui/test/god-mode-presentation.test.mjs app/admin-ui/test/god-mode.test.mjs app/admin-ui/test/harm-consent-join.test.mjs app/admin-ui/test/heartbeat.test.mjs app/admin-ui/test/herdr-agents.test.mjs app/admin-ui/test/home-record.test.mjs app/admin-ui/test/incident-auto-caller.test.mjs app/admin-ui/test/latest-model-dashboard.test.mjs app/admin-ui/test/local-accounts-durable.test.mjs app/admin-ui/test/login-lockout-durable.test.mjs app/admin-ui/test/login-lockout-expiry.test.mjs app/admin-ui/test/login-lockout-race-window.test.mjs app/admin-ui/test/milestone-releases.test.mjs app/admin-ui/test/notification-rbac.test.mjs app/admin-ui/test/overview-count-session-expiry.test.mjs app/admin-ui/test/paperclip-dispatch.test.mjs app/admin-ui/test/password-hash.test.mjs app/admin-ui/test/payment-lifecycle.test.mjs app/admin-ui/test/pr436-reviewer.test.mjs app/admin-ui/test/proof-off-port.test.mjs app/admin-ui/test/queues-durable.test.mjs app/admin-ui/test/real-incident-ack.test.mjs app/admin-ui/test/records-durable.test.mjs app/admin-ui/test/repair-controller.test.mjs app/admin-ui/test/session-cap.test.mjs app/admin-ui/test/session-idle.test.mjs app/admin-ui/test/session-lifecycle.test.mjs app/admin-ui/test/session-revoke-all.test.mjs app/admin-ui/test/step-up-failed-audit.test.mjs app/admin-ui/test/support-mobile.test.mjs app/admin-ui/test/support-thread-join.test.mjs app/admin-ui/test/trinity-dashboard.test.mjs app/admin-ui/test/vendor-status.test.mjs",
+    "total": 319,
+    "pass": 307,
+    "fail": 10,
+    "skipped": 2,
+    "exitCode": 1,
+    "failedTests": [
+      "private admin separation: public app carries no admin surface",
+      "cancel request opens a referenced thread the queue can answer",
+      "challenge entry joins admin queue for real, second decision 409",
+      "settings fields exist, save, and prefill from the dashboard",
+      "code hub survives restart, has copy button, moderates for real",
+      "setup stores only the hash at mode 0600, locks forever, login then works",
+      "grants, restrictions, denied attempts, exports and router state persist",
+      "off-port proof CLI exits 0 and prints the same proof as JSON",
+      "staff reply lands in the user thread under the same reference",
+      "account delete removes the thread and the save merge cannot resurrect it"
+    ]
+  },
+  "verdict": "fail",
+  "reasons": [
+    "tests-failed:10"
+  ]
+}

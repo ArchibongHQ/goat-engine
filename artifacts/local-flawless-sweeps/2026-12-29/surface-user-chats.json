@@ -1,0 +1,63 @@
+{
+  "surface": "user-chats",
+  "kind": "live-probe",
+  "head": "a8debd0eff690bb273bbbb703d94a840fe57be87",
+  "date": "2026-12-29",
+  "runId": "ae3c4d4face4",
+  "spend": false,
+  "checks": [
+    {
+      "name": "register-201",
+      "ok": true,
+      "detail": "status 201"
+    },
+    {
+      "name": "checkout-local-created",
+      "ok": true,
+      "detail": "status 201"
+    },
+    {
+      "name": "local-simulate-grants",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "chat-status-200",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "chat-answered",
+      "ok": true,
+      "detail": "answered"
+    },
+    {
+      "name": "chat-local-placeholder",
+      "ok": true,
+      "detail": "local-placeholder"
+    }
+  ],
+  "rawFiles": [
+    {
+      "file": "chats-reply.json",
+      "sha256": "e53a9f3bf7e6b4c949fbb8a332f54156674632f6489617e32120f76b06aa912b",
+      "bytes": 1130
+    },
+    {
+      "file": "user-chats-board-chat.tap",
+      "sha256": "5dd4abfe3c05695813102085904eb0ce26e96141cd98a743f80c67432f78cd1d",
+      "bytes": 6786
+    }
+  ],
+  "tests": {
+    "command": "node --test --test-concurrency=2 app/tests/board-chat-integration.test.mjs app/tests/board-chat-refresh.test.mjs app/tests/board-chat-reviewer.test.mjs app/tests/board-chat-sequence-store.test.mjs app/tests/board-chat-local-entry.test.mjs",
+    "total": 33,
+    "pass": 33,
+    "fail": 0,
+    "skipped": 0,
+    "exitCode": 0,
+    "failedTests": []
+  },
+  "verdict": "pass",
+  "reasons": []
+}
