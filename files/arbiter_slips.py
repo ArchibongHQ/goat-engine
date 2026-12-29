@@ -281,8 +281,28 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
         "feeling_lucky"}
     best40_rows = None
     if engine_legs is not None:
+        # Admission judged before the take, lane 5996 child B,
+        # with the same parity admission the booking gate
+        # applies, so lawful removals refill in rank order.
+        # The probe leg carries confidence and implied percent
+        # exactly as the generic builder leg does.
+        admit = None
+        try:
+            import leg_parity as _parity
+        except Exception:  # noqa: BLE001 - gate module absent
+            _parity = None
+        if _parity is not None:
+            def admit(category, leg):
+                probe = {
+                    "confidence": round(
+                        float(leg["probability"]) * 100.0, 4)}
+                if isinstance(leg.get("implied_prob"),
+                              (int, float)):
+                    probe["implied_prob"] = round(
+                        float(leg["implied_prob"]) * 100.0, 4)
+                return _parity.slip_admission_ok(category, probe)
         best40_rows = best40_builder.build_best40(
-            engine_legs, final_picks)
+            engine_legs, final_picks, admit=admit)
     for definition in sorted(definitions(cfg), key=allocation_rank):
         if definition["pool_tag"] == "best40":
             # Best 40 builder slice 3, booking slice 4, Peter

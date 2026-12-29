@@ -85,6 +85,16 @@ classification with odds mismatch named, and combined refill
 census detail. Slice 1 input shape, wiring and expected return
 edge stay Muse. PR 1150 stays unmerged extraction source.
 
+Admission refill, lane 5996 child B, 29 Dec 2026: the caller
+may supply an admit predicate that judges slip admission on a
+cleaned leg before the take. Lawful removals then refill in
+rank order until forty admitted legs or the pool runs out,
+combined halves refill from their own pool, and the census
+names how many legs admission removed. The de-vigged implied
+probability travels in the allowlist so coherence can be
+judged at all. Without a predicate the ranked pool passes
+untouched, so replay of a recorded row stays exact.
+
 Pure and deterministic: no file, network or clock reads. A leg
 whose origin is unknown, whose identity is incomplete, or
 whose booking identity fault is named is excluded and counted
@@ -156,6 +166,7 @@ MAX_IDENTITY_TEXT = 256
 MAX_ODDS = 1_000_000.0
 NUMERIC_RANGES = {
     "edge": (-1.0, MAX_ODDS),
+    "implied_prob": (0.0, 1.0),
     "lower_bound_ev": (-1.0, MAX_ODDS),
     "story_strength": (-1_000_000.0, 1_000_000.0),
     "p_stats": (0.0, 1.0),
@@ -458,7 +469,12 @@ def _clean_leg(leg, engine, census):
     # clean floor stamp in arbiter_slips reads it and
     # dropping an honest value would stamp the leg below
     # floor.
-    numeric = ("edge",) + (
+    # Implied probability is the de-vigged fair chance slip
+    # admission judges coherence against, lane 5996 child B.
+    # It travels for every engine, strictly inside its range
+    # like p_stats. Dropping it made coherence read unproven
+    # and emptied three Best 40 categories on 29 Dec 2026.
+    numeric = ("edge", "implied_prob") + (
         ("story_strength", "p_stats", "delta_p")
         if engine == "oracle" else
         ("lower_bound_ev",) if engine == "arbiter" else ())
@@ -469,7 +485,8 @@ def _clean_leg(leg, engine, census):
             # Probability shaped fields sit strictly inside
             # their range, the rank gate rule for p_stats.
             inside = number is not None and (
-                low < number < high if name == "p_stats"
+                low < number < high
+                if name in ("p_stats", "implied_prob")
                 else low <= number <= high)
             if inside:
                 out[name] = number
@@ -656,6 +673,26 @@ def _row(category, legs, qualified, census, shortfall, notes):
             "leg_identities": [_identity(leg) for leg in legs]}
 
 
+def _admitted(category, ranked, admit):
+    """Ranked legs admission allows, in rank order, plus count
+    removed. Admission is judged before the take, lane 5996
+    child B, so a lawful removal refills from the next ranked
+    qualified leg instead of shipping short or empty. With no
+    predicate the ranked pool passes untouched, which keeps
+    replay of a recorded row exact. The predicate owns the
+    gate law; this builder never weakens it."""
+    if admit is None:
+        return list(ranked), 0
+    kept = [leg for leg in ranked if admit(category, leg)]
+    return kept, len(ranked) - len(kept)
+
+
+def _admission_note(removed):
+    return ("%d leg(s) removed by slip admission before the "
+            "take, refilled in rank order from the qualified "
+            "pool, never padded" % removed)
+
+
 def _shortfall(name, legs, pool_label, pool_count):
     if len(legs) >= CAP:
         return None
@@ -664,15 +701,19 @@ def _shortfall(name, legs, pool_label, pool_count):
             % (name, len(legs), pool_label, pool_count, CAP))
 
 
-def build_best40(engine_legs_by_fixture, final_picks):
+def build_best40(engine_legs_by_fixture, final_picks, admit=None):
     """Build the five Best 40 rows.
 
     Inputs: per fixture engine leg records in the slice 1
     persisted shape, each a dict with goat, oracle and
-    agreement keys, and Arbiter final signed picks. Returns a
-    dict keyed by category with legs, qualified pool count,
-    census, shortfall reason or None, notes, and the leg
-    identity set slice 4 alias binding reads.
+    agreement keys, and Arbiter final signed picks. The admit
+    predicate, when supplied, judges slip admission on a
+    cleaned leg before the take, so lawful removals refill in
+    rank order until forty admitted legs or the pool runs out,
+    lane 5996 child B. Returns a dict keyed by category with
+    legs, qualified pool count, census, shortfall reason or
+    None, notes, and the leg identity set slice 4 alias
+    binding reads.
     """
     fixtures = [row for row in _plain_rows(engine_legs_by_fixture)
                 if type(row) is dict]
@@ -702,44 +743,61 @@ def build_best40(engine_legs_by_fixture, final_picks):
     ranked_oracle = _ranked_oracle(oracle_legs, oracle_census)
 
     out = {}
-    legs = ranked_oracle[:CAP]
+    admitted_oracle, oracle_removed = _admitted(
+        "oracle_best_40", ranked_oracle, admit)
+    oracle_census["admission_removed"] = oracle_removed
+    legs = admitted_oracle[:CAP]
     notes = []
     if oracle_census["unrankable"]:
         notes.append("%d Oracle leg(s) unrankable, excluded with "
                      "the reason named, never ranked on probability"
                      % oracle_census["unrankable"])
+    if oracle_removed:
+        notes.append(_admission_note(oracle_removed))
     out["oracle_best_40"] = _row(
         "oracle_best_40",
         legs, len(ranked_oracle), dict(oracle_census),
         _shortfall("Oracle only Best 40", legs, "oracle pool",
                    len(ranked_oracle)), notes)
 
-    legs = ranked_goat[:CAP]
+    admitted_goat, goat_removed = _admitted(
+        "goat_best_40", ranked_goat, admit)
+    goat_census["admission_removed"] = goat_removed
+    legs = admitted_goat[:CAP]
     out["goat_best_40"] = _row(
         "goat_best_40",
         legs, len(ranked_goat), dict(goat_census),
         _shortfall("GOAT only Best 40", legs, "goat pool",
-                   len(ranked_goat)), [])
+                   len(ranked_goat)),
+        [_admission_note(goat_removed)] if goat_removed else [])
 
     out["oracle_goat_best_40"] = _combined(
         ranked_oracle, ranked_goat, oracle_census, goat_census,
-        duplicate_fixtures)
-    out["agreement_best_40"] = _agreement(fixtures,
-                                          duplicate_fixtures)
-    out["arbiter_best_40"] = _arbiter(final_picks)
+        duplicate_fixtures, admit=admit)
+    out["agreement_best_40"] = _agreement(
+        fixtures, duplicate_fixtures, admit=admit)
+    out["arbiter_best_40"] = _arbiter(final_picks, admit=admit)
     return out
 
 
 def _combined(ranked_oracle, ranked_goat, oracle_census,
-              goat_census, duplicate_fixtures=0):
+              goat_census, duplicate_fixtures=0, admit=None):
     """Oracle best 20 plus GOAT best 20, one leg per fixture.
 
     A shared fixture stays with the half where it ranks higher
     inside its own half. The losing half refills with its next
     best candidate that does not collide with a fixture already
     in the slip. No cross engine number is ever compared: rank
-    position inside each half is the only comparison.
+    position inside each half is the only comparison. Admission
+    is judged on each half before the take, lane 5996 child B,
+    so each half refills from its own ranked pool and never
+    from the other engine.
     """
+    oracle_pool, goat_pool = len(ranked_oracle), len(ranked_goat)
+    ranked_oracle, oracle_removed = _admitted(
+        "oracle_goat_best_40", ranked_oracle, admit)
+    ranked_goat, goat_removed = _admitted(
+        "oracle_goat_best_40", ranked_goat, admit)
     oracle_rank = {leg["event_id"]: i
                    for i, leg in enumerate(ranked_oracle)}
     goat_rank = {leg["event_id"]: i
@@ -787,8 +845,10 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
     oracle_half = fill(ranked_oracle, oracle_keeps, taken, "oracle")
     goat_half = fill(ranked_goat, goat_keeps, taken, "goat")
     legs = oracle_half + goat_half
-    census = {"oracle_pool": len(ranked_oracle),
-              "goat_pool": len(ranked_goat),
+    census = {"oracle_pool": oracle_pool,
+              "goat_pool": goat_pool,
+              "admission_removed": {"oracle": oracle_removed,
+                                    "goat": goat_removed},
               "oracle_half": len(oracle_half),
               "goat_half": len(goat_half),
               "shared_fixtures": len(
@@ -806,21 +866,23 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
     if len(oracle_half) < HALF:
         short_parts.append(
             "oracle half short: %d of %d from oracle pool %d"
-            % (len(oracle_half), HALF, len(ranked_oracle)))
+            % (len(oracle_half), HALF, oracle_pool))
     if len(goat_half) < HALF:
         short_parts.append(
             "goat half short: %d of %d from goat pool %d"
-            % (len(goat_half), HALF, len(ranked_goat)))
+            % (len(goat_half), HALF, goat_pool))
     shortfall = ("Oracle and GOAT Best 40 short: "
                  + "; ".join(short_parts)
                  + ", none padded across engines"
                  if short_parts else None)
+    removed = oracle_removed + goat_removed
     return _row("oracle_goat_best_40", legs,
-                len(ranked_oracle) + len(ranked_goat),
-                census, shortfall, [])
+                oracle_pool + goat_pool,
+                census, shortfall,
+                [_admission_note(removed)] if removed else [])
 
 
-def _agreement(fixtures, duplicate_fixtures=0):
+def _agreement(fixtures, duplicate_fixtures=0, admit=None):
     """Exact agreement only, weaker probability first."""
     census = {"exact": 0, "near_excluded": 0, "oracle_no_bet": 0,
               "goat_no_bet": 0, "unknown_origin": 0,
@@ -892,8 +954,13 @@ def _agreement(fixtures, duplicate_fixtures=0):
         return (-weaker, -mean, -_edge(leg), _kickoff(leg),
                 leg["event_id"], _identity(leg))
 
-    legs = sorted(legs, key=key)[:CAP]
+    admitted, removed = _admitted(
+        "agreement_best_40", sorted(legs, key=key), admit)
+    census["admission_removed"] = removed
+    legs = admitted[:CAP]
     notes = []
+    if removed:
+        notes.append(_admission_note(removed))
     if census["near_excluded"]:
         notes.append("%d near agreement fixture(s) excluded, "
                      "exact identity only, never padded"
@@ -905,8 +972,14 @@ def _agreement(fixtures, duplicate_fixtures=0):
                 notes)
 
 
-def _arbiter(final_picks):
-    """Arbiter final signed selections only, probability first."""
+def _arbiter(final_picks, admit=None):
+    """Arbiter final signed selections only, probability first.
+
+    Admission removes a signed final from this category only,
+    with the count named. The signed final itself is never
+    swapped, renamed or erased, and refill walks the remaining
+    signed finals in rank order.
+    """
     census = {"unknown_origin": 0, "identity_fault": 0,
               "malformed": 0, "duplicate_finals": 0,
               "chosen_engine_split": {"goat": 0, "oracle": 0}}
@@ -927,7 +1000,10 @@ def _arbiter(final_picks):
         if clean:
             legs.append(clean)
     pool = len(legs)
-    legs = _ranked_probability(legs)[:CAP]
+    admitted, removed = _admitted(
+        "arbiter_best_40", _ranked_probability(legs), admit)
+    census["admission_removed"] = removed
+    legs = admitted[:CAP]
     for leg in legs:
         chosen = leg.get("chosen_engine")
         if type(chosen) is str \
@@ -935,4 +1011,5 @@ def _arbiter(final_picks):
             census["chosen_engine_split"][chosen] += 1
     return _row("arbiter_best_40", legs, pool, census,
                 _shortfall("Arbiter Best 40", legs,
-                           "arbiter final pool", pool), [])
+                           "arbiter final pool", pool),
+                [_admission_note(removed)] if removed else [])
