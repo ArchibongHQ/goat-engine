@@ -16,13 +16,12 @@ stats story chance Oracle wrote, never mapped Arbiter confidence.
 import copy
 
 import oracle_adapter
-from oracle_native_slips import banned_direction
+from oracle_native_slips import (
+    NATIVE_CHANCE_PROVENANCE, banned_direction)
 from market_register import is_simulated_fixture
 
 SCHEMA = "oracle-native-chosen-v1"
-PROVENANCE = ("native stats story chance from imported "
-              "hfpts_stats_story.analyse_fixture via oracle_adapter; "
-              "not mapped Arbiter confidence")
+PROVENANCE = NATIVE_CHANCE_PROVENANCE
 
 
 def _fixture_id(fixture):
@@ -146,6 +145,37 @@ def produce(fixtures, now_ts, runner=None):
     }
 
 
+def _validate_population(population):
+    """Refuse any population the producer did not stamp.
+
+    Shape alone grants nothing: schema, population provenance
+    and every leg chance provenance must match the producer
+    stamps exactly. A mapped Arbiter population handed here
+    raises instead of coming out labelled native. The reason
+    is fixed text, never population content.
+    """
+    if not isinstance(population, dict) \
+            or population.get("schema") != SCHEMA \
+            or population.get("provenance") != PROVENANCE:
+        raise ValueError(
+            "native population refused: schema or provenance "
+            "is not the producer stamp")
+    for key in ("chosen", "nonsenior_chosen", "legs_all"):
+        legs = population.get(key)
+        if not isinstance(legs, list) or any(
+                not isinstance(leg, dict)
+                or leg.get("chance_provenance") != PROVENANCE
+                for leg in legs):
+            raise ValueError(
+                "native population refused: leg chance "
+                "provenance is not the producer stamp")
+    if any(leg.get("p_stats") is None
+           for leg in population["chosen"]):
+        raise ValueError(
+            "native population refused: chosen leg carries "
+            "no native chance")
+
+
 def build_artefact(population, generation_id=None):
     """Native categories artefact for one board generation.
 
@@ -157,7 +187,7 @@ def build_artefact(population, generation_id=None):
     belong to the booking caller, not board generation.
     """
     import oracle_native_slips
-    population = population or {}
+    _validate_population(population)
     entries = oracle_native_slips.build_native_categories(
         population.get("chosen") or [],
         live_stories=population.get("live_stories") or [],

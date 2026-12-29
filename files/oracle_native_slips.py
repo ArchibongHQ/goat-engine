@@ -47,6 +47,15 @@ from tools.hfpts_stats_story import (  # noqa: E402
     DEFAULT_BAND, DEFAULT_STATS, STORIES, in_band)
 from market_register import is_simulated_fixture  # noqa: E402
 
+# The one exact native chance provenance stamp. Producer legs
+# carry it, and native labelling below accepts this string only.
+# Any other truthy string keeps mapped labelling, so a caller
+# cannot launder mapped Arbiter confidence by naming it native.
+NATIVE_CHANCE_PROVENANCE = (
+    "native stats story chance from imported "
+    "hfpts_stats_story.analyse_fixture via oracle_adapter; "
+    "not mapped Arbiter confidence")
+
 # Display names as printed on the external Oracle board of
 # 25 Dec 2026, beside the imported kind keys.
 DISPLAY = {
@@ -670,12 +679,23 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             "%d fixture(s) in this category repeat across native "
             "categories; repetition is printed, never hidden"
             % len(repeated) if repeated else None)
+    # Native labelling needs the exact producer stamp and the
+    # same stamp on every population leg. A truthy string, or
+    # the exact string beside mapped legs, stays mapped.
+    population_legs = (list(chosen) + list(nonsenior_all)
+                       + list(legs_all or []))
+    native_population = (
+        population_provenance == NATIVE_CHANCE_PROVENANCE
+        and all(isinstance(leg, dict)
+                and leg.get("chance_provenance")
+                == NATIVE_CHANCE_PROVENANCE
+                for leg in population_legs))
     for entry in entries:
         entry["ruling_source"] = ruling_source
         entry["cfg_override_keys"] = list(cfg_override_keys)
         entry["print_population"] = True
-        if population_provenance:
-            entry["chance_provenance"] = population_provenance
+        if native_population:
+            entry["chance_provenance"] = NATIVE_CHANCE_PROVENANCE
             entry["print_population_reason"] = (
                 "native chosen population from imported Oracle; "
                 "chance is native stats story chance, not mapped "

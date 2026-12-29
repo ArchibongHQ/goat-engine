@@ -6919,8 +6919,12 @@ def _write_oracle_native_held_artefact(verdicts_sorted,
         except Exception as exc:  # noqa: BLE001 - named fallback
             artefact = oracle_native_slips.build_held_artefact(
                 verdicts_sorted, generation_id=generation_id)
+            # Exception text can carry paths, payload fragments
+            # or credential material. The artefact names the
+            # class and a fixed reason only.
             artefact["native_producer_error"] = (
-                "%s: %s" % (type(exc).__name__, exc))[:500]
+                "%s: native producer failed; detail in local "
+                "logs only" % type(exc).__name__)
             artefact["status"] = (
                 "native producer failed, held mapped artefact; "
                 "mapped rows print only under decision A7")
