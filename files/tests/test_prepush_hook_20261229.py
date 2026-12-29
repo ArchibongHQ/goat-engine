@@ -75,6 +75,16 @@ class PrepushHookTest(unittest.TestCase):
         self.assertEqual(modules, ["test_prepush_hook_20261229"])
         self.assertEqual(unmapped, [])
 
+    def test_false_mapping_and_multi_ref_refuse(self):
+        modules, unmapped = hook.map_python_tests(
+            ["files/book.py"], ["files/tests/test_booking.py"])
+        self.assertEqual(modules, [])
+        self.assertEqual(unmapped, ["files/book.py"])
+        self.assertEqual(hook.main(
+            ["origin/main"],
+            stdin_text="r a r b\nr c r d\n"), 2)
+        self.assertFalse(hook.is_docs_only(["files/tests/fixture.md"]))
+
     def test_bad_base_fails_closed(self):
         import subprocess
         with mock.patch.object(
