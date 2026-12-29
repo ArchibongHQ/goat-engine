@@ -14,6 +14,12 @@ const NOW = Date.parse('2026-12-29T12:00:00Z');
 const ownerSession = (steppedUpAt) => ({
   account: { id: 'local-owner', role: 'owner' }, steppedUpAt,
 });
+const bindings = {
+  expected_bundle: {
+    bundle_date: '2026-12-29', generation_id: 'g1', source_id: 's1',
+  },
+  expected_board: { board_date: '2026-12-29', source_id: 's1' },
+};
 
 test('manifest entry is owner only with step-up', () => {
   const route = ROUTES.find((r) => r.path === CLOSEOUT_ROUTE.path);
@@ -65,7 +71,7 @@ test('non-owner and stale step-up are refused before any verdict', async () => {
 
 test('owner closeout names unregistered artefacts, spend false', async () => {
   const r = await runOwnerCloseout({
-    session: ownerSession(NOW), nowMs: NOW, admin: {}, body: {},
+    session: ownerSession(NOW), nowMs: NOW, admin: {}, body: bindings,
   });
   assert.equal(r.status, 200);
   assert.equal(r.body.ready, false);
@@ -146,4 +152,49 @@ test('live route: anon 401, admin 403, owner needs step-up', async () => {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('malformed body and incomplete bindings refuse by name', async () => {
+  assert.deepEqual(parseCloseoutRequest([]),
+    { ok: false, error: 'closeout_body_invalid', refused: ['body'] });
+  assert.deepEqual(parseCloseoutRequest('x').error, 'closeout_body_invalid');
+  const partial = parseCloseoutRequest({
+    expected_bundle: { bundle_date: '2026-12-29' },
+    expected_board: { board_date: '2026-12-29', source_id: '  ' },
+  });
+  assert.equal(partial.ok, false);
+  assert.equal(partial.error, 'closeout_bindings_incomplete');
+  assert.deepEqual(partial.missing, [
+    'expected_bundle.generation_id', 'expected_bundle.source_id',
+    'expected_board.source_id',
+  ]);
+  const r = await runOwnerCloseout({
+    session: ownerSession(NOW), nowMs: NOW, admin: {}, body: {},
+  });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error, 'closeout_bindings_incomplete');
+});
+
+test('future step-up refuses and throwing loader names surface', async () => {
+  const future = await runOwnerCloseout({
+    session: ownerSession(NOW + 60000), nowMs: NOW, body: bindings,
+  });
+  assert.equal(future.status, 403);
+  assert.equal(future.body.error, 'step_up_required');
+  // A throwing loader must not propagate: the verdict returns with
+  // the loader named failed, ready and spend false, so the server
+  // audit entry for the run is still written by the handler.
+  const r = await runOwnerCloseout({
+    session: ownerSession(NOW), nowMs: NOW, admin: {}, body: bindings,
+    loadChatsBundle: () => { throw new Error('loader down'); },
+    loadDashboardBoard: async () => { throw new Error('board down'); },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, false);
+  assert.equal(r.body.ready, false);
+  assert.equal(r.body.spend_allowed, false);
+  assert.equal(r.body.loaders.chats_bundle, 'failed');
+  assert.equal(r.body.loaders.dashboard_board, 'failed');
+  assert.ok(r.body.missing.user_chats.length > 0);
+  assert.ok(r.body.missing.user_dashboard.length > 0);
 });

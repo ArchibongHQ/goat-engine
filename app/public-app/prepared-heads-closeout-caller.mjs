@@ -97,7 +97,7 @@ export async function combinedCloseoutPreparedHeads({
     user_chats: chatsObserved.source,
   }, { owner_spend_approval: ownerSpendApproval === true });
   return {
-    ok: verdict.ready,
+    ok: verdict.ready === true,
     ready: verdict.ready,
     spend_allowed: verdict.spend_allowed,
     surfaces: verdict.surfaces,
