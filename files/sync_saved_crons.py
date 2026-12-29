@@ -15,8 +15,11 @@ canonical schedule and expected enabled state, with a named
 owner, reason and review date; repo-only history is accepted
 only while disabled. Expired, unlisted, malformed, duplicate-key
 or identity-mismatched entries refuse as before, as does any
-frontmatter with a duplicated top-level or schedule key, and any
-repo and saved pair whose enabled states differ.
+frontmatter with a duplicated top-level or schedule key, any
+frontmatter whose keys are not plain canonical spelling (quoted,
+explicit, tagged, anchored, escaped or case-variant identity
+keys read as absent here while another YAML reader acts on
+them), and any repo and saved pair whose enabled states differ.
 Flat and nested schedule frontmatter canonicalise to the same key
 only when kind, time, timezone, interval and anchor all match.
 The main pipeline body must carry
@@ -106,6 +109,59 @@ def _duplicate_keys(frontmatter):
                 # An explicit key value line keeps the block open.
                 in_schedule = False
     return sorted(duplicates)
+
+
+IDENTITY_KEYS = ("enabled", "id", "name", "schedule", "timezone")
+SCHEDULE_KEYS = ("kind", "time", "timezone", "every", "dow", "at")
+
+
+def _noncanonical_keys(frontmatter):
+    """Frontmatter key lines that are not plain canonical spelling.
+
+    This reader only sees plain ``key:`` lines. A quoted, explicit
+    ``? key``, tagged, anchored, unicode-escaped or case-variant
+    identity key therefore reads as absent, and the same spelling
+    on both sides compares equal (None against None) even when
+    the live enabled state, id or schedule differs. Another YAML
+    reader acts on that differing state, so any key line that is
+    not plain canonical spelling refuses instead of being read
+    partially. Nested schedule lines get the same rule, as does
+    an identity key indented outside the schedule block, where a
+    uniformly indented mapping would hide it the same way.
+    """
+    bad = set()
+    in_schedule = False
+    for line in (frontmatter or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped == "---" \
+                or stripped.startswith("#"):
+            continue
+        top = re.match(r"^([A-Za-z0-9_-]+):", line)
+        if top:
+            key = top.group(1)
+            if key.lower() in IDENTITY_KEYS \
+                    and key not in IDENTITY_KEYS:
+                bad.add(key)
+            in_schedule = key == "schedule"
+            continue
+        if not line[0].isspace():
+            # Quoted, explicit, tagged, anchored, escaped, flow
+            # mapping or any other non-plain top-level key line.
+            bad.add(stripped.split(":", 1)[0].strip())
+            in_schedule = False
+            continue
+        nested = re.match(r"^\s+([A-Za-z0-9_-]+):", line)
+        if in_schedule:
+            if not nested:
+                bad.add("schedule." + stripped.split(":", 1)[0]
+                        .strip())
+            elif nested.group(1).lower() in SCHEDULE_KEYS \
+                    and nested.group(1) not in SCHEDULE_KEYS:
+                bad.add("schedule." + nested.group(1))
+        elif re.search(r"\b(%s)\b\s*:" % "|".join(IDENTITY_KEYS),
+                       stripped, re.IGNORECASE):
+            bad.add(stripped.split(":", 1)[0].strip())
+    return sorted(bad)
 
 
 def _normalise_time(value):
@@ -393,6 +449,8 @@ def plan_sync(repo_crons, saved_crons, today=None):
                 row["repo_schedule"] = _schedule_key(repo_fm)
                 row["repo_duplicate_keys"] = _duplicate_keys(
                     repo_fm)
+                row["repo_noncanonical_keys"] = \
+                    _noncanonical_keys(repo_fm)
                 row["missing_required_steps"] = missing_required_steps(
                     name, repo_body)
                 row["required_step_order_errors"] = \
@@ -401,6 +459,9 @@ def plan_sync(repo_crons, saved_crons, today=None):
                 row["action"] = "refuse-unparseable-repo"
             elif row["repo_duplicate_keys"]:
                 row["action"] = "refuse-duplicate-frontmatter-repo"
+            elif row["repo_noncanonical_keys"]:
+                row["action"] = \
+                    "refuse-noncanonical-frontmatter-repo"
             elif not os.path.isfile(saved_path):
                 row["action"] = (
                     "accepted-repo-only"
@@ -419,6 +480,8 @@ def plan_sync(repo_crons, saved_crons, today=None):
                     row["saved_schedule"] = _schedule_key(saved_fm)
                     row["saved_duplicate_keys"] = _duplicate_keys(
                         saved_fm)
+                    row["saved_noncanonical_keys"] = \
+                        _noncanonical_keys(saved_fm)
                     row["saved_missing_required_steps"] = \
                         missing_required_steps(name, saved_body)
                 if saved_body is None:
@@ -426,6 +489,9 @@ def plan_sync(repo_crons, saved_crons, today=None):
                 elif row["saved_duplicate_keys"]:
                     row["action"] = \
                         "refuse-duplicate-frontmatter-saved"
+                elif row["saved_noncanonical_keys"]:
+                    row["action"] = \
+                        "refuse-noncanonical-frontmatter-saved"
                 elif _identity_mismatch(repo_fm, saved_fm):
                     row["action"] = "refuse-name-mismatch"
                     row["mismatch_field"] = _identity_mismatch(
@@ -475,7 +541,10 @@ def plan_sync(repo_crons, saved_crons, today=None):
                 row["saved_schedule"] = _schedule_key(saved_fm)
                 row["saved_duplicate_keys"] = _duplicate_keys(
                     saved_fm)
+                row["saved_noncanonical_keys"] = \
+                    _noncanonical_keys(saved_fm)
                 if not row["saved_duplicate_keys"] and \
+                        not row["saved_noncanonical_keys"] and \
                         _allowlist_accepts(
                             row, "saved-only",
                             row.get("saved_enabled"), entries,

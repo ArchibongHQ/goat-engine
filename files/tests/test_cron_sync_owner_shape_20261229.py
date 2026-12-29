@@ -292,5 +292,85 @@ class DuplicateAndBindingTest(unittest.TestCase):
                                  "refuse-enabled-mismatch")
 
 
+class NoncanonicalIdentityTest(unittest.TestCase):
+    """Identity keys in any spelling but plain canonical refuse.
+
+    A single alternate spelling on both sides reads as None on
+    both sides in a plain reader, so differing live state would
+    compare equal and report in-sync. Fail closed instead.
+    """
+
+    PATH = DuplicateAndBindingTest.PATH
+
+    def _action(self, repo_text, saved_text, allowlist=""):
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, repo_text, saved_text,
+                                   allowlist)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            return plan[0]["action"]
+
+    def test_both_sides_alternate_enabled_refuses(self):
+        for spelling in ('"enabled"', "'enabled'", "enabled ",
+                         "? enabled\n"):
+            with self.subTest(spelling=spelling):
+                repo_text = FLAT_OWNER.replace(
+                    "enabled: true", spelling + ": false")
+                saved_text = NESTED_OWNER.replace(
+                    "enabled: true", spelling + ": true")
+                action = self._action(repo_text, saved_text)
+                self.assertTrue(action.startswith("refuse-"),
+                                action)
+
+    def test_both_sides_alternate_id_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            '"id": job-a')
+        saved_text = NESTED_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            '"id": job-b')
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_both_sides_alternate_schedule_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "schedule: daily@00:05:00",
+            '"schedule": daily@00:05:00')
+        saved_text = NESTED_OWNER.replace(
+            "schedule:\n", '"schedule":\n').replace(
+                "00:05:00", "00:06:00")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_both_sides_alternate_nested_time_refuses(self):
+        repo_text = NESTED_OWNER.replace(
+            "  time: 00:05:00", '  "time": 00:05:00')
+        saved_text = NESTED_OWNER.replace(
+            "  time: 00:05:00", '  "time": 00:06:00')
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_case_variant_identity_key_refuses(self):
+        repo_text = FLAT_OWNER.replace("enabled: true",
+                                       "Enabled: false")
+        saved_text = NESTED_OWNER.replace("enabled: true",
+                                          "Enabled: true")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_exotic_duplicate_enabled_spellings_refuse(self):
+        for spelling in (r'"\u0065nabled": true',
+                         "!!str enabled: true",
+                         "&a enabled: true"):
+            with self.subTest(spelling=spelling):
+                repo_text = FLAT_OWNER.replace(
+                    "enabled: true",
+                    "enabled: false\n" + spelling)
+                action = self._action(
+                    repo_text, None,
+                    _allowlist("repo-only", self.PATH, "false"))
+                self.assertTrue(action.startswith("refuse-"),
+                                action)
+
+
 if __name__ == "__main__":
     unittest.main()
