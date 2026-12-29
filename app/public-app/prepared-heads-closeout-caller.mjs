@@ -46,9 +46,30 @@ export async function combinedCloseoutPreparedHeads({
   frontendOptions = {}, backendOptions = {},
   ownerSpendApproval = false,
 } = {}) {
-  const adminSource = adminPreparedSource(admin);
-  const chatsObserved = await observeChatsSource(chats);
-  const dashboardObserved = observeDashboardSource(dashboard);
+  // Every surface observer fails closed by name. A throw inside
+  // the chats or dashboard observer names that surface missing
+  // through an empty source, never rejects the combined call.
+  const observeSurface = async (run, bindingKey) => {
+    try {
+      const observed = obj(await run());
+      return {
+        source: obj(observed.source),
+        checks: obj(observed.checks),
+        [bindingKey]: observed[bindingKey] ?? null,
+      };
+    } catch {
+      return {
+        source: {}, checks: { observer: 'failed' }, [bindingKey]: null,
+      };
+    }
+  };
+  const adminSource = await observeSurface(
+    () => ({ source: adminPreparedSource(admin) }), 'admin_binding')
+    .then((r) => r.source);
+  const chatsObserved = await observeSurface(
+    () => observeChatsSource(chats), 'bundle_binding');
+  const dashboardObserved = await observeSurface(
+    () => observeDashboardSource(dashboard), 'board_binding');
   const frontendObserved = await observeInjected(
     observeFrontend, frontendOptions);
   const backendObserved = await observeInjected(
@@ -61,7 +82,7 @@ export async function combinedCloseoutPreparedHeads({
     user_chats: chatsObserved.source,
   }, { owner_spend_approval: ownerSpendApproval === true });
   return {
-    ok: true,
+    ok: verdict.ready === true,
     ready: verdict.ready,
     spend_allowed: verdict.spend_allowed,
     surfaces: verdict.surfaces,

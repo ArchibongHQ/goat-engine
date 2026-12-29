@@ -33,7 +33,10 @@ const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 // field the route does not accept, so an echoed artefact or a spend
 // approval attempt is visible instead of silently ignored.
 export function parseCloseoutRequest(body) {
-  const input = obj(body) || {};
+  const input = obj(body);
+  if (!input) {
+    return { ok: false, error: 'closeout_body_invalid', refused: ['body'] };
+  }
   const refused = Object.keys(input)
     .filter((key) => !['expected_bundle', 'expected_board'].includes(key));
   const bundle = obj(input.expected_bundle) || {};
@@ -50,6 +53,20 @@ export function parseCloseoutRequest(body) {
   }
   if (refused.length) {
     return { ok: false, error: 'closeout_fields_refused', refused };
+  }
+  // Bindings must be complete and named. A missing or malformed
+  // field refuses by name instead of coercing to null, so a run
+  // never judges against a binding nobody actually supplied. The
+  // operator record must still name where each binding came from;
+  // this route cannot prove it was not echoed from an artefact.
+  const missing = [];
+  if (!text(bundle.bundle_date)) missing.push('expected_bundle.bundle_date');
+  if (!text(bundle.generation_id)) missing.push('expected_bundle.generation_id');
+  if (!text(bundle.source_id)) missing.push('expected_bundle.source_id');
+  if (!text(board.board_date)) missing.push('expected_board.board_date');
+  if (!text(board.source_id)) missing.push('expected_board.source_id');
+  if (missing.length) {
+    return { ok: false, error: 'closeout_bindings_incomplete', missing };
   }
   return {
     ok: true,
@@ -86,8 +103,10 @@ export async function runOwnerCloseout({
       body: { ok: false, error: 'owner_only', need: 'owner', have: session.account.role },
     };
   }
-  if (!session.steppedUpAt
-    || nowMs - session.steppedUpAt > CLOSEOUT_STEP_UP_WINDOW_MS) {
+  const stepUpAgeMs = typeof session.steppedUpAt === 'number'
+    ? nowMs - session.steppedUpAt : null;
+  if (stepUpAgeMs === null || stepUpAgeMs < 0
+    || stepUpAgeMs > CLOSEOUT_STEP_UP_WINDOW_MS) {
     return {
       status: 403,
       body: {
@@ -100,11 +119,25 @@ export async function runOwnerCloseout({
   if (!parsed.ok) {
     return { status: 422, body: parsed };
   }
-  const bundle = typeof loadChatsBundle === 'function'
-    ? await loadChatsBundle() : null;
-  const board = typeof loadDashboardBoard === 'function'
-    ? await loadDashboardBoard() : null;
-  const verdict = await combinedCloseoutPreparedHeads({
+  // A throwing loader names its surface missing by status instead
+  // of propagating, so the caller still gets a verdict and the
+  // server audit entry for the run is still written.
+  const load = async (loader) => {
+    if (typeof loader !== 'function') return { value: null, status: 'missing' };
+    try {
+      const value = await loader();
+      return { value: value || null, status: value ? 'loaded' : 'missing' };
+    } catch {
+      return { value: null, status: 'failed' };
+    }
+  };
+  const chatsLoad = await load(loadChatsBundle);
+  const boardLoad = await load(loadDashboardBoard);
+  const bundle = chatsLoad.value;
+  const board = boardLoad.value;
+  let verdict;
+  try {
+    verdict = await combinedCloseoutPreparedHeads({
     admin,
     chats: {
       bundle, expected_bundle: parsed.expectedBundle, now: () => nowMs,
@@ -116,15 +149,25 @@ export async function runOwnerCloseout({
     backendOptions,
     // Never from the request. A recorded owner approval record is
     // the only spend gate, and this route does not read one yet.
-    ownerSpendApproval: false,
-  });
+      ownerSpendApproval: false,
+    });
+  } catch {
+    verdict = {
+      ready: false, spend_allowed: false,
+      missing: { closeout: ['combined_closeout_failed'] },
+      observers: { frontend: 'failed', backend: 'failed' },
+    };
+  }
   return {
     status: 200,
     body: {
       ...verdict,
+      // ok mirrors readiness so a careless consumer cannot read a
+      // not-ready verdict as success.
+      ok: verdict.ready === true,
       loaders: {
-        chats_bundle: bundle ? 'loaded' : 'missing',
-        dashboard_board: board ? 'loaded' : 'missing',
+        chats_bundle: chatsLoad.status,
+        dashboard_board: boardLoad.status,
       },
     },
   };
