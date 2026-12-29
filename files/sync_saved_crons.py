@@ -81,23 +81,29 @@ def _duplicate_keys(frontmatter):
     seen = set()
     duplicates = set()
     in_schedule = False
+    # Plain, single or double quoted, space before colon and
+    # explicit "? key" spellings are the same YAML key.
+    key_pattern = (
+        r"(?:\?\s+[\"']?([A-Za-z0-9_-]+)[\"']?\s*(?::|$)"
+        r"|[\"']?([A-Za-z0-9_-]+)[\"']?\s*:)")
     for line in (frontmatter or "").splitlines():
-        top = re.match(r"^([A-Za-z0-9_-]+):", line)
+        top = re.match(r"^" + key_pattern, line)
         if top:
-            key = top.group(1)
+            key = top.group(1) or top.group(2)
             if key in seen:
                 duplicates.add(key)
             seen.add(key)
             in_schedule = key == "schedule"
             continue
         if in_schedule:
-            nested = re.match(r"^\s+([A-Za-z0-9_-]+):", line)
+            nested = re.match(r"^\s+" + key_pattern, line)
             if nested:
-                key = "schedule." + nested.group(1)
+                key = "schedule." + (nested.group(1) or nested.group(2))
                 if key in seen:
                     duplicates.add(key)
                 seen.add(key)
-            elif line.strip():
+            elif line.strip() and not re.match(r"^\s*:", line):
+                # An explicit key value line keeps the block open.
                 in_schedule = False
     return sorted(duplicates)
 

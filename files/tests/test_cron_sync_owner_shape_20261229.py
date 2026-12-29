@@ -186,6 +186,42 @@ class DuplicateAndBindingTest(unittest.TestCase):
                 plan[0]["action"].startswith("refuse-"),
                 plan[0]["action"])
 
+    def test_duplicate_enabled_yaml_spellings_refuse(self):
+        for spelling in ('"enabled": true', "'enabled': true",
+                         "enabled : true", "? enabled\n: true"):
+            with self.subTest(spelling=spelling):
+                repo_text = FLAT_OWNER.replace(
+                    "enabled: true",
+                    "enabled: false\n" + spelling)
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, repo_text, None,
+                        _allowlist("repo-only", self.PATH,
+                                   "false"))
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertTrue(
+                        plan[0]["action"].startswith("refuse-"),
+                        plan[0]["action"])
+
+    def test_duplicate_schedule_yaml_spellings_refuse(self):
+        for spelling in ('  "time": 00:06:00',
+                         "  'time': 00:06:00",
+                         "  time : 00:06:00",
+                         "  ? time\n  : 00:06:00"):
+            with self.subTest(spelling=spelling):
+                saved_text = NESTED_OWNER.replace(
+                    "  time: 00:05:00",
+                    "  time: 00:05:00\n" + spelling)
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, saved_text=saved_text)
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertTrue(
+                        plan[0]["action"].startswith("refuse-"),
+                        plan[0]["action"])
+
     def test_duplicate_schedule_key_refuses_both_sides(self):
         saved_text = NESTED_OWNER.replace(
             "  time: 00:05:00",
