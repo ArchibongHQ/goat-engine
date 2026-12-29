@@ -30,8 +30,6 @@ for three_odds and three_odds_enhanced (paired comparison, same
 guard). Scoring by leg count lives here so the scorecard can prove
 whether fewer legs really hit more often.
 """
-import itertools
-
 DEFAULTS = {
     "target": 3.0,
     "ceiling": 4.0,
@@ -243,9 +241,11 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             continue
         eid = str(leg["eventId"])
         if eid in seen:
+            # A second priced option for one fixture stays in the
+            # clean pool as an alternative, never combined with
+            # itself, and still counts as a duplicate fixture.
             rejected["duplicate_fixture"] = \
                 rejected.get("duplicate_fixture", 0) + 1
-            continue
         seen.add(eid)
         entry = dict(leg)
         entry["_opt_odds"] = float(
@@ -261,32 +261,77 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                                 -leg["_opt_score"],
                                 str(leg.get("kickoff_wat") or ""),
                                 str(leg["eventId"])))
-    search = clean[: int(cfg["search_pool"])]
+    # Search the whole admitted clean pool, never a truncated
+    # search_pool prefix. Qualification is by exact band and
+    # joint floor, not by where a leg ranks.
+    search = clean
     target, ceiling = float(cfg["target"]), float(cfg["ceiling"])
     cap = min(int(cfg["cap"]), 5)
     min_legs = max(2, int(cfg["min_legs"]))
+    joint_floor = float(cfg["joint_floor"])
+    fifth_key = cfg["fifth_key"]
+    fifth_min = float(cfg["fifth_min"])
+    n = len(search)
+    # Suffix upper bound: product of the top k odds from index i on.
+    suffix_top = [None] * (n + 1)
+    for i in range(n + 1):
+        top = sorted((row["_opt_odds"] for row in search[i:]),
+                     reverse=True)[:cap]
+        prods = [1.0]
+        for odds in top:
+            prods.append(prods[-1] * odds)
+        suffix_top[i] = prods
     best = None
-    best_below = None
-    for size in range(min_legs, cap + 1):
-        for combo in itertools.combinations(search, size):
-            if size == 5:
-                fifth = min(
-                    (_pct(leg, cfg["fifth_key"]) or 0.0)
-                    for leg in combo)
-                if fifth < float(cfg["fifth_min"]):
-                    continue
-            stats = _combo_stats(combo, cfg, agreement)
-            prod = stats["product"]
-            if prod >= ceiling:
+    best_in_band = None
+    chosen_legs = []
+    used_events = set()
+
+    def visit(start, prod, size, min_fifth):
+        nonlocal best, best_in_band
+        if start >= n or size >= cap:
+            return
+        for idx in range(start, n):
+            leg = search[idx]
+            eid = str(leg["eventId"])
+            if eid in used_events:
                 continue
-            key = (stats["joint_c_hat"], -size,
-                   -abs(prod - target), stats["agreement"],
-                   -stats["priority_sum"], stats["score_sum"])
-            if prod >= target:
-                if best is None or key > best[0]:
+            new_prod = prod * leg["_opt_odds"]
+            if new_prod >= ceiling:
+                continue
+            new_size = size + 1
+            if new_size > cap:
+                return
+            pct = _pct(leg, fifth_key)
+            if pct is None:
+                pct = 0.0
+            new_min_fifth = pct if size == 0 else min(min_fifth, pct)
+            if new_size == 5 and new_min_fifth < fifth_min:
+                continue
+            chosen_legs.append(leg)
+            used_events.add(eid)
+            if new_size >= min_legs and new_prod >= target:
+                stats = _combo_stats(chosen_legs, cfg, agreement)
+                key = (stats["joint_c_hat"], -new_size,
+                       -abs(new_prod - target), stats["agreement"],
+                       -stats["priority_sum"], stats["score_sum"])
+                if best_in_band is None or key > best_in_band[0]:
+                    best_in_band = (key, stats)
+                if stats["joint"] >= joint_floor and (
+                        best is None or key > best[0]):
                     best = (key, stats)
-            elif best_below is None or key > best_below[0]:
-                best_below = (key, stats)
+                # Adding any leg strictly lowers joint_c_hat, so no
+                # extension of an in-band combination can win.
+            elif new_size < cap:
+                remaining = cap - new_size
+                tops = suffix_top[idx + 1]
+                bound = new_prod * tops[min(remaining,
+                                            len(tops) - 1)]
+                if new_size < min_legs or bound >= target:
+                    visit(idx + 1, new_prod, new_size, new_min_fifth)
+            used_events.remove(eid)
+            chosen_legs.pop()
+
+    visit(0, 1.0, 0, 100.0)
     notes = []
     if rejected:
         notes.append(
@@ -295,19 +340,21 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             % (sum(rejected.values()),
                ", ".join("%s=%d" % item
                          for item in sorted(rejected.items()))))
-    chosen = best[1] if best else None
+    chosen = None
     failed = []
-    if chosen is None:
+    if best is not None:
+        chosen = best[1]
+    elif best_in_band is not None:
+        chosen = best_in_band[1]
+        failed.append(
+            "weak day skipped: best joint %.1f%% below %.0f%% floor; "
+            "no code" % (chosen["joint"] * 100.0,
+                         joint_floor * 100.0))
+    else:
         failed.append(
             "band unreachable: no clean %d to %d leg combination "
             "reaches %.2f inside [%.2f, %.2f); skip day, no code, "
             "never padded" % (min_legs, cap, target, target, ceiling))
-        chosen = best_below[1] if best_below else None
-    elif chosen["joint"] < float(cfg["joint_floor"]):
-        failed.append(
-            "weak day skipped: best joint %.1f%% below %.0f%% floor; "
-            "no code" % (chosen["joint"] * 100.0,
-                         float(cfg["joint_floor"]) * 100.0))
     if chosen is None:
         return {"legs": [], "would_be": [], "product": None,
                 "book": False, "joint": None, "joint_c_hat": None,

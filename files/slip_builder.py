@@ -6979,7 +6979,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             ranked, _excluded, reasons, build,
             qualified=qualified,
             parity_checked=_parity is not None))
-    if lawful_pool_sink is not None and cat["name"] == "three_odds":
+    if lawful_pool_sink is not None and cat["name"] in (
+            "three_odds", "three_odds_enhanced"):
         # Freeze the admitted Tier 1 pool before ranking choices
         # or allocation. The empty-majority gate
         # recomputes Three Odds feasibility from this record and
@@ -10444,6 +10445,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
              "confidence": _num(leg.get("confidence"))}
             for leg in _pool if isinstance(leg, dict)]
     _tier1_lawful_pool = []
+    _tier1_lawful_pool_enhanced = []
 
     # F-260 (10 Dec 2026): the Overnight slip is a RECORD of the
     # already-booked early-pass code, not a fresh build — resolve the
@@ -10858,9 +10860,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     sharp_missing_reason=sharp_missing_reason,
                     sharp_include_raw_close=sharp_include_raw_close,
                     run_dir=run_dir,
-                    lawful_pool_sink=(_tier1_lawful_pool
-                                      if name == "three_odds"
-                                      else None),
+                    lawful_pool_sink=(
+                        _tier1_lawful_pool
+                        if name == "three_odds"
+                        else (_tier1_lawful_pool_enhanced
+                              if name == "three_odds_enhanced"
+                              else None)),
                     tier1_proof_sink=_tier1_proof)
                 _record(name, legs, qualified, shortfall, notes)
                 if _tier1_proof:
@@ -10933,6 +10938,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
     _lawful_core_pool["three_odds"] = list(_tier1_lawful_pool)
+    _lawful_core_pool["three_odds_enhanced"] = list(
+        _tier1_lawful_pool_enhanced)
     _gate_record = _empty_gate.frozen_record(
         board_type, len(eligible), _lawful_core_pool)
     for _info in out.values():
