@@ -40,6 +40,10 @@ def cron_text(body, enabled="true", name="daily-oracle-pipeline"):
 
 
 FULL_BODY = (
+    "CORRECTED GATE enrichment must run for every acquired "
+    "fixture, analysis proceeds with whatever data was acquired, "
+    "Not publicly available at weight zero, named gaps, not "
+    "blockers, Never claim pending zero or consumed\n"
     "ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
     "ENRICHMENT REFRESH enrichment_v2.json "
     "restored_endpoint_context restored_decision_signal\n"
