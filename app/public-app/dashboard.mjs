@@ -4,7 +4,7 @@
 // by entitlement. Feeling Lucky is WhatsApp only, never served here.
 // No invented picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
-import { getTierPolicy } from '../backend/chat-tiers/index.js';
+import { getTierPolicy, normalizeTier } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
 import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
@@ -80,7 +80,17 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const user = findUser(userId);
       if (!user) return null;
       const entitlement = payments.entitlementFor(userId);
-      const tier = entitlement ? entitlement.tier : 'free-trial';
+      // Allowlist, never throw: a corrupt, renamed or non-string
+      // entitlement tier falls to the free summary, named
+      // unknown_tier on the featured surface below, matching the
+      // boardForTier fence. A recognised alias resolves to its
+      // canonical tier id, so paid aliases keep paid access.
+      let tier = 'free-trial';
+      let unknownTier = false;
+      if (entitlement) {
+        try { tier = normalizeTier(entitlement.tier); }
+        catch { unknownTier = true; }
+      }
       const policy = getTierPolicy(tier);
       const usage = usageFor(userId);
       // One source for Telegram state: the link row. Profile and
@@ -105,9 +115,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         ? board.featured12.reason : null;
       const featured12 = !board || board.status !== 'published'
         ? emptyFeatured12(namedReason || 'no_board_published')
-        : !paidTier
-          ? emptyFeatured12('free_trial_summary')
-          : cleanFeatured12(board.featured12);
+        : unknownTier
+          ? emptyFeatured12('unknown_tier')
+          : !paidTier
+            ? emptyFeatured12('free_trial_summary')
+            : cleanFeatured12(board.featured12);
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
