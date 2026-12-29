@@ -144,3 +144,54 @@ def produce(fixtures, now_ts, runner=None):
         "provenance": PROVENANCE,
         "booking": "none; producer never books",
     }
+
+
+def build_artefact(population, generation_id=None):
+    """Native categories artefact for one board generation.
+
+    Categories are built by the imported native builders from
+    the producer population verbatim. The generation stamp is
+    carried exactly as supplied, never invented or normalised:
+    a missing stamp stays missing so the booking caller holds.
+    Booking stays off in the artefact; journal and reload proof
+    belong to the booking caller, not board generation.
+    """
+    import oracle_native_slips
+    population = population or {}
+    entries = oracle_native_slips.build_native_categories(
+        population.get("chosen") or [],
+        live_stories=population.get("live_stories") or [],
+        legs_all=population.get("legs_all") or [],
+        nonsenior_chosen=population.get("nonsenior_chosen") or [],
+        population_provenance=PROVENANCE)
+    for entry in entries:
+        entry["booked_surface"] = False
+        entry["booking_eligible"] = False
+        entry["held_status"] = (
+            "native artefact prints only; booking needs its own "
+            "journal and reload path")
+    chosen_ids = {str(c.get("eventId"))
+                  for c in population.get("chosen") or []}
+    covered_ids = {str(leg.get("eventId"))
+                   for entry in entries
+                   if entry.get("category") != "TOP39_PRICE_ONLY"
+                   for leg in entry.get("legs") or []}
+    return {
+        "schema": "oracle-native-categories-v1",
+        "generation_id": generation_id,
+        "status": ("native Oracle categories from imported chosen "
+                   "population, printed not booked; generation "
+                   "stamp exact, booking caller decides"),
+        "population_provenance": PROVENANCE,
+        "chance_provenance": PROVENANCE,
+        "booked_surface": False,
+        "booking_eligible": False,
+        "categories": entries,
+        "census": population.get("census") or {},
+        "excluded": population.get("excluded") or [],
+        "no_pick": population.get("no_pick") or [],
+        "live_stories": population.get("live_stories") or [],
+        "chosen_fixtures": len(chosen_ids),
+        "covered_fixtures": len(chosen_ids & covered_ids),
+        "uncovered_fixtures": sorted(chosen_ids - covered_ids),
+    }
