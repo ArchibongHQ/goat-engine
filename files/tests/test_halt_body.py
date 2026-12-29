@@ -11,6 +11,7 @@ No cron body carries the prefix yet.
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -126,10 +127,26 @@ class HaltBodyTests(unittest.TestCase):
         self.assertEqual(
             halt_body.render_body_prefix(job),
             "Halt guard, first step, before anything else: run "
-            f"`python3 {script} --job {job} --mode rehearsal`. "
+            f"`python3 {shlex.quote(script)} --job {job} --mode rehearsal`. "
             "It refuses with codes=0 in rehearsal, before any lift. "
             "On that refusal, stop this job at once and report the "
             "HALT_BODY line. Do not continue past it.")
+
+    def test_prefix_command_path_is_shell_quoted(self):
+        # A live synced copy under a path with spaces must still render
+        # one runnable command, not a broken unquoted path.
+        job = "goat-withheld-watcher-evening"
+        spaced = "/tmp/live sync/halt_body.py"
+        original = halt_body.__file__
+        halt_body.__file__ = spaced
+        try:
+            prefix = halt_body.render_body_prefix(job)
+        finally:
+            halt_body.__file__ = original
+        self.assertIn(
+            f"`python3 {shlex.quote(spaced)} --job {job} "
+            "--mode rehearsal`", prefix)
+        self.assertNotIn(f"python3 {spaced} --job", prefix)
 
     def test_prefix_is_first_step_and_codes_zero(self):
         prefix = halt_body.render_body_prefix(JOB)
