@@ -59,6 +59,12 @@ test('missing evidence fails closed, spend blocked, backend named', () => {
   assert.equal(ADMIN_STEP_UP_MINUTES, 5);
 });
 
+test('bare boolean judge is not exported for production callers', () => {
+  assert.equal('preparedHeads' in preparedHeadsModule, false);
+  assert.equal(typeof preparedHeadsModule.preparedHeadsFromSources,
+    'function');
+});
+
 test('ready local alone never allows spend; owner approval required', () => {
   const r = preparedHeadsFromSources(fullSources());
   assert.equal(r.ready, true);
@@ -73,6 +79,8 @@ test('ready local alone never allows spend; owner approval required', () => {
 test('truthy non-boolean source proof does not pass', () => {
   const s = fullSources();
   s.frontend.sections = 'featured12';
+  assert.equal(preparedHeadsFromSources(s).surfaces.frontend.ready, false);
+  s.frontend.mobile_motion.mobile_proven = 'yes';
   assert.equal(preparedHeadsFromSources(s).surfaces.frontend.ready, false);
 });
 

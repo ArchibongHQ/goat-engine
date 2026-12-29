@@ -147,12 +147,13 @@ export function collectEvidence(sources = {}) {
   );
 }
 
-// Module-private boolean judge. It is deliberately not exported:
-// production readiness can only arrive through preparedHeadsFromSources
-// or a real surface caller, never through invented bare booleans.
+// Internal judge only. It is deliberately not exported: production
+// readiness must enter through preparedHeadsFromSources below, where
+// evidence is derived from observed artefacts by the producers. A
+// caller therefore cannot pass readiness by asserting bare booleans.
 // Spend is a separate owner decision: local readiness alone never
-// allows spend, so spend_allowed also requires exact owner approval.
-function preparedHeads(evidence = {}, options = {}) {
+// allows spend, so spend_allowed also requires exact approval.
+function judgePreparedHeads(evidence = {}, options = {}) {
   const e = obj(evidence);
   const req = {
     admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
@@ -179,5 +180,5 @@ function preparedHeads(evidence = {}, options = {}) {
 
 // Convenience entry: derive evidence from source artefacts, then judge.
 export function preparedHeadsFromSources(sources = {}, options = {}) {
-  return preparedHeads(collectEvidence(sources), options);
+  return judgePreparedHeads(collectEvidence(sources), options);
 }
