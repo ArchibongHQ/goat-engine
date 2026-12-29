@@ -7,7 +7,7 @@ import {
   cleanServedRow, linkStatusFor, recordedLinkSources,
 } from '../board-product/src/index.js';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=STDY05';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST45';
 
 const revoked = () => {
   const { proxy, revoke } = Proxy.revocable([CANON], {});
@@ -17,29 +17,29 @@ const revoked = () => {
 
 test('revoked recordedLinks names mismatch on a served row', () => {
   const row = cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, recordedLinks: revoked() },
+    { code: 'TEST45', loadUrl: CANON, recordedLinks: revoked() },
     { category: 'steady_5' });
   assert.equal(row.linkStatus, 'rebuilt_mismatch');
   assert.equal(row.loadUrl, CANON);
-  assert.equal(row.code, 'STDY05');
+  assert.equal(row.code, 'TEST45');
 });
 
 test('revoked recordedLinks names mismatch through the helper', () => {
   const sources = recordedLinkSources(
     { loadUrl: CANON, recordedLinks: revoked() });
-  assert.equal(linkStatusFor('STDY05', sources), 'rebuilt_mismatch');
+  assert.equal(linkStatusFor('TEST45', sources), 'rebuilt_mismatch');
 });
 
 test('revoked proxy direct to linkStatusFor names mismatch', () => {
-  assert.equal(linkStatusFor('STDY05', revoked()), 'rebuilt_mismatch');
+  assert.equal(linkStatusFor('TEST45', revoked()), 'rebuilt_mismatch');
 });
 
 test('honest paths unchanged beside the guard', () => {
-  assert.equal(linkStatusFor('STDY05', [CANON]), 'canonical');
-  assert.equal(linkStatusFor('STDY05', CANON), 'canonical');
+  assert.equal(linkStatusFor('TEST45', [CANON]), 'canonical');
+  assert.equal(linkStatusFor('TEST45', CANON), 'canonical');
   assert.equal(linkStatusFor(null, revoked()), 'no_code');
   const row = cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, recordedLinks: [CANON] },
+    { code: 'TEST45', loadUrl: CANON, recordedLinks: [CANON] },
     { category: 'steady_5' });
   assert.equal(row.linkStatus, 'canonical');
   assert.equal(row.loadUrl, CANON);

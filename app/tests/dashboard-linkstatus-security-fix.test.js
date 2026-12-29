@@ -7,41 +7,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boardFromCodes, cleanServedRow, linkStatusFor } from '../board-product/src/index.js';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=STDY05';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST45';
 const FORGED = 'javascript:alert(1)';
 
 test('dual loadUrl and load_url sources both checked', () => {
   assert.equal(cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, load_url: FORGED },
+    { code: 'TEST45', loadUrl: CANON, load_url: FORGED },
     { category: 'steady_5' }).linkStatus, 'rebuilt_mismatch');
   assert.equal(cleanServedRow(
-    { code: 'STDY05', loadUrl: FORGED, load_url: CANON },
+    { code: 'TEST45', loadUrl: FORGED, load_url: CANON },
     { category: 'steady_5' }).linkStatus, 'rebuilt_mismatch');
   assert.equal(cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, load_url: CANON },
+    { code: 'TEST45', loadUrl: CANON, load_url: CANON },
     { category: 'steady_5' }).linkStatus, 'canonical');
 });
 
 test('non-string recorded link names rebuilt_mismatch, never echoed', () => {
   for (const v of [123, true, {}, ['javascript:x']]) {
-    const r = cleanServedRow({ code: 'STDY05', loadUrl: v },
+    const r = cleanServedRow({ code: 'TEST45', loadUrl: v },
       { category: 'steady_5' });
     assert.equal(r.linkStatus, 'rebuilt_mismatch');
     assert.equal(r.loadUrl, CANON);
   }
-  assert.equal(linkStatusFor('STDY05', 123), 'rebuilt_mismatch');
-  assert.equal(linkStatusFor('STDY05', [CANON, FORGED]), 'rebuilt_mismatch');
-  assert.equal(linkStatusFor('STDY05', [CANON, CANON]), 'canonical');
-  assert.equal(linkStatusFor('STDY05', null), 'canonical');
-  assert.equal(linkStatusFor('STDY05', ''), 'canonical');
+  assert.equal(linkStatusFor('TEST45', 123), 'rebuilt_mismatch');
+  assert.equal(linkStatusFor('TEST45', [CANON, FORGED]), 'rebuilt_mismatch');
+  assert.equal(linkStatusFor('TEST45', [CANON, CANON]), 'canonical');
+  assert.equal(linkStatusFor('TEST45', null), 'canonical');
+  assert.equal(linkStatusFor('TEST45', ''), 'canonical');
 });
 
 test('boardFromCodes slip and codes map sources both checked', () => {
   const board = boardFromCodes({
     date: '2026-12-28',
-    codes: { steady_5: 'STDY05' },
+    codes: { steady_5: 'TEST45' },
     loadUrls: { steady_5: FORGED },
-    slips: [{ category: 'steady_5', code: 'STDY05', loadUrl: CANON, legs: 5 }],
+    slips: [{ category: 'steady_5', code: 'TEST45', loadUrl: CANON, legs: 5 }],
   });
   const row = board.categories.find((c) => c.category === 'steady_5');
   assert.equal(row.linkStatus, 'rebuilt_mismatch');
