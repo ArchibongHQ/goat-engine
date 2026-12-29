@@ -580,6 +580,21 @@ const VOID_TAGS = new Set([
   'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
 
+// Whether the code at one index sits in a scope that can run:
+// top level, or the innermost function range containing it when
+// that range is reachable. A match inside a never-called
+// function is dead code and earns no proof, wherever it sits.
+function scopeReachableAt(ranges, reachable, index) {
+  let best = null;
+  for (const range of ranges) {
+    if (index >= range.start && index < range.end
+      && (!best || range.end - range.start < best.end - best.start)) {
+      best = range;
+    }
+  }
+  return !best || reachable.has(best);
+}
+
 // The router toggle that activates one tab section, read from
 // masked live code so a comment or string earns nothing. It must
 // be tied to this section: either a direct lookup by this
@@ -589,13 +604,16 @@ const VOID_TAGS = new Set([
 // or an iteration over a section selector whose context can
 // match this section under its ancestors, toggling on by exactly
 // comparing each section id to the route. A forced-off toggle, a
-// toggle on the parent, an untied element beside the lookup and
-// a comparison widened or narrowed by another operator all earn
-// nothing, because none of them shows this section.
+// toggle on the parent, an untied element beside the lookup, a
+// comparison widened or narrowed by another operator and a
+// toggle inside a scope nothing can reach all earn nothing,
+// because none of them shows this section.
 function routerToggleBound(js, tag, ancestors) {
   const id = tagAttribute(tag, 'id');
   if (!id) return false;
   const code = maskJsLiterals(js, new Set(['on', id]));
+  const ranges = functionRanges(code);
+  const reachable = reachableRanges(code, ranges);
   const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const direct = new RegExp(
     `(?:\\$\\(\\s*['"]${esc}['"]\\s*\\)`
@@ -603,6 +621,7 @@ function routerToggleBound(js, tag, ancestors) {
     + `\\s*(?:\\?\\.|\\.)classList\\.(toggle|add)`
     + `\\(\\s*['"]on['"]\\s*(?:,([^)]*))?\\)`, 'g');
   for (const match of code.matchAll(direct)) {
+    if (!scopeReachableAt(ranges, reachable, match.index)) continue;
     if (match[1] === 'add') return true;
     const force = (match[2] || '').trim();
     if (force === '' || force === 'true') return true;
@@ -616,6 +635,7 @@ function routerToggleBound(js, tag, ancestors) {
     + `(?:\\2\\.id\\s*===\\s*${route}|${route}\\s*===\\s*\\2\\.id)`
     + "\\s*\\)", 'g');
   for (const match of code.matchAll(iterate)) {
+    if (!scopeReachableAt(ranges, reachable, match.index)) continue;
     if (selectorContextMatches(match[1], tag, ancestors)) return true;
   }
   return false;
@@ -718,6 +738,61 @@ export function parseRenderedSections(html, css = '', js = '') {
   return sections;
 }
 
+// The object a method shorthand belongs to, as a dotted path
+// such as view or view.inner, read from the brace that opens
+// the object or class holding the method. An object assigned to
+// a named local or property path ties the method to that path,
+// and a nested object extends the path by its key. A class
+// ties only a static method to the class name, because an
+// instance method runs on an instance this proof cannot name.
+// An object passed, returned or stored in an array has no
+// nameable owner, so its methods fail closed: a call on some
+// other object with the same method name earns nothing.
+function methodOwner(code, matchIndex) {
+  const enclosingBrace = (from) => {
+    let depth = 0;
+    for (let i = from; i >= 0; i -= 1) {
+      if (code[i] === '}') depth += 1;
+      else if (code[i] === '{') {
+        if (depth === 0) return i;
+        depth -= 1;
+      }
+    }
+    return -1;
+  };
+  const ownerAtBrace = (brace, depth) => {
+    if (brace < 0 || depth > 8) return null;
+    const before = code.slice(0, brace);
+    const assignedClass = /([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*=\s*class(?:\s+[A-Za-z_$][\w$]*)?(?:\s+extends\s+[A-Za-z_$][\w$.]*)?\s*$/
+      .exec(before);
+    if (assignedClass) {
+      return {
+        owner: assignedClass[1].replace(/\s+/g, ''), classBody: true,
+      };
+    }
+    const klass = /\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+[A-Za-z_$][\w$.]*)?\s*$/
+      .exec(before);
+    if (klass) return { owner: klass[1], classBody: true };
+    if (/\bclass(?:\s+extends\s+[A-Za-z_$][\w$.]*)?\s*$/.test(before)) {
+      return null;
+    }
+    const assigned = /([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*=(?![=>])\s*$/
+      .exec(before);
+    if (assigned) {
+      return { owner: assigned[1].replace(/\s+/g, ''), classBody: false };
+    }
+    const nested = /([A-Za-z_$][\w$]*)\s*:\s*$/.exec(before);
+    if (nested) {
+      const outer = ownerAtBrace(enclosingBrace(brace - 1), depth + 1);
+      return outer && !outer.classBody
+        ? { owner: `${outer.owner}.${nested[1]}`, classBody: false }
+        : null;
+    }
+    return null;
+  };
+  return ownerAtBrace(enclosingBrace(matchIndex), 0);
+}
+
 // Function body ranges in masked code, so assignments can be
 // grouped by the execution scope that contains them. A later
 // assignment in the same scope overwrites an earlier one; an
@@ -765,11 +840,21 @@ function functionRanges(code) {
         '[A-Za-z_$][\\w$]*\\s*(?:\\?\\.)?\\.'
         + '\\s*[A-Za-z_$][\\w$]*\\s*=\\s*(?:async\\s*)?$')
         .test(before);
+      const ownerInfo = kind === 2
+        ? methodOwner(code, match.index) : null;
       ranges.push({
         start: match.index,
         end,
         name: match[1] || (assigned && assigned[1]) || null,
         method: kind === 2,
+        owner: ownerInfo ? ownerInfo.owner : null,
+        classBody: Boolean(ownerInfo && ownerInfo.classBody),
+        staticMethod: kind === 2
+          && /(?:^|[{,;}])\s*static\s+(?:async\s+)?(?:get\s+|set\s+)?[A-Za-z_$]/
+            .test(match[0]),
+        accessor: kind === 2
+          && /(?:^|[{,;}])\s*(?:static\s+)?(?:get|set)\s+[A-Za-z_$]/
+            .test(match[0]),
         inline: kind !== 2 && /[(,?]\s*(?:async\s*)?$/.test(before),
         stored,
         exported: /(?:^|[;{}])\s*export\s+(?:default\s+)?(?:async\s*)?$/
@@ -793,9 +878,17 @@ function functionRanges(code) {
 // A named function runs when reachable code outside itself
 // references the name as a value, by calling it or passing it,
 // never merely by declaring it, keying an object with it or
-// reading a property of the same name. A never-called function
-// is dead: a good assignment inside it earns nothing beside a
-// live scope whose final assignment clears the container.
+// reading a property of the same name, and only where that
+// reference can see the declaration: a name declared inside
+// another scope is invisible outside it, so a same-name
+// reference at top level reaches some other binding or none.
+// A method runs only when reachable code calls it on the very
+// object it was defined on, or passes that bound path as a
+// callback; a call on an unrelated object with the same method
+// name, and a method whose owner cannot be named, earn
+// nothing. A never-called function is dead: a good assignment
+// inside it earns nothing beside a live scope whose final
+// assignment clears the container.
 function reachableRanges(code, ranges) {
   const containing = (range) => {
     let best = null;
@@ -811,22 +904,71 @@ function reachableRanges(code, ranges) {
   const reachable = new Set();
   const referenced = (range) => {
     if (!range.name) return false;
-    const chars = code.split('');
-    for (const other of ranges) {
-      if (other === range || !reachable.has(other)) {
-        for (let i = other.start; i < other.end; i += 1) chars[i] = ' ';
+    if (range.method && (!range.owner
+      || (range.classBody && !range.staticMethod))) return false;
+    const parent = containing(range);
+    const inScope = (index) => !parent
+      || (index >= parent.start && index < parent.end);
+    const text = code;
+    // A reference counts only in live code: top level or a
+    // reachable scope, never inside this range itself or inside
+    // a scope nothing can reach.
+    const liveAt = (index) => !ranges.some((other) =>
+      index >= other.start && index < other.end
+      && (other === range || !reachable.has(other)));
+    const esc = (value) => value.replace(/\$/g, '\\$');
+    // A reference binds the nearest declaration of the name
+    // whose scope contains it, and the latest of duplicates in
+    // one scope. A reference inside a scope that redeclares the
+    // name therefore earns nothing for an outer declaration it
+    // cannot reach, and the reverse holds alike.
+    const rivals = ranges
+      .filter((candidate) => candidate !== range
+        && candidate.name === range.name
+        && Boolean(candidate.method) === Boolean(range.method)
+        && (!range.method || candidate.owner === range.owner))
+      .map((candidate) => {
+        const scope = containing(candidate);
+        return {
+          candidate,
+          scope,
+          size: scope ? scope.end - scope.start : Infinity,
+        };
+      });
+    const ownSize = parent ? parent.end - parent.start : Infinity;
+    const shadowed = (index) => rivals.some(({ candidate, scope, size }) =>
+      (!scope || (index >= scope.start && index < scope.end))
+      && (size < ownSize
+        || (size === ownSize && candidate.start > range.start)));
+    if (range.method) {
+      const owner = range.owner.split('.').map(esc).join('\\s*\\.\\s*');
+      const pattern = new RegExp(
+        `${owner}\\s*\\.\\s*${esc(range.name)}\\b`, 'g');
+      for (const match of text.matchAll(pattern)) {
+        if (!inScope(match.index) || !liveAt(match.index)
+          || shadowed(match.index)) continue;
+        const before = text.slice(Math.max(0, match.index - 24),
+          match.index);
+        if (/[\w$.]$/.test(before)) continue;
+        const after = text.slice(match.index + match[0].length,
+          match.index + match[0].length + 8);
+        if (/^\s*\(/.test(after)) return true;
+        if (/^\s*=(?![=>])/.test(after)) continue;
+        if (range.accessor) return true;
+        if (/[(,]\s*$/.test(before) && /^\s*[,)]/.test(after)) {
+          return true;
+        }
       }
+      return false;
     }
-    const text = chars.join('');
-    const esc = range.name.replace(/\$/g, '\\$');
-    const pattern = new RegExp(`\\b${esc}\\b`, 'g');
+    const pattern = new RegExp(`\\b${esc(range.name)}\\b`, 'g');
     for (const match of text.matchAll(pattern)) {
+      if (!inScope(match.index) || !liveAt(match.index)
+        || shadowed(match.index)) continue;
       const before = text.slice(Math.max(0, match.index - 24),
         match.index);
       const after = text.slice(match.index + range.name.length,
         match.index + range.name.length + 8);
-      if (range.method && /\.\s*$/.test(before)
-        && /^\s*\(/.test(after)) return true;
       if (/\.\s*$/.test(before)
         || /function\s*$/.test(before)
         || /(?:const|let|var)\s*$/.test(before)
@@ -1195,6 +1337,49 @@ function learnAlias(stmt, tied) {
   return false;
 }
 
+// Any other assignment to a tied local, wherever it sits in a
+// statement, unties that local. A plain alias statement is
+// judged by learnAlias above, but a reassignment behind a
+// condition, inside a bare block or loop, behind a
+// short-circuit operator, by destructuring, by increment, as a
+// loop variable, or into a property of the tied rows can all
+// replace or mutate the rows before the guard and the map
+// read them, so guarding and mapping the name afterwards earns
+// nothing. Comparisons, object keys and property reads of the
+// same name assign nothing and leave the tie standing.
+function untieAssigned(stmt, tied) {
+  const roots = [...new Set(
+    [...tied].map((path) => path.split('.')[0]))];
+  for (const root of roots) {
+    const esc = root.replace(/\$/g, '\\$');
+    const patterns = [
+      new RegExp(
+        `\\b${esc}\\b(?:\\s*\\.\\s*[A-Za-z_$][\\w$]*`
+        + '|\\s*\\[[^\\]]*\\])*\\s*'
+        + '(?:\\+=|-=|\\*=|\\/=|%=|\\|\\|=|&&=|\\?\\?='
+        + '|=(?![=>]))'),
+      new RegExp(`\\b${esc}\\s*(?:\\+\\+|--)`),
+      new RegExp(`(?:\\+\\+|--)\\s*${esc}\\b`),
+      new RegExp(
+        `\\bfor\\s*\\(\\s*(?:const|let|var)?\\s*${esc}\\s+(?:of|in)\\b`),
+      new RegExp(
+        `\\{[^{}]*\\b${esc}\\b[^{}]*\\}\\s*=(?![=>])`),
+      new RegExp(
+        `\\[[^\\]]*\\b${esc}\\b[^\\]]*\\]\\s*=(?![=>])`),
+    ];
+    for (const pattern of patterns) {
+      for (const match of String(stmt).matchAll(
+        new RegExp(pattern.source, 'g'))) {
+        const before = String(stmt).slice(
+          Math.max(0, match.index - 1), match.index);
+        if (/[\w$.]/.test(before)) continue;
+        untieLocal(tied, root);
+        break;
+      }
+    }
+  }
+}
+
 // Whether an expression maps the tied rows themselves, not some
 // other array that happens to sit beside a featured word.
 function mapsTiedRows(expr, tied) {
@@ -1221,6 +1406,7 @@ function rendererBodyBound(definition) {
   let rowsPath = false;
   for (const stmt of bodyStatements(definition.body)) {
     if (learnAlias(stmt, tied)) continue;
+    untieAssigned(stmt, tied);
     const guarded = /^if\s*\(([^)]*)\)\s*\{?\s*return\b([\s\S]*)$/
       .exec(stmt);
     if (guarded) {
@@ -1279,6 +1465,7 @@ function isRowsBranch(expr, code) {
   const tied = initialTiedPaths(definition.params);
   for (const stmt of bodyStatements(definition.body)) {
     if (learnAlias(stmt, tied)) continue;
+    untieAssigned(stmt, tied);
     const guarded = /^if\s*\(([^)]*)\)\s*\{?\s*return\b([\s\S]*)$/
       .exec(stmt);
     if (guarded) {

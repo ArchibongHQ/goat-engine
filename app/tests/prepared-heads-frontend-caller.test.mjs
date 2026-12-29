@@ -616,6 +616,115 @@ test('router tie, dead scope and tied rows refuse', () => {
   true);
 });
 
+test('dead toggle, conditional untie and method receiver refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const tab = '<main><section id="board">'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  // A router toggle inside a scope nothing can reach shows
+  // nothing, in direct and iteration form alike. The same
+  // toggles at top level, in a called scope and in an inline
+  // callback still earn the section.
+  for (const js of [
+    "function dead() { document.getElementById('board')"
+      + ".classList.add('on'); }",
+    'function dead() { document'
+      + ".querySelectorAll('main section')"
+      + ".forEach(s=>s.classList.toggle('on',s.id===h)); }",
+    "const view = { show() { document.getElementById('board')"
+      + ".classList.add('on'); } };",
+    "const view = { show() { document.getElementById('board')"
+      + ".classList.add('on'); } }; other.show();",
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js), [], js);
+  }
+  for (const js of [
+    "document.getElementById('board').classList.add('on');",
+    "function show() { document.getElementById('board')"
+      + ".classList.add('on'); } show();",
+    "document.addEventListener('click', () => {"
+      + " document.getElementById('board').classList.add('on'); });",
+    "const view = { show() { document.getElementById('board')"
+      + ".classList.add('on'); } }; view.show();",
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js),
+      ['featured12', 'adopted51'], js);
+  }
+
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  // A method earns reachability only from a call on the object
+  // it was defined on. An unrelated object with the same method
+  // name, a nested object called through the outer name, and a
+  // class instance method earn nothing. The defining object,
+  // its nested path, a callback pass of the bound path and a
+  // static class call still earn it.
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } }; other.load();`), false);
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } }; view.load();`), true);
+  assert.equal(featuredRendererBound(
+    'const view = { inner: { load() { ' + good + ' } } };'
+    + ' view.load();'), false);
+  assert.equal(featuredRendererBound(
+    'const view = { inner: { load() { ' + good + ' } } };'
+    + ' view.inner.load();'), true);
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } };`
+    + " document.addEventListener('click', view.load);"), true);
+  assert.equal(featuredRendererBound(
+    `class View { load() { ${good} } } View.load();`), false);
+  assert.equal(featuredRendererBound(
+    `class View { static load() { ${good} } } View.load();`), true);
+  assert.equal(featuredRendererBound(
+    `class View { static load() { ${good} } } Other.load();`), false);
+  // A name declared inside another scope is invisible outside
+  // it, and a reference inside a scope that redeclares the name
+  // binds the inner declaration, never the outer one.
+  assert.equal(featuredRendererBound(
+    `function dead() { function load() { ${good} } } load();`),
+  false);
+  assert.equal(featuredRendererBound(
+    `function outer() { function load() { ${good} } load(); }`
+    + ' outer();'), true);
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function outer() { function load() {} load(); } outer();'),
+  false);
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } };`
+    + ' function outer() { const view = { load() {} };'
+    + ' view.load(); } outer();'), false);
+
+  // A reassignment of the tied rows in any nested or
+  // conditional position unties them, so the guard and the map
+  // afterwards earn nothing. Comparisons and property reads
+  // assign nothing and leave the tie standing.
+  const renderer = (middle) => featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' let slips = featured.slips; ' + middle
+    + " if (!slips.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);");
+  for (const middle of [
+    'if (x) slips = other;',
+    '{ slips = other; }',
+    'x && (slips = other);',
+    'while (x) { slips = other; break; }',
+    'for (slips of other) {}',
+    '({ slips } = other);',
+    'if (x) ({ slips } = other);',
+    '[slips] = other;',
+    'slips.length = 0;',
+    'slips += other;',
+  ]) {
+    assert.equal(renderer(middle), false, middle);
+  }
+  assert.equal(renderer('if (slips.length === 0) other = 1;'), true);
+  assert.equal(renderer('const count = slips.length;'), true);
+});
+
 test('producer exact categories match the board contract', () => {
   assert.deepEqual([...ADOPTED_51_CATEGORIES],
     BOARD_51_DEFS.map((d) => d.category));
