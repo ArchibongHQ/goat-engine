@@ -56,6 +56,60 @@ def _now_utc():
     return datetime.now(timezone.utc).isoformat()
 
 
+# Allowlisted internal bind codes, lane 6031. Bind refusal text
+# is untrusted: it can carry a code, a credential or an address
+# from a downstream error. Only these exact internal codes may
+# survive into output or journal; everything else becomes the
+# generic bind_refused label. Prefix forms such as
+# fetch_failed:<detail> keep only the allowlisted prefix.
+SAFE_BIND_CODES = frozenset({
+    "BOOK_AS_NOT_OFFERED", "ambiguous", "already_started",
+    "fetch_failed", "gg_no_banned", "kickoff_too_close",
+    "no_event_id", "repriced_below_fair_close",
+    "repriced_lineup_adverse", "suspended",
+})
+GENERIC_BIND_REASON = "bind_refused"
+
+
+def _safe_bind_code(value):
+    """Allowlisted internal bind code from untrusted text.
+
+    Exact code, allowlisted prefix before a colon, or an
+    allowlisted code standing alone as a token in a longer
+    internal message. Anything else is the generic label, so
+    no raw refusal text ever reaches output or journal.
+    """
+    if type(value) is not str:
+        return GENERIC_BIND_REASON
+    text = value.strip()
+    if text in SAFE_BIND_CODES:
+        return text
+    prefix = text.split(":", 1)[0].strip()
+    if prefix in SAFE_BIND_CODES:
+        return prefix
+    for token in text.replace(";", " ").replace(",", " ").split():
+        if token in SAFE_BIND_CODES:
+            return token
+    return GENERIC_BIND_REASON
+
+
+def _safe_category_label(category):
+    """Native category label, or a generic label when unknown."""
+    return category if category in DISPLAY else "native category"
+
+
+def _generation_label(value):
+    """Bounded safe generation label: presence plus short hash.
+
+    The raw stamp never prints, however long or hostile it is.
+    """
+    if value is None or value == "":
+        return "absent"
+    raw = value if type(value) is str else type(value).__name__
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return "present sha256:%s" % digest
+
+
 def _safe_error(value, fallback):
     if value is None:
         return fallback
@@ -255,8 +309,10 @@ def make_booker_mint(bind, create_code=None):
     item is one). A refused leg raises by name before create_code
     runs, so a partial slip is never minted and a leg is never
     silently dropped. A bind that raises is converted to the
-    same named refusal with a bounded reason, because no mint
-    request ran and the leg set stays retryable. create_code
+    same named refusal with a generic safe reason, because no
+    mint request ran and the leg set stays retryable. Raw bind
+    text never prints: only allowlisted internal codes survive
+    a tuple refusal. create_code
     exceptions are not converted: a code may exist, so they
     stay ambiguous. create_code defaults to the existing
     book_slips_api.create_code at call time.
@@ -272,20 +328,19 @@ def make_booker_mint(bind, create_code=None):
                 result = bind(bound)
             except BindRefused:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 # Only the bind call is wrapped. Binding runs
                 # before any mint request, so a raised bind
                 # created no code and stays retryable by name.
+                # The raw exception text is dropped whole: it
+                # can carry a code, credential or address.
                 # create_code below is never wrapped: its
                 # exceptions stay ambiguous in the caller.
-                raw = str(exc)
-                bounded = "".join(
-                    char for char in raw
-                    if char.isalnum() or char in " _-:;,.'()")[:160]
                 raise BindRefused(
                     "booker bind raised for %s: %s; "
                     "no code minted, retryable" % (
-                        category, bounded or "bind raised")) from exc
+                        _safe_category_label(category),
+                        GENERIC_BIND_REASON)) from None
             if type(result) is tuple:
                 selection = result[0] if result else None
                 reason = result[1] if len(result) > 1 else None
@@ -295,7 +350,8 @@ def make_booker_mint(bind, create_code=None):
                 raise BindRefused(
                     "booker bind refused a native leg for %s: %s; "
                     "no code minted, retryable" % (
-                        category, reason or "no selection"))
+                        _safe_category_label(category),
+                        _safe_bind_code(reason)))
             selections.append(selection)
         code_info, resp = creator(selections)
         if type(code_info) is not dict or not code_info.get("code"):
@@ -568,16 +624,15 @@ def book_native_entries(entries, journal_path, mint, reload=None,
                     [to_booking_leg(leg) for leg in entry.get("legs") or []],
                     kind)
             except BindRefused as exc:
-                # Bind reasons are internal codes such as
-                # BOOK_AS_NOT_OFFERED. Keep the named code,
-                # bounded to plain code characters only.
-                raw = str(exc)
-                message = "".join(
-                    char for char in raw
-                    if char.isalnum() or char in " _-:;,.'()")[:220]
-                if not message:
-                    message = ("booker bind refused; no code "
-                               "minted, retryable")
+                # Journal boundary, lane 6031: refusal text is
+                # untrusted wherever it was raised. Only an
+                # allowlisted internal code survives; raw text
+                # never reaches journal or output.
+                message = (
+                    "booker bind refused for %s: %s; "
+                    "no code minted, retryable" % (
+                        _safe_category_label(kind),
+                        _safe_bind_code(str(exc))))
                 record = _failed_record(entry, kind, message, now())
                 booking_journal.validate_journal_entry(kind, record)
                 slips[kind] = record
@@ -769,27 +824,6 @@ def book_oracle_native_daily(run_dir, journal_path, bind,
                       "%s; nothing booked" % type(exc).__name__,
             "rows": [], "counts": {}, "minted": 0, "verified": 0,
         }
-    # Generation stamp compare: a stale native artefact from an
-    # earlier board must never mint under a new board. When the
-    # current generation is known, the artefact stamp must match
-    # it exactly; an absent stamp is unproven and holds. A
-    # stamped artefact with no current generation to compare
-    # against holds too. Both absent is the legacy injected
-    # test shape and proceeds to the population checks below.
-    doc_generation = doc.get("generation_id") \
-        if type(doc) is dict else None
-    if (generation_id is not None
-            and doc_generation != generation_id) or (
-            generation_id is None and doc_generation is not None):
-        return {
-            "decision": "native_generation_mismatch",
-            "reason": "oracle_native_categories.json generation "
-                      "stamp %r does not match current board "
-                      "generation %r; stale native categories "
-                      "held, nothing booked" % (
-                          doc_generation, generation_id),
-            "rows": [], "counts": {}, "minted": 0, "verified": 0,
-        }
     entries = None
     if type(doc) is dict:
         entries = doc.get("entries") or doc.get("categories")
@@ -798,6 +832,35 @@ def book_oracle_native_daily(run_dir, journal_path, bind,
             "decision": "native_population_unreadable",
             "reason": "oracle_native_categories.json carries no "
                       "entries list; nothing booked",
+            "rows": [], "counts": {}, "minted": 0, "verified": 0,
+        }
+    # Generation stamp compare, lane 6031: native chosen booking
+    # requires a present artefact stamp and a present current
+    # generation in exact agreement. Both absent holds too; an
+    # unproven generation never books. A wholly mapped
+    # population is the one exception: it holds under decision
+    # A7 and mints nothing either way, so it reaches the A7
+    # rows below instead of the generation hold. Raw stamps
+    # never print; the reason carries bounded safe labels with
+    # short hashes only.
+    doc_generation = doc.get("generation_id") \
+        if type(doc) is dict else None
+    all_mapped = bool(entries) and all(
+        type(entry) is dict and is_mapped_entry(entry)
+        for entry in entries)
+    generation_proven = (
+        type(doc_generation) is str and bool(doc_generation)
+        and type(generation_id) is str and bool(generation_id)
+        and doc_generation == generation_id)
+    if not all_mapped and not generation_proven:
+        return {
+            "decision": "native_generation_mismatch",
+            "reason": "oracle_native_categories.json generation "
+                      "stamp %s does not match current board "
+                      "generation %s; native categories held, "
+                      "nothing booked" % (
+                          _generation_label(doc_generation),
+                          _generation_label(generation_id)),
             "rows": [], "counts": {}, "minted": 0, "verified": 0,
         }
     if dry_run:

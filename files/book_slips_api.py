@@ -5705,10 +5705,13 @@ def main():
                 dry_run=args.dry_run,
                 journal_lock_held=bool(args.book))
         except Exception as _native_exc:  # noqa: BLE001
+            # Lane 6031: raw exception text can carry a code,
+            # credential or address. Name the type only.
             _native_result = {
                 "decision": "native_caller_failed",
-                "reason": "%s: %s" % (
-                    type(_native_exc).__name__, _native_exc),
+                "reason": "%s: native caller failed; nothing "
+                          "booked by this route" % (
+                              type(_native_exc).__name__,),
                 "rows": [], "counts": {}, "minted": 0,
                 "verified": 0}
             print("oracle native booking FAILED by name: %s"
