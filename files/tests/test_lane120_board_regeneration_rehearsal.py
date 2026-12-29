@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import arbiter_board_verifier
+import arbiter_signed_final_proof
 import board_acceptance_gate
 import board_generation_agreement as agreement
 import coverage_manifest
@@ -250,6 +251,31 @@ def booking_document(slips):
                      "generation_id": GENERATION}
 
 
+def signed_final_acceptance_kwargs(board_rows, verdicts, arbiter,
+                                   slips, booking, codes,
+                                   report_html):
+    """Real signed final proof inputs for the acceptance gate.
+
+    The production run folder path requires this proof and
+    recomputes it from the final artefacts, so the rehearsal
+    must carry the same proof instead of leaving the stage
+    not checked beside an otherwise passing board.
+    """
+    board_data = {"cards": copy.deepcopy(board_rows)}
+    proof = arbiter_signed_final_proof.prove_signed_finals(
+        verdicts=verdicts, arbiter=arbiter, slips=slips,
+        booking=booking, codes=codes, board_data=board_data,
+        report_html=report_html, board_date=RUN_DATE,
+        generation_id=GENERATION)
+    return {
+        "signed_final_proof": proof,
+        "require_signed_final_proof": True,
+        "board_data": board_data,
+        "expected_board_date": RUN_DATE,
+        "expected_generation_id": GENERATION,
+    }
+
+
 def build_rehearsal(folder):
     board_rows = rows()
     verdicts = {
@@ -442,7 +468,10 @@ def build_rehearsal(folder):
                     "coverage": {"xg": [4, 4], "weather": [4, 4],
                                  "football_data": [4, 4]}},
         file_times={"booking": 100, "report": 101},
-        expected_head=CODE_HEAD)
+        expected_head=CODE_HEAD,
+        **signed_final_acceptance_kwargs(
+            board_rows, verdicts, arbiter, slips, booking, codes,
+            report_html))
     acceptance["counts"] = counts
     acceptance["withheld"] = False
     acceptance["fixture_assumptions"] = (

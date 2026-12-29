@@ -636,6 +636,16 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         code = checked.get("code")
         if not code:
+            if checked.get("status") in ("failed", "not_booked"):
+                # A sound failed record proves no code was
+                # minted: bind refusal happens before mint and a
+                # failed mint returns no code. Retry is lawful
+                # and must not be trapped as ambiguous.
+                rows.append(_row(
+                    entry, "ready_to_book",
+                    "sound failed journal record proves no code "
+                    "was minted; retryable", legs=legs))
+                continue
             journal_blocked.add(len(rows))
             rows.append(_row(
                 entry, "held",
