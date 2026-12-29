@@ -70,6 +70,12 @@ PRICING_FILES = {
     # the bar does not promote the field.
     "google_ai_mode.py", "aimode_gapfill.py",
     "aimode_consumption_census.py",
+    # AI Mode owner modules name referee as a missing field
+    # the hard gate requires consumed or unavailable named
+    # before analysis. Decision reads, covered by the
+    # slice5-referee bar; registration does not promote it.
+    "aimode_acquisition_owner.py",
+    "aimode_enrichment_owner.py", "aimode_owner_pipeline.py",
     # Regeneration joins validated backfill, referee included,
     # into the events analysis reads. That is a decision read
     # covered by the slice5-referee bar; registering the bar

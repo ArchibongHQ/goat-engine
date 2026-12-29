@@ -111,6 +111,24 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "msport_comparison.json", "slips.json"):
             shutil.copy(os.path.join(PROOF, name),
                         os.path.join(run_dir, name))
+        # Hard AI Mode gate ready record, proven empty.
+        import json as _json
+        with open(os.path.join(
+                run_dir, "aimode_enrichment_census.json"), "w") as _f:
+            _json.dump({"board_date": "2026-12-02",
+                        "generation_id": None, "queried": 0,
+                        "answered": 0, "accepted": 0, "joined": 0,
+                        "consumed": 0, "rejected": 0, "pending": 0,
+                        "unavailable": 0, "expired": 0,
+                        "stop_reason": None,
+                        "structured_present": []}, _f)
+        with open(os.path.join(
+                run_dir, "aimode_owner_job.json"), "w") as _f:
+            _json.dump({"board_date": "2026-12-02",
+                        "generation_id": None, "tasks": []}, _f)
+        with open(os.path.join(
+                run_dir, "aimode_owner_answers.json"), "w") as _f:
+            _json.dump({}, _f)
         # B6 layout: the merged report + config + the builder it imports.
         # NE31: slip_builder imports goal_verifier_story (NE25), which
         # imports goat_verifier_rederive, which imports
@@ -194,7 +212,11 @@ class TestRegenEndToEnd(unittest.TestCase):
                      # Test-change-reason: slip_builder hard
                      # imports best40_builder since the five
                      # Best 40 categories landed 28 Dec 2026.
-                     "best40_builder.py"):
+                     "best40_builder.py",
+                     # Test-change-reason: build_report hard
+                     # gate imports aimode_enrichment_owner
+                     # beside itself since 29 Dec 2026.
+                     "aimode_enrichment_owner.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
@@ -430,7 +452,11 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      # Test-change-reason: slip_builder hard
                      # imports best40_builder since the five
                      # Best 40 categories landed 28 Dec 2026.
-                     "best40_builder.py"):
+                     "best40_builder.py",
+                     # Test-change-reason: build_report hard
+                     # gate imports aimode_enrichment_owner
+                     # beside itself since 29 Dec 2026.
+                     "aimode_enrichment_owner.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
@@ -472,6 +498,23 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         with open(os.path.join(run_dir, "verdicts.json"), "w",
                   encoding="utf-8") as fh:
             json.dump(data, fh)
+        # Hard AI Mode gate ready record, proven empty.
+        with open(os.path.join(
+                run_dir, "aimode_enrichment_census.json"), "w") as fh:
+            json.dump({"board_date": "2026-12-02",
+                       "generation_id": None, "queried": 0,
+                       "answered": 0, "accepted": 0, "joined": 0,
+                       "consumed": 0, "rejected": 0, "pending": 0,
+                       "unavailable": 0, "expired": 0,
+                       "stop_reason": None,
+                       "structured_present": []}, fh)
+        with open(os.path.join(
+                run_dir, "aimode_owner_job.json"), "w") as fh:
+            json.dump({"board_date": "2026-12-02",
+                       "generation_id": None, "tasks": []}, fh)
+        with open(os.path.join(
+                run_dir, "aimode_owner_answers.json"), "w") as fh:
+            json.dump({}, fh)
         proc = subprocess.run(
             [sys.executable, "build_report.py"], cwd=run_dir,
             capture_output=True, text=True, timeout=300,
