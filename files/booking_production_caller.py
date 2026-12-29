@@ -59,6 +59,7 @@ import json
 import os
 import sys
 
+import board_generation
 import booking_delivery_caller as caller
 
 SLIPS_NAME = "slips.json"
@@ -161,7 +162,12 @@ def load_signed_final_inputs(run_dir, *, board_date=None,
     Output: (signed_finals, acquired_event_ids, blocker). An
     absent, unreadable, unbound or final-free artefact returns
     a named blocker instead of letting the guard pass
-    vacuously or silently skip.
+    vacuously or silently skip. Binding is the real envelope:
+    "date" must match the requested board date, generation
+    resolves from the stamped generation_id through
+    board_generation (manifest corroboration included), and
+    fixture_universe_event_ids must be a non-empty list of
+    unique event ids. A bare list is unbound and refuses.
     """
     path = os.path.join(run_dir, VERDICTS_NAME)
     if not os.path.exists(path):
@@ -172,24 +178,63 @@ def load_signed_final_inputs(run_dir, *, board_date=None,
         doc = _load_json(run_dir, VERDICTS_NAME)
     except ArtefactRefused as exc:
         return None, None, str(exc)
-    rows = None
-    acquired = None
     if type(doc) is list:
-        rows = doc
-    elif type(doc) is dict:
-        for key, expected in (("board_date", board_date),
-                              ("generation_id", generation_id)):
-            recorded = doc.get(key)
-            if recorded and expected and recorded != expected:
-                return None, None, (
-                    "%s %s does not match the requested board; "
-                    "signed-final guard refused, nothing booked"
-                    % (VERDICTS_NAME, key))
-        rows = doc.get("verdicts")
-        universe = doc.get("fixture_universe_event_ids")
-        if type(universe) is list:
-            acquired = [row for row in universe
-                        if type(row) is str and row.strip()]
+        return None, None, (
+            "%s is a bare verdicts list with no date or "
+            "generation binding; signed-final guard refused, "
+            "nothing booked" % VERDICTS_NAME)
+    if type(doc) is not dict:
+        return None, None, (
+            "%s is not a verdicts envelope record; "
+            "signed-final guard refused, nothing booked"
+            % VERDICTS_NAME)
+    # The real merge_main envelope binds by "date", never
+    # "board_date". A stale or undated artefact must not pass
+    # beside a requested board date.
+    recorded_date = doc.get("date")
+    legacy_date = doc.get("board_date")
+    if legacy_date and recorded_date \
+            and legacy_date != recorded_date:
+        return None, None, (
+            "%s date and board_date disagree; signed-final "
+            "guard refused, nothing booked" % VERDICTS_NAME)
+    if board_date and recorded_date != board_date:
+        return None, None, (
+            "%s date %r does not match the requested board "
+            "date %r; signed-final guard refused, nothing "
+            "booked" % (VERDICTS_NAME, recorded_date, board_date))
+    # Generation source, named: the generation_id stamped on
+    # verdicts.json, resolved through board_generation so a
+    # conflicting board_generation.json manifest also refuses.
+    # No stamped identity is unproven, never assumed current.
+    try:
+        resolved = board_generation.resolve_generation(
+            doc, run_dir=run_dir)
+    except board_generation.GenerationConflict as exc:
+        return None, None, (
+            "%s generation binding refused: %s; nothing booked"
+            % (VERDICTS_NAME, exc))
+    if not resolved:
+        return None, None, (
+            "%s carries no generation_id; generation source "
+            "unproven, signed-final guard refused, nothing "
+            "booked" % VERDICTS_NAME)
+    if generation_id and resolved != generation_id:
+        return None, None, (
+            "%s generation_id does not match the requested "
+            "board generation; signed-final guard refused, "
+            "nothing booked" % VERDICTS_NAME)
+    rows = doc.get("verdicts")
+    universe = doc.get("fixture_universe_event_ids")
+    if type(universe) is not list or not universe or any(
+            type(row) is not str or not row.strip()
+            or row != row.strip() for row in universe) \
+            or len(set(universe)) != len(universe):
+        return None, None, (
+            "%s fixture_universe_event_ids is absent, empty "
+            "or malformed; census gate cannot bind, nothing "
+            "booked" % VERDICTS_NAME)
+    acquired = list(universe)
     if type(rows) is not list:
         return None, None, (
             "%s carries no verdicts list; signed-final guard "
@@ -273,6 +318,24 @@ def check_production_booking(run_dir, *, board_date, generation_id,
     problems = _population_problems(goat_entries, native_entries)
     if signed_blocker:
         problems.append(signed_blocker)
+    elif type(signed_finals) not in (list, tuple) \
+            or not signed_finals \
+            or not any(_is_signed_final(row)
+                       for row in signed_finals):
+        # An explicitly supplied empty or final-free list must
+        # refuse by name; the guard never passes vacuously.
+        problems.append(
+            "supplied signed_finals is empty or carries no "
+            "Arbiter signed final; check refused, nothing "
+            "booked")
+    if acquired_event_ids is not None and (
+            type(acquired_event_ids) not in (list, tuple)
+            or not acquired_event_ids or any(
+                type(row) is not str or not row.strip()
+                for row in acquired_event_ids)):
+        problems.append(
+            "supplied acquired fixture universe is empty or "
+            "malformed; check refused, nothing booked")
     if problems:
         return {
             "mode": "check",
