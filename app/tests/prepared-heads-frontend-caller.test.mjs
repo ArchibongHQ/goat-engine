@@ -521,12 +521,103 @@ test('tab allowance, showing context and final assignment refuse', () => {
     + "$('boardSlips').innerHTML = '';"), false);
   assert.equal(adoptedRendererBound(
     "function load() { $('boardSlips').innerHTML = '';"
-    + " $('boardSlips').innerHTML = slipCards(b.board51); }"),
+    + " $('boardSlips').innerHTML = slipCards(b.board51); }"
+    + ' load();'),
   true);
   assert.equal(adoptedRendererBound(
     "function load() { $('boardSlips').innerHTML"
     + ' = slipCards(b.board51);'
-    + " $('boardSlips').innerHTML = ''; }"), false);
+    + " $('boardSlips').innerHTML = ''; } load();"), false);
+});
+
+test('router tie, dead scope and tied rows refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const tab = '<main><section id="board">'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  // The direct toggle must sit on the looked-up section itself
+  // and must not force the class off. A parent toggle and an
+  // untied element beside the lookup show nothing here.
+  for (const js of [
+    "document.getElementById('board').classList.toggle('on', false);",
+    "document.getElementById('board').parentNode.classList.add('on');",
+    "document.getElementById('board') || other.classList.add('on');",
+    "document.querySelectorAll('main section')"
+      + ".forEach(s=>s.classList.toggle('on',s.id===h && false));",
+    "document.querySelectorAll('main section')"
+      + ".forEach(s=>s.classList.toggle('on',s.id===h || true));",
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js), [], js);
+  }
+  assert.deepEqual(parseRenderedSections(tab, tabCss,
+    "document.getElementById('board').classList.toggle('on', true);"),
+  ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(tab, tabCss,
+    "document.getElementById('board').classList.add('on');"),
+  ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(tab, tabCss,
+    "document.querySelectorAll('main section')"
+    + ".forEach(s=>s.classList.toggle('on',h===s.id));"),
+  ['featured12', 'adopted51']);
+
+  // A good assignment in a never-called scope earns nothing
+  // beside a live scope whose final assignment clears the
+  // container, for featured and adopted alike. The same good
+  // assignment in a called scope still earns it.
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  assert.equal(featuredRendererBound(
+    `function dead() { ${good} }`
+    + " function load() { $('featured12').innerHTML = ''; }"
+    + ' load();'), false);
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} } load();`), true);
+  assert.equal(adoptedRendererBound(
+    "function dead() { $('boardSlips').innerHTML"
+    + ' = slipCards(b.board51); }'
+    + " function load() { $('boardSlips').innerHTML = ''; }"
+    + ' load();'), false);
+  assert.equal(adoptedRendererBound(
+    "function load() { $('boardSlips').innerHTML"
+    + ' = slipCards(b.board51); }'
+    + " document.addEventListener('click', load);"), true);
+  assert.equal(featuredRendererBound(
+    `document.addEventListener('click', () => { ${good} });`), true);
+  assert.equal(featuredRendererBound(`(() => { ${good} })();`), true);
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } };`), false);
+  assert.equal(featuredRendererBound(
+    `const view = { load() { ${good} } }; view.load();`), true);
+
+  // An alias reassigned away from the featured rows, and an
+  // unrelated destructured field, guard and map nothing tied.
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' let slips = featured.slips; slips = other;'
+    + " if (!slips.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards({ other }) {'
+    + " if (!other.length) return 'No featured slips today.';"
+    + ' return other.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const { other } = featured;'
+    + " if (!other.length) return 'No featured slips today.';"
+    + ' return other.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards({ slips: rows }) {'
+    + " if (!rows.length) return 'No featured slips today.';"
+    + ' return rows.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  true);
 });
 
 test('producer exact categories match the board contract', () => {
