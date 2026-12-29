@@ -9,6 +9,8 @@ import { chatsEvidence } from '../public-app/prepared-heads.mjs';
 
 const bundle = {
   date: '2026-12-29',
+  generation_id: 'gen-2026-12-29-main',
+  source_id: 'loaded-board-bundle',
   picks: [
     {
       id: 'p1', fixture: 'Arsenal vs Chelsea', market: 'Over 2.5 Goals',
@@ -19,9 +21,15 @@ const bundle = {
   ],
 };
 const now = () => Date.parse('2026-12-29T10:00:00Z');
+const expected_bundle = {
+  bundle_date: '2026-12-29',
+  generation_id: 'gen-2026-12-29-main',
+  source_id: 'loaded-board-bundle',
+};
+const options = { bundle, expected_bundle, now };
 
 test('local fake runs derive ready chats evidence, spend blocked', async () => {
-  const r = await chatsPreparedHeads({ bundle, now });
+  const r = await chatsPreparedHeads(options);
   assert.deepEqual(r.checks, {
     billing_before_model: true,
     unpaid_zero_provider_calls: true,
@@ -41,10 +49,12 @@ test('local fake runs derive ready chats evidence, spend blocked', async () => {
 });
 
 test('observed source binds quota to the tier policy limit', async () => {
-  const { source } = await observeChatsSource({ bundle, now });
+  const { source } = await observeChatsSource(options);
   assert.deepEqual(source.call_order, ['billing', 'model']);
-  assert.deepEqual(source.grounded_numbers,
-    [{ value: 1.85, source: 'bundle:2026-12-29' }]);
+  assert.deepEqual(source.grounded_numbers, [{
+    value: 1.85,
+    source: 'bundle:2026-12-29:gen-2026-12-29-main:loaded-board-bundle',
+  }]);
   assert.deepEqual(source.quota, { limit: 10, used: 10 });
   assert.equal(chatsEvidence(source).quota, true);
 });
@@ -52,7 +62,7 @@ test('observed source binds quota to the tier policy limit', async () => {
 test('missing or malformed bundle fails closed by name', async () => {
   for (const bad of [undefined, {}, { picks: [] },
     { picks: [{ fixture: 'A vs B', odds: 'x' }] }]) {
-    const r = await chatsPreparedHeads({ bundle: bad, now });
+    const r = await chatsPreparedHeads({ bundle: bad, expected_bundle, now });
     assert.equal(r.user_chats.ready, false);
     assert.deepEqual(r.user_chats.missing, [
       'billing_before_model', 'grounded_numbers',
@@ -77,4 +87,22 @@ test('producer rejects negative or fractional quota use', () => {
   assert.equal(chatsEvidence(
     { ...base, grounded_numbers: [{ source: 'bundle' }] })
     .grounded_numbers, false);
+});
+
+test('stale or mismatched bundle binding fails closed by name', async () => {
+  const stale = await chatsPreparedHeads({
+    bundle: { ...bundle, date: '2026-12-28' }, expected_bundle, now,
+  });
+  assert.equal(stale.user_chats.ready, false);
+  assert.equal(stale.bundle_binding.reason, 'bundle_date_stale');
+  const mismatch = await chatsPreparedHeads({
+    bundle,
+    expected_bundle: { ...expected_bundle, generation_id: 'other-gen' },
+    now,
+  });
+  assert.equal(mismatch.user_chats.ready, false);
+  assert.equal(mismatch.bundle_binding.reason, 'bundle_binding_mismatch');
+  const unbound = await chatsPreparedHeads({ bundle, now });
+  assert.equal(unbound.user_chats.ready, false);
+  assert.equal(unbound.bundle_binding.bound, false);
 });
