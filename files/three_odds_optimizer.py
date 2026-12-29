@@ -29,7 +29,16 @@ Pure module: no I/O, no booking, no stakes. slip_builder wires it
 for three_odds and three_odds_enhanced (paired comparison, same
 guard). Scoring by leg count lives here so the scorecard can prove
 whether fewer legs really hit more often.
+
+Probability fields are percents (c_hat, confidence, p_model_pct,
+p_model, raw_prob, p_market_pct, p_implied, implied_prob, blend,
+shadow_score). A value of 0.85 means 0.85 percent, never 85
+percent: fraction values are not rescaled, and values outside
+zero to one hundred are invalid, never repaired by substitution
+from a different probability field.
 """
+import math
+
 DEFAULTS = {
     "target": 3.0,
     "ceiling": 4.0,
@@ -41,6 +50,10 @@ DEFAULTS = {
     "agreement_bonus_pts": 2.0,
     "fifth_min": 70.0,
     "fifth_key": "p_model_pct",
+    # Percent field whose product is maximised. None means c_hat.
+    # Enhanced passes shadow_score so the A-D blend, boosts and
+    # demotion choose the combination, same guard and floor.
+    "objective_key": None,
 }
 
 
@@ -48,17 +61,42 @@ def _num(value):
     if isinstance(value, bool) or value is None:
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) else None
+
+
+def _prob(leg, *keys):
+    """(percent value or None, invalid flag) for a probability.
+
+    The first present field wins. A present value outside zero to
+    one hundred percent is invalid and never falls through to an
+    alias or a different probability, so bad data cannot be
+    repaired by substitution. Percent scale only: 0.85 stays 0.85.
+    """
+    for key in keys:
+        if key in leg and leg.get(key) is not None:
+            value = _num(leg.get(key))
+            if value is None or not 0.0 < value <= 100.0:
+                return None, True
+            return value, False
+    return None, False
 
 
 def _pct(leg, *keys):
-    for key in keys:
-        value = _num(leg.get(key))
-        if value is not None:
-            return value * 100.0 if 0 < value <= 1 else value
-    return None
+    return _prob(leg, *keys)[0]
+
+
+def _signed_final(leg):
+    """Arbiter signed final stamp, same reading as leg_parity."""
+    if not isinstance(leg, dict):
+        return False
+    if leg.get("arbiter_final") is True:
+        return True
+    if leg.get("arbiter_final") is False:
+        return False
+    return leg.get("source") == "arbiter_final"
 
 
 def _audit_verdict(leg):
@@ -95,10 +133,16 @@ def leg_reject_reason(leg, cfg):
     odds = _num(leg.get("ft_over15_odds")) or _num(leg.get("odds"))
     if odds is None or odds <= 1.0:
         return "no_odds"
-    c_hat = _pct(leg, "c_hat", "confidence")
-    p_market = _pct(leg, "p_market_pct", "implied_prob")
-    if c_hat is None or not 0 < c_hat < 100:
+    c_hat, bad = _prob(leg, "c_hat", "confidence")
+    if bad or c_hat is None or not 0 < c_hat < 100:
         return "no_probability"
+    _p_model, bad = _prob(leg, "p_model_pct", "p_model", "raw_prob")
+    if bad:
+        return "invalid_probability"
+    p_market, bad = _prob(
+        leg, "p_market_pct", "p_implied", "implied_prob")
+    if bad:
+        return "invalid_probability"
     if p_market is not None:
         gap = c_hat - p_market
         if gap > cfg["price_gap_max_pts"]:
@@ -119,8 +163,8 @@ def _split_form_bonus(leg):
     for key in ("home_over15_rate", "away_over15_rate",
                 "team_over15_rate"):
         rate = _num(leg.get(key))
-        if rate is not None:
-            rate = rate * 100.0 if 0 < rate <= 1 else rate
+        if rate is not None and 0 < rate <= 100.0:
+            rate = rate * 100.0 if rate <= 1 else rate
             if rate >= 75.0:
                 bonus += 1.0
             elif rate >= 65.0:
@@ -163,7 +207,8 @@ def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
             pass
     if agreement_ids and str(leg.get("eventId")) in agreement_ids:
         score += cfg["agreement_bonus_pts"]
-    p_market = _pct(leg, "p_market_pct", "implied_prob")
+    p_market = _pct(leg, "p_market_pct", "p_implied",
+                    "implied_prob")
     if p_market is not None:
         excess = c_hat - p_market
         if excess > 5.0:
@@ -179,16 +224,18 @@ def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
 
 def _combo_stats(combo, cfg, agreement_ids):
     prod, joint_ch, joint_pm, market = 1.0, 1.0, 1.0, 1.0
+    joint_objective = 1.0
     have_pm = have_market = True
     for leg in combo:
         prod *= float(leg["_opt_odds"])
         joint_ch *= leg["_opt_c_hat"] / 100.0
-        p_model = _pct(leg, "p_model_pct", "raw_prob")
+        joint_objective *= leg["_opt_objective"] / 100.0
+        p_model = leg.get("_opt_p_model")
         if p_model is None:
             have_pm = False
         else:
             joint_pm *= p_model / 100.0
-        p_market = _pct(leg, "p_market_pct", "implied_prob")
+        p_market = leg.get("_opt_p_market")
         if p_market is None:
             have_market = False
         else:
@@ -197,6 +244,7 @@ def _combo_stats(combo, cfg, agreement_ids):
         "legs": list(combo),
         "product": prod,
         "joint_c_hat": joint_ch,
+        "joint_objective": joint_objective,
         "joint": joint_pm if have_pm else joint_ch,
         "market_joint": market if have_market else None,
         "leg_count": len(combo),
@@ -234,16 +282,29 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     rejected = {}
     clean = []
     seen = set()
+    # A signed Arbiter final wins its fixture. Every other priced
+    # option for that fixture is an alternative that must never
+    # displace or split the signed pick, even when the signed leg
+    # itself fails the guard and the fixture leaves the pool.
+    signed_fixtures = {
+        str(leg["eventId"]) for leg in pool or []
+        if isinstance(leg, dict) and leg.get("eventId")
+        and _signed_final(leg)}
+    objective_key = cfg.get("objective_key")
     for leg in pool or []:
         reason = leg_reject_reason(leg, cfg)
         if reason:
             rejected[reason] = rejected.get(reason, 0) + 1
             continue
         eid = str(leg["eventId"])
+        if eid in signed_fixtures and not _signed_final(leg):
+            rejected["signed_final_alternative"] = \
+                rejected.get("signed_final_alternative", 0) + 1
+            continue
         if eid in seen:
             # A second priced option for one fixture stays in the
             # clean pool as an alternative, never combined with
-            # itself, and still counts as a duplicate fixture.
+            # itself. It is counted, not rejected.
             rejected["duplicate_fixture"] = \
                 rejected.get("duplicate_fixture", 0) + 1
         seen.add(eid)
@@ -251,16 +312,39 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         entry["_opt_odds"] = float(
             _num(leg.get("ft_over15_odds")) or _num(leg.get("odds")))
         entry["_opt_c_hat"] = _pct(leg, "c_hat", "confidence")
+        entry["_opt_p_model"] = _pct(
+            leg, "p_model_pct", "p_model", "raw_prob")
+        entry["_opt_p_market"] = _pct(
+            leg, "p_market_pct", "p_implied", "implied_prob")
+        objective = None
+        if objective_key:
+            raw_objective = _num(leg.get(objective_key))
+            if raw_objective is not None:
+                # A blend score is capped to a percent scale for
+                # the product objective. An unscored leg (blend
+                # could not be computed) keeps its own c_hat as
+                # the objective so the pool mirrors the plain
+                # pool instead of dropping the leg.
+                objective = min(100.0, max(0.01, raw_objective))
+        entry["_opt_objective"] = (
+            objective if objective is not None
+            else entry["_opt_c_hat"])
         score, pclass = _leg_score(
             leg, cfg, agreement, priority_fn, bonus_fn)
         entry["_opt_score"] = score
         entry["_opt_pclass"] = pclass
         entry["_opt_agreement"] = eid in agreement
         clean.append(entry)
-    clean.sort(key=lambda leg: (leg["_opt_pclass"],
+    # Highest objective first so the branch-and-bound search finds
+    # a strong incumbent on its first dive. The winner is still
+    # decided by the full key, never by this order alone.
+    clean.sort(key=lambda leg: (-leg["_opt_objective"],
                                 -leg["_opt_score"],
+                                leg["_opt_pclass"],
                                 str(leg.get("kickoff_wat") or ""),
-                                str(leg["eventId"])))
+                                str(leg["eventId"]),
+                                str(leg.get("market") or ""),
+                                str(leg.get("outcome") or "")))
     # Search the whole admitted clean pool, never a truncated
     # search_pool prefix. Qualification is by exact band and
     # joint floor, not by where a leg ranks.
@@ -272,21 +356,217 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     fifth_key = cfg["fifth_key"]
     fifth_min = float(cfg["fifth_min"])
     n = len(search)
-    # Suffix upper bound: product of the top k odds from index i on.
-    suffix_top = [None] * (n + 1)
-    for i in range(n + 1):
-        top = sorted((row["_opt_odds"] for row in search[i:]),
-                     reverse=True)[:cap]
-        prods = [1.0]
-        for odds in top:
-            prods.append(prods[-1] * odds)
-        suffix_top[i] = prods
+    for leg in search:
+        fifth = _pct(leg, fifth_key)
+        leg["_opt_fifth"] = fifth if fifth is not None else 0.0
+
+    # Suffix bounds for exact branch-and-bound pruning. For the
+    # legs from index i on, each list holds, for k additions, the
+    # best achievable product or sum ignoring fixture duplicates.
+    # Ignoring duplicates only loosens a bound, so a pruned branch
+    # can never contain a combination that beats the incumbent
+    # key. That is what keeps the best exact on a large pool.
+    def _products(values, reverse):
+        picked = sorted(values, reverse=reverse)[:cap]
+        out = [1.0]
+        for value in picked:
+            out.append(out[-1] * value)
+        while len(out) <= cap:
+            out.append(None)
+        return out
+
+    def _sums(values, reverse):
+        picked = sorted(values, reverse=reverse)[:cap]
+        out = [0.0]
+        for value in picked:
+            out.append(out[-1] + value)
+        while len(out) <= cap:
+            out.append(None)
+        return out
+
+    # Odds-aware joint bounds. A completion must multiply the
+    # product up to the target, so the highest-chance suffix legs
+    # alone overstate the joint when they are short priced. For
+    # any weight w at or above zero, the best log joint over
+    # completions reaching the target is at most the top-k sum of
+    # log chance plus w times log odds, minus w times the log
+    # product still needed. Each weight gives a valid bound and
+    # the smallest bound wins. This is what prunes a large weak
+    # day pool, where the floor bound must fall below the floor
+    # before the weak-day incumbent can prune a branch.
+    weights = (0.0, 0.5, 1.0, 1.5, 2.5)
+    suffix = [None] * (n + 1)
+    top_objective, top_c_hat, top_p_model = [], [], []
+    top_odds, bottom_odds = [], []
+    top_score, bottom_pclass = [], []
+    weighted = {
+        kind: [[] for _weight in weights]
+        for kind in ("objective", "c_hat", "p_model")}
+    agreement_suffix = 0
+    p_model_missing_suffix = 0
+    for i in range(n, -1, -1):
+        suffix[i] = {
+            "objective": _products(top_objective, True),
+            "c_hat": _products(top_c_hat, True),
+            "p_model": _products(top_p_model, True),
+            "odds_top": _products(top_odds, True),
+            "odds_bottom": _products(bottom_odds, False),
+            "score": _sums(top_score, True),
+            "pclass": _sums(bottom_pclass, False),
+            "agreement": agreement_suffix,
+            "p_model_missing": p_model_missing_suffix,
+            "count": n - i,
+            "weighted": {
+                kind: [_sums(values, True) for values in per_weight]
+                for kind, per_weight in weighted.items()},
+        }
+        if i == 0:
+            break
+        leg = search[i - 1]
+        log_odds = math.log(leg["_opt_odds"])
+        for kind, pct in (
+                ("objective", leg["_opt_objective"]),
+                ("c_hat", leg["_opt_c_hat"]),
+                ("p_model", leg["_opt_p_model"])):
+            if pct is None:
+                continue
+            log_chance = math.log(pct / 100.0)
+            for index, weight in enumerate(weights):
+                weighted[kind][index] = sorted(
+                    weighted[kind][index]
+                    + [log_chance + weight * log_odds],
+                    reverse=True)[:cap]
+        top_objective = sorted(
+            top_objective + [leg["_opt_objective"] / 100.0],
+            reverse=True)[:cap]
+        top_c_hat = sorted(
+            top_c_hat + [leg["_opt_c_hat"] / 100.0],
+            reverse=True)[:cap]
+        if leg["_opt_p_model"] is not None:
+            top_p_model = sorted(
+                top_p_model + [leg["_opt_p_model"] / 100.0],
+                reverse=True)[:cap]
+        top_odds = sorted(
+            top_odds + [leg["_opt_odds"]], reverse=True)[:cap]
+        bottom_odds = sorted(
+            bottom_odds + [leg["_opt_odds"]])[:cap]
+        top_score = sorted(
+            top_score + [leg["_opt_score"]], reverse=True)[:cap]
+        bottom_pclass = sorted(
+            bottom_pclass + [leg["_opt_pclass"]])[:cap]
+        agreement_suffix += 1 if leg["_opt_agreement"] else 0
+        if leg["_opt_p_model"] is None:
+            p_model_missing_suffix += 1
+
     best = None
     best_in_band = None
     chosen_legs = []
     used_events = set()
+    eps = 1e-12
 
-    def visit(start, prod, size, min_fifth):
+    def _bound(start, prod, size, min_fifth, joint_objective,
+               joint_c_hat, joint_p_model, have_p_model,
+               agreement_count, priority_sum, score_sum):
+        """Upper bound key for any completion, or None.
+
+        None means no completion from here can reach the band.
+        The bound is component by component: the fewest additions
+        that can reach the target give the highest joint, the
+        closest product to target, the most agreement, the lowest
+        priority sum and the highest score sum. A real completion
+        key is never above this bound in key order.
+        """
+        bounds = suffix[start]
+        slots = cap - size
+        if min_fifth < fifth_min and size < 5:
+            # Any five-leg completion containing a leg below the
+            # fifth floor is invalid, so four is the real cap.
+            slots = min(slots, 4 - size)
+        slots = min(slots, bounds["count"])
+        min_add = None
+        max_add = None
+        for add in range(1, slots + 1):
+            if size + add < min_legs:
+                continue
+            top = bounds["odds_top"][add]
+            bottom = bounds["odds_bottom"][add]
+            if top is None or bottom is None:
+                continue
+            if prod * bottom >= ceiling:
+                break
+            max_add = add
+            if min_add is None and prod * top >= target:
+                min_add = add
+        if min_add is None or max_add is None or min_add > max_add:
+            return None
+        distance = None
+        for add in range(min_add, max_add + 1):
+            low = prod * bounds["odds_bottom"][add]
+            gap = 0.0 if low <= target else low - target
+            distance = gap if distance is None else min(distance, gap)
+        score_bound = max(
+            score_sum + bounds["score"][add]
+            for add in range(min_add, max_add + 1)
+            if bounds["score"][add] is not None)
+        priority_bound = min(
+            priority_sum + bounds["pclass"][add]
+            for add in range(min_add, max_add + 1)
+            if bounds["pclass"][add] is not None)
+        need = math.log(target / prod)
+
+        def _joint_bound(kind, current):
+            best_bound = None
+            for add in range(min_add, max_add + 1):
+                plain = bounds[kind][add]
+                if plain is None:
+                    continue
+                bound = current * plain
+                for index, weight in enumerate(weights):
+                    top = bounds["weighted"][kind][index][add]
+                    if top is None:
+                        continue
+                    exponent = top - weight * need
+                    if exponent < 0.0:
+                        bound = min(
+                            bound, current * math.exp(exponent))
+                if best_bound is None or bound > best_bound:
+                    best_bound = bound
+            return best_bound if best_bound is not None else 0.0
+
+        key = (
+            _joint_bound("objective", joint_objective),
+            -(size + min_add),
+            -distance,
+            agreement_count + min(max_add, bounds["agreement"]),
+            -priority_bound,
+            score_bound,
+        )
+        # Highest joint the floor test could see from here. The
+        # floor joint is the p_model product when every leg has
+        # one, else the c_hat product, so both bounds count.
+        if have_p_model and not bounds["p_model_missing"]:
+            # Every completion carries p_model on every leg, so
+            # the floor joint is the p_model product alone.
+            floor_bound = _joint_bound("p_model", joint_p_model)
+        elif have_p_model:
+            floor_bound = max(
+                _joint_bound("c_hat", joint_c_hat),
+                _joint_bound("p_model", joint_p_model))
+        else:
+            floor_bound = _joint_bound("c_hat", joint_c_hat)
+        return key, floor_bound
+
+    def _pruned(bound_key, incumbent):
+        if incumbent is None:
+            return False
+        if bound_key[0] < incumbent[0] - eps:
+            return True
+        return (bound_key[0] <= incumbent[0] + eps
+                and bound_key[1:] <= incumbent[1:])
+
+    def visit(start, prod, size, min_fifth, joint_objective,
+              joint_c_hat, joint_p_model, have_p_model,
+              agreement_count, priority_sum, score_sum):
         nonlocal best, best_in_band
         if start >= n or size >= cap:
             return
@@ -299,47 +579,87 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             if new_prod >= ceiling:
                 continue
             new_size = size + 1
-            if new_size > cap:
-                return
-            pct = _pct(leg, fifth_key)
-            if pct is None:
-                pct = 0.0
-            new_min_fifth = pct if size == 0 else min(min_fifth, pct)
+            new_min_fifth = (
+                leg["_opt_fifth"] if size == 0
+                else min(min_fifth, leg["_opt_fifth"]))
             if new_size == 5 and new_min_fifth < fifth_min:
                 continue
-            chosen_legs.append(leg)
-            used_events.add(eid)
+            new_objective = joint_objective * (
+                leg["_opt_objective"] / 100.0)
+            new_c_hat = joint_c_hat * (leg["_opt_c_hat"] / 100.0)
+            new_have_pm = have_p_model and \
+                leg["_opt_p_model"] is not None
+            new_p_model = joint_p_model * (
+                (leg["_opt_p_model"] or 0.0) / 100.0)
+            new_agreement = agreement_count + (
+                1 if leg["_opt_agreement"] else 0)
+            new_priority = priority_sum + leg["_opt_pclass"]
+            new_score = score_sum + leg["_opt_score"]
             if new_size >= min_legs and new_prod >= target:
+                key = (new_objective, -new_size,
+                       -abs(new_prod - target), new_agreement,
+                       -new_priority, new_score)
+                if _pruned(key, best[0] if best else None):
+                    continue
+                chosen_legs.append(leg)
                 stats = _combo_stats(chosen_legs, cfg, agreement)
-                key = (stats["joint_c_hat"], -new_size,
-                       -abs(new_prod - target), stats["agreement"],
-                       -stats["priority_sum"], stats["score_sum"])
-                if best_in_band is None or key > best_in_band[0]:
+                chosen_legs.pop()
+                if best is None and (
+                        best_in_band is None
+                        or key > best_in_band[0]):
                     best_in_band = (key, stats)
                 if stats["joint"] >= joint_floor and (
                         best is None or key > best[0]):
                     best = (key, stats)
-                # Adding any leg strictly lowers joint_c_hat, so no
-                # extension of an in-band combination can win.
-            elif new_size < cap:
-                remaining = cap - new_size
-                tops = suffix_top[idx + 1]
-                bound = new_prod * tops[min(remaining,
-                                            len(tops) - 1)]
-                if new_size < min_legs or bound >= target:
-                    visit(idx + 1, new_prod, new_size, new_min_fifth)
+                # Adding any leg lowers the joint objective, or
+                # ties it with more legs, so no extension of an
+                # in-band combination can win the key.
+                continue
+            if new_size >= cap:
+                continue
+            bound = _bound(
+                idx + 1, new_prod, new_size, new_min_fifth,
+                new_objective, new_c_hat, new_p_model, new_have_pm,
+                new_agreement, new_priority, new_score)
+            if bound is None:
+                continue
+            bound_key, floor_bound = bound
+            if best is not None:
+                if _pruned(bound_key, best[0]):
+                    continue
+            elif best_in_band is not None and \
+                    floor_bound < joint_floor - eps and \
+                    _pruned(bound_key, best_in_band[0]):
+                # No floor-passing combination lives in this
+                # branch, and none here beats the weak-day best.
+                continue
+            chosen_legs.append(leg)
+            used_events.add(eid)
+            visit(idx + 1, new_prod, new_size, new_min_fifth,
+                  new_objective, new_c_hat, new_p_model,
+                  new_have_pm, new_agreement, new_priority,
+                  new_score)
             used_events.remove(eid)
             chosen_legs.pop()
 
-    visit(0, 1.0, 0, 100.0)
+    visit(0, 1.0, 0, 100.0, 1.0, 1.0, 1.0, True, 0, 0, 0.0)
     notes = []
-    if rejected:
+    guard_rejected = {
+        reason: count for reason, count in rejected.items()
+        if reason != "duplicate_fixture"}
+    if guard_rejected:
         notes.append(
             "optimizer guard rejected %d leg(s): %s (no thin, "
             "no padded, never filler)"
-            % (sum(rejected.values()),
+            % (sum(guard_rejected.values()),
                ", ".join("%s=%d" % item
-                         for item in sorted(rejected.items()))))
+                         for item in sorted(
+                             guard_rejected.items()))))
+    if rejected.get("duplicate_fixture"):
+        notes.append(
+            "duplicate fixture alternative(s) kept searchable and "
+            "never combined with themselves: %d"
+            % rejected["duplicate_fixture"])
     chosen = None
     failed = []
     if best is not None:
@@ -347,9 +667,9 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     elif best_in_band is not None:
         chosen = best_in_band[1]
         failed.append(
-            "weak day skipped: best joint %.1f%% below %.0f%% floor; "
-            "no code" % (chosen["joint"] * 100.0,
-                         joint_floor * 100.0))
+            "weak day skipped: best in-band combination joint "
+            "%.1f%% below %.0f%% floor; no code"
+            % (chosen["joint"] * 100.0, joint_floor * 100.0))
     else:
         failed.append(
             "band unreachable: no clean %d to %d leg combination "
@@ -358,6 +678,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     if chosen is None:
         return {"legs": [], "would_be": [], "product": None,
                 "book": False, "joint": None, "joint_c_hat": None,
+                "joint_objective": None,
                 "market_joint": None, "break_even": None,
                 "implied": None, "ev": None, "one_in_n": None,
                 "leg_count": 0, "overlap": 0,
@@ -391,6 +712,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         "book": book,
         "joint": round(joint, 4),
         "joint_c_hat": round(chosen["joint_c_hat"], 4),
+        "joint_objective": round(chosen["joint_objective"], 4),
         "market_joint": (round(chosen["market_joint"], 4)
                          if chosen["market_joint"] is not None
                          else None),
@@ -429,7 +751,7 @@ def recheck_drop(legs, dropped_ids, build=None):
     for leg in kept:
         prod *= float(_num(leg.get("ft_over15_odds"))
                       or _num(leg.get("odds")) or 1.0)
-        joint *= (_pct(leg, "p_model_pct", "c_hat",
+        joint *= (_pct(leg, "p_model_pct", "p_model", "c_hat",
                        "confidence") or 0.0) / 100.0
     failed = []
     if len(kept) < max(2, int(cfg["min_legs"])):
@@ -476,7 +798,7 @@ def score_by_leg_count(rows):
         claimed = _num(row.get("claimed_joint"))
         if claimed is None:
             claimed = _num(row.get("joint"))
-        if claimed is not None:
+        if claimed is not None and 0 < claimed <= 100.0:
             claimed = claimed / 100.0 if claimed > 1 else claimed
             bucket["claimed_sum"] += claimed
             bucket["claimed_n"] += 1

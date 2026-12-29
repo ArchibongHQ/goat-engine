@@ -297,8 +297,19 @@ def _pool_legs(raw):
         if odds is None or odds <= 1.0:
             continue
         key = (str(leg.get("eventId") or leg.get("event_id") or ""),
-               odds, _num(leg.get("p_model_pct")),
-               _num(leg.get("confidence")))
+               odds, _num(leg.get("c_hat")),
+               _num(leg.get("confidence")),
+               _num(leg.get("p_model_pct")), _num(leg.get("p_model")),
+               _num(leg.get("p_market_pct")),
+               _num(leg.get("p_implied")),
+               str(leg.get("market") or ""),
+               str(leg.get("specifier") or ""),
+               str(leg.get("outcome") or ""),
+               leg.get("arbiter_final"), str(leg.get("source") or ""),
+               bool(leg.get("thin_data")),
+               leg.get("slip_eligible"), leg.get("gate_blocked"),
+               str(leg.get("audit_verdict") or ""),
+               _num(leg.get("blend")), _num(leg.get("shadow_score")))
         if key in seen:
             continue
         seen.add(key)
@@ -340,21 +351,17 @@ def _three_odds_feasible(legs, build=None):
     rows = []
     for leg in legs or []:
         odds = _num(leg.get("odds"))
+        if odds is None:
+            odds = _num(leg.get("ft_over15_odds"))
         if odds is None or odds <= 1.0:
             continue
+        # Carry the frozen fields exactly as recorded: c_hat,
+        # p_model and p_implied keep their own values and a
+        # missing probability stays missing. Copying one
+        # probability into another field would let the gate judge
+        # a pool the builder never had.
         row = dict(leg)
         row["ft_over15_odds"] = odds
-        c_hat = _num(row.get("c_hat"))
-        if c_hat is None:
-            c_hat = _num(row.get("confidence"))
-        if c_hat is None:
-            c_hat = _num(row.get("p_model_pct"))
-        if c_hat is not None:
-            row["c_hat"] = c_hat
-        if _num(row.get("p_model_pct")) is None:
-            p_model = _num(row.get("confidence"))
-            if p_model is not None:
-                row["p_model_pct"] = p_model
         rows.append(row)
     result = _three_odds_opt.optimize(rows, build or {})
     if result.get("book") and result.get("product") is not None:
@@ -763,12 +770,31 @@ def frozen_record(board_type, eligible_count, lawful_pool,
             pool[category] = None
             continue
         legs = _pool_legs(raw_pool)
-        pool[category] = [{
-            "eventId": leg.get("eventId") or leg.get("event_id"),
-            "odds": _num(leg.get("odds")),
-            "p_model_pct": _num(leg.get("p_model_pct")),
-            "confidence": _num(leg.get("confidence")),
-        } for leg in legs]
+        rows = []
+        for leg in legs:
+            row = {
+                "eventId": leg.get("eventId") or leg.get("event_id"),
+                "odds": _num(leg.get("odds")),
+                "p_model_pct": _num(leg.get("p_model_pct")),
+                "confidence": _num(leg.get("confidence")),
+            }
+            # Carry every field the builder pool recorded that
+            # the optimizer guard or objective reads, so the
+            # frozen record recomputes the builder pool exactly.
+            # Fields absent from the leg stay absent.
+            for field in (
+                    "c_hat", "p_model", "p_implied", "p_market_pct",
+                    "thin_data", "slip_eligible",
+                    "board_slip_eligible", "gate_blocked",
+                    "audit_verdict", "audit_blocked",
+                    "tier1_penalty_pts", "tier1_labels",
+                    "kickoff_wat", "league", "market", "specifier",
+                    "outcome", "arbiter_final", "source", "blend",
+                    "shadow_score"):
+                if field in leg:
+                    row[field] = leg.get(field)
+            rows.append(row)
+        pool[category] = rows
         fixtures.update(str(leg.get("eventId") or leg.get("event_id"))
                         for leg in legs
                         if leg.get("eventId") or leg.get("event_id"))
