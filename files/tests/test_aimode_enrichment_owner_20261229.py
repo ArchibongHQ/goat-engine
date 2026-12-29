@@ -217,7 +217,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Bundle/native notes kept; validator move recounts 56 plus 367."""
+        """Bundle/native notes kept; endpoints producer recounts 60 plus 383."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
@@ -257,15 +257,20 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(guard_notes)
         self.assertIn("56 core plus 366 import closure equals 422",
                       guard_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("scored_record.py", note)
+        scored_notes = [note for note in manifest["notes"]
+                        if note.startswith("Scored bundle validator")]
+        self.assertTrue(scored_notes)
         self.assertIn("56 core plus 367 import closure equals 423",
+                      scored_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("endpoint_unavailable_reasons.py", note)
+        self.assertIn("60 core plus 383 import closure equals 443",
                       note)
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
-        self.assertEqual(len(manifest["modules"]), 56)
-        self.assertEqual(len(manifest["import_closure"]), 367)
+        self.assertEqual(len(manifest["modules"]), 60)
+        self.assertEqual(len(manifest["import_closure"]), 383)
 
 
 if __name__ == "__main__":
