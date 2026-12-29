@@ -32,6 +32,7 @@ body refusing with codes zero before any lift record exists.
 """
 import argparse
 import os
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -99,8 +100,9 @@ def render_body_prefix(job):
 
     Inputs: literal job id from the checker table. Output: body text that
     runs this guard first, in rehearsal mode, and stops the job on its
-    refusal. The command names this module by its own absolute path, so
-    it works from any working directory; render it from the live synced
+    refusal. The command names this module by its own shell-quoted
+    absolute path, so it works from any working directory and from a
+    path containing spaces; render it from the live synced
     copy at application time so the path is the live one. Failure
     behaviour: an unknown job raises HaltBodyRefusal, so a prefix can
     never be rendered for a job the checker does not know. This renders
@@ -108,7 +110,9 @@ def render_body_prefix(job):
     """
     if not isinstance(job, str) or job not in JOB_ACTIONS:
         _refuse(f"unknown job {job!r}; no halt body prefix rendered")
-    script = os.path.abspath(__file__)
+    # Shell-quote the path so a live synced copy under a directory with
+    # spaces or shell characters still renders one runnable command.
+    script = shlex.quote(os.path.abspath(__file__))
     return (
         "Halt guard, first step, before anything else: run "
         f"`python3 {script} --job {job} --mode rehearsal`. "
