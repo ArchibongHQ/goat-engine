@@ -44,6 +44,8 @@ booking_*.json
 **/closing_odds/
 
 # --- build scratch & staging trees ---
+# Packaging writes the artefact manifest; a committed copy goes stale.
+/app/build-identity.json
 scratch/
 **/builds/
 **/neural-engine/
