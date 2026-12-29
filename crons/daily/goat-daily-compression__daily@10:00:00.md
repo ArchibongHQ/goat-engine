@@ -1,7 +1,7 @@
 ---
 id: goat-daily-compression
 title: GOAT AI — daily run-folder compression, 10:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

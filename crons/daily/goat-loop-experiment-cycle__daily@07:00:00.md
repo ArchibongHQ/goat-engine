@@ -1,7 +1,7 @@
 ---
 id: goat-loop-experiment-cycle
 title: GOAT AI Loop — nightly experiment cycle, daily 07:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

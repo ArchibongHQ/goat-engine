@@ -1,7 +1,7 @@
 ---
 id: goat-withheld-watcher-evening
 title: GOAT AI — WITHHELD watcher, 22:45 evening
-enabled: false
+enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

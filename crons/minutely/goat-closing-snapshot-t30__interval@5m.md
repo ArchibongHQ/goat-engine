@@ -1,7 +1,7 @@
 ---
 id: goat-closing-snapshot-t30
 title: GOAT AI — closing snapshot (T-30m), every 5 min
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

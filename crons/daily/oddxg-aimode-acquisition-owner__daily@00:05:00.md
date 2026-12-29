@@ -4,10 +4,11 @@ title: OddxG AI Mode acquisition owner, enrichment 00:05
 enabled: true
 mode: task
 owner: goal:daily-oracle-report-pipeline
-schedule: daily@00:05:00
-timezone: Africa/Lagos
+schedule:
+  kind: daily
+  timezone: Africa/Lagos
+  time: 00:05:00
 ---
-
 You are the OddxG acquisition owner agent at enrichment time. Peter exact words 29 Dec 2026 12:51am Nigerian time: make sure this is fixed to be automatic at enrichment time, as agent driven code.
 
 Run at enrichment time, 00:05 Nigerian time on board date, after night-before preparation and before the 01:00 main pipeline analysis. Read the run folder preparation record and cloud query pack. If the pack is missing, build it with files/aimode_pack_producer.py and name any gap; never skip silently.

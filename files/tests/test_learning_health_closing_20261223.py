@@ -3,8 +3,13 @@
 
 Yesterday learning health failed because closing coverage was zero:
 all three closing capture jobs were disabled in the saved schedules
-while the board pipeline was restored. The repo copies must say
-enabled, so reconciliation can never silently leave them off again.
+while the board pipeline was restored. The repo copies said
+enabled then. On 25 Dec 2026 the three jobs were disabled again
+on purpose, after that date closing summary was final, and they
+restore only for a later authorised board date closing window,
+then disable again with readback. The repo record must now say
+disabled, matching live state, so cron sync refuses any drift
+instead of reporting a stale enabled record as in sync.
 Learning health also crashed with a traceback when scores.json did
 not exist yet; it must report a named failure instead.
 """
@@ -28,12 +33,16 @@ CLOSING_CRONS = (
 
 
 class TestClosingCaptureEnabled(unittest.TestCase):
-    def test_all_closing_crons_enabled_in_repo(self):
+    def test_all_closing_crons_disabled_in_repo_record(self):
+        # Test-change-reason: closing jobs disabled live on
+        # 25 Dec 2026 after final summary, restore only for a
+        # later authorised board date window. Repo enabled
+        # records reconciled to live state 29 Dec 2026.
         for name in CLOSING_CRONS:
             path = os.path.join(REPO, "crons", "minutely", name)
             with open(path) as f:
                 frontmatter = f.read().split("---", 2)[1]
-            self.assertIn("\nenabled: true\n", frontmatter, name)
+            self.assertIn("\nenabled: false\n", frontmatter, name)
 
 
 class TestLearningHealthMissingScores(unittest.TestCase):

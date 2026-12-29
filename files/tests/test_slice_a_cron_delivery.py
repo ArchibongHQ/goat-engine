@@ -118,12 +118,16 @@ class VacuousOkTest(unittest.TestCase):
 
 
 class CronWordingTest(unittest.TestCase):
-    def test_midday_disabled_in_repo_copy(self):
+    def test_midday_enabled_in_repo_copy(self):
         # Test-change-reason: Peter approved re-enabling only after
-        # settled proof, in a named order. The repository copy must
-        # not silently re-enable midday before that gate.
+        # settled proof, in a named order, and midday was
+        # re-enabled live on 15 Dec 2026 after that proof gate.
+        # The repository record stayed disabled until repo enabled
+        # records were reconciled to live state on 29 Dec 2026.
+        # The record must now say enabled, matching live state,
+        # so cron sync refuses drift instead of hiding it.
         text = body(MIDDAY)
-        self.assertIn("\nenabled: false\n", text.split("---", 2)[1])
+        self.assertIn("\nenabled: true\n", text.split("---", 2)[1])
 
     def test_midday_ledger_recording_wording(self):
         text = body(MIDDAY)
