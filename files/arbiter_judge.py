@@ -311,21 +311,48 @@ def validate_adapter_registry(registry=None):
         if not isinstance(state, str) or not state.strip():
             problems.append(str(route) + ".state")
         elif state not in _NOT_ENABLED_STATES:
+            # No route holds live authority. Filled fields can
+            # never widen the one proof spin into an enabled
+            # claim, whatever values they carry.
+            problems.append(str(route) + ".state")
             for field in missing_authority_fields(route, registry):
                 problems.append(
                     str(route) + ".authority_fields." + field)
-        if not missing_authority_fields(route, registry):
+        filled = isinstance(fields, dict) and any(
+            isinstance(fields.get(field), str)
+            and fields[field].strip()
+            for field in AUTHORITY_FIELDS)
+        if route == "gemini_testing":
+            # Exact recorded authority only. A forged, edited or
+            # partial value is named field by field.
+            if state != "testing_until_launch":
+                problems.append(str(route) + ".state")
+            if fields != _GEMINI_PROOF_AUTHORITY_FIELDS:
+                for field in AUTHORITY_FIELDS:
+                    if not isinstance(fields, dict) or \
+                            fields.get(field) != \
+                            _GEMINI_PROOF_AUTHORITY_FIELDS[field]:
+                        problems.append(
+                            str(route) + ".authority_fields."
+                            + field)
             if row.get("authority_scope") != PROOF_SPIN_SCOPE:
-                problems.append(
-                    str(route) + ".authority_scope")
+                problems.append(str(route) + ".authority_scope")
             cap = row.get("max_routed_rows")
             if isinstance(cap, bool) or cap != \
                     PROOF_SPIN_MAX_ROUTED_ROWS:
-                problems.append(
-                    str(route) + ".max_routed_rows")
+                problems.append(str(route) + ".max_routed_rows")
             if row.get("booking_allowed") is not False:
-                problems.append(
-                    str(route) + ".booking_allowed")
+                problems.append(str(route) + ".booking_allowed")
+        elif filled:
+            # Only the Gemini proof row may carry filled fields.
+            for field in AUTHORITY_FIELDS:
+                if isinstance(fields.get(field), str) and \
+                        fields[field].strip():
+                    problems.append(
+                        str(route) + ".authority_fields." + field)
+        if route != "gemini_testing" and \
+                row.get("booking_allowed") is True:
+            problems.append(str(route) + ".booking_allowed")
     return tuple(dict.fromkeys(problems))
 
 
@@ -1548,6 +1575,41 @@ def _adapter_checker(environ, route, transport_class, host,
         intended_model=model)
 
 
+# One process-wide routed row count: building a fresh checker
+# must never reset the authorised 100 row proof spin cap.
+_PROOF_SPIN_ROUTED = {"rows": 0}
+_PROOF_SPIN_LOCK = threading.Lock()
+
+
+def enforce_booking_authority(result, checker):
+    """Apply checker booking authority to one Arbiter result.
+
+    A proof spin checker, or any checker that declares booking
+    off, forces booking_allowed False and withheld True on the
+    result and its board verification, whatever earlier stages
+    computed. Returns True when booking was forced off.
+    """
+    if not isinstance(result, dict) or checker is None:
+        return False
+    if getattr(checker, "booking_allowed", None) is not False \
+            and getattr(checker, "proof_spin_only", None) \
+            is not True:
+        return False
+    result["booking_allowed"] = False
+    result["withheld"] = True
+    result["judge_booking_authority"] = {
+        "authority_scope": PROOF_SPIN_SCOPE,
+        "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
+        "booking_allowed": False,
+        "reason": "judge proof spin authority: booking off",
+    }
+    verdict = result.get("board_verification")
+    if isinstance(verdict, dict):
+        verdict["booking_allowed"] = False
+        verdict["withheld"] = True
+    return True
+
+
 def _proof_spin_checker(checker):
     """Bound one Gemini checker to the authorised proof spin.
 
@@ -1557,13 +1619,10 @@ def _proof_spin_checker(checker):
     the wrapper carries booking_allowed False for the caller
     and record to honour, and a proof verdict never books.
     """
-    routed = {"rows": 0}
-    routed_lock = threading.Lock()
-
     def bounded(packet, feedback=None, route=None):
-        with routed_lock:
-            routed["rows"] += 1
-            rows = routed["rows"]
+        with _PROOF_SPIN_LOCK:
+            _PROOF_SPIN_ROUTED["rows"] += 1
+            rows = _PROOF_SPIN_ROUTED["rows"]
         if rows > PROOF_SPIN_MAX_ROUTED_ROWS:
             raise JudgeUnavailable(
                 "judge_route_misconfigured",
@@ -1615,6 +1674,10 @@ def default_judge_checker(environ=None):
             "judge_route_misconfigured",
             None, max_transport_attempts=1)
         checker.authority_problems = problems
+        checker.authority_scope = PROOF_SPIN_SCOPE
+        checker.max_routed_rows = PROOF_SPIN_MAX_ROUTED_ROWS
+        checker.booking_allowed = False
+        checker.proof_spin_only = True
         return checker
     if route == "kimi_token_pass":
         return _sender_checker(

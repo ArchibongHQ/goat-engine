@@ -2202,6 +2202,10 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    # Judge booking authority is enforced, not merely carried:
+    # a proof spin checker forces booking off and withheld on
+    # the result and board verification before promotion.
+    arbiter_judge.enforce_booking_authority(result, checker)
     if held:
         # Held stamps last, over every earlier field: no
         # verification pass inside held mode may turn booking
@@ -3926,7 +3930,8 @@ def main(argv=None):
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))
     will_promote = result["summary"]["producer_faults"] == 0 \
-        and slips_built
+        and slips_built \
+        and result.get("booking_allowed") is True
     run_date = os.path.basename(os.path.abspath(args.run_dir))
     previous_generation = None
     generation_conflict = None
