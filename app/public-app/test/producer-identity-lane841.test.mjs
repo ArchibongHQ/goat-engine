@@ -292,7 +292,12 @@ test('client builds identity stripping code, retry bounded', async () => {
 
 test('internal route auth, records identity, response has no code', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-lane841-'));
-  const code = synthetic();
+  // Test-change-reason, lane6066d restack on 29 Dec 2026: the board
+  // loader now accepts only the six character booking code shape, so
+  // the route fixture code is cut to that shape. The eight character
+  // synthetic code made the loaded board identity mismatch on the
+  // current main base before this branch touched anything.
+  const code = synthetic().slice(0, 6);
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-26', generation_id: 'gen-route',
     codes: { '3 odds': code },
