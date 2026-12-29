@@ -1,0 +1,114 @@
+"""Oracle native chosen population producer, 29 Dec 2026.
+
+Plumbing only: imported analyse_fixture chosen leg and analysed
+legs carried unchanged, identity stamped, banned and simulated
+named out, no booking, chance never mapped from Arbiter.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import oracle_native_chosen as producer  # noqa: E402
+import oracle_native_slips as native  # noqa: E402
+
+
+def leg(**kw):
+    base = {"eventId": "sr:match:1", "key": "k1", "odds": 1.8,
+            "mid": "18", "story": "GOALS", "p_stats": 0.71,
+            "p_stats_win": 0.71, "p_stats_push": 0.0,
+            "p_fair": 0.55, "delta_p": 0.16, "data_tier": 0,
+            "played_min": 9,
+            "book_as": {"market_name": "Over/Under",
+                        "specifier": "total=2.5",
+                        "selection_desc": "Over 2.5"}}
+    base.update(kw)
+    return base
+
+
+def fixture(**kw):
+    base = {"event_id": "sr:match:1", "home": "Hull City",
+            "away": "Leeds United", "league": "Championship",
+            "kickoff_wat": "2026-12-29 20:30"}
+    base.update(kw)
+    return base
+
+
+def result(**kw):
+    base = {"status": "pick", "chosen": leg(), "legs": [leg()],
+            "fixture_class": "senior", "live_stories": ["GOALS"]}
+    base.update(kw)
+    return base
+
+
+class ProducerTest(unittest.TestCase):
+    def run_pop(self, fixtures, results):
+        return producer.produce(
+            fixtures, 0, runner=lambda f, now: results)
+
+    def test_native_chosen_carried_unchanged_identity_stamped(self):
+        pop = self.run_pop([fixture()], [result()])
+        self.assertEqual(pop["census"]["chosen"], 1)
+        chosen = pop["chosen"][0]
+        self.assertEqual(chosen["p_stats"], 0.71)
+        self.assertEqual(chosen["fixture"], "Hull City v Leeds United")
+        self.assertEqual(chosen["ko"], "2026-12-29 20:30")
+        self.assertTrue(chosen["senior"])
+        self.assertIn("native stats story", chosen["chance_provenance"])
+        self.assertEqual(pop["legs_all"][0]["p_stats"], 0.71)
+        self.assertEqual(pop["live_stories"], ["GOALS"])
+
+    def test_population_feeds_native_categories_and_ladder(self):
+        pop = self.run_pop([fixture()], [result()])
+        entries = native.build_native_categories(
+            pop["chosen"], legs_all=pop["legs_all"],
+            nonsenior_chosen=pop["nonsenior_chosen"])
+        kinds = {e["category"] for e in entries}
+        self.assertIn("STATS_BEST", kinds)
+        self.assertIn("LADDER_OVER25", kinds)
+        ladder = next(e for e in entries
+                      if e["category"] == "LADDER_OVER25")
+        self.assertNotIn("not supplied", ladder["empty_reason"] or "")
+
+    def test_no_pick_named_with_oracle_reason(self):
+        pop = self.run_pop([fixture()], [result(
+            chosen=None, legs=[], no_bet_reason="insufficient stats")])
+        self.assertEqual(pop["census"]["chosen"], 0)
+        self.assertEqual(pop["no_pick"][0]["reason"],
+                         "insufficient stats")
+
+    def test_banned_direction_and_missing_chance_excluded(self):
+        banned = leg(book_as={"market_name": "Over/Under",
+                              "specifier": "total=2.5",
+                              "selection_desc": "Under 2.5"})
+        pop = self.run_pop([fixture()], [result(chosen=banned)])
+        self.assertEqual(pop["census"]["chosen"], 0)
+        self.assertIn("banned direction", pop["excluded"][0]["reason"])
+        pop = self.run_pop([fixture()],
+                           [result(chosen=leg(p_stats=None))])
+        self.assertIn("no p_stats", pop["excluded"][0]["reason"])
+
+    def test_duplicate_and_missing_identity_refused(self):
+        pop = self.run_pop([fixture(), fixture()],
+                           [result(), result()])
+        self.assertEqual(pop["census"]["chosen"], 1)
+        self.assertIn("duplicate", pop["excluded"][0]["reason"])
+        pop = self.run_pop([fixture(event_id="")], [result()])
+        self.assertIn("missing eventId", pop["excluded"][0]["reason"])
+
+    def test_nonsenior_split(self):
+        pop = self.run_pop([fixture()],
+                           [result(fixture_class="development")])
+        self.assertEqual(pop["census"]["nonsenior_chosen"], 1)
+        self.assertEqual(pop["census"]["senior_chosen"], 0)
+
+    def test_adapter_runner_returns_legs(self):
+        with open(os.path.join(os.path.dirname(__file__), "..",
+                               "oracle_adapter.py")) as handle:
+            src = handle.read()
+        self.assertIn('"legs": _jsonable(analysis.get("legs")', src)
+        self.assertIn('"live_stories": list(live)', src)
+
+
+if __name__ == "__main__":
+    unittest.main()

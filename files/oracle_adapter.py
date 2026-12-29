@@ -487,6 +487,12 @@ def _runner_one(event, fd_row, now_ts):
     result = {
         "status": "pick" if chosen else "no_bet",
         "chosen": _jsonable(chosen),
+        # Native chosen population plumbing: every analysed leg
+        # (ladders read legs_all) and per-story legs travel back
+        # unchanged, beside the live story list Oracle resolved.
+        "legs": _jsonable(analysis.get("legs") or []),
+        "story_legs": _jsonable(analysis.get("story_legs") or []),
+        "live_stories": list(live),
         "no_bet_reason": analysis.get("no_bet_reason"),
         "story_scores": _jsonable(analysis.get("story_scores") or {}),
         "story_unscored": _jsonable(

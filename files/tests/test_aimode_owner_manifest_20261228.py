@@ -64,9 +64,9 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # aimode_consumed_producer.py to the closure, so the
         # recount moved to 357 closure and 410 unique. The pin moves with
         # the named addition, never silently.
-        self.assertEqual(len(closure), 361)
+        self.assertEqual(len(closure), 362)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 415)
+        self.assertEqual(len(set(core + closure)), 416)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
