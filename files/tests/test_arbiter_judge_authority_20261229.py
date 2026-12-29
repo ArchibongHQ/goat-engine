@@ -8,7 +8,9 @@ known not enabled states must refuse until Peter supplies the
 values. The deterministic fallback stays degraded.
 """
 import copy
+import json
 import os
+import tempfile
 import sys
 import unittest
 
@@ -30,9 +32,21 @@ def _packet():
     }
 
 
-class JudgeAuthorityRegistryTests(unittest.TestCase):
+class _ProofSpinStateIsolation:
+    """Each test gets its own persistent cap state file."""
+
     def setUp(self):
         judge._PROOF_SPIN_ROUTED["rows"] = 0
+        self._state_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_tmp.cleanup)
+        self.state_path = os.path.join(
+            self._state_tmp.name, "proof_spin.json")
+        self.environ = {
+            judge.PROOF_SPIN_STATE_ENV: self.state_path}
+
+
+class JudgeAuthorityRegistryTests(
+        _ProofSpinStateIsolation, unittest.TestCase):
 
     def test_gemini_proof_authority_filled_others_blank(self):
         self.assertEqual(
@@ -144,7 +158,7 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
         original = judge.ADAPTER_REGISTRY
         judge.ADAPTER_REGISTRY = registry
         try:
-            checker = judge.default_judge_checker(environ={})
+            checker = judge.default_judge_checker(environ=self.environ)
         finally:
             judge.ADAPTER_REGISTRY = original
         self.assertIn(
@@ -156,7 +170,7 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
             caught.exception.kind, "judge_route_misconfigured")
 
     def test_unconfigured_route_still_degrades_by_name(self):
-        checker = judge.default_judge_checker(environ={})
+        checker = judge.default_judge_checker(environ=self.environ)
         self.assertEqual(checker.authority_problems, ())
         self.assertEqual(
             checker.authority_scope, "proof_spin_only")
@@ -179,7 +193,7 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
             calls.append(packet)
             return {"verdict": "A_stands"}
 
-        checker = judge._proof_spin_checker(fake)
+        checker = judge._proof_spin_checker(fake, environ=self.environ)
         for _ in range(100):
             checker(_packet())
         with self.assertRaises(judge.JudgeUnavailable) as caught:
@@ -192,9 +206,8 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
 
 
 
-class JudgeBookingCapEnforcementTests(unittest.TestCase):
-    def setUp(self):
-        judge._PROOF_SPIN_ROUTED["rows"] = 0
+class JudgeBookingCapEnforcementTests(
+        _ProofSpinStateIsolation, unittest.TestCase):
 
     def test_forged_gemini_authority_values_named(self):
         registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
@@ -211,10 +224,10 @@ class JudgeBookingCapEnforcementTests(unittest.TestCase):
         def fake(packet, feedback=None, route=None):
             calls.append(1)
             return {"verdict": "A_stands"}
-        first = judge._proof_spin_checker(fake)
+        first = judge._proof_spin_checker(fake, environ=self.environ)
         for _ in range(60):
             first(_packet())
-        second = judge._proof_spin_checker(fake)
+        second = judge._proof_spin_checker(fake, environ=self.environ)
         for _ in range(40):
             second(_packet())
         with self.assertRaises(judge.JudgeUnavailable):
@@ -223,7 +236,8 @@ class JudgeBookingCapEnforcementTests(unittest.TestCase):
 
     def test_booking_authority_forces_result_off(self):
         checker = judge._proof_spin_checker(
-            lambda packet, feedback=None, route=None: {})
+            lambda packet, feedback=None, route=None: {},
+            environ=self.environ)
         result = {"booking_allowed": True, "withheld": False,
                   "board_verification": {
                       "ok": True, "booking_allowed": True,
@@ -238,6 +252,67 @@ class JudgeBookingCapEnforcementTests(unittest.TestCase):
         self.assertEqual(
             result["judge_booking_authority"]["authority_scope"],
             "proof_spin_only")
+        self.assertEqual(
+            result["judge_booking_authority"]["cap_scope"],
+            "persistent_proof_spin_total")
+
+    def test_cap_persists_across_process_restart(self):
+        # The cap is 100 routed rows for the whole proof spin.
+        # Simulate a producer restart by resetting every
+        # in-process counter; only the state file may carry
+        # the count, and row 101 must still refuse before the
+        # wrapped checker runs.
+        calls = []
+
+        def fake(packet, feedback=None, route=None):
+            calls.append(1)
+            return {"verdict": "A_stands"}
+
+        first = judge._proof_spin_checker(
+            fake, environ=self.environ)
+        for _ in range(100):
+            first(_packet())
+        with open(self.state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        self.assertEqual(state["routed_rows"], 100)
+        self.assertEqual(
+            state["proof_spin_id"], judge.PROOF_SPIN_ID)
+        judge._PROOF_SPIN_ROUTED["rows"] = 0
+        restarted = judge._proof_spin_checker(
+            fake, environ=self.environ)
+        with self.assertRaises(judge.JudgeUnavailable) as caught:
+            restarted(_packet())
+        self.assertIn(
+            "100 routed rows", str(caught.exception))
+        self.assertEqual(len(calls), 100)
+
+    def test_unprovable_cap_state_refuses_before_model(self):
+        calls = []
+
+        def fake(packet, feedback=None, route=None):
+            calls.append(1)
+            return {"verdict": "A_stands"}
+
+        for raw in ("not json",
+                    json.dumps({"proof_spin_id": "other",
+                                "routed_rows": 0}),
+                    json.dumps(
+                        {"proof_spin_id": judge.PROOF_SPIN_ID,
+                         "routed_rows": "zero"})):
+            with open(self.state_path, "w",
+                      encoding="utf-8") as fh:
+                fh.write(raw)
+            checker = judge._proof_spin_checker(
+                fake, environ=self.environ)
+            with self.assertRaises(
+                    judge.JudgeUnavailable) as caught:
+                checker(_packet())
+            self.assertEqual(
+                caught.exception.kind,
+                "judge_route_misconfigured")
+            self.assertIn(
+                "cap state unprovable", str(caught.exception))
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
