@@ -229,6 +229,90 @@ export function runFolderUniverse(dir) {
   return universe.length ? universe : null;
 }
 
+
+// Featured 12 served surface. Purpose: carry the strict featured
+// view beside adopted 51, rebuilt from an allowlist so a hand-made
+// board cannot smuggle codes, links, audit logs or presentation
+// HTML to subscribers. Feeling Lucky stays WhatsApp only: its row
+// is named with no code and no legs. Codes ride only when shape
+// valid, and the SportyBet link is rebuilt from the code.
+const FEATURED12_DEFS = [
+  ['single_pick', 'Single Pick (Anchor)'],
+  ['singles_basket', 'Singles Basket'],
+  ['3_odds', '3 Odds (Priority)'],
+  ['double_pick', 'Double Pick'],
+  ['steady_5', 'Steady 5'],
+  ['consensus_8', 'Consensus 8'],
+  ['value_six', 'Value Six (EV+)'],
+  ['goal_rush', 'Goal Rush'],
+  ['xg_edge_6', 'xG Edge 6'],
+  ['halves_tempo_6', 'Halves & Tempo 6'],
+  ['lottery_ticket', 'Lottery Ticket (Priority)'],
+  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+];
+const FEATURED_STATUSES = new Set(
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+const boundTextOrNull = (v, max = 160) => {
+  const t = clean(typeof v === 'string' ? v.trim() : null);
+  return t && t.length <= max && !scriptScheme(t) ? t : null;
+};
+function cleanFeaturedLeg(leg) {
+  const fixture = boundTextOrNull(field(leg, 'fixture'));
+  const market = boundTextOrNull(field(leg, 'market'));
+  const outcome = boundTextOrNull(
+    field(leg, 'outcome') ?? field(leg, 'selection'));
+  const odds = num(field(leg, 'bookie_odds') ?? field(leg, 'odds'));
+  if (!fixture || !market || !(odds > 1)) return null;
+  return { fixture, market, outcome,
+    specifier: boundTextOrNull(
+      field(leg, 'specifier') == null
+        ? null : String(field(leg, 'specifier')), 32),
+    odds };
+}
+export function cleanFeatured12(raw) {
+  const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw : {};
+  const byKey = new Map();
+  for (const slip of snapshotRows(field(doc, 'slips'), 32)) {
+    const key = field(slip, 'key') ?? field(slip, 'category');
+    if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
+  }
+  const slips = FEATURED12_DEFS.map(([key, name]) => {
+    const slip = byKey.get(key) || {};
+    if (key === 'feeling_lucky_whatsapp') {
+      return { key, name, status: 'whatsapp_only', code: null,
+        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
+        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+    }
+    const statusRaw = field(slip, 'status');
+    const status = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const legs = snapshotRows(field(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean);
+    const code = status === 'BOOKED' || status === 'SHORT_SHIPPED'
+      ? validBookingCode(field(slip, 'booking_code')
+        ?? field(slip, 'code')) : null;
+    return { key, name, status, code,
+      loadUrl: sportyBetLoadUrl(code), legs,
+      legsCount: legs.length,
+      combinedOdds: boundOdds(field(slip, 'combined_odds')
+        ?? field(slip, 'combinedOdds')),
+      shortfallReason: boundTextOrNull(
+        field(slip, 'shortfall_reason')
+        ?? field(slip, 'shortfall'), 240) };
+  });
+  const booked = slips.filter((x) => x.code).length;
+  return { status: booked ? 'published' : 'empty', slips,
+    note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
+}
+const emptyFeatured12 = (reason) => ({
+  status: 'empty', reason,
+  slips: cleanFeatured12(null).slips.map((x) => ({
+    ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
+    combinedOdds: null,
+    status: x.key === 'feeling_lucky_whatsapp'
+      ? 'whatsapp_only' : 'EMPTY' })),
+  note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
+
 function buildBoard(codes, verdictsDoc, dir, source) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
@@ -358,6 +442,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     generationId: generationId ? String(generationId) : null,
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
+    featured12: cleanFeatured12(field(codes, 'featured12')
+      ?? field(verdictsDoc, 'featured12')),
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.
@@ -652,6 +738,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       freeTrialSlip: null, earlyOvernight: null,
       unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
       shadowStripped: [], retiredStripped: [],
+      featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
       dailyReport: { tier: knownTier,
         date: boundDate(field(safe, 'date')), access: 'none',
@@ -699,6 +786,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
+    featured12: cleanFeatured12(field(safe, 'featured12')),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
@@ -731,6 +819,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
+    featured12: emptyFeatured12('free_trial_summary'),
     slips: revealed ? [revealed] : [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: null,
