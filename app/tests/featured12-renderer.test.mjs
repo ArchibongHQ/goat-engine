@@ -213,3 +213,81 @@ test('statement-position regex earns no featured renderer proof', () => {
   assert.equal(parseFeaturedRenderer(
     `const y = ({ a: 4 }).a / 2;\n${live}`), true, 'object division');
 });
+
+// A regex after an expression keyword is still dead text. The
+// slash after throw, instanceof or extends opens a regex, never
+// division, so the exact call shape inside it earns nothing.
+// Export default is module syntax; the served app.js is a classic
+// script, so the real parser gate refuses it closed.
+test('keyword-position regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `throw /${shape}/;`), false, 'regex after throw');
+  assert.equal(parseFeaturedRenderer(
+    `export default /${shape}/;`), false, 'regex after export default');
+  assert.equal(parseFeaturedRenderer(
+    `const y = x instanceof /${shape}/;`),
+  false, 'regex after instanceof');
+  assert.equal(parseFeaturedRenderer(
+    `class A extends /${shape}/ {}`), false, 'regex after extends');
+  assert.equal(parseFeaturedRenderer(
+    `async function f() { await /${shape}/.test(x); }`),
+  false, 'regex after await');
+  assert.equal(parseFeaturedRenderer(
+    `for (const x of /${shape}/.source) {}`),
+  false, 'regex after for-of');
+});
+
+// A division slash must not pair with a later real regex opener
+// and leak that regex body as live code. Each shape below divides
+// by two, then carries the exact call shape inside a spaced regex
+// literal. Every one earns nothing.
+test('division pairing leaks no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const dead = `/ ${shape}/.test(x);`;
+  const cases = [
+    [`x++ / 2; ${dead}`, 'postfix increment division'],
+    [`x-- / 2; ${dead}`, 'postfix decrement division'],
+    [`const y = a ? 1 : { a: 4 } / 2; ${dead}`,
+      'object after ternary colon division'],
+    [`const y = { a: { b: 4 } } / 2; ${dead}`,
+      'nested object colon division'],
+    [`const y = a > { a: 4 } / 2; ${dead}`,
+      'object after greater-than division'],
+    [`const y = [...{ a: 4 } / 2]; ${dead}`,
+      'object after spread division'],
+    [`const y = function () {} / 2; ${dead}`,
+      'function expression division'],
+    [`const y = (() => {}) / 2; ${dead}`,
+      'arrow block division'],
+    [`const y = class {} / 2; ${dead}`,
+      'class expression division'],
+    [`try { throw { a: 4 } / 2; } catch { ${dead} }`,
+      'throw object division'],
+    [`export default { a: 4 } / 2; ${dead}`,
+      'export default object division'],
+    [`var await = 4; await / 2; ${dead}`,
+      'await identifier division'],
+    [`var of = 4; of / 2; ${dead}`, 'of identifier division'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Division beside the live shape still proves true, so the
+  // tokenizer is not simply refusing every slash.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `x++ / 2;\n${live}`), true, 'live after postfix division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = { a: { b: 4 } } / 2;\n${live}`),
+  true, 'live after object division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = class {} / 2;\n${live}`),
+  true, 'live after class expression division');
+});
