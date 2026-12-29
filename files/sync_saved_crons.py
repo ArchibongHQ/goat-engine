@@ -9,7 +9,14 @@ written when name and schedule already match on both sides.
 Repo-only and saved-only bodies are refused (restoring or
 retiring either side needs a fresh decision, see
 crons/RECONCILIATION.md), as are name, id and schedule mismatches
-and unparseable frontmatter. The main pipeline body must carry
+and unparseable frontmatter. The one exception is an exact,
+unexpired reconciliation allowlist entry with a named owner,
+reason, review date and expected enabled state; repo-only history
+is accepted only while disabled. Expired, unlisted, malformed,
+duplicate or enabled-state-mismatched entries refuse as before.
+Flat and nested schedule frontmatter canonicalise to the same key
+only when kind, time, timezone, interval and anchor all match.
+The main pipeline body must carry
 every required step in order (batch split, merge, Arbiter
 producer, validation gate, suite gate, booking, Telegram and
 WhatsApp delivery, Feeling Lucky guard); a repo body that drops
@@ -23,14 +30,18 @@ Usage:
                                 [--apply] [--json]
 Exit 0 when every body is in sync or was synced and read back,
 2 when a refusal or a pending update remains (dry-run), 1 on
-error. Repo-only and saved-only refusals count: drift on either
-side is never a clean exit.
+error. Unaccepted repo-only and saved-only drift counts as a
+refusal; accepted allowlist rows are printed by name and stop
+being accepted on their review date.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
+import re
 import sys
+from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_REPO = os.path.join(os.path.dirname(HERE), "crons")
@@ -56,23 +67,164 @@ def _field(frontmatter, name):
     return None
 
 
+def _normalise_time(value):
+    """HH:MM or HH:MM:SS to zero-padded HH:MM:SS, else verbatim."""
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?",
+                         (value or "").strip())
+    if not match:
+        return (value or "").strip()
+    return "%02d:%s:%s" % (int(match.group(1)), match.group(2),
+                            match.group(3) or "00")
+
+
+def _canonical_schedule(parts):
+    return "|".join("%s=%s" % (key, parts[key])
+                    for key in sorted(parts)) or None
+
+
 def _schedule_key(frontmatter):
-    """Schedule identity from either flat or nested frontmatter."""
+    """Canonical schedule identity, flat or nested frontmatter.
+
+    Flat ``daily@00:05:00`` with a top-level timezone field equals
+    nested kind, timezone and time only when every value matches.
+    Kind, time, timezone, interval, anchor and weekday are never
+    canonicalised away: a real difference still refuses.
+    """
     flat = _field(frontmatter, "schedule")
     if flat:
-        return flat
-    parts = []
+        if "@" not in flat:
+            return flat
+        kind, rest = flat.split("@", 1)
+        parts = {"kind": kind.strip()}
+        timezone = _field(frontmatter, "timezone")
+        if timezone:
+            parts["timezone"] = timezone
+        rest = rest.strip()
+        if kind == "daily":
+            parts["time"] = _normalise_time(rest)
+        elif kind == "interval":
+            parts["every"] = rest.lower()
+        elif kind == "weekly":
+            match = re.fullmatch(r"([A-Za-z]{3})-(\d{1,2}:\d{2}"
+                                 r"(?::\d{2})?)", rest)
+            if not match:
+                return flat
+            parts["dow"] = match.group(1).title()
+            parts["time"] = _normalise_time(match.group(2))
+        elif kind == "runonce":
+            parts["at"] = rest
+        else:
+            return flat
+        return _canonical_schedule(parts)
+    parts = {}
     in_sched = False
     for line in (frontmatter or "").splitlines():
         if line.startswith("schedule:"):
             in_sched = True
             continue
         if in_sched:
-            if line.startswith("  "):
-                parts.append(line.strip())
+            if line.startswith("  ") and ":" in line:
+                key, value = line.strip().split(":", 1)
+                value = value.strip()
+                if key == "time":
+                    value = _normalise_time(value)
+                elif key == "every":
+                    value = value.lower()
+                elif key == "dow":
+                    days = [day.strip().title() for day in
+                            value.strip("[]").split(",")
+                            if day.strip()]
+                    value = ",".join(sorted(days))
+                parts[key] = value
             else:
                 break
-    return "|".join(parts) or None
+    if not parts:
+        return None
+    timezone = _field(frontmatter, "timezone")
+    if timezone and parts.get("timezone") not in (None, timezone):
+        parts["timezone_conflict"] = timezone
+    return _canonical_schedule(parts)
+
+
+ALLOWLIST_START = "<!-- cron-sync-allowlist:start -->"
+ALLOWLIST_END = "<!-- cron-sync-allowlist:end -->"
+
+
+def _allowlist(repo_crons):
+    """Exact reconciliation allowlist entries, fail closed.
+
+    Each entry line is: kind | section/name.md | enabled=true or
+    false | owner=name | review=YYYY-MM-DD | reason=text. A
+    malformed or duplicate entry is stored as None and can never
+    accept drift.
+    """
+    path = os.path.join(repo_crons, "RECONCILIATION.md")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return {}
+    start = text.find(ALLOWLIST_START)
+    end = text.find(ALLOWLIST_END)
+    if start < 0 or end <= start:
+        return {}
+    entries = {}
+    for line in text[start:end].splitlines():
+        line = line.strip()
+        if not line.startswith("- "):
+            continue
+        fields = [part.strip() for part in line[2:].split("|")]
+        if len(fields) < 6:
+            continue
+        kind, rel_path = fields[0], fields[1]
+        key = (kind, rel_path)
+        values = {}
+        for field in fields[2:]:
+            if "=" in field:
+                name, value = field.split("=", 1)
+                values[name.strip()] = value.strip()
+        section = rel_path.split("/", 1)[0]
+        try:
+            review = datetime.date.fromisoformat(values["review"])
+        except (KeyError, ValueError):
+            review = None
+        valid = (
+            kind in ("saved-only", "repo-only")
+            and section in SECTIONS
+            and rel_path.endswith(".md")
+            and values.get("enabled") in ("true", "false")
+            and bool(values.get("owner"))
+            and bool(values.get("reason"))
+            and review is not None)
+        entry = None
+        if valid:
+            entry = {"enabled": values["enabled"],
+                     "owner": values["owner"],
+                     "reason": values["reason"],
+                     "review": review}
+        entries[key] = entry if key not in entries else None
+    return entries
+
+
+def _allowlist_accepts(row, kind, enabled, entries, today):
+    """True only for exact, unexpired, enabled-state-safe drift."""
+    entry = entries.get((kind, "%s/%s" % (row["section"],
+                                           row["name"])))
+    if not entry:
+        return False
+    row["allowlist_owner"] = entry["owner"]
+    row["allowlist_reason"] = entry["reason"]
+    row["allowlist_review"] = entry["review"].isoformat()
+    if entry["review"] < today:
+        row["allowlist_expired"] = True
+        return False
+    if enabled != entry["enabled"]:
+        row["allowlist_enabled_mismatch"] = True
+        return False
+    if kind == "repo-only" and enabled != "false":
+        row["allowlist_enabled_mismatch"] = True
+        return False
+    return True
 
 
 def _sha(text):
@@ -128,7 +280,11 @@ def _identity_mismatch(repo_fm, saved_fm):
     return None
 
 
-def plan_sync(repo_crons, saved_crons):
+def plan_sync(repo_crons, saved_crons, today=None):
+    if today is None:
+        today = datetime.datetime.now(
+            ZoneInfo("Africa/Lagos")).date()
+    entries = _allowlist(repo_crons)
     plan = []
     seen_saved = set()
     for section in SECTIONS:
@@ -159,7 +315,12 @@ def plan_sync(repo_crons, saved_crons):
             if repo_body is None:
                 row["action"] = "refuse-unparseable-repo"
             elif not os.path.isfile(saved_path):
-                row["action"] = "refuse-repo-only"
+                row["action"] = (
+                    "accepted-repo-only"
+                    if _allowlist_accepts(
+                        row, "repo-only", row.get("repo_enabled"),
+                        entries, today)
+                    else "refuse-repo-only")
             else:
                 with open(saved_path, encoding="utf-8") as fh:
                     saved_fm, saved_body = _split(fh.read())
@@ -209,6 +370,10 @@ def plan_sync(repo_crons, saved_crons):
                 row["saved_body_sha256"] = _sha(saved_body)
                 row["saved_enabled"] = _field(saved_fm, "enabled")
                 row["saved_schedule"] = _schedule_key(saved_fm)
+                if _allowlist_accepts(
+                        row, "saved-only",
+                        row.get("saved_enabled"), entries, today):
+                    row["action"] = "accepted-saved-only"
             plan.append(row)
     return plan
 
