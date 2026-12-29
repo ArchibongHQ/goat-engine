@@ -352,8 +352,6 @@ class ProductionCallerCheckTest(unittest.TestCase):
             for note in manifest["notes"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ProductionBookingLoopReplacementTest(
@@ -416,3 +414,92 @@ class ProductionBookingLoopReplacementTest(
             receipts, [{"key": "k1", "status": "sent",
                         "message_id": 9}]))
         self.assertTrue(prod.reconcile_receipts(receipts, []))
+
+
+class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
+    def test_native_absent_refuses_by_name(self):
+        run_dir = self.run_dir(with_native=False)
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(plan["refused"])
+        self.assertTrue(any("oracle_native_categories.json absent"
+                            in r for r in plan["reasons"]))
+        out = prod.run_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN,
+            bind=lambda leg: ({}, None, {}),
+            create_code=lambda s: {"code": "X"},
+            share_read=lambda c: {})
+        self.assertTrue(out["refused"])
+        self.assertEqual(out["minted"], 0)
+
+    def test_load_goat_absent_is_refusal_record(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        plan = prod.check_production_booking(
+            td.name, board_date=DATE, generation_id=GEN)
+        self.assertTrue(plan["refused"])
+        self.assertIn("slips.json absent", plan["reasons"][0])
+        out = prod.run_production_booking(
+            td.name, board_date=DATE, generation_id=GEN,
+            bind=lambda leg: ({}, None, {}),
+            create_code=lambda s: {"code": "X"},
+            share_read=lambda c: {})
+        self.assertTrue(out["refused"])
+        self.assertIn("slips.json absent", out["reasons"][0])
+
+    def test_unknown_decision_gate_refuses(self):
+        rows = [{"name": "A", "decision": "booked", "code": "X1",
+                 "loadUrl": "https://example.invalid/X1",
+                 "reload_verified": True},
+                {"name": "B", "decision": "mystery"}]
+        self.assertTrue(any("unknown decision" in r
+                            for r in prod.delivery_gate(rows)))
+        rows[1]["decision"] = None
+        self.assertTrue(prod.delivery_gate(rows))
+
+    def test_duplicate_ledger_and_missing_message_id(self):
+        receipts = [{"key": "k1", "status": "sent"}]
+        ledger = [{"key": "k1", "status": "sent"},
+                  {"key": "k1", "status": "sent",
+                   "message_id": 7}]
+        problems = prod.reconcile_receipts(receipts, ledger)
+        self.assertTrue(any("duplicate" in p for p in problems))
+        self.assertTrue(any("no message id" in p
+                            for p in problems))
+
+    def test_post_send_reconciliation_fails_delivery(self):
+        run_dir = self.run_dir()
+        # send_board_once is the real sender; stub it on the
+        # caller module so nothing is sent in this test.
+        original = prod.caller.send_board_once
+        prod.caller.send_board_once = (
+            lambda run_dir, **kw: {"sent": True})
+        self.addCleanup(
+            setattr, prod.caller, "send_board_once", original)
+
+        def bind(leg):
+            book = leg.get("book_as") or {}
+            return ({"eventId": leg["eventId"],
+                     "market": book.get("market_name"),
+                     "specifier": book.get("specifier", ""),
+                     "outcome": book.get("selection_desc"),
+                     "odds": leg["odds"]}, None, {})
+
+        out = prod.run_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN, bind=bind,
+            create_code=lambda s: {"code": "ABC123",
+                                   "loadUrl": None},
+            share_read=lambda code: {"legs": [{
+                "eventId": "sr:match:1", "market": "Draw No Bet",
+                "specifier": "", "outcome": "Home",
+                "odds": 1.5}]},
+            delivery={"receipts": [{"key": "k1",
+                                    "status": "sent"}],
+                      "ledger_entries": []})
+        self.assertTrue(out["receipt_problems"])
+        self.assertTrue(out["delivery"]["failed"])
+        self.assertTrue(out["delivery"]["refused"])
+
+
+if __name__ == "__main__":
+    unittest.main()
