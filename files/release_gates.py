@@ -426,6 +426,21 @@ def _best40_engine(leg):
     return None
 
 
+def _best40_claim(leg):
+    """True when sourced_from carries the best40 prefix.
+
+    Lane 6032, 29 Dec 2026: the prefix is itself a sourcing
+    claim. An empty or malformed suffix names no engine, so
+    the leg must fail closed in reconciliation instead of
+    passing as an ordinary core leg.
+    """
+    if not isinstance(leg, dict):
+        return False
+    sourced = leg.get("sourced_from")
+    return isinstance(sourced, str) and \
+        sourced.startswith("best40")
+
+
 # Lane 6026, 29 Dec 2026: a Best 40 category name binds the
 # engine source its legs may carry. Combined legs keep the
 # oracle or goat source of their own half. Every other
@@ -472,7 +487,7 @@ def best40_leg_reconciliation(leg, card, category=None):
             out.append("best40_category_engine_mismatch")
     origin = leg.get("engine_origin") if isinstance(
         leg, dict) else None
-    if engine is not None and origin != engine:
+    if _best40_claim(leg) and origin != engine:
         out.append("best40_category_engine_mismatch")
     if engine is None:
         return list(dict.fromkeys(
@@ -1188,10 +1203,10 @@ def release_gate(board, cfg=None):
         for leg in legs:
             synthetic = _is_exact_leg(leg)
             family = _family_best_line_family(leg)
-            best40 = _best40_engine(leg)
+            best40_claim = _best40_claim(leg)
             best40_category = _best40_category_engines(
                 category) is not None
-            if family is not None or best40 is not None \
+            if family is not None or best40_claim \
                     or best40_category:
                 card = by_event.get(str(leg.get("eventId") or ""))
             elif synthetic:
@@ -1199,7 +1214,7 @@ def release_gate(board, cfg=None):
             else:
                 card = by_identity.get(leg_identity(leg))
             label = "%s %s" % (category, leg_identity(leg)[3])
-            if best40 is not None or best40_category:
+            if best40_claim or best40_category:
                 # Persisted engine leg record, fail closed. The
                 # signed final card never substitutes for the
                 # engine leg this category books.
