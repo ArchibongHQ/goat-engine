@@ -725,6 +725,152 @@ test('dead toggle, conditional untie and method receiver refuse', () => {
   assert.equal(renderer('const count = slips.length;'), true);
 });
 
+test('dead scope variants, nested untie and overwritten credit refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const tab = '<main><section id="board">'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  const toggle = "document.getElementById('board')"
+    + ".classList.add('on');";
+  // A scope with no brace body is still a scope. An expression
+  // arrow, a generator, an async generator and a computed,
+  // private or string-named method that nothing runs show
+  // nothing, and calling a generator does not run its body.
+  for (const js of [
+    `const dead = () => ${toggle}`,
+    `const dead = async () => ${toggle}`,
+    'const dead = () => document'
+      + ".querySelectorAll('main section')"
+      + ".forEach(s=>s.classList.toggle('on',s.id===h));",
+    `const view = { *show() { ${toggle} } };`,
+    `const view = { *show() { ${toggle} } }; view.show();`,
+    `const view = { async *show() { ${toggle} } }; view.show();`,
+    `class View { static *show() { ${toggle} } } View.show();`,
+    `const view = { ['show']() { ${toggle} } }; view.show();`,
+    `const view = { [key]() { ${toggle} } }; view.show();`,
+    `const view = { 'show'() { ${toggle} } }; view.show();`,
+    `class View { #show() { ${toggle} } }`,
+    `const view = { get show() { ${toggle} } };`,
+    `function* show() { ${toggle} } show();`,
+    `const view = { show(x = f()) { ${toggle} } };`,
+    `const view = { 1() { ${toggle} } };`,
+    `const view = { delete() { ${toggle} } };`,
+    `const view = { 'on'() { ${toggle} } }; view.on();`,
+    `const view = { [[key]]() { ${toggle} } }; view.show();`,
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js), [], js);
+  }
+  // The same toggle in a called expression arrow, an inline
+  // expression callback, a called plain method and a read
+  // accessor still earns the section.
+  for (const js of [
+    `const show = () => ${toggle} show();`,
+    `const show = async () => ${toggle} show();`,
+    'const show = () => document'
+      + ".querySelectorAll('main section')"
+      + ".forEach(s=>s.classList.toggle('on',s.id===h)); show();",
+    "document.addEventListener('click', () => "
+      + "document.getElementById('board').classList.add('on'));",
+    `const view = { show() { ${toggle} } }; view.show();`,
+    `const view = { get show() { ${toggle} } }; view.show;`,
+    `const view = { delete() { ${toggle} } }; view.delete();`,
+    `if (x) { ${toggle} }`,
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js),
+      ['featured12', 'adopted51'], js);
+  }
+
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  const goodExpr = good.replace(/;$/, '');
+  assert.equal(featuredRendererBound(
+    `const load = () => (${goodExpr});`), false);
+  assert.equal(featuredRendererBound(
+    `const load = () => (${goodExpr}); load();`), true);
+  for (const js of [
+    `const view = { *load() { ${good} } }; view.load();`,
+    `const view = { async *load() { ${good} } }; view.load();`,
+    `const view = { ['load']() { ${good} } }; view.load();`,
+    `const view = { 'load'() { ${good} } }; view.load();`,
+    `class View { #load() { ${good} } }`,
+    `class View { static *load() { ${good} } } View.load();`,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  // A call after the method, its owner or the name was
+  // overwritten runs the replacement, and a call before the
+  // definition in the same scope runs nothing here. An
+  // overwrite after the call, and a plain call with no
+  // overwrite, still earn it.
+  for (const js of [
+    `const view = { load() { ${good} } };`
+      + ' view.load = () => {}; view.load();',
+    `let view = { load() { ${good} } }; view = other; view.load();`,
+    `const view = { load() { ${good} } };`
+      + ' delete view.load; view.load();',
+    `const view = { load() { ${good} } };`
+      + ' Object.assign(view, { load() {} }); view.load();',
+    `const view = { load() { ${good} } };`
+      + " view['load'] = () => {}; view.load();",
+    `view.load(); const view = { load() { ${good} } };`,
+    `load(); function load() { ${good} }`,
+    `function load() { ${good} } load = () => {}; load();`,
+    `let load = () => { ${good} }; load = () => {}; load();`,
+    `function load() { ${good} } load **= other;`,
+    `function load() { ${good} } ({ load } = other); load();`,
+    `const other = function load() { ${good} }; load();`,
+    `class View { load = () => { ${good} } } load();`,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  for (const js of [
+    `const view = { load() { ${good} } }; view.load();`,
+    `const view = { load() { ${good} } };`
+      + ' view.load(); view.load = () => {};',
+    `function load() { ${good} } load();`,
+    `function load() { ${good} } load(); load = () => {};`,
+    `const load = function inner() { ${good} }; load();`,
+  ]) {
+    assert.equal(featuredRendererBound(js), true, js);
+  }
+
+  // Nested destructuring at any depth and every compound
+  // assignment operator untie the rows, plain or conditional.
+  // An object literal or a call argument naming the rows binds
+  // nothing and leaves the tie standing.
+  const renderer = (middle) => featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' let slips = featured.slips; ' + middle
+    + " if (!slips.length) return 'No featured slips today.';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);");
+  for (const middle of [
+    '({ a: { slips } } = other);',
+    'if (x) ({ a: { slips } } = other);',
+    '[[slips]] = other;',
+    'if (x) [[slips]] = other;',
+    'const { a: { slips } } = other;',
+    'const [[slips]] = other;',
+    '({ a: { b: [{ slips }] } } = other);',
+    'for (const { a: { slips } } of other) {}',
+    'slips **= other;',
+    'slips &= other;',
+    'slips |= other;',
+    'slips ^= other;',
+    'slips <<= other;',
+    'slips >>= other;',
+    'slips >>>= other;',
+    'if (x) slips >>>= other;',
+    'if (x) slips **= other;',
+  ]) {
+    assert.equal(renderer(middle), false, middle);
+  }
+  assert.equal(renderer('const copy = { slips };'), true);
+  assert.equal(renderer('foo({ slips });'), true);
+  assert.equal(renderer('if (slips.length === 0) other = 1;'), true);
+});
+
 test('producer exact categories match the board contract', () => {
   assert.deepEqual([...ADOPTED_51_CATEGORIES],
     BOARD_51_DEFS.map((d) => d.category));
