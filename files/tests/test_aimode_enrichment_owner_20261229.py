@@ -217,7 +217,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Bundle/native notes kept; arbiter proof recounts 56 plus 365."""
+        """Bundle/native notes kept; scoring guard recounts 56 plus 366."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
@@ -247,10 +247,17 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(booking_notes)
         self.assertIn("55 core plus 365 import closure equals 420",
                       booking_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("arbiter_signed_final_proof.py", note)
+        arbiter_notes = [note for note in manifest["notes"]
+                         if note.startswith("Arbiter signed final")]
+        self.assertTrue(arbiter_notes)
         self.assertIn("56 core plus 365 import closure equals 421",
+                      arbiter_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("historical_scoring_guard.py", note)
+        self.assertIn("56 core plus 366 import closure equals 422",
                       note)
+        self.assertIn("historical_scoring_guard.py",
+                      manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 56)
         self.assertEqual(len(manifest["import_closure"]), 365)
 

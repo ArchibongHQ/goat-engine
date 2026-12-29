@@ -70,10 +70,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # the recount is 363 closure and 417 unique. Featured12 slot added
         # featured12_builder.py and the Oracle native caller slot added
         # oracle_native_caller.py, so the recount is 365 closure and 419
-        # unique.
-        self.assertEqual(len(closure), 365)
+        # unique. Arbiter proof and booking caller joined core (56).
+        # Scoring guard added historical_scoring_guard.py to closure:
+        # recount 366 closure and 422 unique.
+        self.assertEqual(len(closure), 366)
+        self.assertIn("historical_scoring_guard.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 421)
+        self.assertEqual(len(set(core + closure)), 422)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
