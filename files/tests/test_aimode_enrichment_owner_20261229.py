@@ -217,17 +217,17 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Manifest note recounts 54 plus 361 equals 415 by name."""
+        """Manifest note recounts 54 plus 362 equals 416 by name."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
             manifest = json.load(handle)
         note = manifest["notes"][-1]
-        self.assertIn("aimode_enrichment_owner.py", note)
-        self.assertIn("54 core plus 361 import closure equals 415",
+        self.assertIn("aimode_fixture_bundle.py", note)
+        self.assertIn("54 core plus 362 import closure equals 416",
                       note)
         self.assertEqual(len(manifest["modules"]), 54)
-        self.assertEqual(len(manifest["import_closure"]), 361)
+        self.assertEqual(len(manifest["import_closure"]), 362)
 
 
 if __name__ == "__main__":
@@ -265,9 +265,11 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_against_per_match": 1.1,
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
-                      "as_of": "2026-12-29",
-                      "source_urls": ["https://footystats.org/x"]}
-            answer_b = dict(answer, team="Team B")
+                      "as_of": "2026-12-28",
+                      "source_urls": ["https://footystats.org/clubs/team-a"]}
+            answer_b = dict(answer, team="Team B",
+                            source_urls=[
+                                "https://footystats.org/clubs/team-b"])
             shard = {"answers": {"team a|league": answer,
                                  "team b|league": answer_b}}
             with open(os.path.join(
@@ -294,7 +296,8 @@ class EnrichmentFix2Test(unittest.TestCase):
         # omitted, so the owner withholds exit 2 by name.
         with tempfile.TemporaryDirectory() as run_dir:
             events = [{"eventId": "sr:match:1", "home": "Team A",
-                       "away": "Team B", "league": "League"}]
+                       "away": "Team B", "league": "League",
+                       "kickoff_wat": "2026-12-29T20:00:00"}]
             with open(os.path.join(run_dir, "events.json"), "w") as h:
                 json.dump(events, h)
             answer = {"team": "Team A", "competition": "League",
@@ -303,8 +306,8 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_against_per_match": 1.1,
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
-                      "as_of": "2026-12-29",
-                      "source_urls": ["https://footystats.org/x"]}
+                      "as_of": "2026-12-28",
+                      "source_urls": ["https://footystats.org/clubs/team-a"]}
             with open(os.path.join(
                     run_dir, "aimode_shard1_evidence.json"), "w") as h:
                 json.dump({"answers": {"team a|league": answer}}, h)

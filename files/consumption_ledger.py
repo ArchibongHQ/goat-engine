@@ -76,6 +76,12 @@ PRICING_FILES = {
     # slice5-referee bar; registration does not promote it.
     "aimode_acquisition_owner.py",
     "aimode_enrichment_owner.py", "aimode_owner_pipeline.py",
+    # The fixture bundle builder names referee among the missing
+    # fields the hard gate requires consumed or unavailable named
+    # before analysis, and its validator decides whether a referee
+    # record terminalises. Decision reads, covered by the
+    # slice5-referee bar; registration does not promote it.
+    "aimode_fixture_bundle.py",
     # Regeneration joins validated backfill, referee included,
     # into the events analysis reads. That is a decision read
     # covered by the slice5-referee bar; registering the bar
