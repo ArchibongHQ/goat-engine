@@ -222,11 +222,14 @@ class EnrichmentOwnerTest(unittest.TestCase):
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
             manifest = json.load(handle)
-        note = manifest["notes"][-1]
-        self.assertIn("aimode_enrichment_owner.py", note)
+        note = next(n for n in manifest["notes"]
+                    if "aimode_enrichment_owner.py" in n
+                    and "415 unique" in n)
         self.assertIn("54 core plus 361 import closure equals 415",
                       note)
-        self.assertEqual(len(manifest["modules"]), 54)
+        # Lane 6074b added arbiter_signed_final_proof.py to core:
+        # 55 core plus 361 closure equals 416 unique names.
+        self.assertEqual(len(manifest["modules"]), 55)
         self.assertEqual(len(manifest["import_closure"]), 361)
 
 
