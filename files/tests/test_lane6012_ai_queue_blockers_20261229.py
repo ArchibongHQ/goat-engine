@@ -7,8 +7,15 @@ validator preferred domains. The referee queue producer must queue
 the shared referee query when the card average is missing or zero,
 and gap detection must never count a zero average as measured.
 Unknown stays unknown, and no answer is edited by hand.
+
+Lane 6022 adds the fresh blockers. A goals estimate answer with
+null rates closes as explicit unavailable for measured expected
+goals, while a measured answer keeps its kind. Unknown referee
+names and unknown injuries queue in both producers, and both
+producers agree on a numeric string card average.
 """
 
+import json
 import os
 import sys
 import unittest
@@ -46,7 +53,9 @@ class RefereeCardAverageQueue(unittest.TestCase):
     def _event(self, referee):
         return {"eventId": "sr:match:1", "home": "A", "away": "B",
                 "league": "League", "referee": referee,
-                "injuries": {"home": [], "away": []}}
+                "injuries": {
+                    "home": {"status": "none_reported"},
+                    "away": {"status": "none_reported"}}}
 
     def test_name_present_average_missing_queues(self):
         gap = google_ai_mode.referee_injuries_gap(
@@ -71,6 +80,144 @@ class RefereeCardAverageQueue(unittest.TestCase):
             aimode_gapfill.field_state(
                 "referee_card_avg", event, {}),
             "partial")
+
+
+def _xg_answer(**over):
+    row = {"team": "Hull City", "competition": "Championship",
+           "season": "2026-2027", "matches_sample": 20,
+           "xg_for_per_match": None, "xg_against_per_match": None,
+           "xg_for_total": None, "xg_against_total": None,
+           "metric_kind": "goals_estimate", "as_of": "2026-12-28",
+           "source_urls": [
+               "https://www.soccerway.com/teams/england/hull-city/"]}
+    row.update(over)
+    return row
+
+
+class GoalsEstimateNullUnavailable(unittest.TestCase):
+    """Null goals estimate closes unavailable, never quarantines."""
+
+    def test_parser_closes_goals_estimate_null_as_unavailable(self):
+        record, reasons = aimode_xg.parse_answer(
+            json.dumps(_xg_answer()), "Hull City")
+        self.assertIsNone(record)
+        self.assertEqual(len(reasons), 1)
+        self.assertTrue(reasons[0].startswith("unavailable"), reasons)
+        self.assertIn("goals_estimate", reasons[0])
+
+    def test_boundary_preserves_kind_and_names_unavailable(self):
+        mapped, reasons, unavailable = google_ai_mode.canonical_xg_names(
+            _xg_answer())
+        self.assertTrue(unavailable)
+        self.assertEqual(mapped["metric_kind"], "goals_estimate")
+        self.assertEqual(reasons, [])
+        payload, why = google_ai_mode.validated_xg_record(
+            _xg_answer(), "Hull City", kickoff="2026-12-29",
+            expected_competition="Championship",
+            expected_season="2026-2027")
+        self.assertIsNone(payload)
+        self.assertEqual(
+            why, ["explicit_unavailable:goals_estimate_no_measured_xg"])
+
+    def test_validator_closes_goals_estimate_null_as_unavailable(self):
+        result = aimode_validation.validate_xg_record(
+            {"team": "Hull City", "competition": "Championship",
+             "season": "2026-2027", "matches": 20,
+             "xg_for": None, "xg_against": None,
+             "metric_kind": "goals_estimate",
+             "as_of": "2026-12-28",
+             "source_urls": [
+                 "https://www.soccerway.com/teams/england/hull-city/"]},
+            expected_team="Hull City", competition="Championship",
+            season="2026-2027", kickoff="2026-12-29")
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(
+            result["reasons"],
+            ["explicit_unavailable:goals_estimate_no_measured_xg"])
+        self.assertIsNone(result["payload"])
+        self.assertEqual(result["audit"]["metric_kind"],
+                         "goals_estimate")
+
+    def test_goals_estimate_with_rates_still_quarantines(self):
+        row = _xg_answer(xg_for_per_match=1.4,
+                         xg_against_per_match=1.1)
+        record, reasons = aimode_xg.parse_answer(row, "Hull City")
+        self.assertIsNone(record)
+        self.assertTrue(any("goals_estimate_not_measured_xg" in r
+                            for r in reasons), reasons)
+        payload, why = google_ai_mode.validated_xg_record(
+            row, "Hull City", kickoff="2026-12-29",
+            expected_competition="Championship",
+            expected_season="2026-2027")
+        self.assertIsNone(payload)
+        self.assertIn("goals_estimate_not_measured_xg", why)
+
+    def test_measured_xg_keeps_its_kind(self):
+        row = _xg_answer(metric_kind="measured_xg",
+                         xg_for_per_match=1.2,
+                         xg_against_per_match=1.0)
+        record, reasons = aimode_xg.parse_answer(row, "Hull City")
+        self.assertEqual(reasons, [])
+        self.assertEqual(record["metric_kind"], "measured_xg")
+        payload, why = google_ai_mode.validated_xg_record(
+            record, "Hull City", kickoff="2026-12-29",
+            expected_competition="Championship",
+            expected_season="2026-2027")
+        self.assertIsNotNone(payload, why)
+        self.assertEqual(payload["metric_kind"], "measured_xg")
+
+
+class UnknownRefereeAndInjuriesQueue(unittest.TestCase):
+    """Unknown names and injuries queue, producers agree."""
+
+    def _event(self, referee=None, injuries=None):
+        return {"eventId": "sr:match:1", "home": "A", "away": "B",
+                "league": "League",
+                "referee": ({"name": "Ref One",
+                             "cards_per_match": 3.8}
+                            if referee is None else referee),
+                "injuries": ({
+                    "home": {"status": "none_reported"},
+                    "away": {"status": "none_reported"}}
+                    if injuries is None else injuries)}
+
+    def test_unknown_referee_names_queue_both_producers(self):
+        for referee in (
+                "Unknown", "not publicly announced",
+                {"name": "Unknown", "cards_per_match": 3.8},
+                {"name": "Not publicly announced",
+                 "cards_per_match": "3.8"},
+                {"cards_per_match": 3.8}):
+            event = self._event(referee=referee)
+            gap = google_ai_mode.referee_injuries_gap(event)
+            self.assertTrue(gap["gap"], referee)
+            self.assertIn("referee_missing", gap["reasons"], referee)
+            self.assertEqual(
+                aimode_gapfill.field_state("referee", event, {}),
+                "missing", referee)
+
+    def test_string_average_agrees_present_in_both_producers(self):
+        event = self._event(referee={
+            "name": "Ref One", "cards_per_match": "3.8"})
+        self.assertFalse(
+            google_ai_mode.referee_injuries_gap(event)["gap"])
+        self.assertEqual(
+            aimode_gapfill.field_state(
+                "referee_card_avg", event, {}),
+            "present")
+
+    def test_unknown_injuries_queue_shared_producer(self):
+        for injuries in (
+                "Unknown", {"status": "unknown"},
+                {"home": {"status": "unknown"},
+                 "away": {"status": "unknown"}},
+                {"home": "unknown", "away": "unknown"},
+                {"home": [], "away": []}):
+            event = self._event(injuries=injuries)
+            gap = google_ai_mode.referee_injuries_gap(event)
+            self.assertTrue(gap["gap"], injuries)
+            self.assertIn("injuries_missing", gap["reasons"],
+                          injuries)
 
 
 if __name__ == "__main__":
