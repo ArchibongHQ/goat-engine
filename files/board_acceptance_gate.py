@@ -20,6 +20,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 
+import arbiter_signed_final_proof
 import empty_majority_gate
 import market_register
 
@@ -514,7 +515,10 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                        release_gate=None, arbiter=None, suite=None,
                        enrichment=None, delivery=None, scoring=None,
                        stage="pre_delivery", file_times=None,
-                       expected_head=None,
+                       expected_head=None, signed_final_proof=None,
+                       require_signed_final_proof=False, board_data=None,
+                       expected_board_date=None,
+                       expected_generation_id=None,
                        executing_dirty_diff_sha256=None):
     """Return passed, failures, warnings, metrics and stage matrix.
 
@@ -1618,6 +1622,82 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         else:
             ok("scoring")
 
+    proof_faults = []
+    enforce_signed_final_proof = bool(
+        require_signed_final_proof or signed_final_proof is not None)
+    recomputed_proof = None
+    if not enforce_signed_final_proof:
+        # A direct partial assessment may opt out explicitly, but it
+        # never reports a signed final pass it did not check. The
+        # production run folder path always requires the proof.
+        matrix["signed_final"] = "NOT_CHECKED"
+    if enforce_signed_final_proof:
+        artefact = signed_final_proof if isinstance(
+            signed_final_proof, dict) else {}
+        board_date = expected_board_date or artefact.get("board_date")
+        generation_id = (
+            expected_generation_id or artefact.get("generation_id")
+            or (slips.get("generation_id")
+                if isinstance(slips, dict) else None))
+        try:
+            recomputed_proof = arbiter_signed_final_proof.prove_signed_finals(
+                verdicts=verdicts, arbiter=arbiter, slips=slips,
+                booking=booking, codes=codes, board_data=board_data,
+                report_html=report_html, board_date=board_date,
+                generation_id=generation_id)
+        except Exception as exc:  # noqa: BLE001 - fail closed by name
+            recomputed_proof = None
+            fail("signed_final",
+                 "signed final board proof could not be recomputed: %s"
+                 % str(exc)[:200])
+    if recomputed_proof is not None:
+        for fault in recomputed_proof.get("faults") or []:
+            proof_faults.append(fault)
+            fail("signed_final",
+                 "recomputed proof found %s: %s"
+                 % (fault.get("code"), fault.get("detail")))
+        if require_signed_final_proof and not isinstance(
+                signed_final_proof, dict):
+            fail("signed_final",
+                 "signed final board proof artefact is missing")
+        if isinstance(signed_final_proof, dict):
+            if require_signed_final_proof and not str(
+                    signed_final_proof.get("board_date") or "").strip():
+                fail("signed_final",
+                     "signed final board proof artefact carries no "
+                     "board date")
+            if expected_board_date and str(
+                    signed_final_proof.get("board_date") or "") != str(
+                    expected_board_date):
+                fail("signed_final",
+                     "signed final board proof board date does not "
+                     "match the run folder board date; the proof is "
+                     "stale or tampered")
+            if expected_generation_id and str(
+                    signed_final_proof.get("generation_id") or "") != str(
+                    expected_generation_id):
+                fail("signed_final",
+                     "signed final board proof generation does not "
+                     "match the board generation; the proof is stale "
+                     "or tampered")
+            # Whole artefact comparison, not digest alone: a copied
+            # digest beside tampered finals, counts, date or
+            # generation still fails by the field that differs.
+            for field in ("schema", "board_date", "generation_id",
+                          "surfaces", "signed_finals", "exact_proven",
+                          "proven_finals", "unproven_event_ids",
+                          "finals", "faults", "ok", "proof_digest"):
+                if signed_final_proof.get(field) != \
+                        recomputed_proof.get(field):
+                    fail("signed_final",
+                         "signed final board proof %s does not match "
+                         "the recomputed proof for the final "
+                         "artefacts; the proof is stale or tampered"
+                         % field)
+        if not any(item.startswith("signed_final:")
+                   for item in failures):
+            ok("signed_final")
+
     for name in ("acquisition", "arbiter", "verifier", "slips",
                  "validator_checklist", "release", "suite",
                  "booking_reload", "postbooking", "report", "data"):
@@ -1643,6 +1723,13 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                     for name in generation_required)),
         "generation_conflicts": sorted(generation_conflicts),
         "generation_required_artefacts": generation_required,
+        "signed_final_proof_ok": (
+            recomputed_proof is not None
+            and bool(recomputed_proof.get("ok"))
+            and not proof_faults),
+        "signed_final_proof_digest": (
+            recomputed_proof.get("proof_digest")
+            if recomputed_proof is not None else None),
     }
     return {"passed": not failures, "failures": failures,
             "warnings": warnings, "metrics": metrics, "matrix": matrix}
@@ -1749,9 +1836,10 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         executing_dirty_diff_sha256 = executing_dirty_diff_sha256
     delivery_doc = _load_delivery(delivery_path or os.path.join(
         run_dir, "delivery_receipts.json"))
+    slips_doc = _load(os.path.join(run_dir, "slips.json"))
     result = assess_final_board(
         verdicts=_load(os.path.join(run_dir, "verdicts.json")),
-        slips=_load(os.path.join(run_dir, "slips.json")),
+        slips=slips_doc,
         booking=_load(booking_path),
         codes=_load(os.path.join(run_dir, "codes.json")),
         report_html=report,
@@ -1763,6 +1851,12 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         delivery=delivery_doc,
         scoring=_load(scoring_path),
         stage=stage, file_times=times, expected_head=expected_head,
+        signed_final_proof=_load(os.path.join(
+            run_dir, arbiter_signed_final_proof.PROOF_FILENAME)),
+        require_signed_final_proof=True,
+        board_data=_load(os.path.join(run_dir, "board_data.json")),
+        expected_board_date=date,
+        expected_generation_id=_generation_id(slips_doc),
         executing_dirty_diff_sha256=executing_dirty_diff_sha256)
     if stage in ("pre_delivery", "delivered"):
         # Cancelled-code tombstone cross-check (lane727 c6):

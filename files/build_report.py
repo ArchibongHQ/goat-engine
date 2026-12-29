@@ -7923,6 +7923,18 @@ without scattering audit tables through the main reading path.</p>
     with open(os.path.join(BASE, "board_data.json"), "w",
               encoding="utf-8") as f:
         json.dump(_board_data, f, indent=2)
+    try:
+        import arbiter_signed_final_proof as _signed_final_proof
+        _signed_final_proof.write_signed_final_proof(
+            BASE, verdicts=verdicts_data,
+            arbiter=load("arbiter_record.json", None),
+            slips=load("slips.json", slips),
+            booking=load("booking_%s.json" % run_date_str, None),
+            codes=codes_raw, board_data=_board_data, report_html=doc)
+    except Exception as _proof_exc:
+        print(f"[build_report] signed final proof failed: "
+              f"{_proof_exc}", file=sys.stderr)
+        return 1
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
     if getattr(args, "checklist_closeout", None):
         rc = run_checklist_closeout(
