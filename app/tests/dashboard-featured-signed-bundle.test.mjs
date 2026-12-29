@@ -267,7 +267,7 @@ test('dashboard unknown entitlement tier serves empty featured by name', () => {
     // Unknown, empty and non-string tiers never throw and never
     // unlock: free summary, featured empty named unknown_tier at
     // top level and in reports, no hostile code or link.
-    for (const tier of ['not-a-real-tier', '', 42, null]) {
+    for (const tier of ['not-a-real-tier', 'constructor', '', 42, null]) {
       const seen = [];
       const dashboard = createDashboard({ db,
         payments: { entitlementFor: () => ({ tier }) },

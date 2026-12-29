@@ -126,6 +126,7 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
     // service resolves it to free trial and names the empty
     // featured surface unknown_tier.
     const unknown = viewFor('not-a-real-tier', rawBoard);
+    const constructorTier = viewFor('constructor', rawBoard);
     const withheld = { ...rawBoard, status: 'withheld' };
     const withheldFree = viewFor('free-trial', withheld);
     const withheldPaid = viewFor('jjc', withheld);
@@ -135,6 +136,10 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
       && unknown.featured12.reason === 'unknown_tier'
       && unknown.subscription?.tier === 'free-trial'
       && featuredEmpty(unknown.featured12) && noHostile(unknown)
+      && constructorTier.featured12.reason === 'unknown_tier'
+      && constructorTier.subscription?.tier === 'free-trial'
+      && featuredEmpty(constructorTier.featured12)
+      && noHostile(constructorTier)
       && sameFeatured(paid.featured12, paidFeatured)
       && featuredSlips(paid.featured12).length === 12
       && featuredSlips(paid.featured12).at(-1)?.key
