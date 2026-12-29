@@ -47,8 +47,17 @@ export function adminEvidence(source = {}) {
   const audit = arr(s.audit_entries);
   const runs = arr(s.board_runs);
   const incidents = arr(s.incidents);
-  const openIncident = incidents.some((i) => obj(i).status === 'open'
-    || (obj(i).status === 'acknowledged' && obj(i).acknowledged !== true));
+  // Incident statuses are an allowlist, not a denylist: only a fixed
+  // incident, or an acknowledged incident carrying its acknowledgement
+  // proof, may sit in a ready queue. Open, unknown, malformed or
+  // unproven acknowledged incidents all block, so a status nobody has
+  // named can never fall through to the mechanism pass below.
+  const blockingIncident = incidents.some((i) => {
+    const incident = obj(i);
+    return !(incident.status === 'fixed'
+      || (incident.status === 'acknowledged'
+        && incident.acknowledged === true));
+  });
   const ackExercised = incidents.some((i) => obj(i).acknowledged === true
     && (obj(i).status === 'acknowledged' || obj(i).status === 'fixed'));
   return {
@@ -58,7 +67,7 @@ export function adminEvidence(source = {}) {
     // Only a published board proves the board path. Withheld, checked
     // with no board, and no-record runs are named history, not proof.
     board_runs: runs.some((r) => obj(r).status === 'published'),
-    incident_ack: !openIncident
+    incident_ack: !blockingIncident
       && (ackExercised || ackMechanismProven(s.incident_ack_mechanism)),
   };
 }
