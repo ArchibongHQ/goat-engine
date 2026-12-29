@@ -1,7 +1,8 @@
 # Endpoint production caller design, PR1183 prep
 
 Date: 29 December 2026, Nigerian time, WAT, Africa/Lagos.
-Status: design only. No production caller is wired by this prep branch.
+Status: census caller prepared on the census caller prep branch stacked
+on marker survival. No cron body runs it yet, nothing is merged or live.
 Landing PR1183 with the manifest recount proves the census library and
 its sync membership. It does not prove endpoint consumption in the
 daily pipeline, Tier 1, or Tier 2.
@@ -64,7 +65,9 @@ point a caller runs. The sixteen closure modules are the thirteen
 wrappers plus endpoint_family_census.py,
 endpoint_consumption_census.py and endpoint_pipeline_wiring.py.
 Recount on live main df047c91: 55 core plus 380 import closure equals
-435 unique names, overlap zero, duplicates zero. At the serial slot
+435 unique names, overlap zero, duplicates zero. The census caller prep
+adds endpoint_census_caller.py to core: 56 core plus 380 closure equals
+436 unique names on that branch. At the serial slot
 the recount is redone against the actual predecessor, because queue
 positions ahead of endpoints change the base count. The formula is
 core plus one, closure plus sixteen, never a copied total.
@@ -90,9 +93,15 @@ core plus one, closure plus sixteen, never a copied total.
   and the serial slot still owes fresh review, scanner, exact
   suite proof, and a fresh board before consumption counts as
   proven in the pipeline.
-- Cron stage order: saved job bodies do not run the re-attach stage
-  or the census gate yet. Body changes go through the cron sync
-  gates with readback, never a hand edit.
+- Census caller: endpoint_census_caller.py runs the thirteen wrappers
+  over events.json and verdicts.json, writes the census artefact bound
+  to the generation identity, refuses empty, missing, unreadable,
+  duplicate identity and generation mismatched artefacts by name, then
+  runs stage order and census verdict gates with a nonzero exit on any
+  refusal. Branch only, targeted tests only, not wired into any job.
+- Cron stage order: saved job bodies do not run the re-attach stage,
+  the census caller or the census gate yet. Body changes go through
+  the cron sync gates with readback, never a hand edit.
 - Unavailable reason source: each family zero needs a lawful reason
   from its closed list recorded at run time, with evidence. A reason
   is never a bypass and no substitute record takes a family name.

@@ -438,7 +438,8 @@
     "pipeline_watchdog.py",
     "sync_saved_crons.py",
     "consumption_proof.py",
-    "endpoint_reattach.py"
+    "endpoint_reattach.py",
+    "endpoint_census_caller.py"
   ],
   "notes": [
     "Data files (.json) are part of the set: verifier_params.json (verifier tuning), run_checklist.json (checklist template), slips_config.json (approved slips), league_base_rates.json (Tier 1 league priors).",
@@ -470,7 +471,8 @@
     "Deterministic fixture bundle, 29 Dec 2026 lane 6085: aimode_fixture_bundle.py joins the import closure because aimode_enrichment_owner.py imports it to build one bundle request per fixture and split verbatim replies. Recount by name: 54 core plus 362 import closure equals 416 unique names, overlap zero, duplicates zero.",
     "Oracle native chosen population (29 Dec 2026): oracle_native_chosen.py carries the imported analyse_fixture chosen leg and analysed legs across oracle_adapter verbatim, identity stamped, banned and simulated named out; it must sync with the gate set or the native population producer is absent in the run folder. Restacked onto 96417c90 beside aimode_fixture_bundle.py. Recount by name: 54 core plus 363 import closure equals 417 unique names, overlap zero, duplicates zero.",
     "Featured 12 (29 Dec 2026): featured12_builder.py joins import closure beside slip_builder featured view; recount 54 core plus 364 import closure equals 418 unique names, overlap zero, duplicates zero.",
-    "Endpoints PR1183 prep (29 Dec 2026): endpoint_reattach.py joins core modules as the re-attach stage entry point. Sixteen closure modules join beside it: the thirteen family consumption wrappers plus endpoint_family_census.py, endpoint_consumption_census.py and endpoint_pipeline_wiring.py, so a production caller in the run folder never imports a census module live sync left behind. Recount by name: 55 core plus 380 import closure equals 435 unique names, overlap zero, duplicates zero. Membership alone is not production consumption; the caller design is docs/ENDPOINT-PRODUCTION-CALLER-DESIGN.md and no caller is wired by this prep."
+    "Endpoints PR1183 prep (29 Dec 2026): endpoint_reattach.py joins core modules as the re-attach stage entry point. Sixteen closure modules join beside it: the thirteen family consumption wrappers plus endpoint_family_census.py, endpoint_consumption_census.py and endpoint_pipeline_wiring.py, so a production caller in the run folder never imports a census module live sync left behind. Recount by name: 55 core plus 380 import closure equals 435 unique names, overlap zero, duplicates zero. Membership alone is not production consumption; the caller design is docs/ENDPOINT-PRODUCTION-CALLER-DESIGN.md and no caller is wired by this prep.",
+    "Endpoints census caller prep (29 Dec 2026): endpoint_census_caller.py joins core modules as the census stage entry point running the thirteen family wrappers over events and verdicts, writing endpoint_consumption_census.json bound to the board generation, then the stage order and census verdict gates. Recount by name: 56 core plus 380 import closure equals 436 unique names, overlap zero, duplicates zero. Branch only until the serial slot; no cron body runs it yet."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"
