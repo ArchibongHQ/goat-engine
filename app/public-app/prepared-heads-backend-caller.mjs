@@ -21,6 +21,9 @@ import { createApp } from './server.mjs';
 import { createLocalAuth, createLocalDb, LEGAL_VERSION } from './local-services.mjs';
 import { backendEvidence, preparedHeadsFromSources } from './prepared-heads.mjs';
 import { BOUND_BUILD_SOURCES, gitHeadFromFiles } from '../build-identity.mjs';
+import {
+  OPERATOR_RECORD_SOURCE, readExpectedBuildRecord,
+} from '../build-expectation.mjs';
 
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -92,17 +95,64 @@ function pipelineSource(artefacts, nowMs) {
   };
 }
 
+// Resolve the expected commit and its source. Production wiring
+// supplies only an operator record path; the reader has no env,
+// checkout, manifest, or default fallback. A direct expectedBuildId
+// remains visible for diagnosis in older callers, named
+// caller-supplied, but it can never bind below. Supplying both a
+// record and a direct commit is a named conflict, never a choice
+// the caller can use to pick the answer that binds.
+function resolveExpectation({
+  expectedBuildId, expectedBuildRecordPath, nowMs,
+}) {
+  const direct = typeof expectedBuildId === 'string'
+    && /^[0-9a-f]{40}$/.test(expectedBuildId.trim())
+    ? expectedBuildId.trim() : null;
+  const hasRecordPath = expectedBuildRecordPath !== null
+    && expectedBuildRecordPath !== undefined;
+  if (hasRecordPath && expectedBuildId !== null
+    && expectedBuildId !== undefined) {
+    return {
+      expected: null,
+      source: null,
+      reason: 'expected-build-source-conflict',
+    };
+  }
+  if (hasRecordPath) {
+    const record = readExpectedBuildRecord({
+      recordPath: expectedBuildRecordPath,
+      // The record must live outside the running artefact tree.
+      forbiddenRoots: [
+        join(dirname(fileURLToPath(import.meta.url)), '..'),
+      ],
+      nowMs,
+    });
+    return {
+      expected: record.ok ? record.expectedBuildId : null,
+      source: record.ok ? OPERATOR_RECORD_SOURCE : null,
+      reason: record.reason,
+    };
+  }
+  return {
+    expected: direct,
+    source: direct ? 'caller-supplied' : null,
+    reason: null,
+  };
+}
+
 // Observe health mechanics, auth and persistence against real local
-// artefacts. Inputs: optional pipeline artefacts and a clock. The
-// server starts with an empty environment, so its reported build
-// identity is whatever the server itself derives, never an injected
+// artefacts. Inputs: optional pipeline artefacts, a clock, and the
+// explicit operator record path for the expected commit. The server
+// starts with an empty environment, so its reported build identity
+// is whatever the server itself derives, never an injected
 // expectation. Output: the producer source shape plus named checks.
 // No token or password leaves this module. Failure behaviour: any
 // probe failure yields false proof by name, never a throw that a
 // caller could mistake for readiness.
 export async function observeBackendSource({
   pipelineArtefacts = null, now = () => Date.now(),
-  expectedBuildId = null, buildIdentityRoot = undefined,
+  expectedBuildId = null, expectedBuildRecordPath = null,
+  buildIdentityRoot = undefined,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'goat-backend-prepared-'));
   const checks = {
@@ -112,12 +162,15 @@ export async function observeBackendSource({
     persistence_reloaded: false,
   };
   const head = checkoutHead();
-  const expected = typeof expectedBuildId === 'string'
-    && /^[0-9a-f]{40}$/.test(expectedBuildId.trim())
-    ? expectedBuildId.trim() : null;
+  const expectation = resolveExpectation({
+    expectedBuildId, expectedBuildRecordPath, nowMs: now(),
+  });
+  const expected = expectation.expected;
   let health = {
     status: 'unavailable', build_id: null, build_source: null,
     checkout_head: head, expected_build_id: expected,
+    expected_build_source: expectation.source,
+    expected_build_record_reason: expectation.reason,
     build_binding: 'missing', database_mode: null, money: false,
   };
   try {
@@ -140,10 +193,12 @@ export async function observeBackendSource({
       const reported = nonEmpty(body.buildId) ? body.buildId : null;
       const source = nonEmpty(body.buildSource) ? body.buildSource : null;
       // Bound only when a bound-eligible artefact source reports
-      // the independently supplied expected commit. Environment,
-      // dirty, invalid, seam and unversioned sources stay missing,
-      // and so does a run with no independent expectation at all.
+      // the commit from the independent operator record. A direct
+      // caller-supplied commit, environment identity, dirty,
+      // invalid, seam and unversioned sources stay missing, and so
+      // does a run with no valid operator record at all.
       const bound = Boolean(expected) && reported === expected
+        && expectation.source === OPERATOR_RECORD_SOURCE
         && BOUND_BUILD_SOURCES.includes(source);
       health = {
         status: res.ok && body.ok === true ? 'ok' : 'unavailable',
@@ -151,6 +206,8 @@ export async function observeBackendSource({
         build_source: source,
         checkout_head: head,
         expected_build_id: expected,
+        expected_build_source: expectation.source,
+        expected_build_record_reason: expectation.reason,
         build_binding: bound ? 'bound' : 'missing',
         database_mode: body.database || null,
         money: body.money === true,
@@ -229,6 +286,10 @@ export async function backendPreparedHeads(options = {}) {
     build_source: source.health.build_source || null,
     checkout_head: source.health.checkout_head || null,
     expected_build_id: source.health.expected_build_id || null,
+    expected_build_source:
+      source.health.expected_build_source || null,
+    expected_build_record_reason:
+      source.health.expected_build_record_reason || null,
     build_binding: source.health.build_binding,
     generation_id: source.pipeline.generation_id,
   };
