@@ -90,11 +90,16 @@ class ManifestCallerNamingTest(unittest.TestCase):
         owner_notes = [n for n in manifest["notes"] if "enrichment restack" in n]
         self.assertEqual(len(owner_notes), 1)
         self.assertIn("aimode_enrichment_owner.py", owner_notes[0])
-        self.assertIn(
+        # The recount pin follows the latest named addition: lane 6085
+        # added aimode_fixture_bundle.py after the enrichment restack
+        # note was written, so the current recount lives in that
+        # addition note. Exactly one note carries the current recount.
+        recount = (
             f"{len(modules)} core plus {len(closure)} import closure "
-            f"equals {len(unique)} unique names",
-            owner_notes[0],
+            f"equals {len(unique)} unique names"
         )
+        self.assertEqual(
+            sum(1 for n in manifest["notes"] if recount in n), 1)
 
 
 if __name__ == "__main__":
