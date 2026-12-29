@@ -22,5 +22,9 @@
     "package:build-identity": "node scripts/write-build-identity.mjs",
     "closeout:backend": "node scripts/backend-prepared-heads.mjs",
     "test:liveproof": "node --test --test-concurrency=2 liveproof-admin/test/*.mjs liveproof-engine/test/*.mjs liveproof-promises/*.test.mjs liveproof-publicapp/test/*.mjs liveproof-q01-44/test/*.mjs liveproof-q45plus/test/*.mjs liveproof-userdash/test/*.mjs public-app/test/*.mjs user-dashboard/test/*.mjs web-home/test/*.mjs admin-ui/test/*.mjs beta-ux/test/*.mjs admin/test/*.js support/test/*.js bot/test/*.js"
+  },
+  "dependencies": {
+    "acorn": "8.19.2",
+    "eslint-scope": "9.1.3"
   }
 }
