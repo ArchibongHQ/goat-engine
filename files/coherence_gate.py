@@ -760,6 +760,11 @@ def normalise(v):
         "calibrated_unconditional_win_prob" if split_known else
         "calibrated_value_prob_push_split_unknown")
     v["raw_edge"] = round(raw - implied, 1)
+    # Edge identity (validator R33, 29 Dec 2026): edge_live is the
+    # same raw edge, restamped in the same normalise. Leaving the
+    # pre-normalise stamp shipped seven stale edge_live values
+    # beside recomputed raw_edge values on the withheld board.
+    v["edge_live_pts"] = v["raw_edge"]
     v["value_edge"] = round(value_basis - implied, 1)
     v["ev_value"] = ev
     # Printed claim moves with the recomputed EV at every
@@ -769,6 +774,31 @@ def normalise(v):
     v["ev_printed_pts"] = ev
     v["negative_ev"] = bool(ev is not None and ev < 0)
     v["edge_basis"] = "calibrated_ev"
+    if v.get("edge_suppressed") or not split_known:
+        # A suppressed edge stays suppressed through normalise
+        # (validator R33, 29 Dec 2026): recomputing raw and value
+        # edges here revived claim fields on a push-split-unknown
+        # pick that pricing had suppressed, and it stayed slip
+        # eligible. Clear every claim and eligibility together.
+        if not split_known:
+            v["edge_suppressed"] = True
+            v["edge_suppressed_reason"] = "push_split_unknown"
+        for _field in ("raw_edge", "value_edge", "edge_live_pts",
+                       "claimed_raw_edge_pts", "ev_value",
+                       "ev_printed_pts"):
+            v[_field] = None
+        v["negative_ev"] = None
+        v["ev_basis"] = "suppressed"
+        v["edge_basis"] = "suppressed"
+        # Move lb_ev aside before the audit restamp below, or the
+        # restamp overwrites the presuppression value it preserves.
+        if v.get("lb_ev") is not None:
+            v.setdefault("lb_ev_presuppression", v["lb_ev"])
+            v["lb_ev"] = None
+        v["slip_eligible"] = False
+        v["slip_ineligible_reason"] = (
+            "edge suppressed: "
+            + str(v.get("edge_suppressed_reason") or "unknown"))
     # Unconditional split, printed wherever confidence is printed.
     # Unknown split: every split field is None -- a fabricated
     # win/lose pair is exactly the folded-push defect.
@@ -885,6 +915,45 @@ def normalise(v):
             _push_pct = _num(v.get("p_push_pct")) or 0.0
             v["p_lose_pct"] = round(
                 max(0.0, 100.0 - _claim_pct - _push_pct), 1)
+    if v.get("edge_suppressed"):
+        # Suppression leak fix (review of 167b5117): restamps after
+        # the suppression block above revived claims the block had
+        # cleared. dc_basis restamped an "EV=... pts" text for a
+        # suppressed Double Chance or Draw No Bet pick, the audit
+        # restamp revived lb_ev the clean gate ranks on, the signed
+        # mirrors carried goat_coherence_ev_pct, and the return
+        # dict handed the caller ev_value. Re-clear every claim at
+        # the exit so no later stamp can leak one.
+        for _field in ("raw_edge", "value_edge", "edge_live_pts",
+                       "claimed_raw_edge_pts", "ev_value",
+                       "ev_printed_pts", "goat_coherence_raw_edge_pts",
+                       "goat_coherence_value_edge_pts",
+                       "goat_coherence_ev_pct"):
+            if _field in v:
+                v[_field] = None
+        # Lower-bound and ranking claims leak the same way
+        # (review of 670c1003): the audit restamp stamps lb_chance,
+        # lb_rank_score, lb_sd, lb_shrink_weight, lb_basis and
+        # live_rank_score after suppression, so a suppressed pick
+        # could still rank on a withdrawn claim. Null every one.
+        # lb_ev_presuppression is recorded only from the
+        # pre-restamp value in the suppression block above; a
+        # restamp-created lb_ev is cleared here, never relabelled
+        # as the presuppression value.
+        for _field in ("lb_ev", "lb_chance", "lb_rank_score",
+                       "lb_sd", "lb_shrink_weight", "lb_basis",
+                       "live_rank_score"):
+            v[_field] = None
+        v["negative_ev"] = None
+        v["ev_basis"] = "suppressed"
+        v["edge_basis"] = "suppressed"
+        if v.get("dc_basis") is not None:
+            v["dc_basis"] = (
+                "edge suppressed (%s): no EV or edge claim "
+                "is printed for this pick"
+                % str(v.get("edge_suppressed_reason") or "unknown"))
+        v["slip_eligible"] = False
+        ev = None
     return {"c_hat": win_cal, "raw_edge": v["raw_edge"],
             "value_edge": v["value_edge"], "ev_value": ev,
             "p_win_pct": v["p_win_pct"], "p_push_pct": v["p_push_pct"],

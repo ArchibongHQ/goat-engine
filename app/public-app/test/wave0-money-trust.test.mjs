@@ -180,7 +180,8 @@ test('SEC-015: delete and rejoin cannot reset the one-time trial', async () => {
   const start = await call('/api/trial/start', { method: 'POST', token: first.token, body: {} });
   assert.equal(start.status, 201);
   const board = await call('/api/board', { token: first.token });
-  assert.deepEqual(board.body.slips.map((s) => s.code), ['TEST03']);
+  assert.deepEqual(board.body.slips, []);
+  assert.equal(board.body.freeTrialRevealState, 'awaiting_next_day');
   const del = await call('/api/dashboard/account', { method: 'DELETE', token: first.token });
   assert.equal(del.status, 200, JSON.stringify(del.body));
   assert.equal(del.body.deleted, true);

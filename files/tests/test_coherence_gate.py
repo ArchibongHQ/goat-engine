@@ -128,6 +128,80 @@ class TestCoherence(unittest.TestCase):
         self.assertGreater(coherence_gate.claimed_raw_edge(v),
                            v["claimed_raw_edge_pts"])
 
+    def test_normalise_edge_live_follows_raw_edge(self):
+        # 29 Dec 2026 withheld board R33: seven legs carried a
+        # stale edge_live_pts beside the recomputed raw_edge.
+        v = sel(market="Away To Win Both Halves", outcome="No",
+                odds=1.03, raw_prob=93.8, implied_prob=95.7,
+                edge_live_pts=-6.2)
+        coherence_gate.normalise(v)
+        self.assertEqual(v["edge_live_pts"], v["raw_edge"])
+        self.assertEqual(v["edge_live_pts"],
+                         v["claimed_raw_edge_pts"])
+
+    def test_normalise_suppressed_edge_stays_suppressed(self):
+        # 29 Dec 2026 withheld board R33: a push-split-unknown
+        # pick pricing suppressed regained claim fields and slip
+        # eligibility in normalise.
+        v = sel(market="Handicap", outcome="Away (+2.0)",
+                market_family="handicap", odds=1.07, raw_prob=89.1,
+                implied_prob=91.9, edge_suppressed=True,
+                edge_suppressed_reason="push_split_unknown",
+                slip_eligible=True)
+        coherence_gate.normalise(v)
+        self.assertTrue(v["edge_suppressed"])
+        for field in ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value",
+                      "ev_printed_pts"):
+            self.assertIsNone(v[field], field)
+        self.assertFalse(v["slip_eligible"])
+
+    def test_normalise_suppressed_dc_no_claim_leak(self):
+        # Review of 167b5117: suppression cleared six fields, then
+        # later restamps revived dc_basis EV text, lb_ev, signed
+        # mirrors and the returned ev_value.
+        v = sel(market="Double Chance", outcome="1X",
+                market_family="double_chance", odds=1.2,
+                raw_prob=85.0, implied_prob=80.0,
+                edge_suppressed=True,
+                edge_suppressed_reason="dc_no_actual_triple",
+                slip_eligible=True, lb_ev=0.05,
+                dc_basis="unconditional EV: EV=9.9 pts")
+        out = coherence_gate.normalise(v)
+        self.assertIsNone(out["ev_value"])
+        self.assertIsNone(v["lb_ev"])
+        self.assertEqual(v["lb_ev_presuppression"], 0.05)
+        # Review of 670c1003: the audit restamp also stamps the
+        # related lower-bound and ranking fields, so a suppressed
+        # pick could still rank on a withdrawn claim.
+        for field in ("lb_chance", "lb_rank_score", "lb_sd",
+                      "lb_shrink_weight", "lb_basis",
+                      "live_rank_score"):
+            self.assertIsNone(v[field], field)
+        self.assertNotIn("EV=", v.get("dc_basis") or "")
+        self.assertEqual(v["ev_basis"], "suppressed")
+        self.assertEqual(v["edge_basis"], "suppressed")
+        self.assertFalse(v["slip_eligible"])
+
+    def test_normalise_push_split_unknown_no_lb_claim_leak(self):
+        # Push-split-unknown suppression with no incoming lb_ev:
+        # a restamp-created lb_ev must be cleared, never
+        # relabelled as the presuppression value, and no
+        # lower-bound or ranking claim may survive.
+        v = sel(market="Handicap", outcome="Away (+2.0)",
+                market_family="handicap", odds=1.07, raw_prob=89.1,
+                implied_prob=91.9, edge_suppressed=True,
+                edge_suppressed_reason="push_split_unknown",
+                slip_eligible=True)
+        coherence_gate.normalise(v)
+        self.assertTrue(v["edge_suppressed"])
+        for field in ("lb_ev", "lb_chance", "lb_rank_score",
+                      "lb_sd", "lb_shrink_weight", "lb_basis",
+                      "live_rank_score"):
+            self.assertIsNone(v[field], field)
+        self.assertIsNone(v.get("lb_ev_presuppression"))
+        self.assertFalse(v["slip_eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()

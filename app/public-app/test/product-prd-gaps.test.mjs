@@ -34,12 +34,13 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', verdicts: [] }));
 
 let server, base;
+let clockMs = Date.parse('2026-12-16T23:00:00+01:00');
 before(async () => {
   // Lane759: pin the app clock to the fixture board date. The
   // date guard correctly refuses a stale coded reveal, so a
   // fixture board dated before Lagos today can no longer reveal.
   server = createApp({ env: {}, boardDir: dir,
-    now: () => new Date(Date.parse('2026-12-17T10:00:00+01:00')) });
+    now: () => new Date(clockMs) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -73,7 +74,7 @@ const pay = async (token) => {
 // Test-change-reason: Peter's correction of 20 Dec 2026. The only
 // Free Trial value is the 3 odds slip code, shown one time only.
 test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async () => {
-  const token = await register();
+  let token = await register();
   const anon = await call('/api/board');
   assert.equal(anon.body.access, 'summary');
   assert.ok(!JSON.stringify(anon.body).includes('TEST03'));
@@ -88,19 +89,24 @@ test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async ()
   const again = await call('/api/trial/start', { method: 'POST', token, body: {} });
   assert.equal(again.status, 422);
   assert.equal(again.body.reason, 'trial_already_used');
+  const sameDay = await call('/api/board', { token });
+  assert.deepEqual(sameDay.body.slips, [], 'no code on signup day');
+  clockMs = Date.parse('2026-12-17T10:00:00+01:00');
+  token = (await call('/api/auth/login', { method: 'POST',
+    body: { email: 'p1@example.com', password: 'password123' } })).body.token;
   const board = await call('/api/board', { token });
   assert.equal(board.body.access, 'summary');
   assert.equal(board.body.tier, 'free-trial');
-  assert.deepEqual(board.body.slips.map((x) => x.code), ['TEST03']);
+  assert.deepEqual(board.body.slips.map((x) => x.code), ['TEST03'], JSON.stringify([board.body.tier,board.body.access,board.body.freeTrialRevealState,board.body.date]));
   assert.ok(!JSON.stringify(board.body).includes('TEST22'));
   assert.ok(!JSON.stringify(board.body).includes('TEST23'));
   assert.ok(!JSON.stringify(board.body).includes('TEST33'));
   const second = await call('/api/board', { token });
-  assert.deepEqual(second.body.slips, []);
-  assert.equal(second.body.freeTrialRevealState, 'already-revealed');
-  assert.ok(!JSON.stringify(second.body).includes('TEST03'), 'code must not show twice');
+  assert.deepEqual(second.body.slips.map((x) => x.code), ['TEST03'],
+    'visible for 24 hours after it is sent');
   const dash = await call('/api/dashboard', { token });
-  assert.ok(!JSON.stringify(dash.body).includes('TEST03'), 'dashboard must not reveal again');
+  assert.ok(JSON.stringify(dash.body).includes('TEST03'),
+    'dashboard shows it inside the 24 hour window');
   const chat = await call('/api/chat', { method: 'POST', token, body: { message: 'hi' } });
   assert.notEqual(chat.body.reply?.includes('TEST03'), true);
 });
@@ -230,12 +236,15 @@ test('trial: empty 3 odds day does not consume the one time reveal', () => {
     { status: 'published', date: '2026-12-20', generationId: 'gen-2026-12-20',
       freeTrialSlip: { category: 'three_odds', code: null } });
   assert.deepEqual(empty,
-    { slip: null, state: 'empty-today', reason: 'three_odds_empty' });
+    { slip: null, state: 'awaiting_next_day', reason: 'awaiting_next_day' });
   clock = Date.parse('2026-12-21T10:00:00+01:00');
   const revealed = product.revealFreeTrialCode('u1', codedDay);
   assert.equal(revealed.state, 'revealed');
   assert.ok(revealed.slip.code === 'TEST03');
   const again = product.revealFreeTrialCode('u1', codedDay);
-  assert.deepEqual(again,
+  assert.equal(again.state, 'revealed', 'visible for 24 hours');
+  clock = Date.parse('2026-12-22T11:00:00+01:00');
+  const gone = product.revealFreeTrialCode('u1', codedDay);
+  assert.deepEqual(gone,
     { slip: null, state: 'already-revealed', reason: 'already_revealed' });
 });

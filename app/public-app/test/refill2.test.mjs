@@ -41,7 +41,8 @@ test('Q46 ref124 user data escaped before innerHTML, no inline code interpolatio
   const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(page, /const esc=/);
   assert.match(page, /esc\(e\.code\)/);
-  assert.match(page, /esc\(s\.code\)/);
+  assert.match(page, /esc\(validCode\)/);
+  assert.match(page, /\/\^\[A-Z0-9\]\{6\}\$\//);
   assert.doesNotMatch(page, /onclick="reportCode\('\$\{/);
   assert.doesNotMatch(page, /clipboard\.writeText\('\$\{/);
   assert.match(page, /data-report=/);
