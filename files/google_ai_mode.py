@@ -2638,6 +2638,12 @@ def _xg_explicit_unavailable_reasons(answer, parsed_record,
     Only an unavailable basis, an unavailable validator reason
     or plain unavailable wording earns this class.
     """
+    # Lane 6058: quarantine reasons stand. Raw unavailable
+    # wording never stamps closure over a quarantined answer.
+    _reasons = _xg_reason_list(reasons, "")
+    if any("unavailable" not in reason.lower()
+           for reason in _reasons):
+        return []
     out = []
     if isinstance(parsed_record, dict):
         basis = str(parsed_record.get("xg_basis")
@@ -2645,7 +2651,7 @@ def _xg_explicit_unavailable_reasons(answer, parsed_record,
                     or parsed_record.get("status") or "").lower()
         if "unavailable" in basis:
             out.append("explicit_unavailable:xg_basis_unavailable")
-    for reason in _xg_reason_list(reasons, ""):
+    for reason in _reasons:
         if "unavailable" in reason.lower():
             out.append("explicit_unavailable:" + reason)
     text = str(answer or "").lower()

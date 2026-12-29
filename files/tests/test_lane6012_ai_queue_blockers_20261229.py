@@ -220,8 +220,6 @@ class UnknownRefereeAndInjuriesQueue(unittest.TestCase):
                           injuries)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class GoalsEstimateClosureGuards(unittest.TestCase):
@@ -270,3 +268,46 @@ class GoalsEstimateClosureGuards(unittest.TestCase):
         self.assertNotEqual(result["status"], "unavailable")
         self.assertFalse(any(
             "unavailable" in r for r in result["reasons"]), result)
+
+
+class ParserClosureGuards(unittest.TestCase):
+    """Lane 6058: parser and collect closure guards."""
+
+    def _parse(self, **over):
+        return aimode_xg.parse_answer(
+            json.dumps(_xg_answer(**over)), "Hull City")
+
+    def test_plain_unavailable_wrong_team_quarantines(self):
+        record, why = self._parse(
+            team="Leeds United", metric_kind="unavailable")
+        self.assertIsNone(record)
+        self.assertFalse(any(r.startswith("unavailable") for r in why), why)
+
+    def test_plain_unavailable_stated_figure_quarantines(self):
+        record, why = self._parse(
+            metric_kind="unavailable", xg_for_per_match=1.4)
+        self.assertIsNone(record)
+        self.assertFalse(any(r.startswith("unavailable") for r in why), why)
+
+    def test_plain_unavailable_flag_quarantines(self):
+        record, why = self._parse(
+            metric_kind="unavailable", identity_flag="slug mismatch")
+        self.assertIsNone(record)
+        self.assertFalse(any(r.startswith("unavailable") for r in why), why)
+
+    def test_goals_null_flag_quarantines(self):
+        for flag in ("source_flag", "note"):
+            record, why = self._parse(**{flag: "check source"})
+            self.assertIsNone(record)
+            self.assertFalse(
+                any(r.startswith("unavailable") for r in why), why)
+
+    def test_collect_phrase_never_stamps_over_quarantine(self):
+        out = google_ai_mode._xg_explicit_unavailable_reasons(
+            "not publicly available", None,
+            ["wrong_team: answer named Leeds United"])
+        self.assertEqual(out, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
