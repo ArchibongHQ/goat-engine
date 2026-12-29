@@ -426,7 +426,35 @@ def _best40_engine(leg):
     return None
 
 
-def best40_leg_reconciliation(leg, card):
+# Lane 6026, 29 Dec 2026: a Best 40 category name binds the
+# engine source its legs may carry. Combined legs keep the
+# oracle or goat source of their own half. Every other
+# category binds to exactly one source, and a Best 40 leg in
+# any other category is a mismatch. Display names bind the
+# same way as category keys.
+_BEST40_CATEGORY_ENGINES = {
+    "oracle_best_40": ("oracle",),
+    "oracle only best 40": ("oracle",),
+    "goat_best_40": ("goat",),
+    "goat only best 40": ("goat",),
+    "oracle_goat_best_40": ("oracle", "goat"),
+    "oracle and goat best 40": ("oracle", "goat"),
+    "agreement_best_40": ("agreement",),
+    "oracle and goat agreement 40": ("agreement",),
+    "arbiter_best_40": ("arbiter",),
+    "arbiter best 40": ("arbiter",),
+}
+
+
+def _best40_category_engines(category):
+    """Lawful Best 40 engines for a category, else None."""
+    if category is None:
+        return None
+    return _BEST40_CATEGORY_ENGINES.get(
+        str(category).strip().lower())
+
+
+def best40_leg_reconciliation(leg, card, category=None):
     """Mismatch reasons for one Best 40 engine leg.
 
     Lane 5996a, 29 Dec 2026: a Best 40 leg books the persisted
@@ -437,29 +465,48 @@ def best40_leg_reconciliation(leg, card):
     probability, which answers a different question.
     """
     engine = _best40_engine(leg)
+    out = []
+    if category is not None:
+        allowed = _best40_category_engines(category)
+        if allowed is None or engine not in allowed:
+            out.append("best40_category_engine_mismatch")
+    origin = leg.get("engine_origin") if isinstance(
+        leg, dict) else None
+    if engine is not None and origin != engine:
+        out.append("best40_category_engine_mismatch")
     if engine is None:
-        return ["best40_engine_missing"]
+        return list(dict.fromkeys(
+            out + ["best40_engine_missing"]))
     if not isinstance(card, dict):
-        return ["best40_card_missing"]
+        return list(dict.fromkeys(
+            out + ["best40_card_missing"]))
     stamp = card.get("arbiter") if isinstance(
         card.get("arbiter"), dict) else {}
     legs = stamp.get("engine_legs") if isinstance(
         stamp.get("engine_legs"), dict) else {}
     # Agreement legs carry the Oracle leg identity and
     # probability, with both engine probabilities printed.
-    # Arbiter legs carry the chosen engine leg.
+    # Arbiter legs carry the chosen engine leg. Lane 6026:
+    # the stamp chosen_engine is the authority, never the
+    # leg copy. A leg copy that differs fails by name and
+    # cannot select the other engine record.
     record_key = engine
     if engine == "agreement":
         record_key = "oracle"
         if not isinstance(legs.get("goat"), dict):
-            return ["best40_engine_leg_missing"]
+            return list(dict.fromkeys(
+                out + ["best40_engine_leg_missing"]))
     elif engine == "arbiter":
-        record_key = (leg.get("chosen_engine")
-                      or stamp.get("chosen_engine"))
+        record_key = stamp.get("chosen_engine")
+        if record_key not in ("goat", "oracle"):
+            out.append("best40_chosen_engine_mismatch")
+            record_key = None
+        elif leg.get("chosen_engine") != record_key:
+            out.append("best40_chosen_engine_mismatch")
     record = legs.get(record_key) if record_key else None
     if not isinstance(record, dict):
-        return ["best40_engine_leg_missing"]
-    out = []
+        return list(dict.fromkeys(
+            out + ["best40_engine_leg_missing"]))
     recorded = (str(record.get("market") or "").strip(),
                 str(record.get("specifier") or "").strip(),
                 str(record.get("outcome") or "").strip())
@@ -1142,18 +1189,22 @@ def release_gate(board, cfg=None):
             synthetic = _is_exact_leg(leg)
             family = _family_best_line_family(leg)
             best40 = _best40_engine(leg)
-            if family is not None or best40 is not None:
+            best40_category = _best40_category_engines(
+                category) is not None
+            if family is not None or best40 is not None \
+                    or best40_category:
                 card = by_event.get(str(leg.get("eventId") or ""))
             elif synthetic:
                 card = None
             else:
                 card = by_identity.get(leg_identity(leg))
             label = "%s %s" % (category, leg_identity(leg)[3])
-            if best40 is not None:
+            if best40 is not None or best40_category:
                 # Persisted engine leg record, fail closed. The
                 # signed final card never substitutes for the
                 # engine leg this category books.
-                for reason in best40_leg_reconciliation(leg, card):
+                for reason in best40_leg_reconciliation(
+                        leg, card, category):
                     checks["reconciliation"].append(
                         label + ": " + reason)
             elif family is not None:

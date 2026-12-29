@@ -86,6 +86,25 @@ def best40_leg():
     }
 
 
+def engine_leg(engine):
+    leg = best40_leg()
+    probability = {"goat": 59.0, "oracle": 76.0,
+                   "agreement": 76.0, "arbiter": 59.0}[engine]
+    leg.update({
+        "raw_prob": probability, "confidence": probability,
+        "c_hat": probability,
+        "confidence_calibrated": probability,
+        "engine_origin": engine,
+        "sourced_from": "best40:%s" % engine,
+    })
+    if engine == "agreement":
+        leg.update({"goat_probability": 0.59,
+                    "oracle_probability": 0.76})
+    if engine == "arbiter":
+        leg["chosen_engine"] = "goat"
+    return leg
+
+
 class ProbabilityIdentity(unittest.TestCase):
     def test_exact_leg_binds_to_gated_card_probability(self):
         built = {"goal_rush": {"legs": [exact_leg()], "notes": []}}
@@ -145,6 +164,119 @@ class ProbabilityIdentity(unittest.TestCase):
             "best40_engine_leg_missing",
             release_gates.best40_leg_reconciliation(
                 best40_leg(), missing))
+
+    def test_arbiter_stamp_chosen_engine_is_authority(self):
+        # The stamp chose GOAT. A leg copy claiming Oracle, with
+        # Oracle probability copied too, must not select the
+        # Oracle record in either gate.
+        leg = engine_leg("arbiter")
+        leg.update({"chosen_engine": "oracle", "raw_prob": 76.0,
+                    "confidence": 76.0, "c_hat": 76.0,
+                    "confidence_calibrated": 76.0})
+        self.assertIn(
+            "best40_chosen_engine_mismatch",
+            release_gates.best40_leg_reconciliation(
+                leg, verdict(), "arbiter_best_40"))
+        fails = []
+        validate_board._check_slip_leg(
+            "Arbiter Best 40", leg,
+            {"sr:match:1": verdict()}, fails.append)
+        self.assertTrue(
+            any("chosen_engine" in f for f in fails), fails)
+
+    def test_best40_category_engine_binding_both_gates(self):
+        lawful = {
+            "oracle_best_40": ("oracle",),
+            "goat_best_40": ("goat",),
+            "oracle_goat_best_40": ("oracle", "goat"),
+            "agreement_best_40": ("agreement",),
+            "arbiter_best_40": ("arbiter",),
+        }
+        display = {
+            "oracle_best_40": "Oracle only Best 40",
+            "goat_best_40": "GOAT only Best 40",
+            "oracle_goat_best_40": "Oracle and GOAT Best 40",
+            "agreement_best_40": "Oracle and GOAT Agreement 40",
+            "arbiter_best_40": "Arbiter Best 40",
+        }
+        for category, engines in lawful.items():
+            for engine in engines:
+                leg = engine_leg(engine)
+                self.assertEqual(
+                    release_gates.best40_leg_reconciliation(
+                        leg, verdict(), category), [],
+                    (category, engine))
+                fails = []
+                validate_board._check_slip_leg(
+                    display[category], leg,
+                    {"sr:match:1": verdict()}, fails.append)
+                self.assertEqual(fails, [], (category, engine))
+            wrong = next(
+                engine for engine in
+                ("oracle", "goat", "agreement", "arbiter")
+                if engine not in engines)
+            leg = engine_leg(wrong)
+            self.assertIn(
+                "best40_category_engine_mismatch",
+                release_gates.best40_leg_reconciliation(
+                    leg, verdict(), category),
+                (category, wrong))
+            fails = []
+            validate_board._check_slip_leg(
+                display[category], leg,
+                {"sr:match:1": verdict()}, fails.append)
+            self.assertTrue(
+                any("category" in f and "engine" in f
+                    for f in fails),
+                (category, wrong, fails))
+
+    def test_best40_sourcing_refused_outside_five_categories(self):
+        # Wrong pool in Oracle only, and a Best 40 leg in a
+        # core category, both fail in both gates. The engine
+        # origin stamp must equal the sourced engine, present
+        # and exact, and an Arbiter leg must carry the stamp
+        # chosen_engine exactly.
+        cases = [
+            ("oracle_best_40", "Oracle only Best 40",
+             engine_leg("goat")),
+            ("goal_rush", "Goal Rush", engine_leg("oracle")),
+        ]
+        origin_bad = engine_leg("oracle")
+        origin_bad["engine_origin"] = "goat"
+        cases.append(("oracle_best_40", "Oracle only Best 40",
+                      origin_bad))
+        origin_missing = engine_leg("oracle")
+        del origin_missing["engine_origin"]
+        cases.append(("oracle_best_40", "Oracle only Best 40",
+                      origin_missing))
+        for category, display, leg in cases:
+            self.assertIn(
+                "best40_category_engine_mismatch",
+                release_gates.best40_leg_reconciliation(
+                    leg, verdict(), category),
+                (category, leg.get("sourced_from"),
+                 leg.get("engine_origin")))
+            fails = []
+            validate_board._check_slip_leg(
+                display, leg, {"sr:match:1": verdict()},
+                fails.append)
+            self.assertTrue(
+                any("category" in f and "engine" in f
+                    for f in fails),
+                (category, leg.get("sourced_from"),
+                 leg.get("engine_origin"), fails))
+        chosen_missing = engine_leg("arbiter")
+        del chosen_missing["chosen_engine"]
+        self.assertIn(
+            "best40_chosen_engine_mismatch",
+            release_gates.best40_leg_reconciliation(
+                chosen_missing, verdict(), "arbiter_best_40"))
+        fails = []
+        validate_board._check_slip_leg(
+            "Arbiter Best 40", chosen_missing,
+            {"sr:match:1": verdict()}, fails.append)
+        self.assertTrue(
+            any("chosen_engine" in f for f in fails), fails)
 
     def test_gate_probability_rewrite_marks_board_changed(self):
         row = verdict()

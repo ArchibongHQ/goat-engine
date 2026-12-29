@@ -2073,10 +2073,37 @@ def _check_slip_leg(name, leg, byid, fail):
     # probability. It reconciles against that exact engine
     # record, fail closed when the record is missing, never
     # against the verdict card and never on trust.
+    # Lane 6026: the category name binds the engine source a
+    # leg may carry, and the Arbiter stamp chosen_engine is
+    # the authority. A leg chosen_engine copy that differs
+    # fails and cannot select the other engine record.
+    _best40_category_engines = {
+        "oracle_best_40": ("oracle",),
+        "oracle only best 40": ("oracle",),
+        "goat_best_40": ("goat",),
+        "goat only best 40": ("goat",),
+        "oracle_goat_best_40": ("oracle", "goat"),
+        "oracle and goat best 40": ("oracle", "goat"),
+        "agreement_best_40": ("agreement",),
+        "oracle and goat agreement 40": ("agreement",),
+        "arbiter_best_40": ("arbiter",),
+        "arbiter best 40": ("arbiter",),
+    }.get(str(name).strip().lower())
     best40_engine = None
     best40_record = None
+    best40_category_mismatch = False
+    best40_chosen_mismatch = False
     if isinstance(sourced, str) and sourced.startswith("best40:"):
-        best40_engine = sourced.split(":", 1)[1]
+        best40_engine = sourced.split(":", 1)[1] or None
+    if _best40_category_engines is not None or \
+            best40_engine is not None:
+        _origin = leg.get("engine_origin") if isinstance(
+            leg, dict) else None
+        if _best40_category_engines is None or \
+                best40_engine not in _best40_category_engines or \
+                _origin != best40_engine:
+            best40_category_mismatch = True
+    if best40_engine is not None:
         _stamp = x.get("arbiter") if isinstance(
             x.get("arbiter"), dict) else {}
         _legs = _stamp.get("engine_legs") if isinstance(
@@ -2092,8 +2119,12 @@ def _check_slip_leg(name, leg, byid, fail):
             if not isinstance(_legs.get("goat"), dict):
                 _record_key = None
         elif best40_engine == "arbiter":
-            _record_key = (leg.get("chosen_engine")
-                           or _stamp.get("chosen_engine"))
+            _record_key = _stamp.get("chosen_engine")
+            if _record_key not in ("goat", "oracle"):
+                best40_chosen_mismatch = True
+                _record_key = None
+            elif leg.get("chosen_engine") != _record_key:
+                best40_chosen_mismatch = True
         _record = _legs.get(_record_key) if _record_key else None
         if isinstance(_record, dict):
             best40_record = _record
@@ -2145,7 +2176,18 @@ def _check_slip_leg(name, leg, byid, fail):
                      f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
                      f"outcome={leg.get('outcome')!r}) is not the Tier 1 triple "
                      f"(market_id='18', specifier='total=1.5', outcome='Over 1.5')")
-        elif best40_engine is not None:
+        elif best40_engine is not None or \
+                _best40_category_engines is not None:
+            if best40_category_mismatch:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"category engine mismatch, category {name} "
+                     f"does not bind engine {best40_engine} from "
+                     f"{leg.get('sourced_from')}")
+            if best40_chosen_mismatch:
+                fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
+                     f"chosen_engine {leg.get('chosen_engine')} "
+                     f"differs from the Arbiter stamp chosen_engine "
+                     f"authority")
             if best40_record is None:
                 fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
                      f"claims {leg.get('sourced_from')} sourcing but the verdict "
