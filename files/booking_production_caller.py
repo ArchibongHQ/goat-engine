@@ -490,29 +490,48 @@ def delivery_gate(rows):
     return reasons
 
 
+def _receipt_key(row):
+    """Stable delivery key for a receipt or ledger entry.
+
+    Explicit key wins; otherwise channel, kind and correction
+    identify the one send slot send_board_once records.
+    """
+    if type(row) is not dict:
+        return None
+    key = row.get("key") or row.get("ledger_key")
+    if key:
+        return key
+    if row.get("channel") and row.get("kind"):
+        return "%s:%s:%s" % (row["channel"], row["kind"],
+                             row.get("correction_id"))
+    return None
+
+
 def reconcile_receipts(receipts, ledger_entries):
-    """Receipts reconciled against delivery ledger entries.
+    """Actual sent receipts reconciled against ledger entries.
 
     Every sent receipt must match a ledger entry by key with the
     same message id; every ledger sent entry must have a receipt.
-    Returns named mismatches; empty means reconciled. The ledger
-    is the resend authority, never the sender return alone.
+    Returns named mismatches; empty means reconciled. Receipts
+    come from the send_board_once return, never caller-supplied
+    claims; the ledger is the resend authority.
     """
     problems = []
     ledger = {}
     for entry in ledger_entries or []:
-        if type(entry) is dict and entry.get("key"):
-            if entry["key"] in ledger:
+        key = _receipt_key(entry)
+        if key:
+            if key in ledger:
                 problems.append(
                     "duplicate delivery ledger key %s; "
-                    "reconciliation refused" % entry["key"])
+                    "reconciliation refused" % key)
                 continue
-            ledger[entry["key"]] = entry
+            ledger[key] = entry
     seen = set()
     for receipt in receipts or []:
         if type(receipt) is not dict or receipt.get("status") != "sent":
             continue
-        key = receipt.get("key") or receipt.get("ledger_key")
+        key = _receipt_key(receipt)
         if not key or key not in ledger:
             problems.append(
                 "sent receipt %s has no delivery ledger entry"
@@ -616,17 +635,32 @@ def run_production_booking(run_dir, *, board_date, generation_id,
             out["delivery"] = {"refused": True, "reasons": gate}
             return out
         delivery = dict(delivery)
-        receipts = delivery.pop("receipts", None)
+        # Caller-supplied receipts are claims, not proof; drop
+        # them. Only the actual receipt send_board_once returns
+        # is reconciled against the ledger.
+        delivery.pop("receipts", None)
         ledger_entries = delivery.pop("ledger_entries", None)
         sent = caller.send_board_once(run_dir, **delivery)
         out["delivery"] = sent
-        if receipts is not None or ledger_entries is not None:
-            out["receipt_problems"] = reconcile_receipts(
-                receipts, ledger_entries)
-            if out["receipt_problems"]:
-                out["reasons"].extend(out["receipt_problems"])
-                out["delivery"] = {
-                    "refused": True, "failed": True,
-                    "sent": sent,
-                    "reasons": out["receipt_problems"]}
+        actual = sent.get("receipt") if type(sent) is dict \
+            else None
+        if type(actual) is dict and actual.get("status") == "sent":
+            receipts = [actual]
+            problems = reconcile_receipts(receipts, ledger_entries)
+        else:
+            receipts = []
+            problems = [
+                "send_board_once returned no actual sent "
+                "receipt; delivery failed, never resend "
+                "without checking"]
+            problems.extend(reconcile_receipts(
+                receipts, ledger_entries))
+        out["receipts"] = receipts
+        out["receipt_problems"] = problems
+        if problems:
+            out["reasons"].extend(problems)
+            out["delivery"] = {
+                "refused": True, "failed": True,
+                "sent": sent,
+                "reasons": problems}
     return out
