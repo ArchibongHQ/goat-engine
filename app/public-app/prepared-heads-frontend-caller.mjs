@@ -82,14 +82,163 @@ export function parseRenderedSections(html) {
   return sections;
 }
 
-// Featured renderer call shape in app.js. A dead string naming
-// featured12 earns nothing: the live code must define the cards
-// function and assign its output, fed from the board featured
-// section, into the featured container before the adopted board
-// slips container is assigned. Exported pure for regression tests.
+// Dead text never counts as proof either. Renderer proof is read
+// from code with comments removed and every string, template and
+// regex literal masked, so renderer-shaped text sitting inside a
+// literal earns nothing. Two literal shapes survive masking
+// because live renderer code needs them and neither can smuggle
+// code: a literal whose whole content is exactly a container id
+// (the $('featured12') argument), and a literal carrying the
+// named featured empty-state words, which only counts beside a
+// live assignment and a live board featured read. Template
+// expressions are code and stay readable; their text parts mask.
+const CONTAINER_IDS = new Set(['featured12', 'featuredSlips', 'boardSlips']);
+const EMPTY_STATE_TEXT = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i;
+
+function maskJsLiterals(text) {
+  const src = typeof text === 'string' ? text : '';
+  let out = '';
+  let i = 0;
+  // Whether a slash here can open a regex literal: true after an
+  // operator, opener or keyword, false after a value (division).
+  let regexAllowed = true;
+  const stack = []; // template expression brace depths
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1] || '';
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      let content = '';
+      while (j < src.length && src[j] !== ch && src[j] !== '\n') {
+        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; }
+        else { content += src[j]; j += 1; }
+      }
+      if (CONTAINER_IDS.has(content)) out += ch + content + ch;
+      else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
+      else out += ch + ch;
+      i = j + 1;
+      regexAllowed = false;
+      continue;
+    }
+    if (ch === '`') {
+      let j = i + 1;
+      let content = '';
+      let hasExpr = false;
+      let closed = false;
+      while (j < src.length) {
+        if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+        if (src[j] === '`') { closed = true; break; }
+        if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
+        content += src[j];
+        j += 1;
+      }
+      if (!hasExpr) {
+        if (CONTAINER_IDS.has(content)) out += '`' + content + '`';
+        else if (EMPTY_STATE_TEXT.test(content)) out += "'featured12-empty'";
+        else out += '``';
+        i = closed ? j + 1 : j;
+        regexAllowed = false;
+        continue;
+      }
+      // Template with expressions: mask the text part, then read
+      // the expression as code until its closing brace.
+      out += EMPTY_STATE_TEXT.test(content) ? "'featured12-empty'+(" : '``+(';
+      stack.push(1);
+      i = j + 2;
+      regexAllowed = true;
+      continue;
+    }
+    if (ch === '{' && stack.length) stack[stack.length - 1] += 1;
+    if (ch === '}' && stack.length) {
+      stack[stack.length - 1] -= 1;
+      if (stack[stack.length - 1] === 0) {
+        stack.pop();
+        out += ')';
+        i += 1;
+        // Resume the template text after the expression.
+        let j = i;
+        let content = '';
+        let hasExpr = false;
+        let closed = false;
+        while (j < src.length) {
+          if (src[j] === '\\') { content += src[j + 1] || ''; j += 2; continue; }
+          if (src[j] === '`') { closed = true; break; }
+          if (src[j] === '$' && src[j + 1] === '{') { hasExpr = true; break; }
+          content += src[j];
+          j += 1;
+        }
+        if (EMPTY_STATE_TEXT.test(content)) out += "+'featured12-empty'";
+        if (hasExpr) {
+          out += '+(';
+          stack.push(1);
+          i = j + 2;
+          regexAllowed = true;
+        } else {
+          i = closed ? j + 1 : j;
+          regexAllowed = false;
+        }
+        continue;
+      }
+    }
+    if (ch === '/' && regexAllowed) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < src.length && src[j] !== '\n') {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === '[') inClass = true;
+        else if (src[j] === ']') inClass = false;
+        else if (src[j] === '/' && !inClass) { closed = true; break; }
+        j += 1;
+      }
+      if (closed) {
+        j += 1;
+        while (j < src.length && /[a-z]/i.test(src[j])) j += 1;
+        out += '/x/';
+        i = j;
+        regexAllowed = false;
+        continue;
+      }
+    }
+    out += ch;
+    if (/[\w$]/.test(ch)) {
+      // A word: regex may follow only after a keyword such as
+      // return; read the whole word to decide.
+      let j = i;
+      while (j < src.length && /[\w$]/.test(src[j])) j += 1;
+      const word = src.slice(i, j);
+      out = out.slice(0, -1) + word;
+      regexAllowed = /^(?:return|typeof|case|delete|void|in|of|new|yield|await|else|do)$/.test(word);
+      i = j;
+      continue;
+    }
+    if (!/\s/.test(ch)) regexAllowed = !')]}'.includes(ch);
+    i += 1;
+  }
+  return out;
+}
+
+// Featured renderer call shape in app.js. Dead text earns
+// nothing: the proof is read through the literal masker above,
+// so the exact call shape sitting inside a string, template or
+// regex literal, or a line or block comment, is masked away.
+// The live code must define the cards function and assign its
+// output, fed from the board featured section, into the
+// featured container before the adopted board slips container
+// is assigned. Exported pure for regression tests.
 export function parseFeaturedRenderer(js) {
-  const text = typeof js === 'string'
-    ? js.replace(/\/\*[\s\S]*?\*\//g, '') : '';
+  const text = maskJsLiterals(js);
   const featuredAt = text.search(
     /\$\(\s*['"]featured12['"]\s*\)\.innerHTML\s*=\s*featured12Cards\(\s*b\.featured12\s*\)/);
   const adoptedAt = text.search(
