@@ -27,10 +27,18 @@ const fullSources = () => ({
     unavailable_text: 'Not publicly available',
   },
   backend: {
-    health: { status: 'ok' },
-    auth: { session_verified: true },
-    persistence: { round_trip: true },
-    pipeline: { board_produced: true, booking_reload_exact: true },
+    health: {
+      status: 'ok', build_id: 'head-abc', expected_build_id: 'head-abc',
+      database_mode: 'local-file', money: false,
+    },
+    auth: {
+      session_verified: true, revoked_after_logout: true, isolated_store: true,
+    },
+    persistence: { round_trip: true, reloaded_from_disk: true },
+    pipeline: {
+      board_produced: true, booking_reload_exact: true,
+      generation_id: 'gen-2026-12-29-main',
+    },
   },
   user_dashboard: {
     tier_fence: { enforced: true },
