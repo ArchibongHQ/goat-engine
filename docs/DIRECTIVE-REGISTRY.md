@@ -586,7 +586,7 @@ Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorde
 
 Verbatim sha256: b54308acbde37658be09ec2df9307b05a3697c3e739cf676cf654a3796e4ffe1
 
-Scope (non-authoritative summary): Free Trial reveal: signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.
+Scope (non-authoritative summary): Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.
 
 Artefact field (D24): Free Trial reveal record and dashboard trial state
 

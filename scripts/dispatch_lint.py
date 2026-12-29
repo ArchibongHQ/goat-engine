@@ -30,9 +30,8 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-head 9a8b8d41, registry hash beginning ad905679 and checker hash
-beginning 8ce02598, until the S1 merge record and a later re-pin slot
-name a new pair. A different production registry is stale and
+head ab0cf020 registry slot, registry hash beginning  and checker hash
+beginning bedea786, Peter D24 to D26 approval 29 Dec 2026. A different production registry is stale and
 refuses. A checker hash beginning 18aba4ac or f4413348 is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
@@ -139,12 +138,11 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED_REGISTRY_LINT = os.path.join(_REPO_ROOT, "scripts", "brief_lint.py")
 PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
-# S1 pair reviewed at head 9a8b8d41. The S7 slot after the S1 merge
-# re-pins these constants to the merged pair in the merge record.
+# Pair re-pinned 29 Dec 2026 for Peter D24 to D26 approval.
 PINNED_REGISTRY_SHA256 = (
-    "aee07ca014d8b8f7c42b1c18bd01fb4144d154ed5e964749a6b6f90c32dc1333")
+    "5b8eb072b3fc52803b22029782eb6487ac46ca90f9c64693abb191348f17ce06")
 PINNED_REGISTRY_CHECKER_SHA256 = (
-    "8ce02598784056996ffe038ff384cd28cb08ba1ad7083ac101ccdeb384319366")
+    "bedea7866473bc2f31dcfddadacfefdc0d69390bbdbb4b1b4d67ce625f5b4426")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348")
 # Backwards-compatible names for importers; values are the pinned paths.
 DEFAULT_REGISTRY_LINT = PINNED_REGISTRY_LINT
