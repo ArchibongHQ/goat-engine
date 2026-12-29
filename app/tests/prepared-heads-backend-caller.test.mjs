@@ -7,10 +7,13 @@ import {
   backendPreparedHeads, observeBackendSource,
 } from '../public-app/prepared-heads-backend-caller.mjs';
 import { backendEvidence } from '../public-app/prepared-heads.mjs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const now = () => Date.parse('2026-12-29T10:00:00Z');
 
-test('health mechanics, auth and persistence prove; binding and pipeline missing', async () => {
+test('health mechanics prove; no expectation, binding stays missing', async () => {
   const r = await backendPreparedHeads({ now });
   assert.deepEqual(r.checks, {
     health_local_mechanics: true,
@@ -18,9 +21,12 @@ test('health mechanics, auth and persistence prove; binding and pipeline missing
     auth_session_revoked: true,
     persistence_reloaded: true,
   });
-  // The caller injects no build identity, so the server reports its
-  // own honest local identity and binding stays missing by name.
-  assert.equal(r.build_id, 'local-unversioned');
+  // The caller injects no build identity and supplies no expected
+  // commit, so the server reports its artefact identity and
+  // binding stays missing by name: nothing independent to bind to.
+  assert.equal(r.build_id, r.checkout_head);
+  assert.ok(['checkout-clean', 'checkout-dirty'].includes(r.build_source));
+  assert.equal(r.expected_build_id, null);
   assert.equal(r.build_binding, 'missing');
   assert.match(r.checkout_head, /^[0-9a-f]{40}$/);
   assert.deepEqual(r.evidence, {
@@ -134,4 +140,30 @@ test('producer rejects unbound health and unreconciled pipeline shapes', () => {
     api_health: false, auth_session: false,
     persistence: false, board_pipeline: false,
   });
+});
+
+test('manifest identity binds only to the independent expectation', async (t) => {
+  const commit = 'c'.repeat(40);
+  const dir = mkdtempSync(join(tmpdir(), 'build-identity-caller-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'build-identity.json'),
+    JSON.stringify({ commit, built_at: '2026-12-29T18:00:00Z' }));
+  const bound = await backendPreparedHeads({
+    now, expectedBuildId: commit, buildIdentityRoot: dir,
+  });
+  assert.equal(bound.build_id, commit);
+  assert.equal(bound.build_source, 'artefact-manifest');
+  assert.equal(bound.build_binding, 'bound');
+  assert.equal(bound.checks.health_build_bound, true);
+  assert.equal(bound.evidence.api_health, true);
+  // Pipeline is still missing, so ready and spend stay false.
+  assert.deepEqual(bound.backend.missing, ['board_pipeline']);
+  assert.equal(bound.ready, false);
+  assert.equal(bound.spend_allowed, false);
+
+  const wrong = await backendPreparedHeads({
+    now, expectedBuildId: 'd'.repeat(40), buildIdentityRoot: dir,
+  });
+  assert.equal(wrong.build_binding, 'missing');
+  assert.equal(wrong.evidence.api_health, false);
 });
