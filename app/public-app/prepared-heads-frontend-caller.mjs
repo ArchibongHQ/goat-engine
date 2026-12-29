@@ -18,6 +18,7 @@ import { boardForTier } from './board-feed.mjs';
 import {
   frontendEvidence, preparedHeadsFromSources,
 } from './prepared-heads.mjs';
+import { analyzeFrontendJs } from './prepared-heads-js-scope.mjs';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -2491,6 +2492,42 @@ export function adoptedRendererBound(js) {
       const callee = renderCall(side, 'board51');
       return Boolean(callee) && !NON_RENDERERS.has(callee);
     });
+}
+
+// Parser-backed renderer verdicts, behind the old collector.
+// The synchronous collectors above stay authoritative until the
+// full frontend regression suite passes on the parser path, so
+// the parser can only veto, never credit: a bound verdict needs
+// the old collector bound and either a clean parser pass or a
+// named fallback (deps missing, parse or scope failure). A
+// parser pass that finds dynamic scope (eval, Function, with,
+// dynamic import) refuses by name even when the collector bound,
+// because code this proof cannot see may replace the renderer.
+// Output is one uniform shape for both renderers:
+//   { bound, engine, reason, aliases, writes, dynamic }.
+async function rendererBoundWithParser(js, collector) {
+  const collected = collector(js);
+  const analysis = await analyzeFrontendJs(js, {
+    fallback: () => ({ bound: collected }),
+  });
+  const dynamicVeto = analysis.dynamic === true;
+  return {
+    bound: collected && !dynamicVeto,
+    engine: analysis.engine,
+    reason: dynamicVeto
+      ? 'dynamic_scope_eval_or_with' : analysis.reason,
+    aliases: analysis.aliases,
+    writes: analysis.writes,
+    dynamic: analysis.dynamic,
+  };
+}
+
+export function featuredRendererBoundWithParser(js) {
+  return rendererBoundWithParser(js, featuredRendererBound);
+}
+
+export function adoptedRendererBoundWithParser(js) {
+  return rendererBoundWithParser(js, adoptedRendererBound);
 }
 
 // Observe the subscriber files on disk. Featured proof needs the
