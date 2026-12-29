@@ -462,5 +462,105 @@ class OpaqueIdentityValueTest(unittest.TestCase):
                     action, "refuse-noncanonical-frontmatter-repo")
 
 
+class MultilineIdentityValueTest(unittest.TestCase):
+    """Multiline identity values refuse, zero indent included.
+
+    A flow mapping or quoted scalar can continue on the next
+    line at zero indentation, where the continuation looks like
+    a plain top-level key to this reader. The first line then
+    compares equal on both sides while a YAML reader resolves
+    the differing time, alias or id from the continuation.
+    Fail closed on any identity value not complete on its line.
+    """
+
+    PATH = DuplicateAndBindingTest.PATH
+
+    def _action(self, repo_text, saved_text, allowlist=""):
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, repo_text, saved_text,
+                                   allowlist)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            return plan[0]["action"]
+
+    def test_flow_schedule_alias_zero_indent_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "schedule: daily@00:05:00",
+            "x: &a '00:05:00'\n"
+            "schedule: {kind: daily,\n"
+            "time: *a}")
+        saved_text = FLAT_OWNER.replace(
+            "schedule: daily@00:05:00",
+            "x: &a '00:06:00'\n"
+            "schedule: {kind: daily,\n"
+            "time: *a}")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_flow_schedule_time_zero_indent_refuses(self):
+        for prefix in ("", "&s ", "!!map "):
+            with self.subTest(prefix=prefix):
+                repo_text = FLAT_OWNER.replace(
+                    "schedule: daily@00:05:00",
+                    "schedule: %s{kind: daily,\n"
+                    "time: '00:05:00'}" % prefix)
+                saved_text = repo_text.replace(
+                    "00:05:00", "00:06:00")
+                action = self._action(repo_text, saved_text)
+                self.assertTrue(action.startswith("refuse-"),
+                                action)
+
+    def test_flow_id_and_enabled_zero_indent_refuse(self):
+        repo_text = FLAT_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            "id: {a: x,\nb: job-a}")
+        saved_text = FLAT_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            "id: {a: x,\nb: job-b}")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+        repo_text = FLAT_OWNER.replace(
+            "enabled: true", "enabled: [\na: false]")
+        saved_text = FLAT_OWNER.replace(
+            "enabled: true", "enabled: [\na: true]")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_quoted_multiline_id_zero_indent_refuses(self):
+        for quote in ('"', "'"):
+            with self.subTest(quote=quote):
+                repo_text = FLAT_OWNER.replace(
+                    "id: oddxg-aimode-acquisition-owner",
+                    "id: %sjob-\na: a%s" % (quote, quote))
+                saved_text = FLAT_OWNER.replace(
+                    "id: oddxg-aimode-acquisition-owner",
+                    "id: %sjob-\na: b%s" % (quote, quote))
+                action = self._action(repo_text, saved_text)
+                self.assertTrue(action.startswith("refuse-"),
+                                action)
+
+    def test_nested_schedule_multiline_flow_refuses(self):
+        repo_text = NESTED_OWNER.replace(
+            "  time: 00:05:00",
+            "  time: {a: x,\nb: '00:05:00'}")
+        saved_text = repo_text.replace("00:05:00", "00:06:00")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_complete_single_line_values_stay_visible(self):
+        # Balanced flow and closed quotes on one line are stated
+        # in full, so they are compared as written, not refused
+        # as multiline. A nested dow flow list stays visible.
+        for frontmatter in (
+                "---\nschedule: {kind: daily, "
+                "time: '00:05:00'}\n---\n",
+                '---\nid: "job-a" # note\n---\n',
+                "---\nid: 'job-a'\n---\n",
+                "---\nschedule:\n  kind: weekly\n"
+                "  dow: [Mon, Tue]\n---\n"):
+            with self.subTest(frontmatter=frontmatter):
+                self.assertEqual(
+                    sync._noncanonical_keys(frontmatter), [])
+
+
 if __name__ == "__main__":
     unittest.main()
