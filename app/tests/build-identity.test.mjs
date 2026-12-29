@@ -20,9 +20,10 @@ function root(t, manifest) {
   return dir;
 }
 
-const git = (status) => (cmd, args) => {
+const git = (status, listing = 'H app/server.mjs\0') => (cmd, args) => {
   assert.equal(cmd, 'git');
-  return args[0] === 'rev-parse' ? `${HEAD}\n` : status;
+  if (args[0] === 'rev-parse') return `${HEAD}\n`;
+  return args[0] === 'ls-files' ? listing : status;
 };
 const noGit = () => { throw new Error('no git'); };
 
@@ -96,6 +97,20 @@ test('clean checkout binds, dirty checkout only reports', (t) => {
       rootDir: dir, exec: git(' M app/server.mjs\n'),
     }),
     { buildId: HEAD, source: 'checkout-dirty', boundEligible: false });
+});
+
+test('hidden index flag counts as dirty, never clean', (t) => {
+  // Status is empty, but skip-worktree and assume-unchanged hide
+  // tracked changes from it, so neither shape may bind as clean.
+  for (const listing of [
+    'S files/golden.json\0', 'h app/server.mjs\0',
+  ]) {
+    assert.deepEqual(
+      resolveBuildIdentity({
+        env: {}, rootDir: root(t), exec: git('', listing),
+      }),
+      { buildId: HEAD, source: 'checkout-dirty', boundEligible: false });
+  }
 });
 
 test('env identity is display only, absence is honest', (t) => {
