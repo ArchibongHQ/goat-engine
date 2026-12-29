@@ -392,7 +392,7 @@ class TestCornersPickWins(_FlagTest):
     def test_story_picks_corners_on(self):
         self.set_flag(True)
         event, fd_row, last5, enrichment = self._corners_fixture()
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enrichment)
         sel = v.get("selection") or {}
         self.assertEqual(sel.get("story"), "CORNERS",
@@ -406,7 +406,7 @@ class TestCornersPickWins(_FlagTest):
     def test_story_does_not_pick_corners_off(self):
         self.set_flag(False)
         event, fd_row, last5, enrichment = self._corners_fixture()
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enrichment)
         sel = v.get("selection") or {}
         # Today's behaviour: 0 corner picks in 533 story picks over

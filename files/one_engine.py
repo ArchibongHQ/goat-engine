@@ -491,34 +491,48 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=None,
     return verdict
 
 
+def _mint_gate_proof(run_dir, board_date, generation_id, proof):
+    """Valid proof, or run the hard gate and mint one.
+
+    A caller supplied boolean is gone. Only a proof object
+    minted by a ready hard gate check, or a ready gate check
+    here against expected identity, lets analysis proceed.
+    """
+    from aimode_enrichment_owner import (
+        HardGateProof, require_hard_gate)
+    if HardGateProof.is_valid(proof):
+        return proof
+    if proof is not None:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "invalid_gate_proof count 1")
+    if not run_dir:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks analysis: "
+            "missing_run_folder count 1")
+    gate = require_hard_gate(
+        run_dir, "analysis", expected_board_date=board_date,
+        expected_generation_id=generation_id)
+    return gate["proof"]
+
+
 def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
                     slip_eligible=None, odds_age_hours=None,
-                    run_dir=None, _hard_gate_checked=False, **kwargs):
+                    run_dir=None, board_date=None,
+                    generation_id=None, _gate_proof=None, **kwargs):
     """One-engine entry point for one fixture.
 
-    The engine itself finds the story, analyses and selects the
-    market coherently: central estimate to story scores to
-    arbitration to line by distance from the central estimate, with
-    the never Under or GG-No pivot recorded inside selection. The
-    standalone story selector entry points are deprecated; new code
-    calls this. Extra kwargs pass to the internal pipeline.
-    Hard gate: a run folder with ready AI Mode enrichment is
-    required unless a production board entry already checked
-    the gate for the whole board and passes the checked flag.
-    Missing run folder fails closed. No degraded proceed.
+    Hard gate: a run folder with ready AI Mode enrichment for
+    the expected board date and generation is required, or a
+    gate proof object minted by a board entry that already
+    checked the whole board. Missing run folder and missing
+    expected identity fail closed. No degraded proceed.
     """
-    if not _hard_gate_checked:
-        if not run_dir:
-            raise ValueError(
-                "hard AI Mode enrichment gate blocks analysis: "
-                "missing_run_folder count 1")
-        from aimode_enrichment_owner import require_hard_gate
-        require_hard_gate(run_dir, "analysis")
-    verdict = _ss().select_fixture(event, fd_row=fd_row, last5=last5,
-                                 enrichment=enrichment, **kwargs)
+    _mint_gate_proof(run_dir, board_date, generation_id, _gate_proof)
+    verdict = _ss()._select_fixture_impl(
+        event, fd_row=fd_row, last5=last5,
+        enrichment=enrichment, **kwargs)
     feats = _ss().build_features(event, fd_row, last5, enrichment)
-    # No default True: without a gate decision the stamp records
-    # unknown, and the later gates set the real value.
     return stamp_one_engine(
         verdict, feats=feats, slip_eligible=slip_eligible,
         odds_age_hours=odds_age_hours,
@@ -527,25 +541,24 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
 
 def analyse_board(events, fd_by_id=None, last5_by_id=None,
                   enrichment_by_id=None, run_dir=None,
-                  _hard_gate_checked=False, **kwargs):
+                  board_date=None, generation_id=None,
+                  _gate_proof=None, **kwargs):
     """One-engine board entry point. Returns stamped verdicts.
-    Hard gate first: missing run folder fails closed."""
-    if not _hard_gate_checked:
-        if not run_dir:
-            raise ValueError(
-                "hard AI Mode enrichment gate blocks analysis: "
-                "missing_run_folder count 1")
-        from aimode_enrichment_owner import require_hard_gate
-        require_hard_gate(run_dir, "analysis")
+
+    Hard gate first against expected identity. The minted
+    proof object, never a boolean, carries the check to each
+    fixture.
+    """
+    proof = _mint_gate_proof(
+        run_dir, board_date, generation_id, _gate_proof)
     fd_by_id, last5_by_id = fd_by_id or {}, last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
     return [analyse_fixture(
         event, fd_row=fd_by_id.get(event.get("eventId")),
         last5=last5_by_id.get(event.get("eventId")),
         enrichment=enrichment_by_id.get(event.get("eventId")),
-        _hard_gate_checked=True, **kwargs)
+        _gate_proof=proof, **kwargs)
         for event in events or []]
-
 
 _HANDOFF_KEYS = (
     "market", "outcome", "confidence", "findings", "disagrees",
@@ -678,15 +691,27 @@ def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     run_dir = None
     events_path = None
+    board_date = None
+    generation_id = None
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg == "--out" and index + 1 < len(args):
-            run_dir = args[index + 1]
+        if arg in ("--out", "--date", "--generation") \
+                and index + 1 < len(args):
+            if arg == "--out":
+                run_dir = args[index + 1]
+            elif arg == "--date":
+                board_date = args[index + 1]
+            else:
+                generation_id = args[index + 1]
             index += 2
             continue
         if arg.startswith("--out="):
             run_dir = arg.split("=", 1)[1]
+        elif arg.startswith("--date="):
+            board_date = arg.split("=", 1)[1]
+        elif arg.startswith("--generation="):
+            generation_id = arg.split("=", 1)[1]
         elif not arg.startswith("-") and events_path is None:
             events_path = arg
         index += 1
@@ -697,7 +722,9 @@ def main(argv=None):
               "analysis: missing_run_folder count 1")
         return 2
     from aimode_enrichment_owner import hard_gate
-    gate = hard_gate(run_dir)
+    gate = hard_gate(
+        run_dir, expected_board_date=board_date,
+        expected_generation_id=generation_id)
     if not gate["ready"]:
         print("WITHHELD: hard AI Mode enrichment gate "
               "blocks analysis: %s"

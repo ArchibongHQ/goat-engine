@@ -55,7 +55,7 @@ def _event():
 
 class TestGoalBoundsConsidered(unittest.TestCase):
     def setUp(self):
-        self.verdict = ss.select_fixture(_event(), {}, {}, {})
+        self.verdict = ss._select_fixture_impl(_event(), {}, {}, {})
         self.legs = self.verdict.get("legs") or []
 
     def test_open_tail_ranges_build_legs(self):

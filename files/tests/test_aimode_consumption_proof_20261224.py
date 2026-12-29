@@ -367,7 +367,7 @@ class CornersConsumptionTest(unittest.TestCase):
 
         no_markets = self.corners_event(8.0, 2.0, 8.0, 2.0, n=1)
         no_markets["odds"] = {"markets": []}
-        verdict = story.select_fixture(no_markets)
+        verdict = story._select_fixture_impl(no_markets)
         self.assertEqual(verdict["corners_sample"],
                          {"home": 1, "away": 1})
         self.assertTrue(verdict["corners_thin"])

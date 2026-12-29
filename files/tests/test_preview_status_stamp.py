@@ -112,14 +112,14 @@ class TestLoadPreviewsFileCarriesStatus(unittest.TestCase):
 
 class TestSelectorVerdictStamp(unittest.TestCase):
     def test_no_previews_stamped_not_attempted(self):
-        v = ss.select_fixture(_event())
+        v = ss._select_fixture_impl(_event())
         self.assertEqual(v["preview_status"], "not-attempted")
         # None, never 0: no search ran, so no searched absence.
         self.assertIsNone(v["previews_found"])
         self.assertEqual(v["preview_note"], "Not publicly available")
 
     def test_not_attempted_credit_none_count_preserved(self):
-        v = ss.select_fixture(_event(), enrichment={
+        v = ss._select_fixture_impl(_event(), enrichment={
             "previews": [], "previews_found": None,
             "preview_status": "not-attempted-credit",
             "preview_note": "Not publicly available"})
@@ -127,13 +127,13 @@ class TestSelectorVerdictStamp(unittest.TestCase):
         self.assertIsNone(v["previews_found"])
 
     def test_count_stamped_searched(self):
-        v = ss.select_fixture(_event(), enrichment={
+        v = ss._select_fixture_impl(_event(), enrichment={
             "previews": [], "previews_found": 12})
         self.assertEqual(v["previews_found"], 12)
         self.assertEqual(v["preview_status"], "searched")
 
     def test_explicit_status_wins_over_count(self):
-        v = ss.select_fixture(_event(), enrichment={
+        v = ss._select_fixture_impl(_event(), enrichment={
             "previews": [], "previews_found": 0,
             "preview_status": "searched",
             "preview_note": "no further previews exist"})

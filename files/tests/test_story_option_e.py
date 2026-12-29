@@ -122,7 +122,7 @@ class TestFixtureLevelLambda(unittest.TestCase):
         # No fd, no xG, no timing, no last5, no pi -- but the event
         # carries live 1X2 + Over/Under 2.5, so the lambda is the
         # market-implied one, not the league mean.
-        verdict = ss.select_fixture(_event())
+        verdict = ss._select_fixture_impl(_event())
         self.assertEqual(verdict["lambda_source"], "odds-implied")
         self.assertFalse(verdict["lambda_fallback"])
         # 1X2 2.10/3.40/3.60 de-vigs to a home-leaning split and
@@ -204,7 +204,7 @@ class TestFixtureLevelLambda(unittest.TestCase):
 
     def test_h1_share_from_goal_timing(self):
         enr = {"goal_timing_halves": _goal_timing()}
-        verdict = ss.select_fixture(_event(), {}, {}, enr)
+        verdict = ss._select_fixture_impl(_event(), {}, {}, enr)
         self.assertEqual(verdict["h1_share_source"], "goal-timing-halves")
         # (0.5+0.4) / ((0.5+0.4)+(0.9+0.8)) = 0.9/2.6 = 0.346
         self.assertAlmostEqual(verdict["h1_share_used"], 0.346, places=2)
@@ -219,7 +219,7 @@ class TestConditionalD19(unittest.TestCase):
                        "venue_n": 8},
               "away": {"att_away": 1.2, "def_away": 1.3, "n": 10,
                        "venue_n": 8}}
-        verdict = ss.select_fixture(_event(), fd, _last5())
+        verdict = ss._select_fixture_impl(_event(), fd, _last5())
         self.assertFalse(verdict["d19_tilt_applied"])
         self.assertFalse(verdict["halves_state_priors"]["applied"])
         self.assertIn("no half-level state data",
@@ -252,7 +252,7 @@ class TestConditionalD19(unittest.TestCase):
 
     def test_tilt_fires_with_state_data_and_stays_bounded(self):
         enr = {"goal_timing_halves": _goal_timing()}
-        verdict = ss.select_fixture(_event(), {}, {}, enr)
+        verdict = ss._select_fixture_impl(_event(), {}, {}, enr)
         self.assertTrue(verdict["d19_tilt_applied"])
         info = verdict["halves_state_priors"]
         self.assertTrue(info["applied"])
@@ -273,7 +273,7 @@ class TestConditionalD19(unittest.TestCase):
                        "venue_n": 8},
               "away": {"att_away": 1.2, "def_away": 1.3, "n": 10,
                        "venue_n": 8}}
-        verdict = ss.select_fixture(_event(), fd, l5)
+        verdict = ss._select_fixture_impl(_event(), fd, l5)
         self.assertTrue(verdict["d19_tilt_applied"])
         self.assertIn("last5-state-mix",
                       verdict["d19_tilt_gate"]["state_inputs"])
@@ -291,7 +291,7 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
         # only when a measured half-time rate exists; without one it
         # is not built — see test_both_halves_no_needs_measured_rate.)
         ev = _event(_team_total_markets())
-        verdict = ss.select_fixture(ev, {}, {}, {})
+        verdict = ss._select_fixture_impl(ev, {}, {}, {})
         h2 = [leg for leg in verdict["legs"]
               if leg["market"] == "H2 Over 0.5"]
         self.assertEqual(len(h2), 1)
@@ -309,7 +309,7 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
         # reason "Not publicly available", never priced from the
         # Poisson tensor (the old behaviour this test used to pin).
         ev = _event(_team_total_markets())
-        verdict = ss.select_fixture(ev, {}, {}, {})
+        verdict = ss._select_fixture_impl(ev, {}, {}, {})
         bh = [leg for leg in verdict["legs"]
               if leg["market"] == "Both Halves Under 1.5 - No"]
         self.assertEqual(bh, [], "no rate must mean no BH leg")
@@ -335,7 +335,7 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
                      "avg_1h_goals_for": 0.9, "avg_2h_goals_for": 0.6,
                      "avg_1h_goals_against": 0.5,
                      "avg_2h_goals_against": 0.9, "status": "Verified"}}}
-        verdict = ss.select_fixture(ev, {}, {}, enr)
+        verdict = ss._select_fixture_impl(ev, {}, {}, enr)
         bh = [leg for leg in verdict["legs"]
               if leg["market"] == "Both Halves Under 1.5 - No"]
         self.assertEqual(len(bh), 1)
@@ -350,7 +350,7 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
             {"id": "31", "name": "2nd Half - Draw No Bet", "status": 0,
              "outcomes": {"Home": 1.02, "Away": 8.90}},
         ])
-        verdict = ss.select_fixture(ev, {}, {}, {})
+        verdict = ss._select_fixture_impl(ev, {}, {}, {})
         dnb = [leg for leg in verdict["legs"]
                if leg["market"] == "DNB" and leg.get("team") == "home"]
         self.assertEqual(len(dnb), 1)
@@ -406,6 +406,14 @@ class TestMainAcquisitionWiring(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(doc, f)
             out = os.path.join(tmp, "out")
+            # Lane 6035: analysis entry needs a ready hard
+            # gate record for the expected date in the out
+            # folder, manifest identity included.
+            sys.path.insert(
+                0, os.path.dirname(os.path.abspath(__file__)))
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(out, board_date="2026-12-03",
+                             generation_id="gen1")
             rc = ss.main([ev_p, "--football-data", fd_p,
                           "--enrichment", en_p, "--out", out,
                           "--date", "2026-12-03", "--live"])

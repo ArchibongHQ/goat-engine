@@ -73,38 +73,16 @@ def sha_file(path):
 
 
 def _write_hard_gate_ready(folder):
-    """Ready hard AI Mode enrichment gate record for fixtures.
+    """Ready hard gate record, lane 6035 positive fixture.
 
-    Test-change-reason lane 6009: board entry refuses without
-    enrichment for all acquired fixtures, so report fixtures
-    carry a named zero-fixture empty-pack provenance
-    census and matching owner job identity. The gate
-    itself is proven in the enrichment owner tests.
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
     """
-    provenance = {
-        "basis": "empty_pack_provenance_zero_acquired_fixtures",
-        "proven_empty": True, "board_date": "2026-12-01",
-        "generation_id": "gen1", "fixture_count": 0,
-        "total_queries": 0, "task_count": 0}
-    census = {"board_date": "2026-12-01", "generation_id": "gen1",
-              "queried": 0, "answered": 0, "accepted": 0,
-              "joined": 0, "consumed": 0, "rejected": 0,
-              "pending": 0, "unavailable": 0, "expired": 0,
-              "stop_reason": None, "structured_present": [],
-              "acquired_fixture_count": 0,
-              "acquired_fixture_coverage": dict(provenance),
-              "empty_pack_provenance": dict(provenance)}
-    with open(os.path.join(
-            folder, "aimode_enrichment_census.json"), "w") as f:
-        json.dump(census, f)
-    with open(os.path.join(folder, "aimode_owner_job.json"),
-              "w") as f:
-        json.dump({"board_date": "2026-12-01",
-                   "generation_id": "gen1", "tasks": []}, f)
-    with open(os.path.join(folder, "aimode_owner_answers.json"),
-              "w") as f:
-        json.dump({}, f)
-
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-01", generation_id="gen1")
 
 class TestParseRunDate(unittest.TestCase):
     def test_fresh_suffix_parses_calendar_date(self):

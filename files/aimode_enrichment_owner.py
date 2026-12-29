@@ -47,6 +47,7 @@ created on silence. Oracle code is never edited here.
 
 import argparse
 import copy
+import hashlib
 import glob
 import json
 import os
@@ -68,6 +69,56 @@ ANSWERS_NAME = "aimode_owner_answers.json"
 # expired task was never answered and never named unavailable
 # with verbatim evidence, so it blocks analysis and board.
 HARD_TERMINAL_STATES = frozenset({"consumed", "unavailable_named"})
+# Recorded counts echo in blocker text only inside this range.
+# Anything outside it, however large, reads not_count, so a
+# recorded value can never stretch a blocker without bound.
+MAX_RECORDED_COUNT = 1000000
+MAX_BLOCKER_CHARS = 180
+
+
+def _bounded_count(value):
+    """Recorded count as bounded text, else not_count."""
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or value < 0 or value > MAX_RECORDED_COUNT:
+        return "not_count"
+    return str(value)
+
+
+def _is_bounded_count(value):
+    return _bounded_count(value) != "not_count"
+
+
+class HardGateProof:
+    """Proof object only a ready hard gate check can mint.
+
+    Board entries pass this object to per-fixture analysis
+    instead of a caller supplied checked flag, so no caller
+    can claim the gate was checked by setting a boolean.
+    """
+
+    __slots__ = ("run_dir", "board_date", "generation_id", "_token")
+    _TOKEN = object()
+
+    def __init__(self, run_dir, board_date, generation_id,
+                 _token=None):
+        if _token is not HardGateProof._TOKEN:
+            raise ValueError(
+                "hard gate proof is minted only by a ready "
+                "hard gate check count 1")
+        self.run_dir = run_dir
+        self.board_date = board_date
+        self.generation_id = generation_id
+        self._token = _token
+
+    @classmethod
+    def _mint(cls, run_dir, board_date, generation_id):
+        return cls(run_dir, board_date, generation_id,
+                   _token=cls._TOKEN)
+
+    @classmethod
+    def is_valid(cls, proof):
+        return isinstance(proof, cls) \
+            and proof._token is cls._TOKEN
 
 
 def _write_json(path, payload):
@@ -201,15 +252,15 @@ def _coverage_record(census, pack=None, tasks=None):
         pack_provenance = {
             "board_date": stamp.get("board_date"),
             "generation": stamp.get("generation"),
+            "events_file": stamp.get("events_file"),
+            "events_sha256": stamp.get("events_sha256"),
             "fixture_count": stamp.get("fixture_count"),
             "fixture_ids": stamp.get("fixture_ids"),
             "total_queries": stamp.get("total_queries"),
             "task_count": stamp.get("task_count"),
             "proven_empty": stamp.get("proven_empty")}
     fixture_count = stamp.get("fixture_count")
-    if isinstance(fixture_count, bool) \
-            or not isinstance(fixture_count, int) \
-            or fixture_count < 0:
+    if not _is_bounded_count(fixture_count):
         fixture_count = None
     empty_provenance = None
     if stamp.get("proven_empty") is True \
@@ -583,14 +634,57 @@ def _read_json_record(run_dir, name, blockers, absent_label):
     return record
 
 
-def _identity_blockers(census, job):
-    """Exact board date and generation agreement blockers.
+def _expected_identity(run_dir, expected_board_date,
+                       expected_generation_id):
+    """Expected identity from caller, folder name and manifest.
 
-    Identity is required in both records. Missing, blank or
-    non-text identity blocks by name, and any census value
-    that differs from the owner job blocks as a mismatch.
-    An old empty record cannot pass on agreement alone,
-    because coverage is checked separately below.
+    Returns date sources, generation sources. A stale record
+    copied into a new run folder disagrees with at least one
+    source that the record itself does not control.
+    """
+    dates, generations = set(), set()
+    if isinstance(expected_board_date, str) \
+            and expected_board_date.strip():
+        dates.add(expected_board_date)
+    if isinstance(expected_generation_id, str) \
+            and expected_generation_id.strip():
+        generations.add(expected_generation_id)
+    if run_dir:
+        folder = os.path.basename(os.path.normpath(str(run_dir)))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
+            dates.add(folder)
+        for name in ("board_generation.json",
+                     "early_board_generation.json"):
+            path = os.path.join(run_dir, name)
+            if not os.path.exists(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    doc = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(doc, dict):
+                continue
+            if isinstance(doc.get("run_date"), str) \
+                    and doc["run_date"].strip():
+                dates.add(doc["run_date"])
+            if isinstance(doc.get("generation_id"), str) \
+                    and doc["generation_id"].strip():
+                generations.add(doc["generation_id"])
+    return dates, generations
+
+
+def _identity_blockers(census, job, run_dir=None,
+                       expected_board_date=None,
+                       expected_generation_id=None):
+    """Exact identity agreement plus expected identity freshness.
+
+    Identity is required in both records and must agree.
+    Expected board date and generation come from the calling
+    entry, the run folder date name, or the board generation
+    manifest. Missing expected identity blocks, and a record
+    identity outside every expected source is stale and
+    blocks, however consistent the record set is internally.
     """
     blockers = []
     for key in ("board_date", "generation_id"):
@@ -611,7 +705,180 @@ def _identity_blockers(census, job):
                 and values["census"] != values["owner_job"]:
             blockers.append(
                 "census_mismatch: %s differs count 1" % key)
+    dates, generations = _expected_identity(
+        run_dir, expected_board_date, expected_generation_id)
+    for key, sources in (("board_date", dates),
+                         ("generation_id", generations)):
+        if not sources:
+            blockers.append(
+                "missing_expected_identity: %s expected source "
+                "absent count 1" % key)
+            continue
+        for label, record in (("census", census),
+                              ("owner_job", job)):
+            value = record.get(key) if isinstance(
+                record, dict) else None
+            if isinstance(value, str) and value.strip() \
+                    and value not in sources:
+                blockers.append(
+                    "stale_identity: %s %s differs from expected "
+                    "count 1" % (label, key))
     return blockers
+
+
+# Canonical gap field to pack task fields that can cover it.
+# The shared referee query covers referee, card average and
+# injuries. The stats query covers recent results. Every
+# other canonical field is covered by its exact task field.
+_GAP_TASK_FIELDS = {
+    "referee": ("referee", "referee_card_avg", "injuries"),
+    "referee_card_avg": ("referee", "referee_card_avg"),
+    "injuries": ("referee", "injuries"),
+    "recent_results": ("stats", "recent_results"),
+}
+
+
+def _events_packet(run_dir, stamp):
+    """Current events packet events, digest and blockers.
+
+    The stamp names the packet file by basename only. Missing
+    packet, missing or malformed digest, and digest mismatch
+    all block by bounded label. Returns events or None.
+    """
+    blockers = []
+    name = stamp.get("events_file") if isinstance(
+        stamp, dict) else None
+    if not isinstance(name, str) or not name.strip() \
+            or os.path.basename(name) != name:
+        name = "events.json"
+        blockers.append(
+            "events_packet: events file name absent or unsafe "
+            "count 1")
+    path = os.path.join(run_dir, name) if run_dir else name
+    if not run_dir or not os.path.exists(path):
+        blockers.append(
+            "events_packet: current events packet absent count 1")
+        return None, blockers
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        blockers.append(
+            "events_packet: current events packet unreadable "
+            "count 1")
+        return None, blockers
+    digest = stamp.get("events_sha256") if isinstance(
+        stamp, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", digest or ""):
+        blockers.append(
+            "events_packet: events_sha256 missing or malformed "
+            "count 1")
+    elif hashlib.sha256(raw).hexdigest() != digest:
+        blockers.append(
+            "events_packet: events_sha256 mismatch count 1")
+    try:
+        packet = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        blockers.append(
+            "events_packet: current events packet malformed "
+            "count 1")
+        return None, blockers
+    if isinstance(packet, dict):
+        events = packet.get("events")
+        if events is None:
+            events = packet.get("fixtures")
+    else:
+        events = packet
+    if not isinstance(events, list):
+        blockers.append(
+            "events_packet: current events packet holds no "
+            "events list count 1")
+        return None, blockers
+    return events, blockers
+
+
+def _required_universe_blockers(events, tasks, structured):
+    """Canonical gaps recomputed from current events, covered.
+
+    The required field universe is independent of the pack:
+    the canonical gap detector reads the current events
+    packet, and every gap must be covered by an owner task
+    or a structured present record. A field omitted
+    consistently from pack, job and census still blocks.
+    Side tasks also cover the same team in the same league
+    and season on another fixture, because team queries are
+    deduplicated across fixtures.
+    """
+    try:
+        import aimode_gapfill
+        gaps = aimode_gapfill.detect_gaps(events)
+    except Exception:
+        return ["required_field_universe: canonical gap "
+                "detector unavailable count 1"]
+    by_id = {}
+    for event in events:
+        if isinstance(event, dict):
+            event_id = event.get("eventId") or event.get(
+                "event_id")
+            if event_id:
+                by_id[str(event_id)] = event
+
+    def team_key(event, side):
+        if not isinstance(event, dict) or side not in (
+                "home", "away"):
+            return None
+        team = event.get(side)
+        if not isinstance(team, str) or not team.strip():
+            return None
+        return (team.strip().lower(),
+                str(event.get("league") or "").strip().lower(),
+                str(event.get("season") or "").strip().lower())
+
+    covered = set()
+    team_covered = set()
+    rows = [(task.get("event_id"), task.get("field"),
+             task.get("side") or "") for task in tasks]
+    rows += [(row.get("event_id"), row.get("field"),
+              row.get("side") or "")
+             for row in structured if isinstance(row, dict)]
+    for event_id, field, side in rows:
+        if not event_id or not field:
+            continue
+        covered.add((str(event_id), str(field), str(side or "")))
+        key = team_key(by_id.get(str(event_id)), side)
+        if key:
+            team_covered.add((key, str(field)))
+    missing = {}
+    for gap in gaps:
+        event_id = str(gap.get("eventId") or "")
+        field = gap.get("field")
+        side = gap.get("side") or ""
+        if not event_id or not field:
+            missing[("other_field", "")] = missing.get(
+                ("other_field", ""), 0) + 1
+            continue
+        task_fields = _GAP_TASK_FIELDS.get(field, (field,))
+        ok = False
+        for task_field in task_fields:
+            sides = (side, "") if side else ("", "home", "away")
+            if any((event_id, task_field, candidate) in covered
+                   for candidate in sides):
+                ok = True
+                break
+            key = team_key(by_id.get(event_id), side)
+            if key and (key, task_field) in team_covered:
+                ok = True
+                break
+        if not ok:
+            label = field if re.fullmatch(
+                r"[a-z][a-z0-9_]{0,40}", field) else "other_field"
+            missing[(label, side)] = missing.get(
+                (label, side), 0) + 1
+    return ["required_field_universe: field %s side %s "
+            "uncovered count %d" % (field, side or "fixture",
+                                   amount)
+            for (field, side), amount in sorted(missing.items())]
 
 
 def _pack_blockers(run_dir, census, coverage, tasks, count):
@@ -649,10 +916,9 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     if stamp.get("fixture_count") != count:
         blockers.append(
             "pack_provenance: fixture count differs "
-            "recorded %s acquired %d"
-            % (stamp.get("fixture_count")
-               if isinstance(stamp.get("fixture_count"), int)
-               else "not_count", count))
+            "recorded %s acquired %s"
+            % (_bounded_count(stamp.get("fixture_count")),
+               _bounded_count(count)))
     stamp_ids = stamp.get("fixture_ids")
     coverage_ids = coverage.get("event_ids") if isinstance(
         coverage, dict) else None
@@ -682,9 +948,7 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
         blockers.append(
             "pack_provenance: task count differs stamp %s "
             "pack %d owner_job %d"
-            % (stamp.get("task_count")
-               if isinstance(stamp.get("task_count"), int)
-               else "not_count",
+            % (_bounded_count(stamp.get("task_count")),
                len(pack_tasks), len(tasks)))
     def identity(task):
         return (task.get("event_id"), task.get("field"),
@@ -731,6 +995,8 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     expected_stamp = {
         "board_date": stamp.get("board_date"),
         "generation": stamp.get("generation"),
+        "events_file": stamp.get("events_file"),
+        "events_sha256": stamp.get("events_sha256"),
         "fixture_count": stamp.get("fixture_count"),
         "fixture_ids": stamp.get("fixture_ids"),
         "total_queries": stamp.get("total_queries"),
@@ -739,6 +1005,37 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     if recorded_stamp != expected_stamp:
         blockers.append(
             "pack_provenance: census stamp differs count 1")
+    events, event_blockers = _events_packet(run_dir, stamp)
+    blockers.extend(event_blockers)
+    if events is not None:
+        packet_ids = sorted({
+            str(event.get("eventId") or event.get("event_id"))
+            for event in events if isinstance(event, dict)
+            and (event.get("eventId") or event.get("event_id"))})
+        stamp_id_list = stamp_ids if isinstance(
+            stamp_ids, list) and all(
+                isinstance(v, str) for v in stamp_ids) else []
+        if packet_ids != sorted(stamp_id_list):
+            blockers.append(
+                "events_packet: fixture identities differ "
+                "packet_count %d stamp_count %d acquired %s"
+                % (len(packet_ids),
+                   len(stamp_id_list),
+                   _bounded_count(count)))
+        if len(packet_ids) != count:
+            blockers.append(
+                "events_packet: fixture recount differs "
+                "packet_count %d acquired %s"
+                % (len(packet_ids), _bounded_count(count)))
+        if isinstance(coverage_ids, list) \
+                and packet_ids != sorted(coverage_ids):
+            blockers.append(
+                "events_packet: coverage identities differ "
+                "packet_count %d coverage_count %d"
+                % (len(packet_ids), len(coverage_ids)))
+        blockers.extend(_required_universe_blockers(
+            events, tasks,
+            structured if isinstance(structured, list) else []))
     return blockers
 
 
@@ -761,10 +1058,9 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     provenance = census.get("empty_pack_provenance")
     board_date = census.get("board_date")
     generation_id = census.get("generation_id")
-    if isinstance(count, bool) or not isinstance(count, int) \
-            or count < 0:
+    if not _is_bounded_count(count):
         return ["acquired_fixture_coverage: acquired fixture "
-                "count is not a recorded count count 1"]
+                "count is not_count count 1"]
     task_fixtures = {str(task.get("event_id")) for task in tasks
                      if task.get("event_id")}
     if len(task_fixtures) > count:
@@ -810,32 +1106,21 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
                     "positive fixtures needs named empty-pack "
                     "provenance proving no queries remaining")
         return blockers
-    # Zero acquired fixtures: only the named empty-pack
-    # provenance record can open the gate, with zero tasks.
+    # Zero acquired fixtures: opening removed lane 6035. The
+    # pack producer refuses a zero fixture universe, and a
+    # zero record beside a real events packet was the hole
+    # security review found. Zero withholds by name, always.
     if tasks:
         blockers.append(
             "acquired_fixture_coverage: zero acquired fixtures "
             "recorded beside %d owner job tasks" % len(tasks))
-    zero_basis = "empty_pack_provenance_zero_acquired_fixtures"
-    if not record_agrees(provenance, 0) \
-            or provenance.get("basis") != zero_basis \
-            or provenance.get("proven_empty") is not True \
-            or provenance.get("total_queries") != 0 \
-            or provenance.get("task_count") != 0:
-        blockers.append(
-            "acquired_fixture_coverage: zero acquired fixtures "
-            "needs named empty-pack provenance proving zero "
-            "acquired fixtures")
-    if not record_agrees(coverage, 0) \
-            or coverage.get("basis") != zero_basis:
-        blockers.append(
-            "acquired_fixture_coverage: zero acquired fixture "
-            "coverage record absent or disagrees on board "
-            "date, generation or fixture count")
+    blockers.append(
+        "acquired_fixture_coverage: zero acquired fixtures "
+        "cannot open the gate count 1")
     return blockers
 
-
-def hard_gate(run_dir):
+def hard_gate(run_dir, expected_board_date=None,
+              expected_generation_id=None):
     """Hard AI Mode enrichment gate for analysis and board.
 
     Peter, 29 Dec 2026 1:54am Nigerian time: no analysis and
@@ -888,7 +1173,10 @@ def hard_gate(run_dir):
         else:
             blockers.append(
                 "malformed_owner_job: no task list recorded")
-    blockers.extend(_identity_blockers(census, job))
+    blockers.extend(_identity_blockers(
+        census, job, run_dir=run_dir,
+        expected_board_date=expected_board_date,
+        expected_generation_id=expected_generation_id))
     blockers.extend(_coverage_blockers(
         census, job, tasks, run_dir=run_dir))
     # Blocker text is bounded labels and counts only. Recorded
@@ -973,16 +1261,23 @@ def hard_gate(run_dir):
                 blockers.append(
                     "census_mismatch: %s recorded %s owner "
                     "job count %d"
-                    % (key,
-                       recorded if isinstance(recorded, int)
-                       and not isinstance(recorded, bool)
-                       else "not_count", expected))
+                    % (key, _bounded_count(recorded),
+                       expected))
     structured = []
     if census is not None and isinstance(
             census.get("structured_present"), list):
         structured = census["structured_present"]
+    blockers = [
+        blocker if len(blocker) <= MAX_BLOCKER_CHARS
+        else blocker[:MAX_BLOCKER_CHARS - 9] + " count 1"
+        for blocker in blockers]
     ready = not blockers
-    return {"ready": ready,
+    proof = HardGateProof._mint(
+        run_dir,
+        census.get("board_date") if census else None,
+        census.get("generation_id") if census else None) \
+        if ready else None
+    return {"ready": ready, "proof": proof,
             "exit_code": 0 if ready else 2,
             "blockers": blockers,
             "census": census,
@@ -992,13 +1287,16 @@ def hard_gate(run_dir):
                     "no degraded proceed"}
 
 
-def require_hard_gate(run_dir, stage):
+def require_hard_gate(run_dir, stage, expected_board_date=None,
+                      expected_generation_id=None):
     """Raise by name unless the hard enrichment gate is ready.
 
     Stage names the refusing entry, analysis or board, so the
     withheld reason says exactly what did not happen.
     """
-    gate = hard_gate(run_dir)
+    gate = hard_gate(
+        run_dir, expected_board_date=expected_board_date,
+        expected_generation_id=expected_generation_id)
     if not gate["ready"]:
         raise ValueError(
             "hard AI Mode enrichment gate blocks %s: %s"
@@ -1123,11 +1421,28 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
             _write_json(os.path.join(
                 run_dir, DISPATCH_NAME), manifest)
             dispatch_ready = True
-    return {"exit_code": result["exit_code"],
+    exit_code = result["exit_code"]
+    gate = result.get("gate")
+    if exit_code == 0:
+        # Exit 0 means the hard gate is ready, not only that
+        # owner tasks finished. A field omitted from the pack,
+        # a stale identity, or an events packet mismatch
+        # withholds here by name in the census.
+        hard = hard_gate(
+            run_dir, expected_board_date=board_date,
+            expected_generation_id=generation_id)
+        gate = hard
+        if not hard["ready"]:
+            exit_code = 2
+            census = dict(census)
+            census["hard_gate_blockers"] = hard["blockers"][:20]
+            _write_json(
+                os.path.join(run_dir, CENSUS_NAME), census)
+    return {"exit_code": exit_code,
             "claimed": result.get("claimed", False),
             "owner": result.get("owner"),
             "dispatch_ready": dispatch_ready,
-            "census": census, "gate": result.get("gate")}
+            "census": census, "gate": gate}
 
 
 def main(argv=None):
@@ -1148,7 +1463,9 @@ def main(argv=None):
              "blocked with every blocker named, writes nothing")
     args = parser.parse_args(argv)
     if args.gate_only:
-        gate = hard_gate(args.run_dir)
+        gate = hard_gate(
+            args.run_dir, expected_board_date=args.date,
+            expected_generation_id=args.generation)
         if gate["ready"]:
             print("hard AI Mode enrichment gate ready: every "
                   "acquired fixture consumed or unavailable "

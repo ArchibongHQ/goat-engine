@@ -306,32 +306,17 @@ class TestXgPrepManifestAlwaysWritten(unittest.TestCase):
 
 
 
-def _write_ready_gate(out_dir):
-    """Zero-fixture named empty-pack provenance gate record."""
-    provenance = {
-        "basis": "empty_pack_provenance_zero_acquired_fixtures",
-        "proven_empty": True, "board_date": "2026-12-02",
-        "generation_id": "gen1", "fixture_count": 0,
-        "total_queries": 0, "task_count": 0}
-    census = {
-        "board_date": "2026-12-02", "generation_id": "gen1",
-        "queried": 0, "consumed": 0, "unavailable": 0,
-        "expired": 0, "pending": 0, "stop_reason": None,
-        "structured_present": [],
-        "acquired_fixture_count": 0,
-        "acquired_fixture_coverage": dict(provenance),
-        "empty_pack_provenance": dict(provenance)}
-    with open(os.path.join(
-            out_dir, "aimode_enrichment_census.json"), "w") as h:
-        json.dump(census, h)
-    with open(os.path.join(out_dir, "aimode_owner_job.json"),
-              "w") as h:
-        json.dump({"board_date": "2026-12-02",
-                   "generation_id": "gen1", "tasks": []}, h)
-    with open(os.path.join(out_dir, "aimode_owner_answers.json"),
-              "w") as h:
-        json.dump({}, h)
+def _write_ready_gate(folder):
+    """Ready hard gate record, lane 6035 positive fixture.
 
+    Test-change-reason: zero fixture opening removed, so the
+    fixture carries one acquired fixture bound to its events
+    packet by digest with manifest identity. The gate itself
+    is proven in the enrichment owner tests.
+    """
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(folder, board_date="2026-12-02", generation_id="gen1")
 
 class TestStoryStashMerge(unittest.TestCase):
     def test_stash_merges_early_only_verdicts(self):
