@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as preparedHeadsModule from '../prepared-heads.mjs';
 import {
-  preparedHeads, preparedHeadsFromSources, collectEvidence,
+  preparedHeadsFromSources, collectEvidence,
   ADMIN_STEP_UP_MINUTES, PREPARED_SURFACES,
 } from '../prepared-heads.mjs';
 
@@ -12,9 +13,6 @@ const REQ = {
   user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings'],
   user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
 };
-const fullEvidence = () => Object.fromEntries(PREPARED_SURFACES
-  .map((n) => [n, Object.fromEntries(REQ[n].map((k) => [k, true]))]));
-
 const fullSources = () => ({
   admin_god_mode: {
     audit_entries: [{ actor: 'owner', action: 'step_up' }],
@@ -49,27 +47,34 @@ const fullSources = () => ({
 });
 
 test('missing evidence fails closed, spend blocked, backend named', () => {
-  const r = preparedHeads({});
+  const r = preparedHeadsFromSources({});
   assert.equal(r.ready, false); assert.equal(r.spend_allowed, false);
   assert.ok(r.surfaces.admin_god_mode.missing.includes('step_up_5min'));
   assert.deepEqual(r.surfaces.backend.missing, REQ.backend);
   assert.equal(ADMIN_STEP_UP_MINUTES, 5);
 });
 
+test('bare boolean judge is not exported for production callers', () => {
+  assert.equal('preparedHeads' in preparedHeadsModule, false);
+  assert.equal(typeof preparedHeadsModule.preparedHeadsFromSources,
+    'function');
+});
+
 test('ready local alone never allows spend; owner approval required', () => {
-  const r = preparedHeads(fullEvidence());
+  const r = preparedHeadsFromSources(fullSources());
   assert.equal(r.ready, true);
   assert.equal(r.spend_allowed, false);
   assert.match(r.note, /owner approval/);
-  assert.equal(preparedHeads(fullEvidence(),
+  assert.equal(preparedHeadsFromSources(fullSources(),
     { owner_spend_approval: 'yes' }).spend_allowed, false);
-  assert.equal(preparedHeads(fullEvidence(),
+  assert.equal(preparedHeadsFromSources(fullSources(),
     { owner_spend_approval: true }).spend_allowed, true);
 });
 
-test('truthy non-boolean does not pass', () => {
-  assert.equal(preparedHeads({ frontend: { featured12_first: 'yes' } })
-    .surfaces.frontend.ready, false);
+test('truthy non-boolean source proof does not pass', () => {
+  const s = fullSources();
+  s.frontend.mobile_motion.mobile_proven = 'yes';
+  assert.equal(preparedHeadsFromSources(s).surfaces.frontend.ready, false);
 });
 
 test('producers derive ready evidence from observed artefacts', () => {

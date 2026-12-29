@@ -5,7 +5,7 @@
 // stay missing and named until their own real callers land, so overall
 // readiness and spend remain fail-closed here.
 import {
-  adminEvidence, preparedHeads,
+  adminEvidence, preparedHeadsFromSources,
 } from '../public-app/prepared-heads.mjs';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -40,7 +40,7 @@ export function adminPreparedSource({
 export function adminPreparedHeads(artefacts = {}) {
   const source = adminPreparedSource(artefacts);
   const evidence = adminEvidence(source);
-  const verdict = preparedHeads({ admin_god_mode: evidence });
+  const verdict = preparedHeadsFromSources({ admin_god_mode: source });
   return {
     ok: true,
     admin_god_mode: verdict.surfaces.admin_god_mode,

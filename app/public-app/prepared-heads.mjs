@@ -108,11 +108,13 @@ export function collectEvidence(sources = {}) {
   );
 }
 
-// Inputs are evidence booleans from each surface owner. A surface is
-// ready only when every required proof is exactly true. Spend is a
-// separate owner decision: local readiness alone never allows spend,
-// so spend_allowed also requires exact owner_spend_approval.
-export function preparedHeads(evidence = {}, options = {}) {
+// Internal judge only. It is deliberately not exported: production
+// readiness must enter through preparedHeadsFromSources below, where
+// evidence is derived from observed artefacts by the producers. A
+// caller therefore cannot pass readiness by asserting bare booleans.
+// Spend is a separate owner decision: local readiness alone never
+// allows spend, so spend_allowed also requires exact approval.
+function judgePreparedHeads(evidence = {}, options = {}) {
   const e = obj(evidence);
   const req = {
     admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
@@ -139,5 +141,5 @@ export function preparedHeads(evidence = {}, options = {}) {
 
 // Convenience entry: derive evidence from source artefacts, then judge.
 export function preparedHeadsFromSources(sources = {}, options = {}) {
-  return preparedHeads(collectEvidence(sources), options);
+  return judgePreparedHeads(collectEvidence(sources), options);
 }
