@@ -13,7 +13,8 @@ the same leg sets twice through two journals, so the serial slot
 must replace the loop with this caller in one change, never add
 it beside the loop.
 
-This prep module therefore ships check mode only:
+Check mode ships in the CLI; run_production_booking below is
+the one-caller replacement, live seams only on explicit live=True:
 
 - It loads the real run-folder artefacts the slot will book:
   slips.json for GOAT entries, oracle_native_categories.json
@@ -413,3 +414,174 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def make_bind_adapter(event_cache, listing, reprice_ctx=None,
+                      fetcher=None, bind_leg=None):
+    """Bind adapter over existing book_slips_api.bind_leg.
+
+    Same event cache, listing, reprice context and fetcher the
+    old loop used. Identity stays market name, specifier and
+    outcome inside bind_leg; no second bind path is invented.
+    """
+    if bind_leg is None:
+        import book_slips_api as _booker
+        bind_leg = _booker.bind_leg
+    if not callable(bind_leg):
+        raise ValueError("bind_leg seam is not callable")
+
+    def bind(leg):
+        return bind_leg(leg, event_cache, listing,
+                        reprice_ctx=reprice_ctx, fetcher=fetcher)
+    return bind
+
+
+def delivery_gate(rows):
+    """Reasons delivery must wait, from booking rows.
+
+    Delivery only after reload-verified codes and links: every
+    booked or alias row must carry code, link and reload proof,
+    and at least one such row must exist. Codeless named
+    exceptions (print-only, benchmark, retryable failures) do
+    not block, but reload failure and ambiguous journal holds do.
+    """
+    reasons = []
+    verified = 0
+    for row in rows or []:
+        decision = row.get("decision")
+        name = row.get("name") or row.get("category") or "row"
+        if decision in ("booked", "alias"):
+            if not row.get("reload_verified") or not row.get("code") \
+                    or not (row.get("loadUrl")
+                            or row.get("sportybet_link")):
+                reasons.append(
+                    "%s is %s without reload-verified code and "
+                    "link; delivery refused" % (name, decision))
+            else:
+                verified += 1
+        elif decision in ("reload_failed", "blocked_ambiguous",
+                          "awaiting_a7"):
+            reasons.append(
+                "%s is %s; delivery refused until resolved by "
+                "name" % (name, decision))
+    if not verified and not reasons:
+        reasons.append(
+            "no reload-verified booked row; delivery refused")
+    return reasons
+
+
+def reconcile_receipts(receipts, ledger_entries):
+    """Receipts reconciled against delivery ledger entries.
+
+    Every sent receipt must match a ledger entry by key with the
+    same message id; every ledger sent entry must have a receipt.
+    Returns named mismatches; empty means reconciled. The ledger
+    is the resend authority, never the sender return alone.
+    """
+    problems = []
+    ledger = {}
+    for entry in ledger_entries or []:
+        if type(entry) is dict and entry.get("key"):
+            ledger[entry["key"]] = entry
+    seen = set()
+    for receipt in receipts or []:
+        if type(receipt) is not dict or receipt.get("status") != "sent":
+            continue
+        key = receipt.get("key") or receipt.get("ledger_key")
+        if not key or key not in ledger:
+            problems.append(
+                "sent receipt %s has no delivery ledger entry"
+                % (key or "without key"))
+            continue
+        seen.add(key)
+        entry = ledger[key]
+        if str(entry.get("message_id")) != str(
+                receipt.get("message_id")):
+            problems.append(
+                "receipt %s message id disagrees with ledger" % key)
+    for key, entry in ledger.items():
+        if entry.get("status") in ("sent", "delivered") \
+                and key not in seen:
+            problems.append(
+                "ledger entry %s sent with no receipt" % key)
+    return problems
+
+
+def run_production_booking(run_dir, *, board_date, generation_id,
+                           bind=None, event_cache=None, listing=None,
+                           reprice_ctx=None, fetcher=None,
+                           create_code=None, share_read=None,
+                           live=False, delivery=None):
+    """One caller replacing the --book loop and native daily.
+
+    GOAT and Oracle native entries book through book_board with
+    one shared journal, so identical leg sets alias one code and
+    mint once. Mint and reload are the existing booker seams.
+    Real create_code/share_read defaults require live=True,
+    stated explicitly by the production slot; tests inject fakes
+    and mint nothing real. Delivery, when supplied as
+    send_board_once kwargs, runs only after delivery_gate passes
+    on reload-verified codes and links.
+    """
+    if bind is None:
+        if event_cache is None or listing is None:
+            return {"mode": "book", "refused": True, "minted": 0,
+                    "verified": 0, "rows": [],
+                    "reasons": ["no bind adapter and no event "
+                                "cache/listing supplied; nothing "
+                                "booked"]}
+        bind = make_bind_adapter(event_cache, listing,
+                                 reprice_ctx=reprice_ctx,
+                                 fetcher=fetcher)
+    if not live and (create_code is None or share_read is None):
+        return {"mode": "book", "refused": True, "minted": 0,
+                "verified": 0, "rows": [],
+                "reasons": ["live seams not authorised and fake "
+                            "create_code/share_read not both "
+                            "supplied; nothing booked"]}
+    goat_entries = load_goat_entries(run_dir)
+    native_entries, native_blocker = load_native_entries(run_dir)
+    signed_finals, acquired, signed_blocker = \
+        load_signed_final_inputs(run_dir, board_date=board_date,
+                                 generation_id=generation_id)
+    problems = _population_problems(goat_entries, native_entries)
+    if signed_blocker:
+        problems.append(signed_blocker)
+    if problems:
+        return {"mode": "book", "refused": True, "minted": 0,
+                "verified": 0, "rows": [], "reasons": problems,
+                "native_blocker": native_blocker}
+    journal_path = os.path.join(run_dir, JOURNAL_NAME)
+    mint = caller.make_booker_mint(bind, create_code)
+    reload_seam = caller.make_booker_reload(share_read)
+    result = caller.book_board(
+        run_dir, board_date=board_date,
+        generation_id=generation_id,
+        native_entries=native_entries, goat_entries=goat_entries,
+        journal_path=journal_path, mint=mint, reload=reload_seam,
+        acquired_event_ids=acquired, signed_finals=signed_finals)
+    out = {"mode": "book", "refused": bool(result.get("refused")),
+           "reasons": list(result.get("reasons") or []),
+           "minted": result.get("minted", 0),
+           "verified": result.get("verified", 0),
+           "rows": result.get("rows") or [],
+           "counts": result.get("counts") or {},
+           "journal_path": journal_path,
+           "journal_digest": result.get("journal_digest"),
+           "native_blocker": native_blocker,
+           "delivery": None, "receipt_problems": []}
+    if delivery is not None and not out["refused"]:
+        gate = delivery_gate(out["rows"])
+        if gate:
+            out["reasons"].extend(gate)
+            out["delivery"] = {"refused": True, "reasons": gate}
+            return out
+        delivery = dict(delivery)
+        receipts = delivery.pop("receipts", None)
+        ledger_entries = delivery.pop("ledger_entries", None)
+        sent = caller.send_board_once(run_dir, **delivery)
+        out["delivery"] = sent
+        if receipts is not None or ledger_entries is not None:
+            out["receipt_problems"] = reconcile_receipts(
+                receipts, ledger_entries)
+    return out

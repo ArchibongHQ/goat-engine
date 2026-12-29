@@ -354,3 +354,65 @@ class ProductionCallerCheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductionBookingLoopReplacementTest(
+        ProductionCallerCheckTest):
+    def test_one_caller_alias_one_code_one_journal(self):
+        run_dir = self.run_dir()
+        mints = []
+
+        def bind(leg):
+            book = leg.get("book_as") or {}
+            return ({"eventId": leg["eventId"],
+                     "market": book.get("market_name"),
+                     "specifier": book.get("specifier", ""),
+                     "outcome": book.get("selection_desc"),
+                     "odds": leg["odds"]}, None, {})
+
+        def create(selections):
+            mints.append(selections)
+            return {"code": "ABC123", "loadUrl": None}
+
+        def share(code):
+            return {"legs": [{
+                "eventId": "sr:match:1", "market": "Draw No Bet",
+                "specifier": "", "outcome": "Home", "odds": 1.5}]}
+
+        out = prod.run_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN, bind=bind,
+            create_code=create, share_read=share)
+        self.assertFalse(out["refused"], out["reasons"])
+        self.assertEqual(len(mints), 1)  # identical sets, one code
+        codes = {r["code"] for r in out["rows"] if r.get("code")}
+        self.assertEqual(codes, {"ABC123"})
+        self.assertTrue(all(
+            r["reload_verified"] and r["loadUrl"]
+            for r in out["rows"] if r["decision"] in
+            ("booked", "alias")), out["rows"])
+        self.assertTrue(os.path.exists(out["journal_path"]))
+        self.assertEqual(prod.delivery_gate(out["rows"]), [])
+
+    def test_no_live_seams_refuses_and_mints_nothing(self):
+        run_dir = self.run_dir()
+        out = prod.run_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN,
+            bind=lambda leg: ({"x": 1}, None, {}))
+        self.assertTrue(out["refused"])
+        self.assertEqual(out["minted"], 0)
+
+    def test_delivery_gate_and_receipt_reconciliation(self):
+        rows = [{"name": "A", "decision": "booked", "code": "X1",
+                 "loadUrl": "https://example.invalid/X1",
+                 "reload_verified": False}]
+        self.assertTrue(prod.delivery_gate(rows))
+        receipts = [{"key": "k1", "status": "sent",
+                     "message_id": 7}]
+        ledger = [{"key": "k1", "status": "sent",
+                   "message_id": 7}]
+        self.assertEqual(prod.reconcile_receipts(receipts, ledger),
+                         [])
+        self.assertTrue(prod.reconcile_receipts(
+            receipts, [{"key": "k1", "status": "sent",
+                        "message_id": 9}]))
+        self.assertTrue(prod.reconcile_receipts(receipts, []))
