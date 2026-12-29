@@ -20,7 +20,7 @@ unavailable counts. Exit 0 only when the analysis gate is ready,
 2 while dispatch or ingest is pending with tasks named, 3 when a
 live lease is held by another agent, 4 when an empty pack has no
 producer provenance proving empty, named in the census with no
-traceback. A duplicate exit 3 writes
+traceback. Exit 5 is malformed evidence or pack, named in census, no traceback. A duplicate exit 3 writes
 neither dispatch nor census, so it cannot race the lease owner.
 Answered is never consumed.
 Captcha and usage limit stop a shard with pending named. HMAC
@@ -29,6 +29,7 @@ created on silence. Oracle code is never edited here.
 """
 
 import argparse
+import copy
 import glob
 import json
 import os
@@ -148,7 +149,7 @@ def _pack_key_map(pack):
         for tier in tiers:
             if isinstance(tier, dict) and isinstance(
                     tier.get("entries"), list):
-                entries.extend(tier["entries"])
+                entries.extend(dict(e, _tier=tier.get("tier")) if isinstance(e, dict) else e for e in tier["entries"])
     if isinstance(pack, dict) and isinstance(
             pack.get("entries"), list):
         entries.extend(pack["entries"])
@@ -158,6 +159,12 @@ def _pack_key_map(pack):
         query = str(entry["query"])
         mapping[query] = query
         cache_key = entry.get("cache_key")
+        if not cache_key and entry.get("team") and entry.get("_tier") in (None, "xg", "xg_all_fixtures"):
+            # Real pack entries carry team and league, shard
+            # evidence is keyed team|league normalised.
+            cache_key = "%s|%s" % (
+                " ".join(str(entry["team"]).lower().split()),
+                " ".join(str(entry.get("league") or "").lower().split()))
         if cache_key:
             cache_key = str(cache_key)
             if cache_key in mapping and mapping[cache_key] != query:
@@ -233,12 +240,124 @@ def _evidence_from_shards(run_dir, pack):
     return evidence
 
 
+def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
+    """Validator, apply and consumed route inside the entry.
+
+    Answered evidence is validated per field, applied where
+    analysis reads, read back, and only then recorded accepted,
+    joined and consumed through the consumed producer. Returns
+    the three task id lists for the owner caller. Answered alone
+    never reaches any list.
+    """
+    tasks = tasks_from_tiers(pack)
+    entries = {}
+    tiers = pack.get("tiers") if isinstance(pack, dict) else pack
+    if isinstance(tiers, list):
+        for tier in tiers:
+            if isinstance(tier, dict):
+                for entry in tier.get("entries") or []:
+                    if isinstance(entry, dict) and entry.get("query"):
+                        entries[str(entry["query"])] = entry
+    events = []
+    events_path = os.path.join(run_dir, "events.json")
+    if os.path.exists(events_path):
+        with open(events_path, encoding="utf-8") as handle:
+            packet = json.load(handle)
+        events = packet.get("events") or packet.get(
+            "fixtures") or [] if isinstance(packet, dict) else packet
+    applied = copy.deepcopy(events if isinstance(events, list) else [])
+    by_event = {str(e.get("eventId") or e.get("event_id")): e
+                for e in applied if isinstance(e, dict)}
+    # Expected goals through the existing validator and apply.
+    from aimode_xg import apply_to_events, cache_key, ingest_answers
+    queue, answers = [], {}
+    for task in tasks:
+        if task["field"] != "xg" or task["query"] not in evidence:
+            continue
+        entry = entries.get(task["query"]) or {}
+        team = entry.get("team") or (
+            by_event.get(task["event_id"]) or {}).get(task["side"])
+        if not team:
+            continue
+        key = cache_key(team, entry.get("league") or (
+            by_event.get(task["event_id"]) or {}).get("league"))
+        queue.append({"cache_key": key, "team": team,
+                      "query": task["query"]})
+        answers[key] = evidence[task["query"]]
+    cache, report = ingest_answers(answers, queue)
+    if applied:
+        apply_to_events(applied, cache)
+    accepted_keys = set(report["accepted"])
+    records = []
+    for task in tasks:
+        accepted = joined = consumed = 0
+        if task["query"] in evidence:
+            entry = entries.get(task["query"]) or {}
+            event = by_event.get(task["event_id"])
+            if task["field"] == "xg":
+                team = entry.get("team") or (
+                    event or {}).get(task["side"])
+                key = cache_key(team, entry.get("league") or (
+                    event or {}).get("league")) if team else None
+                if key in accepted_keys:
+                    accepted = 1
+                    side_block = ((event or {}).get("xg") or {}).get(
+                        task["side"])
+                    if isinstance(side_block, dict) and \
+                            side_block.get("xgf") is not None:
+                        joined = consumed = 1
+            else:
+                try:
+                    value = json.loads(evidence[task["query"]])
+                except ValueError:
+                    value = None
+                unavailable = isinstance(value, dict) and (
+                    value.get("xg_basis") == "unavailable" or
+                    value.get("status") in ("unknown", "unavailable",
+                                            "none_reported"))
+                if value is not None and not unavailable:
+                    accepted = 1
+                    if event is not None:
+                        from aimode_gapfill import apply_gapfill
+                        trace = apply_gapfill(event, [{
+                            "field": task["field"],
+                            "side": task["side"], "value": value,
+                            "status": "accepted"}],
+                            run_date=board_date)
+                        if trace and trace[0].get("written_to"):
+                            joined = consumed = 1
+        records.append({
+            "field": task["field"], "eventId": task["event_id"],
+            "side": task["side"], "accepted": accepted,
+            "joined_bucket": joined, "consumed": consumed,
+            "still_missing": not consumed})
+    _write_json(os.path.join(run_dir, "aimode_owner_evidence.json"),
+                evidence)
+    _write_json(os.path.join(run_dir, "aimode_apply_records.json"),
+                records)
+    _write_json(os.path.join(
+        run_dir, "events_aimode_applied.json"), applied)
+    if pack_path is None:
+        pack_path = os.path.join(
+            run_dir, "aimode_cloud_query_pack.json")
+        _write_json(pack_path, pack)
+    from aimode_consumed_producer import produce_consumed
+    produce_consumed(run_dir, pack_path)
+    with open(os.path.join(
+            run_dir, "aimode_owner_consumed.json"),
+            encoding="utf-8") as handle:
+        consumed_record = json.load(handle)
+    return (consumed_record["accepted_task_ids"],
+            consumed_record["joined_task_ids"],
+            consumed_record["consumed_task_ids"])
+
+
 def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                          agent_id, evidence=None, now=None,
                          shard_count=4,
                          pace_seconds=DEFAULT_PACE_SECONDS,
                          consumed_ids=None, accepted_ids=None,
-                         joined_ids=None, affected_ids=None):
+                         joined_ids=None, affected_ids=None, pack_path=None):
     """Claim, dispatch, ingest and census in one enrichment call.
 
     The atomic claim and gate live in aimode_owner_caller, so a
@@ -250,11 +369,26 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
     """
     if now is None:
         now = time.time()
-    if evidence is None:
-        evidence = _evidence_from_shards(run_dir, pack)
-    else:
-        evidence = _normalise_evidence(
-            evidence, pack, "supplied evidence")
+    try:
+        if evidence is None:
+            evidence = _evidence_from_shards(run_dir, pack)
+        else:
+            evidence = _normalise_evidence(
+                evidence, pack, "supplied evidence")
+        if accepted_ids is None and joined_ids is None and \
+                consumed_ids is None:
+            accepted_ids, joined_ids, consumed_ids = \
+                _validate_apply(run_dir, pack, evidence, board_date,
+                                pack_path=pack_path)
+    except ValueError as error:
+        census = _census_view(
+            {"board_date": board_date,
+             "generation_id": generation_id, "total": 0,
+             "stop_reason": "malformed_evidence: %s" % error}, [])
+        _write_json(os.path.join(run_dir, CENSUS_NAME), census)
+        return {"exit_code": 5, "claimed": False, "owner": None,
+                "dispatch_ready": False, "census": census,
+                "gate": None}
     try:
         result = run_caller(run_dir, board_date, generation_id, pack,
                             agent_id, evidence,
@@ -296,8 +430,10 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                                   generation_id, agent_id,
                                   shard_count=shard_count,
                                   pace_seconds=pace_seconds)
-        _write_json(os.path.join(run_dir, DISPATCH_NAME), manifest)
-        dispatch_ready = True
+        if pending:
+            _write_json(os.path.join(
+                run_dir, DISPATCH_NAME), manifest)
+            dispatch_ready = True
     return {"exit_code": result["exit_code"],
             "claimed": result.get("claimed", False),
             "owner": result.get("owner"),
@@ -318,15 +454,44 @@ def main(argv=None):
     parser.add_argument("--now", type=float)
     parser.add_argument("--shards", type=int, default=4)
     args = parser.parse_args(argv)
-    with open(args.pack, encoding="utf-8") as handle:
-        pack = json.load(handle)
+    if not os.path.exists(args.pack):
+        # Pack building is part of the entry, never a remembered
+        # manual step. Missing events refuse by name in census.
+        from aimode_pack_producer import produce_pack
+        try:
+            produce_pack(args.run_dir, args.date, args.generation,
+                         out_path=args.pack)
+        except ValueError as error:
+            census = _census_view(
+                {"board_date": args.date,
+                 "generation_id": args.generation, "total": 0,
+                 "stop_reason": "malformed_evidence: pack "
+                                "producer refused: %s" % error}, [])
+            _write_json(os.path.join(args.run_dir, CENSUS_NAME),
+                        census)
+            print("enrichment owner exit=5 pack refused: %s"
+                  % error)
+            return 5
+    try:
+        with open(args.pack, encoding="utf-8") as handle:
+            pack = json.load(handle)
+    except ValueError as error:
+        census = _census_view(
+            {"board_date": args.date,
+             "generation_id": args.generation, "total": 0,
+             "stop_reason": "malformed_evidence: pack malformed: "
+                            "%s" % error}, [])
+        _write_json(os.path.join(args.run_dir, CENSUS_NAME), census)
+        print("enrichment owner exit=5 pack malformed")
+        return 5
     evidence = None
     if args.evidence:
         with open(args.evidence, encoding="utf-8") as handle:
             evidence = json.load(handle)
     result = run_enrichment_owner(
         args.run_dir, args.date, args.generation, pack, args.agent,
-        evidence=evidence, now=args.now, shard_count=args.shards)
+        evidence=evidence, now=args.now, shard_count=args.shards,
+        pack_path=args.pack)
     census = result["census"]
     print("enrichment owner exit=%d queried=%d answered=%d "
           "consumed=%d pending=%d unavailable=%d dispatch=%s"

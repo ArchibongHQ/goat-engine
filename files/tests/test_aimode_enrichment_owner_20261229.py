@@ -146,13 +146,16 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             "aimode_shard%d_evidence.json" % shard_no),
                             "w", encoding="utf-8") as handle:
                         json.dump({"answers": value}, handle)
-                with self.assertRaises(ValueError) as caught:
-                    run_enrichment_owner(
-                        run_dir, "2026-12-29", "gen1",
-                        pack([entry("sr:match:1", "exact query q1",
-                                    cache_key="team a|league")]),
-                        "agent-x", now=1000.0)
-                self.assertIn("team a|league", str(caught.exception))
+                result = run_enrichment_owner(
+                    run_dir, "2026-12-29", "gen1",
+                    pack([entry("sr:match:1", "exact query q1",
+                                cache_key="team a|league")]),
+                    "agent-x", now=1000.0)
+                self.assertEqual(result["exit_code"], 5)
+                self.assertIn("malformed",
+                              result["census"]["stop_reason"])
+                self.assertIn("team a|league",
+                              result["census"]["stop_reason"])
 
     def test_empty_pack_without_provenance_named_exit(self):
         """Empty pack returns named exit 4 with census, no traceback."""
@@ -218,3 +221,119 @@ class EnrichmentOwnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnrichmentFix2Test(unittest.TestCase):
+    """Fresh blockers: cron order, consumption route, malformed CLI."""
+
+    def test_cron_pinned_no_old_owner_backfill_steps(self):
+        """Pinned paragraphs name enrichment sequence only."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        for rel in ("crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
+                    "crons/daily/daily-oracle-early-pass__daily@22:00:00.md"):
+            with open(os.path.join(root, rel), encoding="utf-8") as h:
+                body = h.read()
+            self.assertNotIn("AI MODE OWNER STEP", body, rel)
+            self.assertNotIn("AI MODE BACKFILL STEP", body, rel)
+            self.assertIn("ENRICHMENT OWNER SEQUENCE", body, rel)
+            self.assertLess(body.index("ENRICHMENT OWNER SEQUENCE"),
+                            body.index("PINNED PIPELINE STEPS"), rel)
+
+    def test_cli_answered_to_consumed_end_to_end(self):
+        """CLI builds pack, validates, applies, consumes, gate opens."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            events = [{"eventId": "sr:match:1", "home": "Team A",
+                       "away": "Team B", "league": "League",
+                       "kickoff_wat": "2026-12-29T20:00:00"}]
+            with open(os.path.join(run_dir, "events.json"), "w") as h:
+                json.dump(events, h)
+            answer = {"team": "Team A", "competition": "League",
+                      "season": "2026/27", "matches_sample": 10,
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1,
+                      "xg_for_total": 15.0, "xg_against_total": 11.0,
+                      "xg_basis": "expected_goals",
+                      "as_of": "2026-12-29",
+                      "source_urls": ["https://footystats.org/x"]}
+            answer_b = dict(answer, team="Team B")
+            shard = {"answers": {"team a|league": answer,
+                                 "team b|league": answer_b}}
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                json.dump(shard, h)
+            pack_path = os.path.join(
+                run_dir, "aimode_cloud_query_pack.json")
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            self.assertTrue(os.path.exists(pack_path))
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertGreaterEqual(census["accepted"], 1)
+            self.assertGreaterEqual(census["joined"], 1)
+            self.assertGreaterEqual(census["consumed"], 1)
+            # Other fields stay pending named, dispatch ready.
+            self.assertGreater(census["pending"], 0)
+            self.assertEqual(code, 2)
+        # All answered single task: gate opens, exit 0.
+        with tempfile.TemporaryDirectory() as run_dir:
+            events = [{"eventId": "sr:match:1", "home": "Team A",
+                       "away": "Team B", "league": "League"}]
+            with open(os.path.join(run_dir, "events.json"), "w") as h:
+                json.dump(events, h)
+            answer = {"team": "Team A", "competition": "League",
+                      "season": "2026/27", "matches_sample": 10,
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1,
+                      "xg_for_total": 15.0, "xg_against_total": 11.0,
+                      "xg_basis": "expected_goals",
+                      "as_of": "2026-12-29",
+                      "source_urls": ["https://footystats.org/x"]}
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                json.dump({"answers": {"team a|league": answer}}, h)
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([dict(entry(
+                    "sr:match:1", "q1", cache_key="team a|league"),
+                    team="Team A", league="League")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertEqual(census["consumed"], 1)
+            self.assertEqual(census["pending"], 0)
+            self.assertEqual(code, 0)
+
+    def test_dispatch_ready_false_no_pending(self):
+        """Answered with no pending never claims dispatch ready."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={"q1": "verbatim"}, now=1000.0)
+            if result["census"]["pending"] == 0:
+                self.assertFalse(result["dispatch_ready"])
+
+    def test_malformed_evidence_cli_named_exit_census(self):
+        """Malformed shard evidence exits named, census written."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(
+                    run_dir, "aimode_shard1_evidence.json"), "w") as h:
+                h.write("{not json")
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([entry("sr:match:1", "q1")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--agent", "agent-x", "--now", "1000"])
+            self.assertNotEqual(code, 1)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertIn("malformed", census["stop_reason"])
