@@ -20,7 +20,9 @@ CODE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".sh", ".yml", ".yaml", ".json")
 
 def is_docs_only(paths):
     """True when every changed path is documentation."""
-    return bool(paths) and all(p.endswith(DOC_SUFFIXES) for p in paths)
+    return bool(paths) and all(
+        p.endswith(DOC_SUFFIXES) and "/tests/" not in p
+        and "fixture" not in p for p in paths)
 
 
 def load_average():
@@ -46,8 +48,14 @@ def map_python_tests(paths, test_files):
         if "/tests/" in path or path.startswith("files/tests/"):
             if stem.startswith("test_"):
                 modules.add(stem)
+            else:
+                unmapped.append(path)
             continue
-        hits = [t for t in test_files if stem.split("_")[0] in os.path.splitext(os.path.basename(t))[0].split("_") or os.path.splitext(os.path.basename(t))[0].startswith("test_" + stem)]
+        alias = {"prepush_affected": "test_prepush_hook_20261229"}
+        hits = [t for t in test_files
+                if os.path.splitext(os.path.basename(t))[0]
+                in ("test_" + stem, alias.get(stem))
+                or os.path.splitext(os.path.basename(t))[0].startswith("test_" + stem + "_")]
         if hits:
             modules.update(os.path.splitext(os.path.basename(h))[0] for h in hits)
         else:
@@ -65,7 +73,9 @@ def map_js_tests(paths, js_test_files):
             tests.add(path)
             continue
         stem = os.path.splitext(os.path.basename(path))[0]
-        hits = [t for t in js_test_files if stem in re.split(r"[._-]", os.path.basename(t))]
+        hits = [t for t in js_test_files
+                if os.path.basename(t).startswith(stem + ".test.")
+                or os.path.basename(t).startswith(stem + "-")]
         if hits:
             tests.update(hits)
         else:
@@ -104,7 +114,7 @@ def dirty_tracked():
     out = subprocess.run(["git", "status", "--porcelain",
                           "--untracked-files=no"],
                          capture_output=True, text=True)
-    return bool(out.stdout.strip())
+    return out.returncode != 0 or bool(out.stdout.strip())
 
 
 def main(argv=None, stdin_text=None):
@@ -115,6 +125,9 @@ def main(argv=None, stdin_text=None):
     if stdin_text is None and not sys.stdin.isatty():
         stdin_text = sys.stdin.read()
     refs = parse_push_refs(stdin_text)
+    if len(refs) > 1:
+        print("pre-push: FAIL multi-ref push; push one ref at a time")
+        return 2
     head = refs[0][0] if refs else "HEAD"
     if refs and refs[0][1] != ZERO_SHA:
         base = refs[0][1]
