@@ -20,11 +20,14 @@ sets twice. That is the one outcome this design forbids.
 
 1. The production entrypoint is booking_production_caller.py. In
    this preparation it assembles the real run-folder entries,
-   slips.json for GOAT and oracle_native_categories.json for
-   Oracle native, and runs every pre-mint gate with no mint seam.
-   A ready board refuses at the missing mint seam by name, which
-   proves the census and signed-final gates passed. Nothing is
-   written.
+   slips.json for GOAT, oracle_native_categories.json for
+   Oracle native, and verdicts.json for the Arbiter signed
+   finals and acquired fixture universe, and runs every
+   pre-mint gate with no mint seam. A ready board refuses at
+   the missing mint seam by name, which proves the census and
+   signed-final gates passed. An empty or malformed population
+   and an absent signed-final artefact refuse by name, and
+   every refusal exits nonzero. Nothing is written.
 2. In the slot, the entrypoint builds the bind adapter over the
    existing book_slips_api.bind_leg seam, with the same event
    cache, listing, reprice context and fetcher the loop uses
@@ -37,10 +40,10 @@ sets twice. That is the one outcome this design forbids.
    One shared journal path means intent and ambiguous records
    from either era block duplicate mints, and identical leg sets
    alias to the first code.
-4. Signed finals come from the Arbiter verdicts and acquired
-   fixture ids from the acquisition record, so the signed-final
-   guard and the census bind to the same board date and
-   generation. Enrichment gaps proceed named, printed Not
+4. Signed finals and the acquired fixture universe already
+   load from verdicts.json in check mode; keep that binding
+   in the slot so the signed-final guard and the census bind
+   to the same board date and generation. Enrichment gaps proceed named, printed Not
    publicly available, weight zero, never invented. A missing,
    unbound, stale or unreconciled census refuses with zero side
    effects.
