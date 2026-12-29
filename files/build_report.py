@@ -6150,6 +6150,19 @@ def main(argv=None):
                          "sharp tier is an enhancement, never a reason "
                          "to fail the morning.")
     args = ap.parse_args(argv)
+    # Hard gate first, Peter 29 Dec 2026 1:54am Nigerian
+    # time: no board without AI Mode enrichment for all
+    # acquired fixtures. Pending, captcha, malformed,
+    # expired or absent census returns exit 2 with blockers
+    # named and writes no report or slips. No degraded
+    # proceed and no partial fixture set.
+    from aimode_enrichment_owner import hard_gate
+    _gate = hard_gate(BASE)
+    if not _gate["ready"]:
+        print("WITHHELD: hard AI Mode enrichment gate blocks "
+              "board production: %s"
+              % "; ".join(_gate["blockers"][:20]))
+        return 2
     if args.old_code and not args.revised:
         ap.error("--old-code only makes sense with --revised")
     if args.revised and args.slips_only:

@@ -28,6 +28,24 @@ def write_json(path, doc):
         json.dump(doc, fh)
 
 
+def _write_hard_gate_ready(folder):
+    """Ready hard AI Mode enrichment gate record for fixtures.
+
+    Test-change-reason lane 6009: board entry refuses without
+    enrichment for all acquired fixtures, so this fixture
+    carries a proven-empty census and owner job to reach the
+    generation conflict path it proves.
+    """
+    census = {"queried": 0, "answered": 0, "accepted": 0,
+              "joined": 0, "consumed": 0, "rejected": 0,
+              "pending": 0, "unavailable": 0, "expired": 0,
+              "stop_reason": None, "structured_present": []}
+    for name, payload in (
+            ("aimode_enrichment_census.json", census),
+            ("aimode_owner_job.json", {"tasks": []}),
+            ("aimode_owner_answers.json", {})):
+        with open(os.path.join(folder, name), "w") as handle:
+            json.dump(payload, handle)
 class ServyNestedTests(unittest.TestCase):
     def run_gate(self, folder, doc, name="qc.json"):
         qc = os.path.join(folder, name)
@@ -378,6 +396,7 @@ class GenerationIdentityTests(unittest.TestCase):
             original = b'{"generation_id": "keep-me", "slips": []}\n'
             with open(slips_path, "wb") as fh:
                 fh.write(original)
+            _write_hard_gate_ready(run_dir)
             with mock.patch.object(build_report, "BASE", run_dir):
                 with self.assertRaises(SystemExit):
                     build_report.main(["--slips-only"])

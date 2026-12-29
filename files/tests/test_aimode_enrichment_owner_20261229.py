@@ -190,8 +190,16 @@ class EnrichmentOwnerTest(unittest.TestCase):
                 body = handle.read()
             self.assertIn("aimode_enrichment_owner.py", body, rel)
             self.assertIn("enrichment", body.lower(), rel)
+            # Test-change-reason lane 6009: the hard gate adds
+            # one gate-only mention beside the one claim entry.
+            # The claim entry stays exactly one, and the hard
+            # rule sentence stands in every body.
             self.assertEqual(
-                body.count("aimode_enrichment_owner.py"), 1, rel)
+                body.count("aimode_enrichment_owner.py --run-dir "
+                           "<run folder> --date"), 1, rel)
+            self.assertIn("HARD GATE (Peter, 29 Dec 2026", body,
+                          rel)
+            self.assertIn("No degraded proceed", body, rel)
         for rel, anchor in (
                 ("crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
                  "analysis through"),
@@ -425,3 +433,182 @@ class NoAgentClaimFirstTest(unittest.TestCase):
                 census = json.load(h)
             self.assertEqual(census["pending"], 1)
             self.assertEqual(census["consumed"], 0)
+
+
+def write_gate_record(run_dir, tasks, answers=None, census=None):
+    """Write owner job, verbatim answers and enrichment census."""
+    with open(os.path.join(run_dir, "aimode_owner_job.json"), "w") as h:
+        json.dump({"board_date": "2026-12-29",
+                   "generation_id": "gen1", "tasks": tasks}, h)
+    with open(os.path.join(run_dir, "aimode_owner_answers.json"),
+              "w") as h:
+        json.dump(answers or {}, h)
+    if census is None:
+        census = {
+            "board_date": "2026-12-29", "generation_id": "gen1",
+            "queried": len(tasks),
+            "answered": sum(1 for t in tasks
+                            if t["state"] in ("answered", "accepted",
+                                              "joined", "consumed")),
+            "accepted": sum(1 for t in tasks
+                            if "accepted" in (t.get("milestones")
+                                              or [])),
+            "joined": sum(1 for t in tasks
+                          if "joined" in (t.get("milestones") or [])),
+            "consumed": sum(1 for t in tasks
+                            if t["state"] == "consumed"),
+            "rejected": 0,
+            "pending": sum(1 for t in tasks if t["state"] in
+                           ("pending", "claimed", "answered",
+                            "accepted", "joined")),
+            "unavailable": sum(1 for t in tasks
+                               if t["state"] == "unavailable_named"),
+            "expired": sum(1 for t in tasks
+                           if t["state"] == "expired"),
+            "stop_reason": None,
+            "structured_present": [
+                {"event_id": "sr:match:9", "field": "xg",
+                 "basis": "structured_source_present_not_queried"}],
+        }
+    with open(os.path.join(
+            run_dir, "aimode_enrichment_census.json"), "w") as h:
+        json.dump(census, h)
+
+
+def gate_task(state, milestones=None, reason=None):
+    """One owner task record for hard gate tests."""
+    return {"task_id": "t1", "event_id": "sr:match:1",
+            "field": "xg", "side": "home", "query": "q1",
+            "state": state, "reason": reason,
+            "milestones": milestones or []}
+
+
+class HardEnrichmentGateTest(unittest.TestCase):
+    """Peter 29 Dec 2026: no analysis or board without enrichment
+    for all acquired fixtures. No degraded proceed."""
+
+    def test_pending_one_fixture_blocks_analysis_entry(self):
+        """One pending fixture refuses the analysis entry by name."""
+        import one_engine
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("pending")])
+            events = os.path.join(run_dir, "events.json")
+            with open(events, "w") as h:
+                json.dump([{"eventId": "sr:match:1"}], h)
+            code = one_engine.main(
+                [events, "--out", run_dir, "--date", "2026-12-29"])
+            self.assertEqual(code, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "story_verdicts.json")))
+
+    def test_pending_blocks_board_entry_and_gate(self):
+        """Board entry refuses while any task is pending."""
+        import build_report
+        from aimode_enrichment_owner import hard_gate, require_hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("claimed")])
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertEqual(gate["exit_code"], 2)
+            self.assertTrue(any("sr:match:1" in b and "xg" in b
+                                for b in gate["blockers"]))
+            with self.assertRaises(ValueError):
+                require_hard_gate(run_dir, "board")
+            old_base = build_report.BASE
+            build_report.BASE = run_dir
+            try:
+                self.assertEqual(build_report.main([]), 2)
+            finally:
+                build_report.BASE = old_base
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "report.html")))
+
+    def test_absent_census_blocks(self):
+        """Absent census is a named defect, never a pass."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("absent_census" in b
+                                for b in gate["blockers"]))
+
+    def test_expired_and_malformed_block(self):
+        """Expired is not answered. Malformed census blocks."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir,
+                [gate_task("expired", reason="captcha")])
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("expired" in b
+                                for b in gate["blockers"]))
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json"),
+                    "w") as h:
+                h.write("{not json")
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("malformed_census" in b
+                                for b in gate["blockers"]))
+
+    def test_unavailable_needs_verbatim_evidence(self):
+        """Unavailable without verbatim evidence blocks. With it,
+        the gate opens and structured present stays named."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            task = gate_task("unavailable_named",
+                             reason="not_publicly_available")
+            write_gate_record(run_dir, [task], answers={})
+            self.assertFalse(hard_gate(run_dir)["ready"])
+            write_gate_record(
+                run_dir, [task],
+                answers={"q1": "Not publicly available."})
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(
+                gate["structured_present"][0]["basis"],
+                "structured_source_present_not_queried")
+
+    def test_all_consumed_opens(self):
+        """Reader-stamp consumed for every task opens the gate."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            task = gate_task(
+                "consumed",
+                milestones=["answered", "accepted", "joined",
+                            "consumed"])
+            write_gate_record(
+                run_dir, [task],
+                answers={"q1": "Team A expected goals 1.50."})
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(gate["exit_code"], 0)
+
+    def test_consumed_without_reader_stamp_blocks(self):
+        """Consumed without accepted and joined proof blocks."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir, [gate_task("consumed")],
+                answers={"q1": "Team A expected goals 1.50."})
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"])
+            self.assertTrue(any("reader_stamp" in b
+                                for b in gate["blockers"]))
+
+    def test_gate_only_cli(self):
+        """Gate-only command line exits 2 pending, 0 ready."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("pending")])
+            self.assertEqual(
+                main(["--run-dir", run_dir, "--gate-only"]), 2)
+            task = gate_task(
+                "consumed",
+                milestones=["answered", "accepted", "joined",
+                            "consumed"])
+            write_gate_record(run_dir, [task],
+                              answers={"q1": "verbatim answer"})
+            self.assertEqual(
+                main(["--run-dir", run_dir, "--gate-only"]), 0)
