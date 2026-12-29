@@ -1619,6 +1619,11 @@ def hard_gate(run_dir, expected_board_date=None,
                 proof_missing[key] = proof_missing.get(key, 0) + 1
     for (state_label, field, has_reason), amount in sorted(
             incomplete.items()):
+        if state_label == "other_state":
+            blockers.append(
+                "enrichment_state_misalignment: unknown task "
+                "state field %s count %d" % (field, amount))
+            continue
         gaps.append(
             "enrichment_gap: state %s field %s "
             "reason_recorded %s count %d"
@@ -1649,11 +1654,12 @@ def hard_gate(run_dir, expected_board_date=None,
                 if t.get("state") == "unavailable_named"),
             "expired": sum(1 for t in tasks
                            if t.get("state") == "expired"),
+            # Mirror census writer: pending plus claimed
+            # only. Answered, accepted and joined are named
+            # gaps, never census mismatch blockers.
             "pending": sum(
                 1 for t in tasks
-                if t.get("state") not in HARD_TERMINAL_STATES
-                and t.get("state") not in (
-                    "expired", "quarantined", "unavailable")),
+                if t.get("state") in ("pending", "claimed")),
         }
         for key, expected in sorted(counts.items()):
             recorded = census.get(key)
