@@ -12,6 +12,12 @@
 // passes it here. The artefact returned is then fed to the frontend
 // caller with the same expected head. This module itself runs no
 // browser and claims no device proof; it only refuses or derives.
+import { createHash } from 'node:crypto';
+
+// Producer identity stamped on every artefact, so the frontend
+// caller can bind the proof to this producer by name.
+export const MOBILE_MOTION_PRODUCER_ID = 'mobile-motion-proof-producer';
+
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
@@ -147,6 +153,14 @@ export function produceMobileMotionProof(capture, options = {}) {
       reduced_motion_respected: true,
       motion_pause_exercised: true,
       source_id: c.source_id,
+      producer_id: MOBILE_MOTION_PRODUCER_ID,
+      // Record identity and content hash derive from the capture
+      // record itself, so a later edit to the artefact breaks the
+      // hash the frontend caller checks for shape.
+      record_id: `mobile-capture-${createHash('sha256')
+        .update(JSON.stringify(c)).digest('hex').slice(0, 16)}`,
+      artefact_sha256: createHash('sha256')
+        .update(JSON.stringify(c)).digest('hex'),
     },
   };
 }

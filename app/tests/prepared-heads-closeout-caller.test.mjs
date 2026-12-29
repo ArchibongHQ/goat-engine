@@ -1,7 +1,8 @@
-// Combined closeout caller tests: three real surfaces gather in one
-// verdict, frontend and backend stay missing by name without their
-// observers, one broken surface shows not ready, and readiness alone
-// never allows spend. No merge, deploy, payment or real provider.
+// Combined closeout caller tests: all five real surfaces gather in
+// one verdict through their real observers, injected fixture
+// observers cannot complete readiness, one broken surface shows
+// not ready, and readiness alone never allows spend. No merge,
+// deploy, payment or real provider.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,9 @@ import { loadBoard } from '../public-app/board-feed.mjs';
 import {
   combinedCloseoutPreparedHeads,
 } from '../public-app/prepared-heads-closeout-caller.mjs';
+import {
+  produceMobileMotionProof,
+} from '../public-app/mobile-motion-proof-producer.mjs';
 
 const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
@@ -20,7 +24,8 @@ const lagosToday = (ms) => new Intl.DateTimeFormat('en-CA', {
 function loadedBoard(date) {
   const dir = mkdtempSync(join(tmpdir(), 'closeout-board-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-    date, generated_at_utc: new Date().toISOString(),
+    date, generation_id: 'gen-closeout',
+    generated_at_utc: new Date().toISOString(),
     slips: [
       { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4 },
     ],
@@ -71,26 +76,33 @@ function closeoutInputs(nowMs, adminOverrides = {}) {
     },
     dashboard: {
       board,
-      expectedBoard: { board_date: board.date, source_id: board.source },
+      expectedBoard: {
+        board_date: board.date, source_id: board.source,
+        generation_id: board.generationId,
+      },
       nowMs,
     },
   };
 }
 
-test('three surfaces ready, frontend and backend missing by name', async () => {
+test('real observers run, unproven proof stays missing by name', async () => {
   const r = await combinedCloseoutPreparedHeads(
     closeoutInputs(Date.now()));
   assert.equal(r.surfaces.admin_god_mode.ready, true);
   assert.equal(r.surfaces.user_chats.ready, true);
   assert.equal(r.surfaces.user_dashboard.ready, true);
-  assert.deepEqual(r.missing.frontend, [
-    'featured12_first', 'adopted51_rows', 'mobile_motion',
-    'unavailable_verbatim',
-  ]);
-  assert.deepEqual(r.missing.backend, [
-    'api_health', 'auth_session', 'persistence', 'board_pipeline',
-  ]);
-  assert.deepEqual(r.observers, { frontend: 'missing', backend: 'missing' });
+  // Real frontend observer: featured renderer and bound board are
+  // observed from disk and artefact; no mobile proof was loaded.
+  assert.equal(r.checks.frontend.board_bound, true);
+  assert.equal(r.checks.frontend.featured12_first, true);
+  assert.ok(r.missing.frontend.includes('mobile_motion'));
+  // Real backend observer: isolated auth and persistence prove,
+  // build binding and pipeline stay missing by name.
+  assert.deepEqual(r.missing.backend, ['api_health', 'board_pipeline']);
+  assert.deepEqual(r.observers, {
+    chats: 'ran', dashboard: 'ran', frontend: 'ran', backend: 'ran',
+  });
+  assert.equal(r.ok, false);
   assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
 });
@@ -130,29 +142,83 @@ test('unknown and unproven incidents block admin beside mechanism', async () => 
   assert.equal(proven.surfaces.admin_god_mode.ready, true);
 });
 
-test('injected observers complete readiness, spend still gated', async () => {
+test('injected fixture observers cannot complete readiness', async () => {
+  const perfect = async () => ({
+    source: {
+      sections: ['featured12', 'adopted51'], adopted_rows: 51,
+      mobile_motion: {
+        mobile_proven: true, reduced_motion_respected: true,
+      },
+      unavailable_text: 'Not publicly available',
+      health: { status: 'ok' }, auth: { session_verified: true },
+      persistence: { round_trip: true },
+      pipeline: { board_produced: true, booking_reload_exact: true },
+    },
+    checks: { observer_fixture: true },
+  });
   const r = await combinedCloseoutPreparedHeads({
     ...closeoutInputs(Date.now()),
-    observeFrontend: async () => ({
-      source: {
-        sections: ['featured12', 'adopted51'], adopted_rows: 51,
-        mobile_motion: {
-          mobile_proven: true, reduced_motion_respected: true,
-        },
-        unavailable_text: 'Not publicly available',
-      },
-      checks: { observer_fixture: true },
-    }),
-    observeBackend: async () => ({
-      source: {
-        health: { status: 'ok' }, auth: { session_verified: true },
-        persistence: { round_trip: true },
-        pipeline: { board_produced: true, booking_reload_exact: true },
-      },
-      checks: { observer_fixture: true },
-    }),
+    observeFrontend: perfect,
+    observeBackend: perfect,
+    ownerSpendApproval: true,
   });
-  assert.equal(r.ready, true);
+  // The real observers ran instead: mobile, build binding and
+  // pipeline proof are still missing, so even exact spend approval
+  // cannot allow spend on an unready verdict.
+  assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
-  assert.deepEqual(r.observers, { frontend: 'ran', backend: 'ran' });
+  assert.ok(r.missing.frontend.includes('mobile_motion'));
+  assert.deepEqual(r.missing.backend, ['api_health', 'board_pipeline']);
+});
+
+test('loaded mobile proof and receipts reach the real observers', async () => {
+  const nowMs = Date.now();
+  const produced = produceMobileMotionProof({
+    head: 'abc1234',
+    captured_at: new Date(nowMs).toISOString(),
+    source_id: 'local-device-proof',
+    viewport: { width: 390, height: 844, touch: true },
+    reduced_motion: {
+      media_matches: true, sampled_animation_names: ['none'],
+    },
+    pause: {
+      before: {
+        aria_pressed: 'false', label: 'Pause motion',
+        body_motion_paused: false,
+      },
+      after: {
+        aria_pressed: 'true', label: 'Play motion',
+        body_motion_paused: true,
+      },
+      restored: {
+        aria_pressed: 'false', label: 'Pause motion',
+        body_motion_paused: false,
+      },
+    },
+  }, { expectedHead: 'abc1234', nowMs });
+  assert.equal(produced.ok, true);
+  const inputs = closeoutInputs(nowMs);
+  const r = await combinedCloseoutPreparedHeads({
+    ...inputs,
+    frontend: {
+      mobileProof: produced.artefact,
+      expectedHead: 'abc1234',
+      expectedMobileProducer: 'mobile-motion-proof-producer',
+      expectedMobileSource: 'local-device-proof',
+      nowMs,
+    },
+    backend: {
+      receipts: [{
+        category: 'steady_2', code: 'RETNXD',
+        generation_id: 'gen-closeout', booking_reload_exact: true,
+      }],
+    },
+  });
+  assert.equal(r.checks.frontend.mobile_motion, true);
+  assert.ok(!r.missing.frontend.includes('mobile_motion'));
+  // Pipeline artefacts prove; build binding alone keeps backend
+  // not ready, so overall ready and spend stay false.
+  assert.deepEqual(r.missing.backend, ['api_health']);
+  assert.equal(r.ready, false);
+  assert.equal(r.spend_allowed, false);
 });
