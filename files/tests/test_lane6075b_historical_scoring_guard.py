@@ -32,10 +32,9 @@ AUTHORITY = guard.AUTHORITY_REF
 def valid_bundle_bytes(scored_days=22, latest=HISTORICAL):
     """A minimal bundle in the PR 1133 validator shape, signed with the
     validator's own digest helpers so the shape check is the real one."""
-    tools = os.path.join(os.path.dirname(__file__), "..", "..",
-                         "app", "web-home", "tools")
-    sys.path.insert(0, os.path.abspath(tools))
-    import scored_record as sr
+    # Same explicit-path loader the guard uses, so the test runs in
+    # the repo layout and in a flat live or run folder layout alike.
+    sr = guard.load_scored_record()
     bundle = {
         "schema_version": 1,
         "generated_at_wat": "2026-12-29T08:00:00+01:00",
@@ -156,6 +155,38 @@ class HistoricalGuardTests(unittest.TestCase):
         wrong_latest = valid_bundle_bytes(latest="2026-12-23")
         self.assertIn("latest_scored_date",
                       self.block(bundle_bytes=wrong_latest))
+
+    def test_missing_validator_refuses_by_name_not_crash(self):
+        # Flat live layout without app/ and without a synced sibling
+        # validator: refusal names the gap, never ModuleNotFoundError.
+        original = guard._scored_record_candidates
+        guard._scored_record_candidates = lambda: [
+            "/nonexistent/scored_record.py"]
+        try:
+            bundle, error = guard._validate_bundle(b"{}")
+            self.assertIsNone(bundle)
+            self.assertIn("validator unavailable", error)
+            self.assertIn("validator unavailable", self.block())
+        finally:
+            guard._scored_record_candidates = original
+
+    def test_sibling_validator_layout_loads_by_path(self):
+        # A scored_record.py beside the guard (flat sync layout) is
+        # loaded by explicit path even with no app/ tree present.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "scored_record.py")
+            with open(path, "w") as fh:
+                fh.write(
+                    "def validate_bundle(raw):\n"
+                    "    return {'exit': 0, '_bundle': {'ok': True}}\n")
+            original = guard._scored_record_candidates
+            guard._scored_record_candidates = lambda: [path]
+            try:
+                bundle, error = guard._validate_bundle(b"{}")
+                self.assertIsNone(error)
+                self.assertEqual({"ok": True}, bundle)
+            finally:
+                guard._scored_record_candidates = original
 
     def test_all_guards_pass_for_21_to_22(self):
         self.assertEqual(21, len(TRACKER_21))

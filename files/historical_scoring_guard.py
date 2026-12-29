@@ -28,10 +28,10 @@ slot and the second source is named in the run record. The approval
 alone runs nothing. It does not authorise any other date, a second
 run, or a run from this unlanded branch.
 """
+import importlib.util
 import json
 import os
 import re
-import sys
 from datetime import date, timedelta
 
 # Peter authority, filled 29 Dec 2026. Scope is exactly one run.
@@ -71,13 +71,68 @@ def is_historical(date_iso, today_iso):
     return day < yesterday
 
 
+def _scored_record_candidates():
+    """Validator file locations, in the layouts this guard runs in.
+
+    Repo checkout: the validator lives at app/web-home/tools beside
+    files/. Live and run folders: the manifest sync copies the flat
+    files/ set only, so app/ is absent there and a sibling
+    scored_record.py is the only in-set location. An operator may
+    name the exact file with GOAT_SCORED_RECORD_PATH. Loading by
+    explicit path, never by sys.path search, so an unrelated
+    scored_record module elsewhere can never stand in as validator.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    named = os.environ.get("GOAT_SCORED_RECORD_PATH")
+    if named:
+        candidates.append(os.path.abspath(os.path.expanduser(named)))
+    candidates.append(os.path.join(here, "scored_record.py"))
+    candidates.append(os.path.join(
+        here, "..", "app", "web-home", "tools", "scored_record.py"))
+    return candidates
+
+
+def load_scored_record():
+    """Load the scored bundle validator module, or raise LookupError.
+
+    Raises LookupError naming every location tried when the validator
+    file is absent or fails to load, so the caller refuses by name
+    instead of crashing on import in a layout without app/.
+    """
+    tried = _scored_record_candidates()
+    for path in tried:
+        if not os.path.isfile(path):
+            continue
+        spec = importlib.util.spec_from_file_location(
+            "goat_scored_record_validator", path)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except Exception as exc:  # validator broken: refuse, not crash
+            raise LookupError(
+                "scored bundle validator at %s failed to load: %s"
+                % (path, exc))
+        if not callable(getattr(module, "validate_bundle", None)):
+            raise LookupError(
+                "scored bundle validator at %s has no "
+                "validate_bundle" % path)
+        return module
+    raise LookupError(
+        "scored bundle validator unavailable: no scored_record.py "
+        "at %s; historical scoring refuses until the validator is "
+        "synced beside this guard or named with "
+        "GOAT_SCORED_RECORD_PATH" % ", ".join(tried))
+
+
 def _validate_bundle(bundle_bytes):
     """Run the PR 1133 scored bundle validator. Returns (bundle, error)."""
-    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "..", "app", "web-home", "tools")
-    if os.path.abspath(tools) not in sys.path:
-        sys.path.insert(0, os.path.abspath(tools))
-    import scored_record
+    try:
+        scored_record = load_scored_record()
+    except LookupError as exc:
+        return None, str(exc)
     result = scored_record.validate_bundle(bundle_bytes)
     if result.get("exit") != 0:
         codes = [r.get("code") for r in result.get("refusals") or []]
