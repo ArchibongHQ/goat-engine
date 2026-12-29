@@ -7595,54 +7595,48 @@ def apply_exact_duplicate_dedup(built):
             # basket leg is its own one-leg code claim, so a
             # basket leg identical to a kept one-leg combined
             # claim (Single Pick, Lottery) is the same code
-            # under two names and aliases the kept code. Only
-            # that leg drops; distinct basket singles stay.
+            # under two names. The leg stays in the basket as
+            # a named alias of the kept code, code_claim false
+            # for that leg, so the basket keeps its singles
+            # and no second code is claimed for the alias.
             legs = info.get("legs") or []
             if not legs:
                 continue
-            kept_legs, dropped = [], []
+            info["aliased_legs"] = []
             for leg in legs:
                 key = frozenset({_booking_leg_key(leg)})
-                if key in seen:
-                    dropped.append((leg, seen[key]))
-                else:
-                    seen[key] = name
-                    kept_legs.append(leg)
-            if dropped:
-                info["legs"] = kept_legs
-                info["combined_odds"] = (
-                    combined_odds(kept_legs) if kept_legs else None)
-                for leg, kept in dropped:
-                    if kept_legs:
-                        # The basket still ships distinct
-                        # singles; only this leg aliases the
-                        # kept code, never the whole basket.
-                        info.setdefault("aliased_legs", []).append(
-                            {"leg": leg, "alias_of": kept,
-                             "code_claim": False})
-                        kept_info0 = built.get(kept)
-                        if isinstance(kept_info0, dict):
-                            kept_info0["canonical_category"] = kept
-                            kept_info0["code_claim"] = True
-                            kept_info0[
-                                "shared_identical_leg_set"] = True
-                    else:
-                        _mark_alias(info, kept, [leg])
+                if key in seen and seen[key] != name:
+                    kept = seen[key]
+                    info["aliased_legs"].append(
+                        {"leg": leg, "alias_of": kept,
+                         "canonical_category": kept,
+                         "code_claim": False,
+                         "alias_disclosure": (
+                             "Alias of %s: identical leg set, "
+                             "same code as the kept slip. This "
+                             "is not a separate category claim."
+                             % kept)})
                     kept_info = built.get(kept)
                     if isinstance(kept_info, dict):
+                        kept_info["canonical_category"] = kept
+                        kept_info["code_claim"] = True
+                        kept_info["shared_identical_leg_set"] = True
                         cats = kept_info.get(
                             "alias_categories") or []
                         if name not in cats:
                             kept_info["alias_categories"] = (
                                 list(cats) + [name])
-                    info.setdefault("notes", []).append(
-                        f"Identical to {kept}, not booked "
-                        "separately")
-                    dups.append((name, kept))
-                if not kept_legs:
-                    info["empty_reason"] = (
-                        "identical leg set to %s, not booked "
-                        "separately" % dropped[0][1])
+                    _note = (
+                        f"Identical to {kept}, alias of the kept "
+                        "code, not booked separately")
+                    if _note not in info.setdefault("notes", []):
+                        info["notes"].append(_note)
+                    if (name, kept) not in dups:
+                        dups.append((name, kept))
+                elif key not in seen:
+                    seen[key] = name
+            if not info["aliased_legs"]:
+                info.pop("aliased_legs", None)
             continue
         legs = info.get("legs") or []
         if not legs:
@@ -7669,12 +7663,28 @@ def apply_exact_duplicate_dedup(built):
                         and note.startswith("Identical to ")
                         and note.endswith("not booked separately"))]
         key = _slip_leg_set(legs)
-        # Single Pick identical to an earlier kept claim is the
-        # same one-leg code under two names, never a family
-        # exception: it aliases the kept code (Lottery by
-        # allocation priority) and mints no second code.
+        if key in seen and name == "single_pick":
+            # Single Pick identical to an earlier kept claim is
+            # the same one-leg code under two names, never a
+            # family exception: it stays as a named alias of
+            # the kept code (Lottery by allocation priority),
+            # code_claim false, minting no second code.
+            kept = seen[key]
+            _mark_alias(info, kept, legs)
+            kept_info = built.get(kept)
+            if isinstance(kept_info, dict):
+                cats = kept_info.get("alias_categories") or []
+                if name not in cats:
+                    kept_info["alias_categories"] = (
+                        list(cats) + [name])
+            _note = (
+                f"Identical to {kept}, alias of the kept code, "
+                "not booked separately")
+            if _note not in info.setdefault("notes", []):
+                info["notes"].append(_note)
+            dups.append((name, kept))
+            continue
         if key in seen and name in family_products \
-                and name != "single_pick" \
                 and name in _empty_gate.CORE_CATEGORIES:
             _note = (
                 f"Identical leg set to {seen[key]}, family product, "
@@ -11408,6 +11418,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 (cats.get(_name) or {}).get("display") or _name)
             _info["renamed"] = False
             _info["combined_odds"] = None
+    # Coverage and honesty passes can rebuild identical
+    # short-family claims after the contract dedup. Judge
+    # identical actual claims once more on the final
+    # composition so alias marks survive to the verifier
+    # and booker: one kept code, aliases named.
+    apply_exact_duplicate_dedup(out)
     _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,

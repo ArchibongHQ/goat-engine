@@ -3765,6 +3765,28 @@ def repository_slips(result, applied, now, run_dir=None,
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
+        # Identical-set alias marks must survive projection:
+        # the verifier judges actual code claims from these
+        # categories, and an alias dropped here reads as a
+        # second identical code claim under another name.
+        for field in ("alias_of", "canonical_category",
+                      "alias_categories", "alias_disclosure",
+                      "code_claim", "shared_identical_leg_set",
+                      "duplicate_of"):
+            if info.get(field) is not None:
+                categories[name][field] = info.get(field)
+        if info.get("aliased_legs"):
+            categories[name]["aliased_legs"] = [
+                {"leg": _repository_leg_projection(
+                    row.get("leg") or {}, finals_by_id),
+                 "alias_of": row.get("alias_of"),
+                 "canonical_category": row.get(
+                     "canonical_category"),
+                 "code_claim": row.get("code_claim"),
+                 "alias_disclosure": row.get(
+                     "alias_disclosure")}
+                for row in info.get("aliased_legs") or []
+                if isinstance(row, dict)]
     built_record = {"source": "repository_slip_builder",
                     "pool": "arbiter_final_picks_only",
                     "status": "built",

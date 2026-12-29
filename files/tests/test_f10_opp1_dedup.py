@@ -444,11 +444,18 @@ class TestDedupUnit(unittest.TestCase):
         self.assertEqual(
             sorted(built["lottery_ticket"]["alias_categories"]),
             ["single_pick", "singles_basket"])
-        for name in ("single_pick", "singles_basket"):
-            self.assertEqual(built[name]["legs"], [])
-            self.assertEqual(built[name]["alias_of"],
-                             "lottery_ticket")
-            self.assertFalse(built[name]["code_claim"])
+        # Alias categories keep their legs for presentation;
+        # only the code claim aliases the kept Lottery code.
+        self.assertEqual(len(built["single_pick"]["legs"]), 1)
+        self.assertEqual(built["single_pick"]["alias_of"],
+                         "lottery_ticket")
+        self.assertFalse(built["single_pick"]["code_claim"])
+        self.assertEqual(len(built["singles_basket"]["legs"]), 1)
+        self.assertEqual(
+            built["singles_basket"]["aliased_legs"][0]["alias_of"],
+            "lottery_ticket")
+        self.assertFalse(
+            built["singles_basket"]["aliased_legs"][0]["code_claim"])
 
     def test_refilled_duplicate_clears_stale_markers(self):
         # A duplicate emptied by one pass can refill from its own
