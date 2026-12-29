@@ -664,11 +664,11 @@ class SignedFinalBoardProofTests(unittest.TestCase):
             manifest = json.load(fh)
         self.assertIn("arbiter_signed_final_proof.py",
                       manifest["modules"])
-        self.assertEqual(len(manifest["modules"]), 55)
-        self.assertEqual(len(manifest["import_closure"]), 361)
+        self.assertEqual(len(manifest["modules"]), 56)
+        self.assertEqual(len(manifest["import_closure"]), 365)
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 416)
-        self.assertTrue(any("416 unique names" in note
+        self.assertEqual(len(unique), 421)
+        self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),
                   encoding="utf-8") as fh:
