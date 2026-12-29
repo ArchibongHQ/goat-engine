@@ -206,17 +206,17 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Manifest note recounts 53 plus 358 equals 411 by name."""
+        """Manifest note recounts 54 plus 361 equals 415 by name."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
             manifest = json.load(handle)
         note = manifest["notes"][-1]
         self.assertIn("aimode_enrichment_owner.py", note)
-        self.assertIn("53 core plus 358 import closure equals 411",
+        self.assertIn("54 core plus 361 import closure equals 415",
                       note)
-        self.assertEqual(len(manifest["modules"]), 53)
-        self.assertEqual(len(manifest["import_closure"]), 358)
+        self.assertEqual(len(manifest["modules"]), 54)
+        self.assertEqual(len(manifest["import_closure"]), 361)
 
 
 if __name__ == "__main__":
