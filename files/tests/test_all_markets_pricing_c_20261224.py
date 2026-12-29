@@ -139,7 +139,7 @@ def _ident(row):
 class TestPricingArmsC(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.verdict = ss.select_fixture(_event(), {}, {}, {})
+        cls.verdict = ss._select_fixture_impl(_event(), {}, {}, {})
         cls.legs = cls.verdict.get("legs") or []
         cls.ens = cls.verdict.get("evaluated_not_selected") or []
         cls.leg_idents = {_ident(l) for l in cls.legs}
@@ -286,7 +286,7 @@ class TestDedupeKeepsBothSides(unittest.TestCase):
             "14", "Handicap", "Handicap 3:0", "hcp=3:0",
             {"Home (3:0)": 1.10, "Draw (3:0)": 9.00,
              "Away (3:0)": 1.10}))
-        verdict = ss.select_fixture(event, {}, {}, {})
+        verdict = ss._select_fixture_impl(event, {}, {}, {})
         idents = {_ident(l) for l in verdict.get("legs") or []}
         self.assertIn(("Handicap", "hcp=-1", "Home (-1.0)"), idents)
         self.assertIn(("Handicap", "hcp=-1", "Away (+1.0)"), idents)

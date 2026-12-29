@@ -70,7 +70,7 @@ class TestDrawOrBttsScored(unittest.TestCase):
     def test_yes_leg_eligible_and_no_recorded_banned(self):
         ev = _event(BASE + [_mk("450010", "Draw Or GG/NG",
                                 {"Yes": 1.45, "No": 2.70})])
-        v = ss.select_fixture(ev, {}, {}, {})
+        v = ss._select_fixture_impl(ev, {}, {}, {})
         yes = [l for l in v["legs"] if l["story"] == "DRAW_OR_BTTS"]
         self.assertEqual(len(yes), 1)
         self.assertTrue(yes[0]["eligible"])
@@ -91,7 +91,7 @@ class TestAsianTotalsCompete(unittest.TestCase):
                                 {"Over 1.5": 1.32, "Under 1.5": 3.30,
                                  "Over 2.5": 2.05, "Under 2.5": 1.78,
                                  "Over 2": 1.70, "Under 2": 2.10})])
-        v = ss.select_fixture(ev, {}, {}, {})
+        v = ss._select_fixture_impl(ev, {}, {}, {})
         at = [l for l in v["legs"] if l["market"] == "Asian Total"]
         self.assertEqual({l["line"] for l in at}, {1.5, 2.5, 2.0})
         for leg in at:
@@ -127,7 +127,7 @@ class TestYesAndOverCanShipNoAndUnderNever(unittest.TestCase):
                                       "Away": 2.80}),
                      _mk("2", "Draw Or GG/NG",
                          {"Yes": 2.10, "No": 1.70})])
-        v = ss.select_fixture(ev, {}, {}, {})
+        v = ss._select_fixture_impl(ev, {}, {}, {})
         self.assertEqual(v["story"], "DRAW_OR_BTTS")
         self.assertEqual(v["selection"]["market"], "Draw or BTTS")
         self.assertEqual(v["selection"]["outcome"], "Yes")
@@ -144,7 +144,7 @@ class TestYesAndOverCanShipNoAndUnderNever(unittest.TestCase):
                                       "Away": 2.80}),
                      _mk("2", "Asian Total",
                          {"Over 2.5": 2.20, "Under 2.5": 1.40})])
-        v = ss.select_fixture(ev, {}, {}, {})
+        v = ss._select_fixture_impl(ev, {}, {}, {})
         self.assertEqual(v["selection"]["market"], "Asian Total")
         self.assertEqual(v["selection"]["outcome"], "Over 2.5")
         self.assertEqual(v["selection"]["family"], "asian_totals")
@@ -154,7 +154,7 @@ class TestYesAndOverCanShipNoAndUnderNever(unittest.TestCase):
                                 {"Yes": 1.90, "No": 1.90}),
                             _mk("3", "Asian Total",
                                 {"Over 2.5": 2.60, "Under 2.5": 1.50})])
-        v = ss.select_fixture(ev, {}, {}, {})
+        v = ss._select_fixture_impl(ev, {}, {}, {})
         for leg in v["legs"]:
             self.assertNotEqual(leg.get("outcome"), "No")
             self.assertFalse(

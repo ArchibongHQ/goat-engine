@@ -350,7 +350,7 @@ class TestB15SelectionGuard(unittest.TestCase):
 class TestB15ShotsRepro(unittest.TestCase):
     def test_shots_packet_no_longer_picks_far_below_line(self):
         event, fd_row, last5, enr = repro_b15.build_packet()
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         sel = v.get("selection") or {}
         fails, _warns = sv.check_story_rules([v])
@@ -368,7 +368,7 @@ class TestB15ShotsRepro(unittest.TestCase):
 
     def test_step_down_applies_only_to_distance_leg(self):
         event, fd_row, last5, enr = repro_b15.build_packet()
-        v = ss.select_fixture(event, fd_row=fd_row, last5=last5,
+        v = ss._select_fixture_impl(event, fd_row=fd_row, last5=last5,
                               enrichment=enr)
         for leg in v.get("legs") or []:
             if leg.get("step_down_reason") and leg.get("stepped_down_from"):

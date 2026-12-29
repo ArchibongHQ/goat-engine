@@ -254,7 +254,7 @@ class TestSelectFixtureSliceC(unittest.TestCase):
             shots_split_home={"shots_on_target": 4.5,
                               "shots_off_target": 6.5,
                               "shots_blocked": 2.0})
-        verdict = ss.select_fixture(_event(), _fd_row(), l5, enr)
+        verdict = ss._select_fixture_impl(_event(), _fd_row(), l5, enr)
         self.assertFalse(verdict["no_bet"])
         self.assertIsNotNone(verdict["selection"])
         self.assertIsNotNone(verdict["halves_state_priors"])
@@ -290,7 +290,7 @@ class TestSelectFixtureSliceC(unittest.TestCase):
                      "avg_1h_goals_against": 0.5,
                      "avg_2h_goals_against": 0.7,
                      "status": "Verified"}}}
-        verdict = ss.select_fixture(_event(), _fd_row(), _last5(), enr)
+        verdict = ss._select_fixture_impl(_event(), _fd_row(), _last5(), enr)
         # Untilted baseline: the SAME module with the D19 tilt stubbed out
         # (returns no adjustment, so step 4b keeps the raw tensor probs).
         # Post-landing there is no separate "live" selector to compare
@@ -300,7 +300,7 @@ class TestSelectFixtureSliceC(unittest.TestCase):
         ss.state_adjusted_half_tensor = lambda t, g, rc: (
             None, {"applied": False}, t)
         try:
-            live = ss.select_fixture(_event(), _fd_row(), _last5(), enr)
+            live = ss._select_fixture_impl(_event(), _fd_row(), _last5(), enr)
         finally:
             ss.state_adjusted_half_tensor = _orig_tilt
         self.assertTrue(verdict["halves_state_priors"]["applied"])
@@ -334,9 +334,9 @@ class TestSelectFixtureSliceC(unittest.TestCase):
         event = _event()
         fd = _fd_row()
         l5 = _bare_last5()
-        live = live_ss.select_fixture(copy.deepcopy(event),
+        live = live_ss._select_fixture_impl(copy.deepcopy(event),
                                       copy.deepcopy(fd), copy.deepcopy(l5))
-        new = ss.select_fixture(copy.deepcopy(event),
+        new = ss._select_fixture_impl(copy.deepcopy(event),
                                 copy.deepcopy(fd), copy.deepcopy(l5))
         self.assertEqual(new["no_bet"], live["no_bet"])
         self.assertEqual(new["lambda_home"], live["lambda_home"])

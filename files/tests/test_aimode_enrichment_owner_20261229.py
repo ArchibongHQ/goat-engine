@@ -6,6 +6,7 @@ dispatch manifest, duplicate claim, empty pack provenance, answered
 carry, pacing, zero-consumed gate, census states and cron timing.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -190,13 +191,15 @@ class EnrichmentOwnerTest(unittest.TestCase):
                 body = handle.read()
             self.assertIn("aimode_enrichment_owner.py", body, rel)
             self.assertIn("enrichment", body.lower(), rel)
-            # Test-change-reason lane 6009: the hard gate adds
-            # one gate-only mention beside the one claim entry.
-            # The claim entry stays exactly one, and the hard
-            # rule sentence stands in every body.
+            # Test-change-reason lane 6035: gate-only check
+            # carries expected date and generation beside the
+            # one claim entry, so pipeline and early bodies
+            # name the dated entry twice and the owner body
+            # once. The claim entry stays exactly one.
+            expected = 1 if "acquisition-owner" in rel else 2
             self.assertEqual(
                 body.count("aimode_enrichment_owner.py --run-dir "
-                           "<run folder> --date"), 1, rel)
+                           "<run folder> --date"), expected, rel)
             self.assertIn("HARD GATE (Peter, 29 Dec 2026", body,
                           rel)
             self.assertIn("No degraded proceed", body, rel)
@@ -285,7 +288,10 @@ class EnrichmentFix2Test(unittest.TestCase):
             # Other fields stay pending named, dispatch ready.
             self.assertGreater(census["pending"], 0)
             self.assertEqual(code, 2)
-        # All answered single task: gate opens, exit 0.
+        # All answered single task: consumed proof stands, but
+        # lane 6035 exit 0 needs the whole hard gate ready.
+        # This minimal event misses canonical fields the pack
+        # omitted, so the owner withholds exit 2 by name.
         with tempfile.TemporaryDirectory() as run_dir:
             events = [{"eventId": "sr:match:1", "home": "Team A",
                        "away": "Team B", "league": "League"}]
@@ -315,7 +321,8 @@ class EnrichmentFix2Test(unittest.TestCase):
                 census = json.load(h)
             self.assertEqual(census["consumed"], 1)
             self.assertEqual(census["pending"], 0)
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 2)
+            self.assertTrue(census["hard_gate_blockers"])
 
     def test_dispatch_ready_false_no_pending(self):
         """Answered with no pending never claims dispatch ready."""
@@ -437,7 +444,26 @@ class NoAgentClaimFirstTest(unittest.TestCase):
 
 def write_gate_record(run_dir, tasks, answers=None, census=None,
                       job=None, pack_doc=True):
-    """Write owner job, verbatim answers and enrichment census."""
+    """Write owner job, verbatim answers and enrichment census.
+
+    Lane 6035: also writes the current events packet the gate
+    binds to, one fixture present in every canonical field
+    except home expected goals, and the board generation
+    manifest carrying expected identity.
+    """
+    sys.path.insert(0, os.path.dirname(__file__))
+    from hard_gate_fixture import present_event
+    events_raw = json.dumps(
+        [present_event(xg_home=False)], sort_keys=True).encode()
+    with open(os.path.join(run_dir, "events.json"), "wb") as h:
+        h.write(events_raw)
+    events_sha = hashlib.sha256(events_raw).hexdigest()
+    with open(os.path.join(run_dir, "board_generation.json"),
+              "w") as h:
+        json.dump({"schema": "board-generation-v1",
+                   "generation_id": "gen1",
+                   "run_date": "2026-12-29", "pass": "main",
+                   "state": "provisional"}, h)
     with open(os.path.join(run_dir, "aimode_owner_job.json"), "w") as h:
         json.dump(job or {"board_date": "2026-12-29",
                           "generation_id": "gen1",
@@ -485,6 +511,8 @@ def write_gate_record(run_dir, tasks, answers=None, census=None,
                 "pack_provenance": {
                     "board_date": "2026-12-29",
                     "generation": "gen1",
+                    "events_file": "events.json",
+                    "events_sha256": events_sha,
                     "fixture_count": 1,
                     "fixture_ids": ["sr:match:1"],
                     "total_queries": len(tasks),
@@ -508,6 +536,8 @@ def write_gate_record(run_dir, tasks, answers=None, census=None,
             for t in tasks]}],
         "producer": {
             "board_date": "2026-12-29", "generation": "gen1",
+            "events_file": "events.json",
+            "events_sha256": events_sha,
             "fixture_count": 1, "fixture_ids": ["sr:match:1"],
             "total_queries": len(tasks),
             "task_count": len(tasks), "proven_empty": False}}
@@ -725,7 +755,13 @@ class HardEnrichmentGateTest(unittest.TestCase):
                     for b in gate["blockers"]), gate["blockers"])
 
     def test_zero_fixtures_named_empty_pack_provenance_opens(self):
-        """Zero fixtures pass only with named empty provenance."""
+        """Zero fixture opening removed lane 6035: it blocks.
+
+        Test-change-reason: security review found the zero
+        branch opened beside a real events packet with no
+        binding. The producer refuses a zero fixture universe,
+        so zero acquired fixtures withholds by name.
+        """
         from aimode_enrichment_owner import hard_gate
         provenance = {
             "basis": "empty_pack_provenance_zero_acquired_fixtures",
@@ -747,8 +783,13 @@ class HardEnrichmentGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [], census=census,
                               pack_doc=False)
-            gate = hard_gate(run_dir)
-            self.assertTrue(gate["ready"], gate["blockers"])
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(any(
+                "acquired_fixture_coverage" in b
+                for b in gate["blockers"]), gate["blockers"])
 
     def test_pack_provenance_omitted_fixture_or_field_blocks(self):
         """Pack provenance counts reconcile to job and coverage."""
@@ -851,7 +892,9 @@ class HardEnrichmentGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [gate_task("pending")])
             self.assertEqual(
-                main(["--run-dir", run_dir, "--gate-only"]), 2)
+                main(["--run-dir", run_dir, "--gate-only",
+                      "--date", "2026-12-29",
+                      "--generation", "gen1"]), 2)
             task = gate_task(
                 "consumed",
                 milestones=["answered", "accepted", "joined",
@@ -859,4 +902,232 @@ class HardEnrichmentGateTest(unittest.TestCase):
             write_gate_record(run_dir, [task],
                               answers={"q1": "verbatim answer"})
             self.assertEqual(
-                main(["--run-dir", run_dir, "--gate-only"]), 0)
+                main(["--run-dir", run_dir, "--gate-only",
+                      "--date", "2026-12-29",
+                      "--generation", "gen1"]), 0)
+            # Missing expected identity blocks by name.
+            os.unlink(os.path.join(
+                run_dir, "board_generation.json"))
+            self.assertEqual(
+                main(["--run-dir", run_dir, "--gate-only"]), 2)
+
+
+def _ready_task():
+    return gate_task(
+        "consumed",
+        milestones=["answered", "accepted", "joined", "consumed"])
+
+
+def _rewrite_json(run_dir, name, mutate):
+    path = os.path.join(run_dir, name)
+    with open(path) as h:
+        doc = json.load(h)
+    mutate(doc)
+    with open(path, "w") as h:
+        json.dump(doc, h)
+    return doc
+
+
+class Lane6035HardGateFreshBlockersTest(unittest.TestCase):
+    """Fresh and security blockers on head 4338cf29."""
+
+    def test_stale_positive_identity_blocks_entries(self):
+        """Stale consistent record blocks analysis and board."""
+        import build_report
+        import one_engine
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            def stale_census(census):
+                census["board_date"] = "2020-01-01"
+                census["generation_id"] = "old"
+                cov = census["acquired_fixture_coverage"]
+                cov["board_date"] = "2020-01-01"
+                cov["generation_id"] = "old"
+                cov["pack_provenance"]["board_date"] = "2020-01-01"
+                cov["pack_provenance"]["generation"] = "old"
+            _rewrite_json(run_dir, "aimode_enrichment_census.json",
+                          stale_census)
+            _rewrite_json(
+                run_dir, "aimode_owner_job.json",
+                lambda job: job.update(
+                    board_date="2020-01-01", generation_id="old"))
+            _rewrite_json(
+                run_dir, "aimode_cloud_query_pack.json",
+                lambda pack_doc: pack_doc["producer"].update(
+                    board_date="2020-01-01", generation="old"))
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(any(
+                "stale_identity" in b for b in gate["blockers"]),
+                gate["blockers"])
+            events = os.path.join(run_dir, "events.json")
+            self.assertEqual(one_engine.main(
+                [events, "--out", run_dir,
+                 "--date", "2026-12-29",
+                 "--generation", "gen1"]), 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "story_verdicts.json")))
+            old_base = build_report.BASE
+            build_report.BASE = run_dir
+            try:
+                self.assertEqual(build_report.main([]), 2)
+            finally:
+                build_report.BASE = old_base
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "report.html")))
+
+    def test_missing_expected_identity_blocks(self):
+        """No caller, folder or manifest identity means block."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            os.unlink(os.path.join(run_dir, "board_generation.json"))
+            gate = hard_gate(run_dir)
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(any(
+                "missing_expected_identity" in b
+                for b in gate["blockers"]), gate["blockers"])
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertTrue(gate["ready"], gate["blockers"])
+
+    def test_field_omitted_consistently_blocks(self):
+        """Canonical gap omitted from pack, job, census blocks."""
+        from aimode_enrichment_owner import hard_gate
+        sys.path.insert(0, os.path.dirname(__file__))
+        from hard_gate_fixture import present_event
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            # Current events packet now also misses home corners.
+            # Pack, job and census omit that field consistently,
+            # and the stamp digest is restamped to the packet.
+            event = present_event(xg_home=False)
+            del event["oracle_stats"]["recentCorners"]["home"]
+            raw = json.dumps([event], sort_keys=True).encode()
+            with open(os.path.join(run_dir, "events.json"),
+                      "wb") as h:
+                h.write(raw)
+            sha = hashlib.sha256(raw).hexdigest()
+            _rewrite_json(
+                run_dir, "aimode_cloud_query_pack.json",
+                lambda pack_doc: pack_doc["producer"].update(
+                    events_sha256=sha))
+            def restamp(census):
+                census["acquired_fixture_coverage"][
+                    "pack_provenance"]["events_sha256"] = sha
+            _rewrite_json(run_dir, "aimode_enrichment_census.json",
+                          restamp)
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(any(
+                "required_field_universe" in b
+                and "corners_for_against" in b
+                for b in gate["blockers"]), gate["blockers"])
+
+    def test_caller_checked_flag_and_direct_selector_refuse(self):
+        """No caller flag and no direct selector analysis."""
+        import one_engine
+        import story_selector
+        event = {"eventId": "sr:match:1"}
+        with self.assertRaises((TypeError, ValueError)):
+            one_engine.analyse_fixture(
+                event, _hard_gate_checked=True)
+        with self.assertRaises((TypeError, ValueError)):
+            one_engine.analyse_board(
+                [event], _hard_gate_checked=True)
+        with self.assertRaises(ValueError):
+            story_selector.select_fixture(event)
+        pick = story_selector.get_story_pick("sr:match:1", event)
+        self.assertTrue(pick["no_bet"], pick)
+        self.assertIn("hard", pick["evidence"].lower())
+
+    def test_events_packet_binding_blocks(self):
+        """Recount, digest missing, malformed, mismatch block."""
+        from aimode_enrichment_owner import hard_gate
+        cases = ("changed_fixture", "missing_sha", "malformed_sha",
+                 "mismatch_sha", "missing_events")
+        for case in cases:
+            with tempfile.TemporaryDirectory() as run_dir:
+                write_gate_record(run_dir, [_ready_task()],
+                                  answers={"q1": "verbatim answer"})
+                if case == "changed_fixture":
+                    sys.path.insert(0, os.path.dirname(__file__))
+                    from hard_gate_fixture import present_event
+                    raw = json.dumps(
+                        [present_event("sr:match:2",
+                                       xg_home=False)],
+                        sort_keys=True).encode()
+                    with open(os.path.join(run_dir, "events.json"),
+                              "wb") as h:
+                        h.write(raw)
+                elif case == "missing_events":
+                    os.unlink(os.path.join(run_dir, "events.json"))
+                else:
+                    value = {"missing_sha": None,
+                             "malformed_sha": "not-a-digest",
+                             "mismatch_sha": "0" * 64}[case]
+                    def mutate(pack_doc, value=value):
+                        if value is None:
+                            pack_doc["producer"].pop(
+                                "events_sha256", None)
+                        else:
+                            pack_doc["producer"][
+                                "events_sha256"] = value
+                    _rewrite_json(
+                        run_dir, "aimode_cloud_query_pack.json",
+                        mutate)
+                    def restamp(census, value=value):
+                        prov = census[
+                            "acquired_fixture_coverage"][
+                                "pack_provenance"]
+                        if value is None:
+                            prov.pop("events_sha256", None)
+                        else:
+                            prov["events_sha256"] = value
+                    _rewrite_json(
+                        run_dir, "aimode_enrichment_census.json",
+                        restamp)
+                gate = hard_gate(
+                    run_dir, expected_board_date="2026-12-29",
+                    expected_generation_id="gen1")
+                self.assertFalse(gate["ready"], (case, gate))
+                self.assertTrue(any(
+                    "events_packet" in b
+                    for b in gate["blockers"]),
+                    (case, gate["blockers"]))
+
+    def test_huge_recorded_counts_bounded_blockers(self):
+        """Recorded counts echo bounded or as not_count only."""
+        from aimode_enrichment_owner import hard_gate
+        huge = 10 ** 400
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            _rewrite_json(
+                run_dir, "aimode_enrichment_census.json",
+                lambda census: census.update(
+                    queried=huge, acquired_fixture_count=huge))
+            _rewrite_json(
+                run_dir, "aimode_cloud_query_pack.json",
+                lambda pack_doc: pack_doc["producer"].update(
+                    fixture_count=huge, task_count=huge,
+                    total_queries=huge))
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(all(
+                len(b) <= 180 for b in gate["blockers"]),
+                gate["blockers"])
+            self.assertTrue(any(
+                "not_count" in b for b in gate["blockers"]),
+                gate["blockers"])

@@ -150,7 +150,7 @@ def _legs_by_story(verdict):
 
 class TestNewArms(unittest.TestCase):
     def test_all_five_arms_build_legs_from_book_odds(self):
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         self.assertFalse(v.get("no_bet"), v.get("no_bet_reason_code"))
         by_story = _legs_by_story(v)
         for story in ("DOUBLE_CHANCE", "GOAL_BOUNDS", "TO_QUALIFY",
@@ -197,7 +197,7 @@ class TestNewArms(unittest.TestCase):
                                 "Draw or Away"})
 
     def test_new_story_scores_present_retired_absent(self):
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         scores = v.get("story_scores") or {}
         for story in ("DOUBLE_CHANCE", "GOAL_BOUNDS", "TO_QUALIFY",
                       "RESULT_TOTALS", "H2_DOUBLE_CHANCE"):
@@ -241,7 +241,7 @@ class TestCutRemovals(unittest.TestCase):
         # A2/A3 revision: only H1 Over 0.5 stays cut (plus the count
         # families). BTTS, Team Over and H2 Over 0.5 are kept and must
         # build legs again.
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         markets = {(l.get("market")) for l in v.get("legs") or []}
         for cut in ("Total Cards", "Total Shots", "Total Fouls",
                     "Total Offsides", "Team Home Cards", "Team Away Cards",
@@ -287,7 +287,7 @@ class TestRestoredFamilies(unittest.TestCase):
 
     def test_btts_leg_built_from_book_odds(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         btts = [l for l in v.get("legs") or []
                 if l.get("story") == "BTTS"]
         self.assertEqual(len(btts), 1)
@@ -308,7 +308,7 @@ class TestRestoredFamilies(unittest.TestCase):
 
     def test_team_over_legs_built_for_both_sides_and_lines(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         team = [l for l in v.get("legs") or []
                 if l.get("story") == "TEAM_GOALS"]
         self.assertEqual(
@@ -326,7 +326,7 @@ class TestRestoredFamilies(unittest.TestCase):
 
     def test_h2_over_leg_built_h1_cut(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         h2 = [l for l in v.get("legs") or []
               if l.get("market") == "H2 Over 0.5"]
         self.assertEqual(len(h2), 1)
@@ -348,7 +348,7 @@ class TestGoalBoundsExcludedAgreement(unittest.TestCase):
 
     def _gb_verdict(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         gb = [l for l in v.get("legs") or []
               if l.get("story") == "GOAL_BOUNDS"]
         self.assertTrue(gb, "no Goal Bounds legs on the fixture")
@@ -409,7 +409,7 @@ class TestGoalBoundsExcludedAgreement(unittest.TestCase):
         self.assertNotIn("EXCLUDED_GOALS", ss.SELECTABLE_STORIES)
         self.assertNotIn("EXCLUDED_NUMBER_OF_GOALS",
                          ss.SELECTABLE_STORIES)
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         stories = {l.get("story") for l in v.get("legs") or []}
         self.assertNotIn("EXCLUDED_GOALS", stories)
         self.assertNotIn("EXCLUDED_NUMBER_OF_GOALS", stories)
@@ -418,7 +418,7 @@ class TestGoalBoundsExcludedAgreement(unittest.TestCase):
 class TestStoryOdds(unittest.TestCase):
     def test_book_odds_for_leg_reads_live_inventory(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         for leg in v.get("legs") or []:
             self.assertEqual(ss.book_odds_for_leg(event, leg),
                              leg["odds"])
@@ -431,7 +431,7 @@ class TestStoryOdds(unittest.TestCase):
 
     def test_verify_story_odds_match_on_synthetic_board(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         oc = v.get("odds_check") or {}
         self.assertTrue(oc.get("checked"))
         self.assertEqual(oc.get("odds_source"), "book")
@@ -448,7 +448,7 @@ class TestStoryOdds(unittest.TestCase):
         # The 2/3 Dec defect shape: a leg carrying another market's
         # odds (here a tampered H2-style price) is corrected in place.
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         sel = dict(v["selection"])
         sel["odds"] = 1.99  # tampered: not the book price
         tampered = dict(v)
@@ -461,7 +461,7 @@ class TestStoryOdds(unittest.TestCase):
 
     def test_no_live_price_records_no_odds_recorded(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         sel = dict(v["selection"])
         sel["market"] = "No Such Market"
         sel.pop("outcome", None)
@@ -482,7 +482,7 @@ class TestFlagAndResolve(unittest.TestCase):
             {"market": "Over/Under", "outcome": "Over 2.5",
              "value_edge": -4.0, "raw_prob": 60.0},
         ]
-        v = ss.select_fixture(event, {}, {}, {},
+        v = ss._select_fixture_impl(event, {}, {}, {},
                               engine_candidates=cands)
         sv = v.get("story_verdict") or {}
         # Final pick differs from the story market: surviving
@@ -503,7 +503,7 @@ class TestFlagAndResolve(unittest.TestCase):
 
     def test_flag_clear_when_final_pick_is_story_market(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         sv = v.get("story_verdict") or {}
         ss.flag_story_disagreement(
             v, {"market": sv.get("market"), "outcome": sv.get("outcome")})
@@ -550,7 +550,7 @@ class TestFlagAndResolve(unittest.TestCase):
 class TestStoryVerdictHandoff(unittest.TestCase):
     def test_emit_shape_matches_contract(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         sv = v.get("story_verdict")
         self.assertIsNotNone(sv, "select_fixture must emit story_verdict")
         for key in ("market", "outcome", "confidence", "findings",
@@ -571,7 +571,7 @@ class TestStoryVerdictHandoff(unittest.TestCase):
 
     def test_disagrees_vs_pre_story_max_edge_candidate(self):
         event = _event_with_new_arms()
-        story_first = ss.select_fixture(event, {}, {}, {})
+        story_first = ss._select_fixture_impl(event, {}, {}, {})
         story_market = (story_first.get("story_verdict") or {}).get(
             "market")
         # Engine candidates: max-EDGE candidate is a different market.
@@ -586,7 +586,7 @@ class TestStoryVerdictHandoff(unittest.TestCase):
             {"market": "Goal Bounds", "outcome": "1-3",
              "value_edge": 99.0, "raw_prob": 20.0},
         ]
-        v = ss.select_fixture(event, {}, {}, {}, engine_candidates=cands)
+        v = ss._select_fixture_impl(event, {}, {}, {}, engine_candidates=cands)
         self.assertTrue(v["story_verdict"]["disagrees"])
         self.assertEqual(v["story_verdict"]["disagrees_basis"],
                          "pre_story_max_edge")
@@ -597,7 +597,7 @@ class TestStoryVerdictHandoff(unittest.TestCase):
             {"market": other, "outcome": "Over 2.5",
              "value_edge": 1.0, "raw_prob": 70.0},
         ]
-        v2 = ss.select_fixture(event, {}, {}, {},
+        v2 = ss._select_fixture_impl(event, {}, {}, {},
                                engine_candidates=cands2)
         self.assertFalse(v2["story_verdict"]["disagrees"])
 
@@ -659,7 +659,7 @@ class TestStoryVerdictHandoff(unittest.TestCase):
 
     def test_pick_carries_handoff_and_book_odds(self):
         event = _event_with_new_arms()
-        pick = ss.get_story_pick("sr:match:50000001", event)
+        pick = ss._get_story_pick_impl("sr:match:50000001", event)
         # Test-change-reason: Q8 one-engine record carries the
         # handoff fields at top level; the legacy nested
         # story_verdict key is gone by design, so assert the flat
@@ -700,7 +700,7 @@ class TestConcentrationTripwire(unittest.TestCase):
 
     def test_summarise_board_carries_tripwire(self):
         event = _event_with_new_arms()
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         summary = ss.summarise_board([v])
         self.assertIn("story_concentration", summary)
         # One fixture cannot trip 40% (single pick = 100% of picks?
@@ -711,7 +711,7 @@ class TestConcentrationTripwire(unittest.TestCase):
 
 class TestCornersInvestigation(unittest.TestCase):
     def test_corner_legs_still_built_and_distance_line_selectable(self):
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         corners = [l for l in v.get("legs") or []
                    if l.get("story") == "CORNERS"]
         self.assertTrue(corners, "corner legs must still be built")
@@ -743,7 +743,7 @@ class TestCornersInvestigation(unittest.TestCase):
                 os.environ["GOAT_PHASE2_STORY_FIRST"] = _saved_flag
         self.addCleanup(_restore_flag)
         os.environ["GOAT_PHASE2_STORY_FIRST"] = "0"
-        v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
+        v = ss._select_fixture_impl(_event_with_new_arms(), {}, {}, {})
         corners = [l for l in v.get("legs") or []
                    if l.get("story") == "CORNERS"]
         # Any corner leg off its distance line is excluded by the V-L1
@@ -776,7 +776,7 @@ class TestMiscStage1(unittest.TestCase):
     def test_no_bet_verdict_still_emits_handoff(self):
         event = {"eventId": "sr:match:50000002", "home": "A",
                  "away": "B", "league": "X", "odds": {"markets": []}}
-        v = ss.select_fixture(event, {}, {}, {})
+        v = ss._select_fixture_impl(event, {}, {}, {})
         self.assertTrue(v.get("no_bet"))
         sv = v.get("story_verdict")
         self.assertIsNotNone(sv)

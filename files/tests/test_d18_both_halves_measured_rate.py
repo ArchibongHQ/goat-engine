@@ -180,7 +180,7 @@ def _bh_ens(verdict, market):
 
 class StoryGateCase(unittest.TestCase):
     def test_leg_priced_at_measured_rate_not_tensor(self):
-        v = ss.select_fixture(_event_with_bh(), None, None,
+        v = ss._select_fixture_impl(_event_with_bh(), None, None,
                               _enrichment_with_rate())
         self.assertFalse(v.get("no_bet"), v.get("no_bet_reason_code"))
         legs = _bh_legs(v)
@@ -202,7 +202,7 @@ class StoryGateCase(unittest.TestCase):
                          (9, 5))
 
     def test_no_rate_means_no_leg_and_not_publicly_available(self):
-        v = ss.select_fixture(_event_with_bh(), None, None, {})
+        v = ss._select_fixture_impl(_event_with_bh(), None, None, {})
         self.assertEqual(_bh_legs(v), [], "no rate must mean no BH leg")
         ens = _bh_ens(v, "Both Halves Under 1.5 - No")
         self.assertEqual(len(ens), 1)
@@ -219,14 +219,14 @@ class StoryGateCase(unittest.TestCase):
     def test_thin_sample_means_no_leg(self):
         enr = _enrichment_with_rate()
         enr["goal_timing_halves"]["home"]["matches"] = 4
-        v = ss.select_fixture(_event_with_bh(), None, None, enr)
+        v = ss._select_fixture_impl(_event_with_bh(), None, None, enr)
         self.assertEqual(_bh_legs(v), [])
 
     def test_fd_rate_wins_over_goal_timing(self):
         fd = {"covered": True, "measured_both_halves": {
             "home_team": {"under_1_5_no_pct": 0.80, "matches": 200},
             "away_team": {"under_1_5_no_pct": 0.70, "matches": 180}}}
-        v = ss.select_fixture(_event_with_bh(), fd, None,
+        v = ss._select_fixture_impl(_event_with_bh(), fd, None,
                               _enrichment_with_rate())
         legs = _bh_legs(v)
         self.assertEqual(len(legs), 1)
