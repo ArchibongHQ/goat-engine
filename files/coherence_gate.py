@@ -760,6 +760,11 @@ def normalise(v):
         "calibrated_unconditional_win_prob" if split_known else
         "calibrated_value_prob_push_split_unknown")
     v["raw_edge"] = round(raw - implied, 1)
+    # Edge identity (validator R33, 29 Dec 2026): edge_live is the
+    # same raw edge, restamped in the same normalise. Leaving the
+    # pre-normalise stamp shipped seven stale edge_live values
+    # beside recomputed raw_edge values on the withheld board.
+    v["edge_live_pts"] = v["raw_edge"]
     v["value_edge"] = round(value_basis - implied, 1)
     v["ev_value"] = ev
     # Printed claim moves with the recomputed EV at every
@@ -769,6 +774,24 @@ def normalise(v):
     v["ev_printed_pts"] = ev
     v["negative_ev"] = bool(ev is not None and ev < 0)
     v["edge_basis"] = "calibrated_ev"
+    if v.get("edge_suppressed") or not split_known:
+        # A suppressed edge stays suppressed through normalise
+        # (validator R33, 29 Dec 2026): recomputing raw and value
+        # edges here revived claim fields on a push-split-unknown
+        # pick that pricing had suppressed, and it stayed slip
+        # eligible. Clear every claim and eligibility together.
+        if not split_known:
+            v["edge_suppressed"] = True
+            v["edge_suppressed_reason"] = "push_split_unknown"
+        for _field in ("raw_edge", "value_edge", "edge_live_pts",
+                       "claimed_raw_edge_pts", "ev_value",
+                       "ev_printed_pts"):
+            v[_field] = None
+        v["negative_ev"] = None
+        v["slip_eligible"] = False
+        v["slip_ineligible_reason"] = (
+            "edge suppressed: "
+            + str(v.get("edge_suppressed_reason") or "unknown"))
     # Unconditional split, printed wherever confidence is printed.
     # Unknown split: every split field is None -- a fabricated
     # win/lose pair is exactly the folded-push defect.
