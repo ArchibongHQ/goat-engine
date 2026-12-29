@@ -59,7 +59,14 @@ from aimode_owner_caller import _check_pack_provenance, run_caller
 from aimode_owner_pipeline import claim_job_file, tasks_from_tiers
 
 DISPATCH_NAME = "aimode_enrichment_dispatch.json"
-BUNDLE_EVIDENCE_NAME = "aimode_bundle_evidence.json"
+# One evidence file per shard, never one shared file parallel
+# agents overwrite. Each file binds board date and generation.
+BUNDLE_EVIDENCE_GLOB = "aimode_bundle_evidence_*.json"
+
+
+def _bundle_evidence_name(shard):
+    """Evidence file one shard agent alone writes."""
+    return "aimode_bundle_evidence_shard%d.json" % shard
 # Owner field to bundle record field. One bundle request per
 # fixture carries every pending field, Peter 29 Dec 2026.
 BUNDLE_FIELDS = {"stats": "recent_results", "referee": "injuries"}
@@ -202,9 +209,11 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
     bundles = _fixture_bundles(ordered)
     count = max(1, min(shard_count, len(bundles) or 1))
     shards = [{"shard": index + 1, "queries": [], "bundles": [],
-               "evidence_file": BUNDLE_EVIDENCE_NAME}
+               "evidence_file": _bundle_evidence_name(index + 1)}
               for index in range(count)]
     for index, bundle in enumerate(bundles):
+        bundle["evidence_file"] = _bundle_evidence_name(
+            index % count + 1)
         shards[index % count]["bundles"].append(bundle)
     for task in ordered:
         shard = next(s for s in shards if any(
@@ -238,8 +247,11 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
         "request_rule": "one Google AI Mode request per fixture "
                         "carrying every pending field for both "
                         "teams; reply verbatim into "
-                        "aimode_bundle_evidence.json bundles map "
-                        "keyed by event_id; stop on captcha, "
+                        "the shard evidence_file named in this "
+                        "dispatch, as {board_date, generation_id, "
+                        "bundles: {event_id: verbatim reply}}; "
+                        "one file per shard, never a shared file; "
+                        "stop on captcha, "
                         "unusual traffic or usage limit, pending "
                         "named, never bypass",
         "shard_count": count,
@@ -310,41 +322,67 @@ def _fixture_bundles(tasks):
             "unsupported": unsupported,
             "prompt": (build_bundle_prompt(fixture, items)
                        if items else None),
-            "evidence_file": BUNDLE_EVIDENCE_NAME})
+            "evidence_file": None})
     return bundles
 
 
-def _bundle_evidence(run_dir, pack):
+def _bundle_evidence(run_dir, pack, board_date=None,
+                     generation_id=None):
     """Verbatim bundle replies split to exact-query evidence.
 
-    The agent or browser transport writes aimode_bundle_evidence
-    .json as {"bundles": {event_id: verbatim reply}}. Splitting
-    is deterministic: each record serialises under its task exact
-    query, then the existing validators, apply, census and gate
-    judge it unchanged. Missing, extra or malformed records stay
-    pending by name; a captcha or usage limit reply is named
-    blocked and never ingested as an answer.
+    Each shard agent writes its own evidence file named in the
+    dispatch, aimode_bundle_evidence_shard<N>.json, holding
+    {board_date, generation_id, bundles: {event_id: verbatim
+    reply}}. Parallel agents never share one file. A file whose
+    board date or generation differs from this run is refused
+    by name in the census problems and ingests nothing, so a
+    stale bundle cannot satisfy a later generation. Files
+    merge deterministically in name order; the same event with
+    a different reply in two files refuses by name. Splitting
+    binds each reply to its event_id, and split, duplicate,
+    extra, ambiguous, missing and quarantined problems return
+    by fixture and task for the census, never discarded.
+    A captcha or usage limit reply is named blocked and never
+    ingested as an answer. Only validator accepted or
+    unavailable records forward to exact-query evidence.
     """
-    path = os.path.join(run_dir, BUNDLE_EVIDENCE_NAME)
-    if not os.path.exists(path):
-        return {}, []
-    try:
-        with open(path, encoding="utf-8") as handle:
-            record = json.load(handle)
-    except (OSError, ValueError) as error:
-        raise ValueError("malformed bundle evidence %s: %s"
-                         % (BUNDLE_EVIDENCE_NAME, error))
-    bundles = record.get("bundles") if isinstance(record, dict) else None
-    if not isinstance(bundles, dict):
-        raise ValueError("malformed bundle evidence %s: no bundles map"
-                         % BUNDLE_EVIDENCE_NAME)
     from aimode_fixture_bundle import split_bundle, \
         validate_split_detail
     tasks = tasks_from_tiers(pack)
     by_event = {}
     for task in tasks:
         by_event.setdefault(str(task["event_id"]), []).append(task)
-    evidence, problems = {}, []
+    bundles, problems = {}, []
+    for path in sorted(glob.glob(os.path.join(
+            run_dir, BUNDLE_EVIDENCE_GLOB))):
+        name = os.path.basename(path)
+        try:
+            with open(path, encoding="utf-8") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError) as error:
+            raise ValueError("malformed bundle evidence %s: %s"
+                             % (name, error))
+        if not isinstance(record, dict) or not isinstance(
+                record.get("bundles"), dict):
+            raise ValueError(
+                "malformed bundle evidence %s: no bundles map"
+                % name)
+        if board_date is not None and (
+                record.get("board_date") != board_date
+                or record.get("generation_id") != generation_id):
+            problems.append(
+                "bundle_evidence_identity_mismatch:%s" % name)
+            continue
+        for event_id, reply in sorted(record["bundles"].items()):
+            key = str(event_id)
+            if key in bundles and json.dumps(
+                    bundles[key], sort_keys=True) != json.dumps(
+                    reply, sort_keys=True):
+                raise ValueError(
+                    "conflicting bundle evidence for event %r "
+                    "in %s" % (key, name))
+            bundles[key] = reply
+    evidence = {}
     for event_id, reply in sorted(bundles.items()):
         group = by_event.get(str(event_id))
         if not group:
@@ -357,12 +395,14 @@ def _bundle_evidence(run_dir, pack):
             problems.append("bundle_blocked:%s" % event_id)
             continue
         items = [{"dedupe_key": t["task_id"],
+                  "event_id": str(event_id),
                   "field": BUNDLE_FIELDS.get(t.get("field"),
                                              t.get("field")),
                   "team": t.get("team"), "league": t.get("league"),
                   "home": t.get("home"), "away": t.get("away"),
                   "kickoff_wat": _kickoff_wat(t)} for t in group]
-        records, split_problems = split_bundle(reply, items)
+        records, split_problems = split_bundle(
+            reply, items, expected_event_id=str(event_id))
         problems.extend("%s:%s" % (event_id, p)
                         for p in split_problems)
         verdicts = validate_split_detail(records, items)
@@ -376,7 +416,7 @@ def _bundle_evidence(run_dir, pack):
             value = verdict["record"]
             query = by_id[task_id]["query"]
             serialised = _serialise_answer(
-                task_id, value, BUNDLE_EVIDENCE_NAME)
+                task_id, value, "bundle evidence")
             if query in evidence and evidence[query] != serialised:
                 raise ValueError(
                     "conflicting bundle evidence for %r" % task_id)
@@ -520,6 +560,12 @@ def _census_view(census, refused, pack=None, tasks=None):
         # query. Absent means none were recorded.
         "structured_present": census.get("structured_present")
         or [],
+        # Bundle split, quarantine and identity problems by
+        # fixture and task, never discarded. Empty means no
+        # bundle evidence problem was recorded this run.
+        "bundle_problems": census.get("bundle_problems") or [],
+        "bundle_problems_by_event":
+            census.get("bundle_problems_by_event") or {},
         "acquired_fixture_count": fixture_count,
         "acquired_fixture_coverage": coverage,
         "empty_pack_provenance": empty_provenance,
@@ -635,6 +681,48 @@ def _evidence_from_shards(run_dir, pack):
     return evidence
 
 
+def _task_verdict(task, entry, event, raw):
+    """Validator verdict for one answered task, every route.
+
+    Bundle, shard and supplied evidence all judge here through
+    validate_split_detail. Unavailable is terminal only from
+    this verdict, after stated identity, figure-null and
+    source rules pass; raw marker text alone never terminalises
+    a task. A field with no bundle record shape quarantines.
+    Returns (status, record or None, problems).
+    """
+    from aimode_fixture_bundle import SCHEMAS, validate_split_detail
+    field = BUNDLE_FIELDS.get(task.get("field"), task.get("field"))
+    if field not in SCHEMAS:
+        return "quarantined", None, ["bundle_unsupported_field"]
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            start, end = raw.find("{"), raw.rfind("}")
+            try:
+                value = json.loads(raw[start:end + 1])
+            except (ValueError, IndexError):
+                return "quarantined", None, ["answer_not_json_object"]
+    if not isinstance(value, dict):
+        return "quarantined", None, ["record_not_object"]
+    event = event or {}
+    item = {"dedupe_key": task["task_id"],
+            "event_id": task.get("event_id"), "field": field,
+            "team": (entry or {}).get("team") or task.get("team")
+            or event.get(task.get("side")),
+            "league": (entry or {}).get("league")
+            or task.get("league") or event.get("league"),
+            "home": task.get("home") or event.get("home"),
+            "away": task.get("away") or event.get("away"),
+            "kickoff_wat": _kickoff_wat(task)}
+    verdict = validate_split_detail(
+        {task["task_id"]: value}, [item])[task["task_id"]]
+    return verdict["status"], verdict["record"], verdict["problems"]
+
+
+
 def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
     """Validator, apply and consumed route inside the entry.
 
@@ -674,6 +762,15 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
             by_event.get(task["event_id"]) or {}).get(task["side"])
         if not team:
             continue
+        # Accepted only from the validator verdict: stated
+        # identity, season, expected-goals basis and an
+        # allowlisted team-page source. The ingest route below
+        # never re-accepts what the verdict quarantined.
+        status, _value, _problems = _task_verdict(
+            task, entry, by_event.get(task["event_id"]),
+            evidence[task["query"]])
+        if status != "accepted":
+            continue
         key = cache_key(team, entry.get("league") or (
             by_event.get(task["event_id"]) or {}).get("league"))
         queue.append({"cache_key": key, "team": team,
@@ -702,15 +799,9 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
                             side_block.get("xgf") is not None:
                         joined = consumed = 1
             else:
-                try:
-                    value = json.loads(evidence[task["query"]])
-                except ValueError:
-                    value = None
-                unavailable = isinstance(value, dict) and (
-                    value.get("xg_basis") == "unavailable" or
-                    value.get("status") in ("unknown", "unavailable",
-                                            "none_reported"))
-                if value is not None and not unavailable:
+                status, value, _problems = _task_verdict(
+                    task, entry, event, evidence[task["query"]])
+                if status == "accepted" and value is not None:
                     accepted = 1
                     if event is not None:
                         from aimode_gapfill import apply_gapfill
@@ -743,19 +834,23 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
             run_dir, "aimode_owner_consumed.json"),
             encoding="utf-8") as handle:
         consumed_record = json.load(handle)
+    # Unavailable terminal only from the validator verdict for
+    # that field, on every evidence route including old shard
+    # files. Raw unavailable marker text, a wrong team or
+    # figures beside unavailable quarantine and stay pending.
+    # A consumed or accepted task is never also unavailable.
+    terminal = set(consumed_record["consumed_task_ids"]) | set(
+        consumed_record["accepted_task_ids"])
     unavailable_ids = []
     for task in tasks:
-        if task["query"] not in evidence:
+        if task["query"] not in evidence \
+                or task["task_id"] in terminal:
             continue
-        try:
-            value = json.loads(evidence[task["query"]])
-        except ValueError:
-            continue
-        if isinstance(value, dict) and (
-                value.get("xg_basis") == "unavailable"
-                or value.get("basis") == "unavailable"
-                or value.get("status") in (
-                    "unavailable", "unknown", "none_reported")):
+        entry = entries.get(task["query"]) or {}
+        status, _value, _problems = _task_verdict(
+            task, entry, by_event.get(task["event_id"]),
+            evidence[task["query"]])
+        if status == "unavailable":
             unavailable_ids.append(task["task_id"])
     return (consumed_record["accepted_task_ids"],
             consumed_record["joined_task_ids"],
@@ -1623,8 +1718,8 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         else:
             evidence = _normalise_evidence(
                 evidence, pack, "supplied evidence")
-        bundle_evidence, _bundle_problems = _bundle_evidence(
-            run_dir, pack)
+        bundle_evidence, bundle_problems = _bundle_evidence(
+            run_dir, pack, board_date, generation_id)
         for query, text in bundle_evidence.items():
             if query in evidence and evidence[query] != text:
                 raise ValueError(
@@ -1664,7 +1759,16 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         return {"exit_code": 4, "claimed": False, "owner": None,
                 "dispatch_ready": False, "census": census,
                 "gate": None}
-    census = _census_view(result["census"],
+    # Bundle problems by fixture and task ride the census,
+    # never discarded, so pending always names its reason.
+    by_event_problems = {}
+    for problem in bundle_problems:
+        event_key = problem.split(":", 1)[0]
+        by_event_problems.setdefault(event_key, []).append(problem)
+    census_input = dict(result["census"])
+    census_input["bundle_problems"] = bundle_problems
+    census_input["bundle_problems_by_event"] = by_event_problems
+    census = _census_view(census_input,
                           result.get("refused_unknown_queries"),
                           pack=pack)
     if result.get("claimed") or result["exit_code"] != 3:

@@ -83,19 +83,24 @@ class DeterministicBundleTest(unittest.TestCase):
                     "xg_for_total": 30.0, "xg_against_total": 22.0,
                     "xg_basis": "expected_goals",
                     "as_of": "2026-12-29",
-                    "source_urls": ["https://footystats.org/x"]}
+                    "source_urls": ["https://footystats.org/clubs/team-a"]}
             else:
                 records[task["task_id"]] = {
-                    "status": "unavailable", "referee": None,
+                    "status": "unavailable", "season": "2026/27",
+                    "referee": None,
                     "referee_yellow_cards_per_match": None,
-                    "home_unavailable": [], "away_unavailable": [],
+                    "home_unavailable": None,
+                    "away_unavailable": None,
                     "as_of": "2026-12-29", "source_urls": []}
         with tempfile.TemporaryDirectory() as run_dir:
             with open(os.path.join(
-                    run_dir, "aimode_bundle_evidence.json"), "w") as h:
-                json.dump({"bundles": {"sr:match:1": json.dumps(
-                    {"event_id": "sr:match:1",
-                     "records": records})}}, h)
+                    run_dir, "aimode_bundle_evidence_shard1.json"),
+                    "w") as h:
+                json.dump({"board_date": "2026-12-29",
+                           "generation_id": "gen1",
+                           "bundles": {"sr:match:1": json.dumps(
+                               {"event_id": "sr:match:1",
+                                "records": records})}}, h)
             with open(os.path.join(run_dir, "events.json"), "w") as h:
                 json.dump({"events": [{
                     "eventId": "sr:match:1", "home": "Team A",
@@ -138,12 +143,21 @@ class BundleAdapterTest(unittest.TestCase):
     def test_basis_structural_and_bare_domain(self):
         """Basis read beside status; bare-domain measured quarantines."""
         from aimode_fixture_bundle import validate_split_detail
-        items = [{"dedupe_key": "h", "field": "halves", "team": "A"},
+        items = [{"dedupe_key": "h", "field": "halves",
+                  "team": "Team A", "league": "League"},
                  {"dedupe_key": "s", "field": "home_away_splits",
-                  "team": "A"}]
+                  "team": "Team A", "league": "League"}]
         records = {
-            "h": {"basis": "unavailable", "source_urls": []},
-            "s": {"basis": "measured", "home_goals_for_per_match": 1.0,
+            "h": {"team": "Team A", "competition": "League",
+                  "season": "2026/27", "basis": "unavailable",
+                  "first_half_goals_for_per_match": None,
+                  "first_half_goals_against_per_match": None,
+                  "second_half_goals_for_per_match": None,
+                  "second_half_goals_against_per_match": None,
+                  "source_urls": []},
+            "s": {"team": "Team A", "competition": "League",
+                  "season": "2026/27", "matches_sample": 20,
+                  "basis": "measured", "home_goals_for_per_match": 1.0,
                   "source_urls": ["https://footystats.org",
                                   "https://footystats.org"]}}
         verdicts = validate_split_detail(records, items)
@@ -160,16 +174,19 @@ class BundleAdapterTest(unittest.TestCase):
         items = [{"dedupe_key": "l", "field": "lineups_availability"},
                  {"dedupe_key": "r", "field": "injuries"}]
         records = {
-            "l": {"status": "partial", "home_days_rest": 3,
+            "l": {"status": "partial", "season": "2026/27",
+                  "home_days_rest": 3,
                   "away_days_rest": 3,
                   "home_matches_last_14_days": 2,
                   "away_matches_last_14_days": 3,
                   "home_lineup_news": None, "away_lineup_news": None,
-                  "source_urls": ["https://thenpl.co.uk"]},
-            "r": {"status": "unavailable", "referee": None,
+                  "source_urls": ["https://thenpl.co.uk/fixtures"]},
+            "r": {"status": "unavailable", "season": "2026/27",
+                  "referee": None,
                   "home_unavailable": None, "away_unavailable": None,
-                  "source_urls": ["https://besoccer.com",
-                                  "https://besoccer.com"]}}
+                  "source_urls": [
+                      "https://besoccer.com/competition/league",
+                      "https://besoccer.com/competition/league"]}}
         verdicts = validate_split_detail(records, items)
         self.assertEqual(verdicts["l"]["status"], "accepted")
         self.assertIn("unavailable_subfield:home_lineup_news",
@@ -177,7 +194,7 @@ class BundleAdapterTest(unittest.TestCase):
         self.assertEqual(verdicts["r"]["status"], "unavailable")
         self.assertIsNone(verdicts["r"]["record"]["home_unavailable"])
         self.assertEqual(verdicts["r"]["record"]["source_urls"],
-                         ["https://besoccer.com"])
+                         ["https://besoccer.com/competition/league"])
 
 
 class BundleShapeCensusTest(unittest.TestCase):
@@ -202,26 +219,34 @@ class BundleShapeCensusTest(unittest.TestCase):
              "field": "referee_injuries", "home": "Norwich City",
              "away": "Charlton Athletic", "as_of": "2026-12-29"}]
         bundle = {"records": {
-            "xg|norwich|championship": {
-                "status": "measured", "team": "Norwich",
+            "xg|norwich city|championship": {
+                "status": "measured", "team": "Norwich City",
                 "competition": "Championship", "season": "2026/27",
                 "sample": 23, "basis": "23 matches through Dec",
                 "as_of": "2026-12-29",
-                "source": "https://footystats.org/clubs/norwich",
+                "source": "https://footystats.org/clubs/norwich-city",
                 "data": {"for_per_match": 1.48,
                          "against_per_match": 1.42,
                          "for_total": 34.0, "against_total": 32.6,
                          "xg_basis": "expected_goals"}},
-            "corners_for_against|norwich|championship": None,
+            "corners_for_against|norwich city|championship": {
+                "team": "Norwich City", "competition": "Championship",
+                "season": "2026/27", "matches_sample": None,
+                "basis": "unavailable", "for_per_match": None,
+                "against_per_match": None, "as_of": "2026-12-29",
+                "source_urls": []},
             "home_away_splits|burnley|championship": {
+                "team": "Burnley", "competition": "Championship",
+                "season": "2026/27",
                 "sample": 23, "basis": "measured",
-                "source": "Statz https://www.statz.ai/teams/burnley",
+                "source": "https://footystats.org/clubs/burnley",
                 "data": {"home": "0-8-3 GF14 GA18",
                          "away": "2-3-7 GF17 GA27"}},
             "referee_injuries|event": {
-                "basis": "measured", "source": "https://efl.com/referees",
+                "basis": "measured", "season": "2026/27",
+                "source": "https://efl.com/referees/appointments",
                 "data": {"referee": "James Bell",
-                         "norwich_out": ["Josh Sargent:groin"],
+                         "norwich_city_out": ["Josh Sargent:groin"],
                          "charlton_athletic_doubtful": [
                              "Miles Leaburn (doubtful - knee)"]}}}}
         matched, problems = split_bundle(bundle, items)
@@ -235,3 +260,165 @@ class BundleShapeCensusTest(unittest.TestCase):
         self.assertAlmostEqual(splits["home_goals_for_per_match"],
                                14 / 11, places=3)
         self.assertIn("_raw", splits)
+
+
+class SecurityBlockerTest(unittest.TestCase):
+    """Fresh security review blockers 1 to 5, failing first."""
+
+    def test_no_identity_basis_invention(self):
+        """Missing team, season, xg_basis quarantines, never filled."""
+        from aimode_fixture_bundle import validate_split_detail
+        items = [{"dedupe_key": "x", "field": "xg", "team": "Hull City",
+                  "league": "Championship", "as_of": "2026-12-29"}]
+        records = {"x": {"competition": "Championship",
+                         "matches_sample": 23,
+                         "xg_for_per_match": 1.4,
+                         "xg_against_per_match": 1.2,
+                         "as_of": "2026-12-29",
+                         "source_urls": ["https://example.com/anything"]}}
+        verdict = validate_split_detail(records, items)["x"]
+        self.assertEqual(verdict["status"], "quarantined")
+        self.assertNotEqual(verdict["record"].get("team"), "Hull City")
+        self.assertNotEqual(verdict["record"].get("season"), "2026/27")
+        self.assertNotEqual(verdict["record"].get("xg_basis"),
+                            "expected_goals")
+        # Long basis text with no measured status is not upgraded.
+        items2 = [{"dedupe_key": "c", "field": "corners_for_against",
+                   "team": "Hull City", "league": "Championship"}]
+        records2 = {"c": {"team": "Hull City",
+                          "competition": "Championship",
+                          "season": "2026/27", "matches_sample": 23,
+                          "basis": "23 matches through December",
+                          "for_per_match": 5.0, "against_per_match": 4.0,
+                          "as_of": "2026-12-29",
+                          "source_urls": [
+                              "https://footystats.org/clubs/hull-city"]}}
+        verdict2 = validate_split_detail(records2, items2)["c"]
+        self.assertEqual(verdict2["status"], "quarantined")
+        self.assertNotEqual(verdict2["record"].get("basis"), "measured")
+
+    def test_structural_empty_measured_quarantines(self):
+        """Empty halves and null injuries from any source quarantine."""
+        from aimode_fixture_bundle import validate_split_detail
+        items = [{"dedupe_key": "h", "field": "halves",
+                  "team": "Hull City", "league": "Championship"},
+                 {"dedupe_key": "r", "field": "injuries",
+                  "home": "Hull City", "away": "Leeds United"}]
+        records = {
+            "h": {"team": "Hull City", "competition": "Championship",
+                  "season": "2026/27", "matches_sample": 23,
+                  "basis": "measured",
+                  "source_urls": ["https://evil.example/x"]},
+            "r": {"status": "measured", "season": "2026/27",
+                  "referee": None, "home_unavailable": None,
+                  "away_unavailable": None,
+                  "source_urls": ["https://evil.example/x"]}}
+        verdicts = validate_split_detail(records, items)
+        self.assertEqual(verdicts["h"]["status"], "quarantined")
+        self.assertEqual(verdicts["r"]["status"], "quarantined")
+
+    def test_contradictory_unavailable_quarantines(self):
+        """Wrong team or figures beside unavailable never terminal."""
+        from aimode_fixture_bundle import validate_split_detail
+        items = [{"dedupe_key": "x", "field": "xg", "team": "Hull City",
+                  "league": "Championship", "as_of": "2026-12-29"}]
+        records = {"x": {"team": "Leeds United",
+                         "competition": "Championship",
+                         "season": "2026/27", "matches_sample": 23,
+                         "xg_for_per_match": 1.4,
+                         "xg_against_per_match": 1.2,
+                         "xg_basis": "unavailable",
+                         "basis": "unavailable",
+                         "as_of": "2026-12-29", "source_urls": []}}
+        verdict = validate_split_detail(records, items)["x"]
+        self.assertEqual(verdict["status"], "quarantined")
+
+    def test_split_binds_event_and_full_team(self):
+        """Wrong event and prefix team token match nothing."""
+        from aimode_fixture_bundle import split_bundle
+        items = [{"dedupe_key": "xg|hull city|championship|",
+                  "field": "xg", "team": "Hull City",
+                  "event_id": "sr:match:1"}]
+        bundle = {"event_id": "sr:match:999", "records": {
+            "xg|hu|championship": {"team": "Hull City"}}}
+        matched, problems = split_bundle(bundle, items)
+        self.assertEqual(matched, {})
+        self.assertTrue(any("event_id_mismatch" in p
+                            for p in problems))
+        bundle2 = {"event_id": "sr:match:1", "records": {
+            "xg|hu|championship": {"team": "Hull City"}}}
+        matched2, _problems2 = split_bundle(bundle2, items)
+        self.assertEqual(matched2, {})
+
+    def test_duplicate_record_quarantines_task(self):
+        """Exact plus alias duplicate removes the task record."""
+        from aimode_fixture_bundle import split_bundle
+        items = [{"dedupe_key": "xg|hull city|championship|",
+                  "field": "xg", "team": "Hull City",
+                  "event_id": "sr:match:1"}]
+        bundle = {"event_id": "sr:match:1", "records": {
+            "xg|hull city|championship|": {"team": "Hull City"},
+            "xg|hull city fc|championship": {"team": "Hull City FC"}}}
+        matched, problems = split_bundle(bundle, items)
+        self.assertEqual(matched, {})
+        self.assertTrue(any("duplicate" in p for p in problems))
+
+    def test_owner_unavailable_needs_validator_verdict(self):
+        """Shard unavailable-shaped wrong-team answer stays pending."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(run_dir, "events.json"), "w") as h:
+                json.dump({"events": [{
+                    "eventId": "sr:match:1", "home": "Team A",
+                    "away": "Team B", "league": "League"}]}, h)
+            evidence = {
+                "q xg a": json.dumps({
+                    "team": "Wrong Team", "competition": "League",
+                    "season": "2026/27", "matches_sample": 20,
+                    "xg_for_per_match": 1.5,
+                    "xg_against_per_match": 1.1,
+                    "xg_basis": "unavailable", "basis": "unavailable",
+                    "as_of": "2026-12-29", "source_urls": []}),
+                "q ref": json.dumps({
+                    "status": "unavailable", "referee": "Named Ref",
+                    "home_unavailable": [], "away_unavailable": [],
+                    "as_of": "2026-12-29", "source_urls": []})}
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1", pack(), None,
+                evidence=evidence, now=1000.0)
+            self.assertEqual(result["census"]["unavailable"], 0)
+            self.assertEqual(result["census"]["consumed"], 0)
+            self.assertEqual(result["exit_code"], 2)
+            with open(os.path.join(
+                    run_dir, "aimode_owner_job.json")) as h:
+                job = json.load(h)
+            states = [t["state"] for t in job["tasks"]]
+            self.assertNotIn("unavailable_named", states)
+            self.assertNotIn("consumed", states)
+
+    def test_bundle_evidence_per_shard_bound_identity(self):
+        """Stale generation shard file refused and named in census."""
+        from aimode_owner_pipeline import tasks_from_tiers
+        tasks = tasks_from_tiers(pack())
+        records = {t["task_id"]: {"status": "unavailable"}
+                   for t in tasks}
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(
+                    run_dir, "aimode_bundle_evidence_shard1.json"),
+                    "w") as h:
+                json.dump({"board_date": "2026-12-28",
+                           "generation_id": "oldgen",
+                           "bundles": {"sr:match:1": json.dumps(
+                               {"event_id": "sr:match:1",
+                                "records": records})}}, h)
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1", pack(), None,
+                evidence={}, now=1000.0)
+            self.assertEqual(result["census"]["pending"], 2)
+            problems = result["census"].get("bundle_problems") or []
+            self.assertTrue(any("identity_mismatch" in p
+                                for p in problems))
+        manifest = build_dispatch(tasks, "2026-12-29", "gen1", None,
+                                  shard_count=2)
+        files = [s["evidence_file"] for s in manifest["shards"]]
+        self.assertEqual(len(set(files)), len(files))
+        self.assertNotIn("aimode_bundle_evidence.json", files)

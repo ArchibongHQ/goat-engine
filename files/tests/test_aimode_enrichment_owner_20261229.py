@@ -266,8 +266,10 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
                       "as_of": "2026-12-29",
-                      "source_urls": ["https://footystats.org/x"]}
-            answer_b = dict(answer, team="Team B")
+                      "source_urls": ["https://footystats.org/clubs/team-a"]}
+            answer_b = dict(answer, team="Team B",
+                            source_urls=[
+                                "https://footystats.org/clubs/team-b"])
             shard = {"answers": {"team a|league": answer,
                                  "team b|league": answer_b}}
             with open(os.path.join(
@@ -304,7 +306,7 @@ class EnrichmentFix2Test(unittest.TestCase):
                       "xg_for_total": 15.0, "xg_against_total": 11.0,
                       "xg_basis": "expected_goals",
                       "as_of": "2026-12-29",
-                      "source_urls": ["https://footystats.org/x"]}
+                      "source_urls": ["https://footystats.org/clubs/team-a"]}
             with open(os.path.join(
                     run_dir, "aimode_shard1_evidence.json"), "w") as h:
                 json.dump({"answers": {"team a|league": answer}}, h)
