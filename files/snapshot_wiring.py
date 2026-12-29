@@ -156,11 +156,23 @@ def _is_double_chance_1up(verdict, book):
 
 
 def _market_outcomes(market):
-    """Outcome description to odds for one payload market."""
+    """Outcome description to odds for one payload market.
+
+    A duplicate description refuses by name: two prices for
+    one outcome identity is ambiguous, and last-match would
+    silently price the triple or partition from whichever
+    row came second.
+    """
     outcomes = {}
     for outcome in (market or {}).get("outcomes") or []:
         if isinstance(outcome, dict) and outcome.get("desc"):
-            outcomes[outcome["desc"]] = outcome.get("odds")
+            desc = outcome["desc"]
+            if desc in outcomes:
+                raise SnapshotWiringError(
+                    "snapshot_duplicate_outcome_description: "
+                    "%r in market %r"
+                    % (desc, (market or {}).get("name")))
+            outcomes[desc] = outcome.get("odds")
     return outcomes
 
 
@@ -354,16 +366,20 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
             raise SnapshotWiringError(
                 "snapshot_book_identity_mismatch: %s for %r"
                 % (mismatch, identity))
+        # The 1UP variant refuses as unruled before the price
+        # lookup: a gone 1UP market is still an unruled
+        # variant, never an exact-market-gone exception.
+        if _is_double_chance(row) \
+                and _is_double_chance_1up(row, book):
+            raise SnapshotWiringError(
+                "snapshot_double_chance_variant_unruled: %r"
+                % (identity,))
         payload = retrieved[identity[0]][0]
         odds = refresh_selection_odds.find_price(payload, book)
         if odds is None or not math.isfinite(odds) or odds <= 1.0:
             gone.append(identity)
             continue
         if _is_double_chance(row):
-            if _is_double_chance_1up(row, book):
-                raise SnapshotWiringError(
-                    "snapshot_double_chance_variant_unruled: %r"
-                    % (identity,))
             market = refresh_selection_odds._find_market(
                 payload, book)
             try:
