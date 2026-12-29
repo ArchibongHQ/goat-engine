@@ -307,11 +307,12 @@ def parse_answer(text, expected_team):
         "xga", "xg_for_total", "xgf_total", "total_xg_for",
         "xg_for_season_total", "xg_against_total", "xga_total",
         "total_xg_against", "xg_against_season_total")
-    # Lane 6058: no unavailable close, plain or goals estimate,
-    # before team identity, every recorded flag and every
-    # stated rate or total spelling are judged. A wrong team,
-    # a flag, or a stated figure quarantines on this route
-    # exactly as at the boundary.
+    # Lane 6058: no unavailable close before team identity and
+    # every recorded flag are judged. Canonical metric_kind and
+    # basis unavailable beside a stated figure quarantines with
+    # no stamp. Sole legacy xg_basis unavailable keeps its named
+    # unavailable reason parser-side while the boundary
+    # quarantines beside the stated figure.
     _flagged = any(obj.get(flag) for flag in (
         "identity_flag", "source_flag", "matches_flag",
         "conflict", "xg_conflict", "flag", "note"))
