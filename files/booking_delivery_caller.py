@@ -2,18 +2,20 @@
 
 Board priority task, 29 Dec 2026. One caller ties the daily flow
 to the Oracle native caller, the existing GOAT booking seam and
-the delivery receipt report, under Peter's hard gate: no booking,
-board or delivery without AI Mode enrichment readiness for every
-acquired fixture.
+the delivery receipt report, under Peter's proceed-with-gaps
+rule: enrichment must run, census bound, gaps named.
 
 Rules enforced here, in one place:
 
-- AI Mode enrichment readiness refuses with named reasons until
-  every acquired fixture and every missing field is answered or
-  unavailable verbatim, validated, ingested, joined,
-  reader-stamped and consumed, with pending zero and no expired
-  or rejected work. A missing, stale or wrong-generation census
-  refuses; no degraded proceed.
+- AI Mode enrichment readiness follows Peter 29 Dec 2026
+  proceed-with-gaps rule: enrichment must have run and the census
+  must be bound to board date, generation and every acquired
+  fixture, with counts reconciled and every gap named. Pending,
+  quarantined, expired, rejected, unavailable or consumed-zero
+  fields alone do not refuse; they print Not publicly available,
+  weight zero, never invented, and no pending-zero or consumed
+  claim is made beyond reader proof. A missing, unbound, stale,
+  wrong-generation or unreconciled census refuses.
 - Oracle native entries and GOAT entries book once per distinct
   leg set. Identical sets alias to the first code and never mint a
   second code. Before any mint the whole journal is scanned for
@@ -242,11 +244,12 @@ def _check_owner_job(run_dir, census, board_date, generation_id,
             covered.add(event_id.strip())
         state = task.get("state")
         if state not in ("consumed", "unavailable_named"):
-            key = state if state in (
-                "pending", "queued", "running", "answered",
-                "accepted", "joined", "expired", "rejected",
-                "failed") else "unknown"
-            other_states[key] = other_states.get(key, 0) + 1
+            if state not in (
+                    "pending", "queued", "running", "answered",
+                    "accepted", "joined", "expired", "rejected",
+                    "failed", "quarantined"):
+                other_states["unknown"] = other_states.get(
+                    "unknown", 0) + 1
             continue
         if state == "unavailable_named":
             unavailable += 1
@@ -271,12 +274,9 @@ def _check_owner_job(run_dir, census, board_date, generation_id,
             if not isinstance(answer, str) or not answer.strip():
                 missing_answers += 1
     if other_states:
-        summary = ", ".join(
-            "%s=%d" % (key, other_states[key])
-            for key in sorted(other_states))
         reasons.append(
-            "AI Mode owner job holds non-terminal tasks (%s); every task "
-            "must be consumed or unavailable_named" % summary)
+            "AI Mode owner job holds %d task(s) in an unknown state; "
+            "gaps must be named states" % other_states["unknown"])
     if bad_unavailable:
         reasons.append(
             "AI Mode owner job has %d unavailable_named task(s) with no "
@@ -293,8 +293,16 @@ def _check_owner_job(run_dir, census, board_date, generation_id,
             "answer in aimode_owner_answers.json; every consumed field "
             "needs its verbatim answer" % missing_answers)
     census_consumed = _count(census, "consumed")
+    if census_consumed is None:
+        census_consumed = _count(
+            census, "owner_applied_joined_reader_stamp_consumed")
     census_unavailable = _count(census, "unavailable")
+    if census_unavailable is None:
+        census_unavailable = _count(
+            census, "unavailable_terminal_named_gap")
     census_queried = _count(census, "queried")
+    if census_queried is None:
+        census_queried = _count(census, "bundle_universe_fields")
     if census_consumed is not None and consumed != census_consumed:
         reasons.append(
             "AI Mode owner job consumed task count (%d) does not match "
@@ -315,9 +323,8 @@ def enrichment_readiness(run_dir, board_date=None, generation_id=None,
     """Readiness proof for booking, board and delivery.
 
     Reads aimode_enrichment_census.json, and the owner job and
-    answers files when present, directly as data. Never imports
-    unlanded owner modules and never degrades: every acquired
-    fixture must be covered and every counter must reconcile.
+    answers files when present, directly as data. Proceeds with
+    named gaps only when the census is bound and reconciled.
     """
     reasons = []
     base = str(run_dir or "")
@@ -364,89 +371,112 @@ def enrichment_readiness(run_dir, board_date=None, generation_id=None,
         reasons.append(
             "AI Mode enrichment census generation does not match the "
             "current board generation %s" % generation_id)
-    names = ("queried", "answered", "accepted", "joined", "consumed",
-             "pending", "unavailable", "expired")
-    for name in names:
-        if not _is_nonneg_int(census.get(name)):
+    # Proceed-with-gaps census bound (Peter 29 Dec 2026). Canonical
+    # fields, with legacy queried/unavailable aliases. Defaults are
+    # zero only for gap buckets; accepted and universe are required.
+    def pick(*keys, default=None):
+        for key in keys:
+            if key in census and census.get(key) is not None:
+                return census.get(key)
+        return default
+    raw = {
+        "universe": pick("bundle_universe_fields", "queried"),
+        "answered": pick("answered", default=0),
+        "accepted": pick("accepted"),
+        "joined": pick("joined", default=0),
+        "consumed": pick("consumed",
+                         "owner_applied_joined_reader_stamp_consumed",
+                         default=0),
+        "pending": pick("pending", default=0),
+        "unavailable": pick("unavailable",
+                            "unavailable_terminal_named_gap", default=0),
+        "quarantined": pick("quarantined",
+                            "quarantined_excluded_named_gap", default=0),
+        "expired": pick("expired", default=0),
+        "rejected": pick("rejected", default=0),
+        "reader_stamped": pick("reader_stamped", default=0),
+        "reader_consumed": pick("reader_consumed", default=0),
+    }
+    for name, value in raw.items():
+        if not _is_nonneg_int(value):
             reasons.append(
                 "AI Mode enrichment census %s is not a non-negative "
                 "count" % name)
-    rejected = census.get("rejected")
-    if rejected is not None and not _is_nonneg_int(rejected):
+    counts.update(raw)
+    counts["queried"] = raw["universe"]
+    if census.get("enrichment_run_completed") is not True:
         reasons.append(
-            "AI Mode enrichment census rejected is not a non-negative "
-            "count")
-    counts.update({name: census.get(name) for name in names})
-    counts["rejected"] = rejected
-    for key in ("reader_stamped", "reader_consumed"):
-        if key in census:
-            counts[key] = census.get(key)
-    queried = _count(census, "queried")
-    answered = _count(census, "answered")
-    accepted = _count(census, "accepted")
-    joined = _count(census, "joined")
-    consumed = _count(census, "consumed")
-    pending = _count(census, "pending")
-    unavailable = _count(census, "unavailable")
-    expired = _count(census, "expired")
-    if queried is not None and queried <= 0:
+            "AI Mode enrichment run completion is not proven "
+            "(enrichment_run_completed must be true); booking and "
+            "delivery refused")
+    if not isinstance(census.get("board_date"), str) \
+            or not census.get("board_date").strip():
+        reasons.append("AI Mode enrichment census is not bound to a "
+                       "board_date")
+    if not isinstance(census.get("generation_id"), str) \
+            or not census.get("generation_id").strip():
+        reasons.append("AI Mode enrichment census is not bound to a "
+                       "generation_id")
+    vals = {k: (v if _is_nonneg_int(v) else None)
+            for k, v in raw.items()}
+    universe, accepted = vals["universe"], vals["accepted"]
+    gap_total = None
+    if universe is not None and universe <= 0:
         reasons.append(
-            "AI Mode enrichment census recorded zero queried fields; "
-            "every acquired fixture needs its answered or unavailable "
-            "queries")
-    if pending is not None and pending != 0:
-        reasons.append(
-            "AI Mode enrichment census holds %d pending fields; pending "
-            "must be zero before booking or delivery" % pending)
-    if expired is not None and expired != 0:
-        reasons.append(
-            "AI Mode enrichment census holds %d expired fields; expired "
-            "work must be zero before booking or delivery" % expired)
-    if _is_nonneg_int(rejected) and rejected != 0:
-        reasons.append(
-            "AI Mode enrichment census holds %d rejected answers; every "
-            "answer must validate cleanly" % rejected)
-    if answered is not None and accepted is not None \
-            and accepted != answered:
-        reasons.append(
-            "AI Mode enrichment accepted (%d) does not equal answered "
-            "(%d); validation gap refused" % (accepted, answered))
-    if answered is not None and joined is not None and joined != answered:
-        reasons.append(
-            "AI Mode enrichment joined (%d) does not equal answered "
-            "(%d); ingestion gap refused" % (joined, answered))
-    if answered is not None and consumed is not None \
-            and consumed != answered:
-        reasons.append(
-            "AI Mode enrichment consumed (%d) does not equal answered "
-            "(%d); every answered field must be validated, ingested, "
-            "joined and consumed" % (consumed, answered))
-    if queried is not None and consumed is not None \
-            and unavailable is not None \
-            and consumed + unavailable != queried:
-        reasons.append(
-            "AI Mode enrichment consumed plus unavailable (%d) does not "
-            "equal queried (%d); every query must be consumed or "
-            "unavailable verbatim" % (consumed + unavailable, queried))
-    stamped = census.get("reader_stamped")
-    if not _is_nonneg_int(stamped):
-        reasons.append(
-            "AI Mode enrichment census carries no reader stamp proof "
-            "(reader_stamped); every consumed field must be "
-            "reader-stamped")
-    elif consumed is not None and stamped != consumed:
-        reasons.append(
-            "AI Mode enrichment census reader_stamped (%d) does not "
-            "prove the reader consumed every consumed field (%d)"
-            % (stamped, consumed))
-    if "reader_consumed" in census \
-            and census.get("reader_consumed") is not None:
-        value = census.get("reader_consumed")
-        if not _is_nonneg_int(value) or (
-                consumed is not None and value != consumed):
+            "AI Mode enrichment census recorded zero universe fields; "
+            "enrichment run is not proven")
+    if None not in (universe, accepted, vals["unavailable"],
+                    vals["quarantined"], vals["pending"],
+                    vals["expired"], vals["rejected"]):
+        reconciled = (accepted + vals["unavailable"]
+                      + vals["quarantined"] + vals["pending"]
+                      + vals["expired"] + vals["rejected"])
+        gap_total = universe - accepted
+        if reconciled != universe:
             reasons.append(
-                "AI Mode enrichment census reader_consumed does not "
-                "prove the reader consumed every consumed field")
+                "AI Mode enrichment census counts do not reconcile: "
+                "accepted+unavailable+quarantined+pending+expired+"
+                "rejected (%d) != universe (%d)"
+                % (reconciled, universe))
+    # Impossible funnel claims refuse; shortfalls are named gaps.
+    for lower, upper in (("accepted", "answered"),
+                         ("joined", "accepted"),
+                         ("consumed", "joined"),
+                         ("reader_stamped", "consumed"),
+                         ("reader_consumed", "reader_stamped")):
+        if vals[lower] is not None and vals[upper] is not None \
+                and vals[lower] > vals[upper] \
+                and not (lower == "accepted" and vals["answered"] == 0
+                         and "answered" not in census):
+            reasons.append(
+                "AI Mode enrichment %s (%d) exceeds %s (%d); "
+                "impossible consumption claim refused"
+                % (lower, vals[lower], upper, vals[upper]))
+    if gap_total is not None and gap_total > 0:
+        named = census.get("named_gap_count")
+        if census.get("gaps_named") is not True and named != gap_total:
+            reasons.append(
+                "AI Mode enrichment census holds %d gap field(s) "
+                "without named-gap proof (gaps_named or "
+                "named_gap_count); gaps must be named, printed Not "
+                "publicly available and weighted zero" % gap_total)
+    report["proceed_with_gaps"] = True
+    report["gaps"] = {
+        "total": gap_total,
+        "unavailable": vals["unavailable"],
+        "quarantined": vals["quarantined"],
+        "pending": vals["pending"],
+        "expired": vals["expired"],
+        "rejected": vals["rejected"],
+        "label": "Not publicly available",
+        "weight": 0,
+    }
+    report["consumed_claim"] = min(
+        vals["consumed"] or 0, vals["reader_stamped"] or 0,
+        vals["reader_consumed"] or 0) \
+        if "reader_consumed" in census else min(
+            vals["consumed"] or 0, vals["reader_stamped"] or 0)
+    report["pending_zero_claim"] = vals["pending"] == 0
     covered = _fixture_ids_from_census(census)
     _check_owner_job(base, census, board_date, generation_id, reasons,
                      covered)
@@ -458,6 +488,10 @@ def enrichment_readiness(run_dir, board_date=None, generation_id=None,
         reasons.append(
             "AI Mode enrichment coverage is missing acquired fixture(s): "
             "%s" % ", ".join(missing))
+    if not required and not covered:
+        reasons.append(
+            "AI Mode enrichment census is not bound to any acquired "
+            "fixture ids")
     report["ready"] = not reasons
     return report
 
