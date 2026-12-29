@@ -13,7 +13,7 @@ const board = (over = {}) => boardFromCodes(
 
 test('inherited enumerable flood refuses by name, fast', () => {
   const proto = {};
-  for (let i = 0; i < 200000; i++) proto['inh_' + i] = 'TEST20';
+  for (let i = 0; i < 200000; i++) proto['inh_' + i] = 'TEST20'; // rule-map: D26 effect=eligibility
   const codes = Object.create(proto);
   codes.steady_5 = 'ABC123';
   const start = Date.now();

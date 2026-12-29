@@ -571,3 +571,69 @@ Artefact field (D23): S1 to S6 replay records showing the old violation failing 
 Status: in progress, S1 is lane 232. Owner: Lanes 231 to 237 by solution, coordinator owns fidelity whole.
 
 Superseded by: none. Supersedes: none.
+
+## D24
+
+Summary (non-authoritative): Free Trial: signup, next day 3 odds code once ever on signed-in dashboard, expires after 24 hours
+
+> [D24 exact] "Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: b54308acbde37658be09ec2df9307b05a3697c3e739cf676cf654a3796e4ffe1
+
+Scope (non-authoritative summary): Free Trial reveal rules in product and app surfaces: signup day no reveal, next day one 3 odds code once ever to a trial user who never received it, signed-in dashboard only, 24 hour expiry. Reveal eligibility and delivery timing follow the quote.
+
+Artefact field (D24): Free Trial reveal record and dashboard trial state
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D25
+
+Summary (non-authoritative): Three Odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code
+
+> [D25 exact] "Three-odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: bbbc8a5d56c5128e937d620884e0415bbd90d4e19192cb048855230c91cdaab3
+
+Scope (non-authoritative summary): Three Odds and Enhanced population in the adopted 51: lawful pool only, thin pool ships short, never padded, identical leg sets alias one booking code. Population eligibility and booking alias follow the quote.
+
+Artefact field (D25): slips.json three_odds and enhanced legs, population trace and booking code alias
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D26
+
+Summary (non-authoritative): No real-looking fixture codes in tests, synthetic codes only
+
+> [D26 exact] "No real-looking fixture codes in tests, synthetic codes only."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: 6f2dcee7f8dd4fe06d758d3f732b40badd9cdee8c7f78534deaa420238d71779
+
+Scope (non-authoritative summary): Test fixtures and fixture-code scanner: synthetic TEST codes only, real-looking booking codes in fixtures are refused by the scanner, named category identifiers exempted only by name. Scanner eligibility follows the quote.
+
+Artefact field (D26): app fixture-code scan result over test fixtures
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
