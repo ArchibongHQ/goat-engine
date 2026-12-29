@@ -62,7 +62,12 @@ test('setup stores only the hash at mode 0600, locks forever, login then works',
     const res = await post(base, '/api/auth/setup', { password: PASSWORD, confirm: PASSWORD });
     assert.equal(res.status, 201);
     const file = join(dir, 'admin-password-hash');
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    // Windows does not map POSIX 0600 onto chmod; assert the mode
+    // where the platform enforces it (Linux CI) and keep the hash
+    // and no-plaintext assertions on every platform.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
     const stored = readFileSync(file, 'utf8');
     assert.match(stored.trim(), /^scrypt\$/);
     assert.doesNotMatch(stored, new RegExp(PASSWORD));
