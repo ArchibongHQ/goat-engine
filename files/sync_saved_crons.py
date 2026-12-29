@@ -31,7 +31,8 @@ only when kind, time, timezone, interval and anchor all match.
 The nested schedule block is read whole, past blank and comment
 lines and at any indent, so no stated time is truncated away.
 The main pipeline body must carry
-every required step in order (endpoint re-attach, enrichment
+every required step in order (corrected AI Mode gate wording,
+endpoint re-attach, enrichment
 refresh, story slim, preflight-story, batch split, merge,
 Arbiter producer, endpoint unavailable-reasons producer,
 endpoint census, engine self-check,
@@ -39,6 +40,9 @@ validation gate,
 suite gate, booking, Telegram and WhatsApp delivery, Feeling
 Lucky guard); a repo body that drops
 a step the saved body carries is refused, never synced over it.
+A repo main-pipeline file carrying a real chat or device UUID is
+refused as contamination: delivery routing lives only in the
+saved frontmatter this sync preserves, never in the repo body.
 Dry-run by default; --apply writes atomically, then re-reads the
 saved file and proves frontmatter, enabled state, schedule and
 body hash read back exactly before reporting success.
@@ -548,6 +552,17 @@ def _sha(text):
 # body has them, because summary prose mentions later steps early.
 MAIN_PIPELINE_PREFIX = "daily-oracle-pipeline__"
 REQUIRED_MAIN_STEPS = (
+    # Corrected gate (Peter, 29 Dec 2026): enrichment runs for
+    # every acquired fixture, then analysis proceeds with the
+    # acquired data and gaps named. The superseded pending-zero
+    # hard gate wording must not return to the repo body.
+    ("aimode_corrected_gate",
+     ("CORRECTED GATE",
+      "enrichment must run for every acquired fixture",
+      "analysis proceeds with whatever data was acquired",
+      "Not publicly available at weight zero",
+      "named gaps, not blockers",
+      "Never claim pending zero or consumed")),
     # Re-attach runs after the last producer and before analysis,
     # so late producer records reach the bucket the reader marks.
     ("endpoint_reattach",
@@ -616,6 +631,22 @@ def required_step_order_errors(name, body):
     return errors
 
 
+# Real chat or device UUIDs in the repo main-pipeline file are
+# contamination copied from a saved job. Placeholders such as
+# <chat_id> and saved-chat are not identities and stay lawful.
+_CHAT_ID_CONTAMINATION = re.compile(
+    r"(?:chat_id|device_id)[\"']?\s*[:=]\s*[\"']?"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def chat_id_contamination(name, text):
+    """True when the repo main body carries a real chat/device UUID."""
+    if not name.startswith(MAIN_PIPELINE_PREFIX) or text is None:
+        return False
+    return bool(_CHAT_ID_CONTAMINATION.search(text))
+
+
 def _identity_mismatch(repo_fm, saved_fm):
     for field in ("name", "id"):
         repo_val, saved_val = _field(repo_fm, field), _field(
@@ -648,7 +679,10 @@ def plan_sync(repo_crons, saved_crons, today=None):
             row = {"section": section, "name": name,
                    "repo_path": repo_path, "saved_path": saved_path}
             with open(repo_path, encoding="utf-8") as fh:
-                repo_fm, repo_body = _split(fh.read())
+                repo_text = fh.read()
+            repo_fm, repo_body = _split(repo_text)
+            row["repo_chat_id_contamination"] = \
+                chat_id_contamination(name, repo_text)
             if repo_body is not None:
                 row["repo_body_sha256"] = _sha(repo_body)
                 row["repo_enabled"] = _field(repo_fm, "enabled")
@@ -669,6 +703,12 @@ def plan_sync(repo_crons, saved_crons, today=None):
             elif row["repo_noncanonical_keys"]:
                 row["action"] = \
                     "refuse-noncanonical-frontmatter-repo"
+            elif row["repo_chat_id_contamination"]:
+                # Delivery routing is preserved from the saved
+                # frontmatter; a real chat or device UUID in the
+                # repo file is copied saved state, never source.
+                row["action"] = \
+                    "refuse-chat-id-contamination-repo"
             elif not os.path.isfile(saved_path):
                 row["action"] = (
                     "accepted-repo-only"
