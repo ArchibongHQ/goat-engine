@@ -1960,6 +1960,16 @@ def canonical_xg_names(rec):
     elif kinds[0] == "unavailable":
         mapped["metric_kind"] = None
         unavailable = True
+    elif kinds[0] == "goals_estimate" and not reasons and all(
+            mapped[field] is None for field in (
+                "xg_for", "xg_against", "xg_for_total",
+                "xg_against_total")):
+        # Lane 6022: null rates and totals under goals_estimate
+        # state measured expected goals are unavailable. Keep
+        # the stated kind for audit. A stated figure still goes
+        # to the validator and quarantines under its own name.
+        mapped["metric_kind"] = "goals_estimate"
+        unavailable = True
     elif kinds[0] in ("measured_xg", "goals_estimate"):
         mapped["metric_kind"] = kinds[0]
     else:
@@ -2022,6 +2032,7 @@ _SAFE_REASON_CODES = frozenset({
     "season_missing", "season_mismatch",
     "sample_size_missing", "sample_size_below_3",
     "sample_size_implausible", "goals_estimate_not_measured_xg",
+    "explicit_unavailable:goals_estimate_no_measured_xg",
     "as_of_missing", "as_of_after_kickoff", "as_of_stale",
     "contradicts_reference_xg_for",
     "contradicts_reference_xg_against",
@@ -2313,6 +2324,11 @@ def validated_xg_record(record, expected_team, kickoff=None,
     mapped, map_reasons, unavailable = canonical_xg_names(rec)
     reasons.extend(map_reasons)
     if unavailable:
+        if mapped.get("metric_kind") == "goals_estimate":
+            if reasons:
+                return None, sorted(set(str(r) for r in reasons))
+            return None, [
+                "explicit_unavailable:goals_estimate_no_measured_xg"]
         return None, sorted(set(
             str(r) for r in reasons + ["basis_unavailable_named"]))
     candidate = {
@@ -3621,6 +3637,77 @@ def _nested_value(value):
     return value
 
 
+_UNKNOWN_REFEREE_NAMES = {
+    "", "unknown", "none", "n a", "na", "tbc", "tbd",
+    "not announced", "not publicly announced",
+    "referee unknown", "referee not announced",
+    "referee not publicly announced"}
+
+
+def _known_referee_name(value):
+    """A stated referee name, or None for an unknown placeholder."""
+    value = _nested_value(value)
+    if isinstance(value, dict):
+        for key in ("name", "referee", "referee_livescore",
+                    "referee_gismo", "value"):
+            name = _known_referee_name(value.get(key))
+            if name:
+                return name
+        return None
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.strip().split())
+    folded = " ".join(re.sub(r"[^a-z0-9 ]", " ", name.lower()).split())
+    return name if folded not in _UNKNOWN_REFEREE_NAMES else None
+
+
+def _injuries_present(value) -> bool:
+    """True only for stated injuries data, never for unknown.
+
+    Lane 6022: unknown, an unknown status, unknown sides and
+    empty side lists are missing data. They queue the shared
+    query. Explicit none reported, a found or listed status, a
+    named player list, or both sides stated counts as present.
+    """
+    value = _nested_value(value)
+    if isinstance(value, str):
+        folded = " ".join(
+            re.sub(r"[^a-z0-9 ]", " ", value.lower()).split())
+        return folded not in {
+            "", "unknown", "none", "n a", "na", "tbc", "tbd",
+            "not announced", "not publicly announced",
+            "injuries unknown"}
+    if isinstance(value, (list, tuple)):
+        return bool(value) and all(
+            _injuries_present(item) if isinstance(item, str)
+            else item not in (None, "", [], {})
+            for item in value)
+    if not isinstance(value, dict) or not value:
+        return False
+    status = str(value.get("status") or "").strip().lower()
+    if status in ("found", "listed", "none_reported"):
+        return True
+    if status == "unknown":
+        return False
+    if "home" in value or "away" in value:
+        return (_injuries_present(value.get("home"))
+                and _injuries_present(value.get("away")))
+    if "home_injuries" in value or "away_injuries" in value:
+        sides = []
+        for side in ("home", "away"):
+            side_status = str(
+                value.get(side + "_status") or "").strip().lower()
+            players = value.get(side + "_injuries")
+            sides.append(
+                side_status in ("found", "listed", "none_reported")
+                or _injuries_present(players))
+        return all(sides)
+    if "players" in value:
+        return _injuries_present(value.get("players"))
+    return any(item not in (None, "", [], {})
+               for item in value.values())
+
+
 def referee_injuries_gap(event) -> dict:
     """Referee, card average or injuries missing from acquired data.
 
@@ -3628,26 +3715,38 @@ def referee_injuries_gap(event) -> dict:
     with no average, or a zero average placeholder, queued zero
     times before because this check read name and injuries only.
     Unknown average stays unknown and queues the shared query.
+    Lane 6022: unknown referee names, an average with no name,
+    and unknown injuries also queue. A numeric string average
+    counts present here, matching gap detection.
     """
     event = event if isinstance(event, dict) else {}
     enrichment = event.get("enrichment") or {}
     inner = enrichment.get("enrichment") or {} if isinstance(
         enrichment, dict) else {}
-    referee = event.get("referee")
-    if not referee and isinstance(inner, dict):
-        block = inner.get("referee") or {}
-        if isinstance(block, dict):
-            referee = (_nested_value(block.get("referee")) or
-                       _nested_value(block.get("referee_livescore")) or
-                       _nested_value(block.get("referee_gismo")))
+    referee = None
+    for cand in (event.get("referee"),
+                 inner.get("referee") if isinstance(inner, dict)
+                 else None,
+                 enrichment.get("referee")
+                 if isinstance(enrichment, dict) else None):
+        referee = _known_referee_name(cand)
+        if referee:
+            break
     def _avg_from(block):
         if not isinstance(block, dict):
             return None
         for key in ("cards_per_match", "cards_avg", "avg_cards",
                     "avgYellowCards"):
             value = _nested_value(block.get(key))
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, str):
+                try:
+                    value = float(value.strip())
+                except ValueError:
+                    continue
             if (isinstance(value, (int, float))
-                    and not isinstance(value, bool) and value > 0):
+                    and 0 < value < float("inf")):
                 return value
         return None
     card_avg = _avg_from(event.get("referee"))
@@ -3658,10 +3757,10 @@ def referee_injuries_gap(event) -> dict:
         if isinstance(prep, dict):
             card_avg = _avg_from(prep.get("referee_avg"))
     injuries = event.get("injuries")
-    if injuries in (None, "", [], {}):
-        injuries = enrichment.get("injuries") if isinstance(
-            enrichment, dict) else None
-    if injuries in (None, "", [], {}):
+    if not _injuries_present(injuries) and isinstance(
+            enrichment, dict):
+        injuries = enrichment.get("injuries")
+    if not _injuries_present(injuries):
         stats = event.get("stats") or {}
         injuries = stats.get("stats_season_injuries") if isinstance(
             stats, dict) else None
@@ -3670,7 +3769,7 @@ def referee_injuries_gap(event) -> dict:
         reasons.append("referee_missing")
     if card_avg is None:
         reasons.append("referee_card_avg_missing")
-    if injuries in (None, "", [], {}):
+    if not _injuries_present(injuries):
         reasons.append("injuries_missing")
     return {"gap": bool(reasons), "severity": len(reasons),
             "reasons": reasons}

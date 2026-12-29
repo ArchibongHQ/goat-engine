@@ -62,7 +62,7 @@ QUERY_TEMPLATE = (
     " in source_urls, and no other addresses. "
     "Use expected goals figures only, never goals scored. "
     "If only goals figures exist, set metric_kind to "
-    "\"goals_estimate\" and the rates to null. "
+    "\"goals_estimate\" and the rates and totals to null. "
     "If no expected goals data exists for this team, set "
     "metric_kind to \"unavailable\" and the rates to null. "
     "Do not estimate."
@@ -297,6 +297,26 @@ def parse_answer(text, expected_team):
     # stated basis stays legacy: no proof is invented here, and
     # the boundary names it metric_kind_missing downstream.
     basis_kind = basis_kinds[0] if len(set(basis_kinds)) == 1 else None
+    named = obj.get("team") or ""
+    # Lane 6022: the template invites goals_estimate with null
+    # rates and totals when only goals figures exist. That answer
+    # states measured expected goals are unavailable. It closes
+    # as explicit unavailable, never as a quarantine, and never
+    # as a goals figure relabelled measured. A stated rate or
+    # total, a wrong team, or an identity flag still quarantines.
+    _rate_total_fields = (
+        "xg_for_per_match", "xgf_per_match", "xg_for", "xgf",
+        "xg_against_per_match", "xga_per_match", "xg_against",
+        "xga", "xg_for_total", "xgf_total", "total_xg_for",
+        "xg_for_season_total", "xg_against_total", "xga_total",
+        "total_xg_against", "xg_against_season_total")
+    if basis_kind == "goals_estimate" and _same_team(
+            expected_team, named) and all(
+                obj.get(field) is None
+                for field in _rate_total_fields):
+        return None, ["unavailable: goals_estimate states no "
+                      "measured expected goals data exists for "
+                      "this team"]
     if len(set(basis_kinds)) > 1:
         reasons.append("xg_name_conflict: basis fields state "
                        "different metric kinds; never first-wins")
@@ -308,7 +328,6 @@ def parse_answer(text, expected_team):
         reasons.append("metric_kind_mismatch: xg_basis is not "
                        "expected_goals or any recognised measured "
                        "spelling; goals figures never enter as xG")
-    named = obj.get("team") or ""
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
                        % (named, expected_team))
