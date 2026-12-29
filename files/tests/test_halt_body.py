@@ -1,9 +1,13 @@
 """Tests for the halt body design: disabled by default, rehearsal codes zero.
 
-The guard must never allow a shipping job in this slice. Disabled is the
-default and refuses. Rehearsal reports what the landed checker would do
-and still refuses, codes zero. Enforce and every unknown mode refuse and
-name the Peter gates. No cron body carries the prefix yet.
+Peter approved the checker contract on 29 Dec 2026: Peter-only lift
+authority, rehearsal first refusing codes zero, enforce only after a
+clean rehearsal and board proof. The guard must never allow a shipping
+job in this slice. Disabled is the default and refuses. Rehearsal
+reports what the landed checker would do and still refuses, codes
+zero. Enforce and every unknown mode refuse and name what is still
+missing: clean rehearsal, board proof, and Peter exact lift words.
+No cron body carries the prefix yet.
 """
 import json
 import os
@@ -75,16 +79,34 @@ class HaltBodyTests(unittest.TestCase):
         self.assertIn("would refuse", str(ctx.exception))
         self.assertIn("codes=0", str(ctx.exception))
 
-    def test_enforce_and_unknown_modes_name_peter_gates(self):
+    def test_approved_contract_values_are_filled_except_lift_words(self):
+        contract = halt_body.APPROVED_CONTRACT
+        self.assertEqual(contract["approved_by"], "Peter Archibong")
+        self.assertEqual(contract["approved_at_wat"],
+                         "2026-12-29 10:44 Africa/Lagos")
+        self.assertEqual(contract["approval_words"],
+                         "Approve all recommended Peter gates")
+        self.assertEqual(contract["checker_contract"], "approved")
+        self.assertEqual(contract["lift_authority"], "Peter only")
+        self.assertTrue(contract["exact_lift_words_required"])
+        # Approval lifts nothing, so no lift words exist yet. The
+        # approval words above must never stand in for lift words.
+        self.assertIsNone(contract["exact_lift_words"])
+        self.assertTrue(contract["rehearsal_first"])
+        self.assertEqual(contract["enforce_requires"],
+                         ("clean rehearsal", "board proof",
+                          "exact lift words from Peter"))
+
+    def test_enforce_and_unknown_modes_name_missing_prerequisites(self):
         for mode in ("enforce", "lift", "on", "", None, 1, True):
             with self.assertRaises(halt_body.HaltBodyRefusal) as ctx:
                 halt_body.guard(JOB, mode=mode,
                                 record_path=valid_record_path(self),
                                 now=NOW, env=ENV)
             text = str(ctx.exception)
-            for gate in ("checker contract", "lift authority",
-                         "exact lift words"):
-                self.assertIn(gate, text)
+            for missing in ("clean rehearsal", "board proof",
+                            "exact lift words from Peter"):
+                self.assertIn(missing, text)
             self.assertIn("codes=0", text)
 
     def test_unknown_job_refuses_in_every_mode(self):
@@ -98,6 +120,7 @@ class HaltBodyTests(unittest.TestCase):
         prefix = halt_body.render_body_prefix(JOB)
         self.assertIn("halt_body.py", prefix)
         self.assertIn(f"--job {JOB}", prefix)
+        self.assertIn("--mode rehearsal", prefix)
         self.assertIn("codes=0", prefix)
         self.assertIn("stop", prefix.lower())
         for word in ("book", "deliver", "send"):
