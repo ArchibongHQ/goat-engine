@@ -322,9 +322,9 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       booking_notes[-1])
         note = manifest["notes"][-1]
         self.assertIn("arbiter_signed_final_proof.py", note)
-        self.assertIn("56 core plus 365 import closure equals 421",
+        self.assertIn("57 core plus 365 import closure equals 422",
                       note)
-        self.assertEqual(len(manifest["modules"]), 56)
+        self.assertEqual(len(manifest["modules"]), 57)
         self.assertEqual(len(manifest["import_closure"]), 365)
 
 
