@@ -68,9 +68,13 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # one-request-per-fixture bundle, and the Oracle native chosen
         # population slot added oracle_native_chosen.py beside it, so
         # the recount is 363 closure and 417 unique. Featured12 slot added featured12_builder.py, recount 364 closure and 418 unique.
-        self.assertEqual(len(closure), 364)
+        # Scoring PR 1182 manifest omission prep added
+        # historical_scoring_guard.py, imported at top level by core
+        # morning_scoring.py, recount 365 closure and 419 unique.
+        self.assertEqual(len(closure), 365)
+        self.assertIn("historical_scoring_guard.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 418)
+        self.assertEqual(len(set(core + closure)), 419)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
