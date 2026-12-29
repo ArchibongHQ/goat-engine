@@ -51,7 +51,6 @@ def leg(eid, odds, c_hat, p_model=None, **extra):
         "league": "Test League",
         "kickoff_wat": "20:00",
     }
-    # rule-map: D25 effect=eligibility
     row.update(extra)
     return row
 
@@ -110,7 +109,6 @@ class PopulationSearchTests(unittest.TestCase):
             self.assertAlmostEqual(result["product"], 3.60, places=6,
                                    msg=name)
             self.assertEqual(
-                # rule-map: D25 effect=eligibility
                 result["rejected"].get("duplicate_fixture"), 1, name)
 
     def test_joint_floor_qualifying_combo_beats_higher_c_hat_weak(self):
@@ -149,7 +147,6 @@ class PopulationSearchTests(unittest.TestCase):
                                 "never padded" in f
                                 for f in result["failed_tests"]),
                             (name, result["failed_tests"]))
-            # rule-map: D25 effect=eligibility
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertFalse(feasible, (name, proof))
@@ -160,15 +157,12 @@ class PopulationSearchTests(unittest.TestCase):
         thin_pool = [leg("clean1", 1.45, 72.0),
                      leg("clean2", 1.45, 72.0),
                      leg("thin", 1.50, 99.0, thin_data=True),
-                     # rule-map: D25 effect=eligibility
                      leg("gate", 1.60, 99.0, slip_eligible=False)]
         for name in BAND_CATEGORIES:
             result = opt.optimize(thin_pool, CATS[name]["build"])
             self.assertFalse(result["book"], name)
             self.assertEqual(result["legs"], [], name)
-            # rule-map: D25 effect=eligibility
             self.assertEqual(result["rejected"].get("thin_data"), 1, name)
-            # rule-map: D25 effect=eligibility
             self.assertEqual(result["rejected"].get("gate_blocked"), 1, name)
             self.assertNotIn(
                 "thin", {row["eventId"] for row in result["would_be"]},
@@ -180,12 +174,9 @@ class PopulationSearchTests(unittest.TestCase):
                     for i, price in enumerate(odds)]
         proof = sb._tier1_pool_proof(
             admitted, {}, {},
-            # rule-map: D25 effect=eligibility
             {"product_floor": 3.0, "cap": 5,
-             # rule-map: D25 effect=eligibility
              "optimizer": {"min_legs": 2}},
             qualified=3, parity_checked=True)
-        # rule-map: D25 effect=eligibility
         self.assertEqual(proof["max_reachable_combined_odds"], 2.268)
         reason = ("3 qualified leg(s) but 0 shipped: no slip: book "
                   "test failed: band unreachable: no clean 2 to 5 "
@@ -199,7 +190,6 @@ class PopulationSearchTests(unittest.TestCase):
             self.assertIsNotNone(warning, name)
             self.assertIn("3 qualified", warning, name)
             self.assertIn("3 admitted", warning, name)
-            # rule-map: D25 effect=eligibility
             self.assertIn("0 excluded", warning, name)
             self.assertIn("2.268", warning, name)
 
@@ -217,7 +207,6 @@ class FeasibilityMirrorTests(unittest.TestCase):
     def test_no_2_10_cap_for_both_categories(self):
         raw = [raw_leg("a", 2.30), raw_leg("b", 1.50)]
         for name in BAND_CATEGORIES:
-            # rule-map: D25 effect=eligibility
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertTrue(feasible, (name, proof))
@@ -234,7 +223,6 @@ class FeasibilityMirrorTests(unittest.TestCase):
                raw_leg("Y", 1.50, 80.0, 80.0),
                raw_leg("Z", 1.50, 80.0, 80.0)]
         for name in BAND_CATEGORIES:
-            # rule-map: D25 effect=eligibility
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertTrue(feasible, (name, proof))
@@ -244,7 +232,6 @@ class FeasibilityMirrorTests(unittest.TestCase):
         raw = [raw_leg("X", 1.90, 90.0, 90.0),
                raw_leg("X", 1.70, 90.0, 90.0)]
         for name in BAND_CATEGORIES:
-            # rule-map: D25 effect=eligibility
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertFalse(feasible, (name, proof))
@@ -263,7 +250,6 @@ class FeasibilityMirrorTests(unittest.TestCase):
         for label, raw in (("thin", thin), ("weak", weak),
                            ("fifth", fifth)):
             for name in BAND_CATEGORIES:
-                # rule-map: D25 effect=eligibility
                 feasible, proof = gate._feasibility(
                     name, raw, band_config(name))
                 self.assertFalse(feasible, (label, name, proof))
@@ -289,9 +275,7 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
         self.assertEqual(by_id["e1"]["boost"], 4.0)
         self.assertAlmostEqual(by_id["e1"]["shadow_score"], 77.5,
                                places=2)
-        # rule-map: D25 effect=eligibility
         self.assertFalse(by_id["e1"]["demoted"])
-        # rule-map: D25 effect=eligibility
         self.assertTrue(by_id["e2"]["demoted"])
         self.assertAlmostEqual(by_id["e2"]["shadow_score"], 63.5,
                                places=2)
@@ -301,7 +285,6 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
         self.assertEqual(set(selected), {"e1", "e2", "e3"})
         for eid in selected:
             for field in ("blend", "blend_rank", "shadow_score",
-                          # rule-map: D25 effect=eligibility
                           "boost", "demoted", "btts_implied",
                           "fh_over05_implied", "weather", "lineups",
                           "closing_odds"):
@@ -342,7 +325,6 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
     def test_lawful_pool_sink_parity_for_both_categories(self):
         ranked = [{"eventId": "e1", "ft_over15_odds": 1.20,
                    "goal_verifier": {"evidence_audit":
-                                     # rule-map: D25 effect=eligibility
                                      {"verdict": "NOT_SUPPORTED"}},
                    "c_hat": 80.0, "p_model_pct": 80.0,
                    "p_market_pct": 78.0}]
@@ -376,7 +358,6 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
             self.assertEqual(row["p_implied"], 78.0, name)
             self.assertEqual(row["p_market_pct"], 78.0, name)
             self.assertEqual(row["audit_verdict"],
-                             # rule-map: D25 effect=eligibility
                              "NOT_SUPPORTED", name)
             self.assertEqual(proof_sink.get("admitted_count"), 1, name)
 
@@ -403,10 +384,8 @@ class GateDedupeTests(unittest.TestCase):
                 "market": "M", "specifier": "", "outcome": "Home"}
         blocked = dict(base, board_slip_eligible=False)
         lawful = dict(base, board_slip_eligible=True)
-        # rule-map: D25 effect=eligibility
         self.assertEqual(len(gate._pool_legs([blocked, lawful])), 2)
         audit = dict(base, audit_blocked=True)
-        # rule-map: D25 effect=eligibility
         self.assertEqual(len(gate._pool_legs([audit, lawful])), 2)
 
 
@@ -431,10 +410,8 @@ class ReviewBlockerTests(unittest.TestCase):
                         prod *= r["ft_over15_odds"]
                         joint_ch *= r["c_hat"] / 100.0
                         joint_pm *= r["p_model_pct"] / 100.0
-                    # rule-map: D25 effect=eligibility
                     if not 3.0 <= prod < 4.0:
                         continue
-                    # rule-map: D25 effect=eligibility
                     if size == 5 and min(
                             r["p_model_pct"] for r in combo) < 70.0:
                         continue
@@ -516,7 +493,6 @@ class ReviewBlockerTests(unittest.TestCase):
         raw = [{"eventId": str(i), "odds": 1.45, "p_model_pct": 80.0,
                 "p_model": 80.0, "p_implied": 66.0}
                for i in range(3)]
-        # rule-map: D25 effect=eligibility
         feasible, _proof = gate._three_odds_feasible(raw, {})
         self.assertFalse(feasible)
         # Missing p_model on the fifth leg: confidence must not be
@@ -524,14 +500,12 @@ class ReviewBlockerTests(unittest.TestCase):
         raw = [raw_leg(str(i), 1.25, 80.0, 80.0) for i in range(4)]
         raw.append({"eventId": "e", "odds": 1.25, "c_hat": 80.0,
                     "confidence": 80.0, "p_implied": 77.0})
-        # rule-map: D25 effect=eligibility
         feasible, _proof = gate._three_odds_feasible(raw, {})
         self.assertFalse(feasible)
         # Price gap reads the carried implied probability.
         raw = [{"eventId": str(i), "odds": 1.50, "c_hat": 99.0,
                 "p_model_pct": 99.0, "p_model": 99.0,
                 "p_implied": 50.0} for i in range(3)]
-        # rule-map: D25 effect=eligibility
         feasible, _proof = gate._three_odds_feasible(raw, {})
         self.assertFalse(feasible)
 
@@ -554,11 +528,9 @@ class ReviewBlockerTests(unittest.TestCase):
                 "p_implied": r["p_market_pct"],
                 "p_market_pct": r["p_market_pct"],
             } for r in pool]
-            # rule-map: D25 effect=eligibility
             feasible, _proof = gate._three_odds_feasible(carried, {})
             self.assertEqual(
                 feasible, opt.optimize(pool, {})["book"], pool)
-        # rule-map: D25 effect=eligibility
         frozen = gate.frozen_record(
             "main", 3, {"three_odds": carried,
                         "three_odds_enhanced": carried})
@@ -628,7 +600,6 @@ class ReviewBlockerTests(unittest.TestCase):
         self.assertEqual(chosen["outcome"], "Over 1.5")
         # A guard-blocked signed final still blocks the alternative:
         # downstream never splits the signed pick.
-        # rule-map: D25 effect=eligibility
         blocked = [dict(pool[0], thin_data=True)] + pool[1:]
         result = opt.optimize(blocked, {})
         self.assertFalse(result["book"], result)
@@ -650,7 +621,6 @@ class ReviewBlockerTests(unittest.TestCase):
             pool = []
             for i in range(3):
                 row = leg(str(i), 1.45, 80.0)
-                # rule-map: D25 effect=eligibility
                 row.update(bad)
                 pool.append(row)
             result = opt.optimize(pool, {})
@@ -662,10 +632,8 @@ class ReviewBlockerTests(unittest.TestCase):
                 leg("Y", 1.50, 80.0), leg("Z", 1.50, 80.0)]
         result = opt.optimize(pool, {})
         self.assertTrue(result["book"], result)
-        # rule-map: D25 effect=eligibility
         self.assertEqual(result["rejected"].get("duplicate_fixture"), 1)
         notes = " ".join(result["notes"])
-        # rule-map: D25 effect=eligibility
         self.assertNotIn("guard rejected 1", notes)
         self.assertIn("alternative", notes)
         weak = [leg(str(i), 1.45, 90.0, p_model=50.0)
