@@ -931,12 +931,22 @@ def normalise(v):
                        "goat_coherence_ev_pct"):
             if _field in v:
                 v[_field] = None
+        # Lower-bound and ranking claims leak the same way
+        # (review of 670c1003): the audit restamp stamps lb_chance,
+        # lb_rank_score, lb_sd, lb_shrink_weight, lb_basis and
+        # live_rank_score after suppression, so a suppressed pick
+        # could still rank on a withdrawn claim. Null every one.
+        # lb_ev_presuppression is recorded only from the
+        # pre-restamp value in the suppression block above; a
+        # restamp-created lb_ev is cleared here, never relabelled
+        # as the presuppression value.
+        for _field in ("lb_ev", "lb_chance", "lb_rank_score",
+                       "lb_sd", "lb_shrink_weight", "lb_basis",
+                       "live_rank_score"):
+            v[_field] = None
         v["negative_ev"] = None
         v["ev_basis"] = "suppressed"
         v["edge_basis"] = "suppressed"
-        if v.get("lb_ev") is not None:
-            v.setdefault("lb_ev_presuppression", v["lb_ev"])
-            v["lb_ev"] = None
         if v.get("dc_basis") is not None:
             v["dc_basis"] = (
                 "edge suppressed (%s): no EV or edge claim "
