@@ -291,3 +291,49 @@ test('division pairing leaks no featured renderer proof', () => {
     `const y = class {} / 2;\n${live}`),
   true, 'live after class expression division');
 });
+
+// Class bodies carry declaration and expression brace kinds. The
+// member context must read both, or an async or generator method
+// and a static block lose their keyword context: await and yield
+// read as plain identifiers, the slash reads as division, and the
+// regex body leaks as live code. Each shape below carries the
+// exact call shape inside such a regex and earns nothing.
+test('class-context regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const cases = [
+    [`class A { async m() { await /${shape}/.test(x); } }`,
+      'regex after await in async class method'],
+    [`class A { *m() { yield /${shape}/.test(x); } }`,
+      'regex after yield in generator class method'],
+    [`class A { static { await /${shape}/.test(x); } }`,
+      'regex after await in static block'],
+    [`class A { static async m() { await /${shape}/.test(x); } }`,
+      'regex after await in static async class method'],
+    [`class A { async *m() { yield /${shape}/.test(x); } }`,
+      'regex after yield in async generator class method'],
+    [`const A = class { async m() { await /${shape}/.test(x); } };`,
+      'regex after await in class expression method'],
+    [`class A { n() {} async m() { await /${shape}/.test(x); } }`,
+      'regex after await in second class method'],
+    [`class A { x = 1; async m() { await /${shape}/.test(x); } }`,
+      'regex after await in method after field'],
+    [`switch (x) { case 1: /${shape}/.test(x); }`,
+      'regex in switch case body'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Division inside a class beside the live shape still proves
+  // true, so class context is not simply refusing every slash.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `class A { async m() { const y = x / 2; } }\n${live}`),
+  true, 'live after class method division');
+  assert.equal(parseFeaturedRenderer(
+    `class A { static { const y = x / 2; } }\n${live}`),
+  true, 'live after static block division');
+});
