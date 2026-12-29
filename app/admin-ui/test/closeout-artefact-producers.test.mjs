@@ -290,3 +290,80 @@ test('chats bundle refuses selections it cannot carry whole', () => {
       'chats_bundle_pick_unbound');
   }
 });
+
+test('malformed fixture rows refuse the chats bundle by name', () => {
+  const selection = board.fixtures[0];
+  for (const fixtures of [
+    [selection, null],
+    [selection, 'Arsenal vs Chelsea'],
+    [selection, { ...selection, decision: 'Selection' }],
+    [selection, { ...selection, decision: 'watchlist' }],
+    [selection, { home: 'A', away: 'B' }],
+    'not-a-list',
+  ]) {
+    assert.equal(
+      produceChatsBundle({ ...board, fixtures }).reason,
+      'chats_bundle_fixture_malformed');
+  }
+});
+
+test('malformed slip rows refuse booking receipts by name', () => {
+  for (const broken of [
+    { slips: [...board.slips, null] },
+    { slips: [...board.slips, 'steady_2'] },
+    { board51: [...board.board51, null] },
+    { featured12: { slips: [null] } },
+    { slips: [...board.slips, { code: null }] },
+    { slips: [...board.slips, { status: 'booked', code: null }] },
+    {
+      slips: [...board.slips,
+        { category: 'value_six', status: 'BOOKED', code: null }],
+    },
+    {
+      featured12: {
+        slips: [{ key: 'value_six', status: 'SHORT_SHIPPED', code: null }],
+      },
+    },
+    { slips: 'not-a-list' },
+    { board51: { category: 'steady_2' } },
+    { featured12: 'not-a-list' },
+    { featured12: {} },
+  ]) {
+    assert.equal(
+      produceBookingReceipts({ ...board, ...broken }, reload).reason,
+      'booking_receipts_board_row_malformed');
+  }
+  // A code with no category keeps its named unbound refusal.
+  assert.equal(
+    produceBookingReceipts(
+      { ...board, slips: [...board.slips, { code: 'ABC123' }] },
+      reload).reason,
+    'booking_receipts_board_row_unbound');
+  // An unnamed row with an explicit empty status and no code is
+  // a lawful empty placeholder and stays out of the population.
+  const produced = produceBookingReceipts({
+    ...board,
+    slips: [...board.slips, { status: 'empty', code: null }],
+    featured12: { slips: [{ status: 'EMPTY', code: null }] },
+  }, reload);
+  assert.equal(produced.ok, true);
+  assert.equal(produced.artefact.receipts.length, 1);
+});
+
+test('a minted result under the wrong kind refuses and clears stale', () => {
+  const dir = folder();
+  writeCloseoutArtefacts(dir, {
+    bookingReceipts: produceBookingReceipts(board, reload),
+  });
+  const path = join(dir, CLOSEOUT_ARTEFACT_FILES.bookingReceipts);
+  assert.equal(existsSync(path), true);
+  const outcome = writeCloseoutArtefacts(dir, {
+    bookingReceipts: produceChatsBundle(board),
+  });
+  assert.deepEqual(outcome.written, {});
+  assert.equal(
+    outcome.refused.bookingReceipts, 'producer_result_kind_mismatch');
+  assert.equal(existsSync(path), false);
+  assert.equal(
+    closeoutArtefactLoaders(() => dir).loadBookingReceipts(), null);
+});
