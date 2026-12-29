@@ -1,0 +1,168 @@
+// Dashboard featured first and signed bundle featured 12 tests.
+// The signed payload allowlist carries featured 12 through the
+// same cleaner as the served surface, deployed signed mode serves
+// it to paid tiers, free trial stays empty by name, and the
+// dashboard renders featured before adopted 51. Branch prep only:
+// no merge, deploy or payment.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  CATEGORY_DEFS, sanitizeBoardPayload, signBundle, tierReadModel,
+} from '../board-product/src/index.js';
+import {
+  BOARD_CATEGORY_VERSION, boardForTier, loadBoard,
+} from '../public-app/board-feed.mjs';
+import { createDashboard } from '../public-app/dashboard.mjs';
+import { createLocalDb } from '../public-app/local-services.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const DATE = '2026-12-24';
+const NOW = new Date('2026-12-24T05:00:00Z');
+
+const featuredRaw = {
+  slips: [
+    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+      sportybet_link: 'https://evil.example/ABC123',
+      presentation_html: '<script>x</script>', combined_odds: 1.9,
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+        specifier: '1.5', bookie_odds: 1.9 }] },
+    { key: 'double_pick', status: 'EMPTY', combined_odds: 1.8,
+      shortfall_reason: 'No strict value today',
+      legs: [{ fixture: 'C v D', market: 'BTTS', bookie_odds: 1.8 }] },
+    { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
+      booking_code: 'LUCKY1',
+      legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }] },
+  ],
+  rejected_audit_log: [{ detail: 'must not sign' }],
+};
+
+function payload(extra = {}) {
+  return {
+    date: DATE, categoryVersion: BOARD_CATEGORY_VERSION,
+    categories: CATEGORY_DEFS.map((c) => ({ category: c.category,
+      name: c.name,
+      status: c.category === 'steady_5' ? 'booked' : 'empty',
+      code: c.category === 'steady_5' ? 'REAL12' : null, legs: 5 })),
+    codes: { date: DATE, codes: { steady_5: 'REAL12' },
+      slips: [{ category: 'steady_5', code: 'REAL12', legs: 5,
+        combined_odds: 5.1 }] },
+    verdicts: { date: DATE, verdicts: [] },
+    ...extra,
+  };
+}
+
+test('signed payload allowlist carries featured 12, hostile stripped', () => {
+  for (const place of ['top', 'codes', 'verdicts']) {
+    const raw = payload();
+    if (place === 'top') raw.featured12 = featuredRaw;
+    if (place === 'codes') raw.codes.featured12 = featuredRaw;
+    if (place === 'verdicts') raw.verdicts.featured12 = featuredRaw;
+    const clean = sanitizeBoardPayload(raw);
+    const featured = place === 'top' ? clean.featured12
+      : place === 'codes' ? clean.codes.featured12
+        : clean.verdicts.featured12;
+    assert.equal(featured.slips.length, 12, place);
+    assert.equal(featured.slips[0].code, 'ABC123', place);
+    assert.match(featured.slips[0].loadUrl,
+      /sportybet\.com\/ng\/\?shareCode=ABC123/, place);
+    assert.equal(featured.slips[0].legs.length, 1, place);
+    const double = featured.slips.find((x) => x.key === 'double_pick');
+    assert.deepEqual(double.legs, [], place);
+    assert.equal(double.combinedOdds, null, place);
+    const lucky = featured.slips.at(-1);
+    assert.equal(lucky.status, 'whatsapp_only', place);
+    assert.equal(lucky.code, null, place);
+    assert.deepEqual(lucky.legs, [], place);
+    const text = JSON.stringify(clean);
+    assert.equal(text.includes('evil.example'), false, place);
+    assert.equal(text.includes('must not sign'), false, place);
+    assert.equal(text.includes('LUCKY1'), false, place);
+  }
+});
+
+test('deployed signed bundle serves featured to paid, empty to free', () => {
+  const keys = generateKeyPairSync('ed25519');
+  const pub = keys.publicKey.export({ type: 'spki', format: 'pem' });
+  const priv = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const signed = signBundle({
+    privateKeyPem: priv, keyId: 'board-1', sequence: 7,
+    issuedAt: '2026-12-24T04:30:00Z',
+    expiresAt: '2026-12-25T00:00:00Z',
+    payload: payload({ featured12: featuredRaw }),
+  });
+  assert.equal(signed.payload.featured12.slips[0].code, 'ABC123');
+  const dir = mkdtempSync(join(tmpdir(), 'dash-featured-bundle-'));
+  try {
+    writeFileSync(join(dir, 'signed-bundle.json'),
+      JSON.stringify(signed));
+    const board = loadBoard({ dir, now: NOW,
+      env: { GOAT_ENV: 'staging', BUNDLE_SIGNING_PUBLIC_KEY: pub,
+        BUNDLE_SIGNING_KEY_ID: 'board-1' } });
+    assert.equal(board.status, 'published');
+    assert.equal(board.source, 'signed-bundle');
+    assert.equal(board.featured12.slips.length, 12);
+    assert.equal(board.featured12.slips[0].code, 'ABC123');
+    assert.equal(board.featured12.slips[0].legs.length, 1);
+    const paid = boardForTier(board, 'jjc');
+    assert.equal(paid.featured12.slips[0].code, 'ABC123');
+    const free = boardForTier(board, 'free-trial');
+    assert.equal(free.featured12.reason, 'free_trial_summary');
+    assert.ok(free.featured12.slips.every(
+      (x) => x.code === null && x.legs.length === 0));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dashboard service and card render featured before adopted 51', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dash-featured-'));
+  try {
+    const db = createLocalDb({ path: join(dir, 'db.json') });
+    db.data.users.push({ id: 'u1', email: 'local@example.invalid',
+      createdAt: NOW.toISOString(), legalVersion: null, settings: {} });
+    db.save();
+    const board = { status: 'published', date: DATE, source: 'test',
+      slips: [], fixtures: [], featured12: featuredRaw,
+      counts: { fixtures: 0, selections: 0, noBets: 0,
+        bookedSlips: 0 } };
+    const dashboard = createDashboard({ db,
+      payments: { entitlementFor: () => ({ tier: 'jjc' }) },
+      now: () => NOW.getTime(),
+      boardFor: (tier) => boardForTier(board, tier) });
+    const view = dashboard.get('u1');
+    assert.equal(view.featured12.slips.length, 12);
+    assert.equal(view.featured12.slips[0].code, 'ABC123');
+    assert.equal(view.reports.featured12.slips[0].code, 'ABC123');
+    assert.equal(view.featured12.slips.at(-1).code, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const html = readFileSync(
+    join(HERE, '../public-app/index.html'), 'utf8');
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  assert.ok(html.indexOf('id="dashFeatured"') >= 0);
+  assert.ok(html.indexOf('id="dashFeatured"')
+    < html.indexOf('id="dashSlips"'));
+  assert.match(js, /featured12Cards\(d\.featured12\)/);
+  assert.ok(js.indexOf("featured12Cards(d.featured12)")
+    < js.indexOf("$('dashSlips').innerHTML"));
+});
+
+test('tier read model carries featured paid, empty named free', () => {
+  const board = { ...payload({ featured12: featuredRaw }),
+    selections: [] };
+  const paid = tierReadModel(board, 'jjc',
+    { now: NOW.toISOString() });
+  assert.equal(paid.featured12.slips.length, 12);
+  assert.equal(paid.featured12.slips[0].code, 'ABC123');
+  const free = tierReadModel(board, 'free-trial',
+    { now: NOW.toISOString() });
+  assert.equal(free.featured12.reason, 'free_trial_summary');
+  assert.ok(free.featured12.slips.every(
+    (x) => x.code === null && x.legs.length === 0));
+});

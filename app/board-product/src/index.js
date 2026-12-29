@@ -654,6 +654,107 @@ const boundStrings = (value, max = 20) => Array.isArray(value)
   ? snapshotRows(value, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
 const boundIds = (value) => Array.isArray(value)
   ? snapshotRows(value, 2000).map(boundId).filter(Boolean) : null;
+
+// Featured 12 served surface, shared by the board feed and the
+// signed bundle allowlist so the two can never drift. Purpose:
+// carry the strict featured view beside adopted 51, rebuilt from
+// an allowlist so a hand-made board cannot smuggle codes, links,
+// audit logs or presentation HTML to subscribers or into a signed
+// payload. Feeling Lucky stays WhatsApp only: its row is named
+// with no code and no legs. Codes ride only when shape valid on
+// a booked or short-shipped slip, legs and combined odds ride
+// only with that code, and the SportyBet link is rebuilt from
+// the code, never trusted from the row.
+export const FEATURED12_DEFS = Object.freeze([
+  ['single_pick', 'Single Pick (Anchor)'],
+  ['singles_basket', 'Singles Basket'],
+  ['3_odds', '3 Odds (Priority)'],
+  ['double_pick', 'Double Pick'],
+  ['steady_5', 'Steady 5'],
+  ['consensus_8', 'Consensus 8'],
+  ['value_six', 'Value Six (EV+)'],
+  ['goal_rush', 'Goal Rush'],
+  ['xg_edge_6', 'xG Edge 6'],
+  ['halves_tempo_6', 'Halves & Tempo 6'],
+  ['lottery_ticket', 'Lottery Ticket (Priority)'],
+  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+].map((row) => Object.freeze(row)));
+const FEATURED_STATUSES = new Set(
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+const boundFeaturedText = (value, max = 160) => {
+  const t = typeof value === 'string'
+    ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
+  return t ? boundText(t, max) : null;
+};
+function cleanFeaturedLeg(leg) {
+  const fixture = boundFeaturedText(readField(leg, 'fixture'));
+  const market = boundFeaturedText(readField(leg, 'market'));
+  const outcome = boundFeaturedText(
+    readField(leg, 'outcome') ?? readField(leg, 'selection'));
+  const odds = boundNum(readField(leg, 'bookie_odds')
+    ?? readField(leg, 'odds'));
+  if (!fixture || !market || !(odds > 1)) return null;
+  const specifier = readField(leg, 'specifier');
+  return { fixture, market, outcome,
+    specifier: boundFeaturedText(
+      specifier == null ? null : String(specifier), 32),
+    odds };
+}
+export function cleanFeatured12(raw) {
+  const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw : {};
+  const byKey = new Map();
+  for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
+    const key = readField(slip, 'key') ?? readField(slip, 'category');
+    if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
+  }
+  const slips = FEATURED12_DEFS.map(([key, name]) => {
+    const slip = byKey.get(key) || {};
+    if (key === 'feeling_lucky_whatsapp') {
+      return { key, name, status: 'whatsapp_only', code: null,
+        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
+        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+    }
+    const statusRaw = readField(slip, 'status');
+    const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const rawCode = readField(slip, 'booking_code')
+      ?? readField(slip, 'code');
+    const code = claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED'
+      ? validBookingCode(rawCode) : null;
+    // Legs and combined odds are a pick only when the slip booked
+    // with a valid code. An empty, unavailable or refused-code row
+    // serves no legs, so subscribers never see selections with no
+    // code to load, and a refused code downgrades the status with
+    // the same invalid-code label the adopted surface uses.
+    const status = code ? claimed : claimed === 'UNAVAILABLE'
+      ? 'UNAVAILABLE' : 'EMPTY';
+    const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const shortfallReason = !code && rawCode
+      && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+      ? INVALID_CODE_LABEL
+      : boundFeaturedText(readField(slip, 'shortfall_reason')
+        ?? readField(slip, 'shortfall')
+        ?? readField(slip, 'shortfallReason'), 240);
+    return { key, name, status, code,
+      loadUrl: sportyBetLoadUrl(code), legs,
+      legsCount: legs.length,
+      combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
+        ?? readField(slip, 'combinedOdds')) : null,
+      shortfallReason };
+  });
+  const booked = slips.filter((x) => x.code).length;
+  return { status: booked ? 'published' : 'empty', slips,
+    note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
+}
+export const emptyFeatured12 = (reason) => ({
+  status: 'empty', reason,
+  slips: cleanFeatured12(null).slips.map((x) => ({
+    ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
+    combinedOdds: null,
+    status: x.key === 'feeling_lucky_whatsapp'
+      ? 'whatsapp_only' : 'EMPTY' })),
+  note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
 // Lane 4877: own keys read with an early stop, never a full
 // Object.keys enumeration sliced after the fact. Excess keys
 // are named by the caller, never a silent shrink of the
@@ -759,6 +860,9 @@ function cleanCodesDoc(doc) {
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
   if (readField(doc, 'synthetic') === true) out.synthetic = true;
+  if (hasField(doc, 'featured12')) {
+    out.featured12 = cleanFeatured12(readField(doc, 'featured12'));
+  }
   return out;
 }
 function cleanVerdictsDoc(doc) {
@@ -792,6 +896,9 @@ function cleanVerdictsDoc(doc) {
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
+  if (hasField(doc, 'featured12')) {
+    out.featured12 = cleanFeatured12(readField(doc, 'featured12'));
+  }
   return out;
 }
 
@@ -831,6 +938,13 @@ export function sanitizeBoardPayload(payload) {
   if (hasField(payload, 'codes')) out.codes = cleanCodesDoc(readField(payload, 'codes'));
   if (hasField(payload, 'verdicts')) {
     out.verdicts = cleanVerdictsDoc(readField(payload, 'verdicts'));
+  }
+  // Featured 12 rides in the signed envelope contract, rebuilt
+  // through the same allowlist as the served surface. A derived
+  // or hostile featured container has no field to ride in beyond
+  // the twelve named rows, and Feeling Lucky stays codeless.
+  if (hasField(payload, 'featured12')) {
+    out.featured12 = cleanFeatured12(readField(payload, 'featured12'));
   }
   const seen = new Set();
   const categories = [];
@@ -1173,6 +1287,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           ? 'Your one Free Trial code has already been shown. It is not shown again.'
           : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
       freeTrialRevealState: revealed ? 'revealed' : freeTrialRevealState || 'empty-today',
+      featured12: emptyFeatured12('free_trial_summary'),
       board51: dashboard51Surface(board,
         { tier: 'free-trial', freeTrialSlip: revealed }),
       slips: revealed ? [{ category: 'three_odds',
@@ -1193,6 +1308,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
     ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
+    featured12: clean.featured12 ?? clean.codes?.featured12
+      ?? clean.verdicts?.featured12 ?? cleanFeatured12(null),
     board51: dashboard51Surface(clean, { tier }),
     slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,

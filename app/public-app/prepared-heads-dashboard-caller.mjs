@@ -130,6 +130,7 @@ export function observeDashboardSource(options = {}) {
     feeling_lucky_whatsapp_only: false,
     history_mechanism: false,
     settings_reload: false,
+    featured12_tier_fence: false,
   };
   if (!binding.bound) {
     return {
@@ -157,6 +158,19 @@ export function observeDashboardSource(options = {}) {
     && unknown.tier === 'free-trial'
     && unknown.access === 'summary';
 
+  // Featured 12 on the dashboard path: paid board view carries
+  // the twelve named rows, free trial carries the empty named
+  // surface with no code and no legs, Feeling Lucky codeless.
+  const paidFeatured = Array.isArray(paid.featured12?.slips)
+    ? paid.featured12.slips : [];
+  const freeFeatured = Array.isArray(free.featured12?.slips)
+    ? free.featured12.slips : [];
+  checks.featured12_tier_fence = paidFeatured.length === 12
+    && freeFeatured.length === 12
+    && freeFeatured.every((x) => x.code === null
+      && Array.isArray(x.legs) && x.legs.length === 0)
+    && paidFeatured.at(-1)?.key === 'feeling_lucky_whatsapp'
+    && paidFeatured.at(-1)?.code === null;
   const probes = isolatedProbes(nowMs);
   checks.feeling_lucky_whatsapp_only = feelingLuckyOk(free)
     && feelingLuckyOk(paid) && probes.dashboard_feeling_lucky;
