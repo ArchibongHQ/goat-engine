@@ -119,12 +119,14 @@ export function chatsEvidence(source = {}) {
     billing_before_model: order.indexOf('billing') >= 0
       && order.indexOf('model') > order.indexOf('billing'),
     grounded_numbers: numbers.length > 0
-      && numbers.every((n) => nonEmptyString(obj(n).source)),
+      && numbers.every((n) => Number.isFinite(obj(n).value)
+        && nonEmptyString(obj(n).source)),
     personal_data_stripped_fallback:
       obj(s.personal_data).stripped === true
       && obj(s.personal_data).fallback_used === true,
-    quota: Number.isFinite(quota.limit) && quota.limit > 0
-      && Number.isFinite(quota.used) && quota.used <= quota.limit,
+    quota: Number.isInteger(quota.limit) && quota.limit > 0
+      && Number.isInteger(quota.used) && quota.used >= 0
+      && quota.used <= quota.limit,
   };
 }
 
