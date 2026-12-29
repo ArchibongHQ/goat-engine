@@ -78,9 +78,18 @@ core plus one, closure plus sixteen, never a copied total.
   only on a lawful extracted vote, and the same extracted votes are
   applied to legs so contribution rows name the exact named weight,
   with the applied weight scaled only under the existing total cap.
-  It is branch only until the serial slot lands it, and
-  marker survival through merged board verdicts and the Arbiter
-  slim verdict still needs slot proof.
+  It is branch only until the serial slot lands it. Marker
+  survival is prepared on the marker survival prep branch stacked
+  on the reader defects head: goat_merge copies the four marker
+  fields atomically from the story verdict to the merged board
+  verdict, an empty marker list replaces a stale final record, a
+  pre-marker story verdict invents no record, and the Arbiter
+  slim verdict key list carries the same four fields. That prep
+  proves survival in targeted tests only. It does not wire the
+  census caller, the re-attach stage order, or any cron body,
+  and the serial slot still owes fresh review, scanner, exact
+  suite proof, and a fresh board before consumption counts as
+  proven in the pipeline.
 - Cron stage order: saved job bodies do not run the re-attach stage
   or the census gate yet. Body changes go through the cron sync
   gates with readback, never a hand edit.
