@@ -305,8 +305,19 @@ def check_production_booking(run_dir, *, board_date, generation_id,
     seam, which proves census and signed-final gates passed.
     Any other refusal names the gate that stopped the board.
     """
-    goat_entries = load_goat_entries(run_dir)
-    native_entries, native_blocker = load_native_entries(run_dir)
+    try:
+        goat_entries = load_goat_entries(run_dir)
+        native_entries, native_blocker = \
+            load_native_entries(run_dir)
+    except ArtefactRefused as exc:
+        return {
+            "mode": "check", "board_date": board_date,
+            "generation_id": generation_id, "goat_entries": 0,
+            "native_entries": 0, "native_blocker": None,
+            "signed_finals": 0,
+            "journal_path": os.path.join(run_dir, JOURNAL_NAME),
+            "minted": 0, "verified": 0, "refused": True,
+            "reasons": [str(exc)], "report": None}
     journal_path = os.path.join(run_dir, JOURNAL_NAME)
     signed_blocker = None
     if signed_finals is None:
@@ -317,6 +328,9 @@ def check_production_booking(run_dir, *, board_date, generation_id,
         if acquired_event_ids is None:
             acquired_event_ids = loaded_acquired
     problems = _population_problems(goat_entries, native_entries)
+    if native_blocker:
+        problems.append(native_blocker + "; check refused, "
+                        "nothing booked")
     if signed_blocker:
         problems.append(signed_blocker)
     elif type(signed_finals) not in (list, tuple) \
@@ -460,10 +474,16 @@ def delivery_gate(rows):
             else:
                 verified += 1
         elif decision in ("reload_failed", "blocked_ambiguous",
-                          "awaiting_a7"):
+                          "awaiting_a7", "held"):
             reasons.append(
                 "%s is %s; delivery refused until resolved by "
                 "name" % (name, decision))
+        elif decision not in ("print_only", "benchmark",
+                              "failed_retryable", "bind_refused",
+                              "mint_failed"):
+            reasons.append(
+                "%s carries unknown decision %r; delivery "
+                "refused" % (name, decision))
     if not verified and not reasons:
         reasons.append(
             "no reload-verified booked row; delivery refused")
@@ -482,6 +502,11 @@ def reconcile_receipts(receipts, ledger_entries):
     ledger = {}
     for entry in ledger_entries or []:
         if type(entry) is dict and entry.get("key"):
+            if entry["key"] in ledger:
+                problems.append(
+                    "duplicate delivery ledger key %s; "
+                    "reconciliation refused" % entry["key"])
+                continue
             ledger[entry["key"]] = entry
     seen = set()
     for receipt in receipts or []:
@@ -495,7 +520,12 @@ def reconcile_receipts(receipts, ledger_entries):
             continue
         seen.add(key)
         entry = ledger[key]
-        if str(entry.get("message_id")) != str(
+        if entry.get("message_id") in (None, "") \
+                or receipt.get("message_id") in (None, ""):
+            problems.append(
+                "receipt %s or its ledger entry carries no "
+                "message id; not reconciled" % key)
+        elif str(entry.get("message_id")) != str(
                 receipt.get("message_id")):
             problems.append(
                 "receipt %s message id disagrees with ledger" % key)
@@ -539,12 +569,21 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                 "reasons": ["live seams not authorised and fake "
                             "create_code/share_read not both "
                             "supplied; nothing booked"]}
-    goat_entries = load_goat_entries(run_dir)
-    native_entries, native_blocker = load_native_entries(run_dir)
+    try:
+        goat_entries = load_goat_entries(run_dir)
+        native_entries, native_blocker = \
+            load_native_entries(run_dir)
+    except ArtefactRefused as exc:
+        return {"mode": "book", "refused": True, "minted": 0,
+                "verified": 0, "rows": [], "reasons": [str(exc)],
+                "native_blocker": None}
     signed_finals, acquired, signed_blocker = \
         load_signed_final_inputs(run_dir, board_date=board_date,
                                  generation_id=generation_id)
     problems = _population_problems(goat_entries, native_entries)
+    if native_blocker:
+        problems.append(native_blocker + "; booking refused, "
+                        "nothing booked")
     if signed_blocker:
         problems.append(signed_blocker)
     if problems:
@@ -584,4 +623,10 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         if receipts is not None or ledger_entries is not None:
             out["receipt_problems"] = reconcile_receipts(
                 receipts, ledger_entries)
+            if out["receipt_problems"]:
+                out["reasons"].extend(out["receipt_problems"])
+                out["delivery"] = {
+                    "refused": True, "failed": True,
+                    "sent": sent,
+                    "reasons": out["receipt_problems"]}
     return out
