@@ -128,6 +128,34 @@ class TestCoherence(unittest.TestCase):
         self.assertGreater(coherence_gate.claimed_raw_edge(v),
                            v["claimed_raw_edge_pts"])
 
+    def test_normalise_edge_live_follows_raw_edge(self):
+        # 29 Dec 2026 withheld board R33: seven legs carried a
+        # stale edge_live_pts beside the recomputed raw_edge.
+        v = sel(market="Away To Win Both Halves", outcome="No",
+                odds=1.03, raw_prob=93.8, implied_prob=95.7,
+                edge_live_pts=-6.2)
+        coherence_gate.normalise(v)
+        self.assertEqual(v["edge_live_pts"], v["raw_edge"])
+        self.assertEqual(v["edge_live_pts"],
+                         v["claimed_raw_edge_pts"])
+
+    def test_normalise_suppressed_edge_stays_suppressed(self):
+        # 29 Dec 2026 withheld board R33: a push-split-unknown
+        # pick pricing suppressed regained claim fields and slip
+        # eligibility in normalise.
+        v = sel(market="Handicap", outcome="Away (+2.0)",
+                market_family="handicap", odds=1.07, raw_prob=89.1,
+                implied_prob=91.9, edge_suppressed=True,
+                edge_suppressed_reason="push_split_unknown",
+                slip_eligible=True)
+        coherence_gate.normalise(v)
+        self.assertTrue(v["edge_suppressed"])
+        for field in ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value",
+                      "ev_printed_pts"):
+            self.assertIsNone(v[field], field)
+        self.assertFalse(v["slip_eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()
