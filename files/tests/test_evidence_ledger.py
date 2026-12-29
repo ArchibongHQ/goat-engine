@@ -252,6 +252,71 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.assertIn("PROD-001:reference_time_unparsed",
                       validate_row(row, now="whenever"))
 
+    def test_percentage_must_match_its_counts(self):
+        for percentage, numerator, denominator in (
+                (100, 9, 10), (0, 9, 10), (50, 9, 10), (99, 62, 65)):
+            row = make_row()
+            row.update(percentage=percentage, numerator=numerator,
+                       denominator=denominator)
+            self.assertIn("PROD-001:percentage_mismatch_counts",
+                          validate_row(row),
+                          (percentage, numerator, denominator))
+        for percentage, numerator, denominator in (
+                (33, 1, 3), (95, 62, 65), (95.4, 62, 65)):
+            row = make_row()
+            row.update(percentage=percentage, numerator=numerator,
+                       denominator=denominator)
+            self.assertEqual(validate_row(row), [],
+                             (percentage, numerator, denominator))
+
+    def test_fractional_counts_refused(self):
+        for numerator, denominator in ((9.5, 10), (9, 10.5)):
+            row = make_row()
+            row.update(percentage=90, numerator=numerator,
+                       denominator=denominator)
+            self.assertIn("PROD-001:percentage_count_not_whole",
+                          validate_row(row), (numerator, denominator))
+
+    def test_future_proof_time_refused_for_closed_and_waived(self):
+        row = make_row(verdict="closed")
+        row["proof_time_wat"] = "2026-12-28 03:00 WAT"
+        self.assertIn(
+            "PROD-001:proof_time_in_future",
+            validate_row(row, now="2026-12-27 03:00 WAT"))
+        row = make_row(verdict="waived")
+        row["proof_time_wat"] = "2026-12-28 03:00 WAT"
+        row["waiver_exact_words"] = "I waive PROD-001 for the spin."
+        row["waiver_reason"] = "named reason"
+        row["waiver_compensating_control"] = "none"
+        self.assertIn(
+            "PROD-001:proof_time_in_future",
+            validate_row(row, now="2026-12-27 03:00 WAT"))
+
+    def test_open_count_checks_generation_and_invalid_rows(self):
+        row = make_row(verdict="closed")
+        self.assertEqual(subset_open_count([row], "gen-2"), 1)
+        self.assertEqual(subset_open_count([row], "gen-1"), 0)
+        row = make_row(verdict="closed", wave=4)
+        self.assertEqual(subset_open_count([row]), 1)
+        self.assertEqual(subset_open_count(["not-a-row"]), 1)
+        row = make_row(verdict="closed", wave=0)
+        self.assertEqual(subset_open_count([row]), 0)
+
+    def test_non_text_fields_refused_not_crash(self):
+        row = make_row()
+        row["verdict"] = ["closed"]
+        self.assertIn("PROD-001:verdict_not_text", validate_row(row))
+        row = make_row()
+        row["evidence_kind"] = ["frozen_generation"]
+        self.assertIn("PROD-001:evidence_kind_not_text",
+                      validate_row(row))
+        row = make_row()
+        row["identity"] = 123
+        self.assertIn("123:identity_not_text", validate_row(row))
+        row = make_row()
+        row["producer"] = 123
+        self.assertIn("PROD-001:producer_not_text", validate_row(row))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -158,24 +158,37 @@ def validate_row(row, frozen_generation=None, now=None):
     needs Peter exact words naming the identity as a whole token.
     A closed or waived row whose expiry has passed at the reference
     time is refused, because stale proof cannot keep a row closed.
+    A proof time after the reference time is refused for the same
+    reason: future proof cannot close a row today. A percentage must
+    agree with its whole-number counts to the nearest whole percent,
+    and only a full count may read 100 or an empty count read 0.
     """
     refusals = []
     if not isinstance(row, dict):
         return ["row_not_a_record"]
     identity = row.get("identity") or "unknown"
     for field in REQUIRED_FIELDS:
-        if _blank(row.get(field)):
+        value = row.get(field)
+        if _blank(value):
             refusals.append(f"{identity}:blank_{field}")
+        elif field != "wave" and not isinstance(value, str):
+            # Every required field except wave is text. A number or a
+            # list in one is refused by name, never coerced, and never
+            # reaches a set lookup that would crash on it.
+            refusals.append(f"{identity}:{field}_not_text")
     verdict = row.get("verdict")
-    if verdict not in VERDICTS:
+    if isinstance(verdict, str) and verdict not in VERDICTS:
         refusals.append(f"{identity}:verdict_not_open_closed_or_waived")
     wave = row.get("wave")
     if type(wave) is not int or (wave not in WAVE_SIZES and wave != 0):
         refusals.append(f"{identity}:wave_not_0_1_2_or_3")
     kind = row.get("evidence_kind")
-    if not _blank(kind) and kind not in KNOWN_KINDS:
+    if isinstance(kind, str) and not _blank(kind) and kind not in KNOWN_KINDS:
         refusals.append(f"{identity}:unknown_evidence_kind_{kind}")
-    if not _blank(row.get("producer")) and not _blank(row.get("evaluator")) \
+    if isinstance(row.get("producer"), str) \
+            and isinstance(row.get("evaluator"), str) \
+            and not _blank(row.get("producer")) \
+            and not _blank(row.get("evaluator")) \
             and _norm_name(row.get("producer")) == _norm_name(row.get("evaluator")):
         refusals.append(f"{identity}:producer_equals_evaluator")
     if "percentage" in row:
@@ -202,9 +215,21 @@ def validate_row(row, frozen_generation=None, now=None):
         elif numerator > denominator:
             refusals.append(
                 f"{identity}:percentage_numerator_above_denominator")
+        elif not float(numerator).is_integer() \
+                or not float(denominator).is_integer():
+            refusals.append(f"{identity}:percentage_count_not_whole")
+        elif _count(percentage) and percentage <= 100 and (
+                abs(percentage - 100 * numerator / denominator) > 0.5
+                or (percentage == 100 and numerator != denominator)
+                or (percentage == 0 and numerator != 0)):
+            # The printed share must be the counts rounded to the
+            # nearest whole percent. A claim of all or none needs a
+            # full or empty count, so 9 of 10 can never read 100.
+            refusals.append(f"{identity}:percentage_mismatch_counts")
     if frozen_generation and row.get("generation_identity") != frozen_generation:
         refusals.append(f"{identity}:generation_mismatch")
-    if verdict == "closed" and kind in NON_CLOSING_KINDS:
+    if verdict == "closed" and isinstance(kind, str) \
+            and kind in NON_CLOSING_KINDS:
         refusals.append(f"{identity}:non_closing_evidence_kind_{kind}")
     head = row.get("landed_head")
     if not _blank(head) and not (isinstance(head, str) and _HEX40.match(head)):
@@ -228,11 +253,15 @@ def validate_row(row, frozen_generation=None, now=None):
         deadline = _expiry_deadline(parsed_expiry)
         if parsed_proof is not None and deadline < parsed_proof:
             refusals.append(f"{identity}:expiry_before_proof_time")
-        if verdict in ("closed", "waived"):
-            reference = _reference_time(now)
-            if reference is None:
-                refusals.append(f"{identity}:reference_time_unparsed")
-            elif reference > deadline:
+    if verdict in ("closed", "waived"):
+        reference = _reference_time(now)
+        if reference is None:
+            refusals.append(f"{identity}:reference_time_unparsed")
+        else:
+            if parsed_proof is not None and parsed_proof > reference:
+                refusals.append(f"{identity}:proof_time_in_future")
+            if parsed_expiry is not None \
+                    and reference > _expiry_deadline(parsed_expiry):
                 refusals.append(f"{identity}:evidence_expired")
     if verdict == "waived":
         words = row.get("waiver_exact_words") or ""
@@ -285,19 +314,28 @@ def validate_ledger(rows, expected_identities, frozen_generation=None,
     return refusals
 
 
-def subset_open_count(rows, now=None):
+def subset_open_count(rows, frozen_generation=None, now=None):
     """Count board-blocking rows not validly closed or waived.
 
-    Inputs: row dictionaries and the reference time expiry is judged
-    against. Output: the open count. A closed or waived row counts
-    as not open only when it validates at the reference time, so an
-    expired or otherwise invalid row counts open again. The proof
-    spin bar is this count at zero with Peter confirmation of the 65.
+    Inputs: row dictionaries, the frozen generation identity when
+    known, and the reference time expiry is judged against. Output:
+    the open count. A closed or waived row counts as not open only
+    when it validates against that generation at the reference time,
+    so an expired, mismatched, or otherwise invalid row counts open
+    again. A row that is not a record, or whose wave is not a known
+    wave, counts open: it cannot be waved away as launch-only. Only
+    a true wave 0 row is launch-only and outside this count. The
+    proof spin bar is this count at zero with Peter confirmation of
+    the 65.
     """
-    return sum(
-        1 for row in rows
-        if isinstance(row, dict) and type(row.get("wave")) is int
-        and row.get("wave") in WAVE_SIZES
-        and (row.get("verdict") not in ("closed", "waived")
-             or validate_row(row, now=now))
-    )
+    count = 0
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("wave")) is not int \
+                or (row.get("wave") not in WAVE_SIZES
+                    and row.get("wave") != 0):
+            count += 1
+        elif row.get("wave") in WAVE_SIZES and (
+                row.get("verdict") not in ("closed", "waived")
+                or validate_row(row, frozen_generation, now=now)):
+            count += 1
+    return count
