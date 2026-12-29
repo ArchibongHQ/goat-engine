@@ -1,9 +1,10 @@
 """Peter discard authorisation, 24 Dec 2026 Nigerian time.
 
-The Tier 1 cap of 2.10, the clean floor as a fence, the overlap
-cap as a fence, empty-majority withholding and below-half
-suppression are discarded. Each becomes ranking, labelling or
-reporting information. Hard bans stay: never Under, never GG-No,
+The Tier 1 cap of 2.10, the overlap cap as a fence,
+empty-majority withholding and below-half suppression are
+discarded. Each becomes ranking, labelling or reporting
+information. The clean floor part was superseded on 29 Dec 2026:
+below minus 21.8 percent routes to Lottery only. Hard bans stay: never Under, never GG-No,
 Both Halves Under 1.5 Yes banned and No allowed, no simulated
 fixtures, no padding, at most fifty legs, NOT_SUPPORTED and thin
 data fences stay.
@@ -37,14 +38,18 @@ def leg(event="e1", lb_ev=-0.30, odds=1.80, **over):
     return row
 
 
-class CleanFloorIsPenaltyNotFence(unittest.TestCase):
-    def test_below_floor_leg_admitted_to_clean_category(self):
-        self.assertTrue(
+class CleanFloorRoutesLotteryOnly(unittest.TestCase):
+    def test_below_floor_leg_refused_clean_admitted_lottery(self):
+        # Peter, 29 Dec 2026, superseding the 24 Dec discard for
+        # this fence only.
+        self.assertFalse(
             leg_parity.slip_admission_ok("steady_5", leg()))
-        self.assertTrue(leg_parity.clean_lb_ok("steady_5", leg()))
-        self.assertNotIn(
-            "negative_lb_ev",
+        self.assertFalse(leg_parity.clean_lb_ok("steady_5", leg()))
+        self.assertIn(
+            "below_clean_floor_lottery_only",
             leg_parity.admission_reasons("steady_5", leg()))
+        self.assertTrue(leg_parity.slip_admission_ok(
+            "lottery_ticket", leg()))
 
     def test_penalty_is_proportional_and_labelled(self):
         shallow = leg_parity.clean_floor_penalty_pts(leg(lb_ev=-0.268))
@@ -60,15 +65,14 @@ class CleanFloorIsPenaltyNotFence(unittest.TestCase):
         lottery = leg_parity.lottery_label("lottery_ticket", [leg()])
         self.assertIn("Lottery ticket", lottery)
 
-    def test_clean_pool_keeps_and_stamps_below_floor_leg(self):
+    def test_clean_pool_excludes_below_floor_leg(self):
         pool = slip_builder._clean_pool(
             "steady_5", [leg(), leg("e2", -0.10)])
-        self.assertEqual(len(pool), 2)
-        stamped = [row for row in pool if row.get("below_clean_floor")]
-        self.assertEqual(len(stamped), 1)
-        self.assertGreater(stamped[0]["clean_floor_penalty_pts"], 0)
+        self.assertEqual(len(pool), 1)
+        self.assertFalse(any(row.get("below_clean_floor")
+                             for row in pool))
         self.assertIn("below_clean_floor",
-                      slip_builder.slip_ranking_labels(stamped[0]))
+                      slip_builder.slip_ranking_labels(leg()))
 
     def test_ranking_penalty_orders_clean_leg_first(self):
         clean = leg("clean", -0.10)
@@ -187,9 +191,17 @@ class EmptyMajorityIsInformational(unittest.TestCase):
 
 class BelowHalfRenamesAndBooks(unittest.TestCase):
     def test_slip_gate_keeps_legs_and_renames(self):
-        legs = [(leg("a", odds=1.60), {"odds": 1.60}),
-                (leg("b", odds=1.60), {"odds": 1.60}),
-                (leg("c", odds=1.60), {"odds": 1.60})]
+        # Inside the clean floor, so this test isolates the
+        # below-half rename from the 29 Dec 2026 floor rule.
+        legs = [(leg("a", odds=1.60, confidence=65.0, c_hat=65.0,
+                    confidence_calibrated=65.0, implied_prob=62.0,
+                    raw_prob=65.0), {"odds": 1.60}),
+                (leg("b", odds=1.60, confidence=65.0, c_hat=65.0,
+                    confidence_calibrated=65.0, implied_prob=62.0,
+                    raw_prob=65.0), {"odds": 1.60}),
+                (leg("c", odds=1.60, confidence=65.0, c_hat=65.0,
+                    confidence_calibrated=65.0, implied_prob=62.0,
+                    raw_prob=65.0), {"odds": 1.60})]
         kept, removed, record = slip_gate.enforce_post_backfill(
             "bold_10", legs, 3, {})
         self.assertEqual(len(kept), 3)

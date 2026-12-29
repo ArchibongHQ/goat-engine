@@ -5,7 +5,8 @@ Seven behaviours pinned on both hosts:
    additive only, no quotas/padding, thin ships short, identical
    sets alias one code, Feeling Lucky separate;
 2. clean floor boundary: at minus 21.8 percent stays clean; below
-   the floor the leg is labelled and penalty-ranked;
+   the floor the leg routes to Lottery only, labelled and
+   penalty-ranked there;
 3. signed-final: Arbiter signs one engine pick, Oracle No bet plus
    a GOAT pick signs GOAT, downstream never watchlists, splits or
    erases it;
@@ -19,12 +20,11 @@ Seven behaviours pinned on both hosts:
    Under 1.5 No allowed and Yes banned with the line printed in
    the label, max 50 legs per slip, no odds ceiling/floor selection.
 
-Note on clause 2 wording: current main (Peter's 24 Dec 2026 discard
-authorisation) keeps legs below the former -21.8% clean floor on
-clean categories with a ranking penalty and label; it does not route
-them to Lottery-only. This file pins the boundary and the label,
-and records that divergence from the addendum wording rather than
-silently asserting a behaviour the product does not have.
+Clause 2 follows Peter's 29 Dec 2026 decision: clean slips admit
+lower-bound expected value down to minus 21.8 percent inclusive;
+below that routes to Lottery only, subject to the Lottery fence,
+with the label and ranking penalty printing there. The
+already-booked Overnight record keeps its label-only exception.
 """
 import copy
 import os
@@ -311,31 +311,62 @@ class Adopted51Preserved(unittest.TestCase):
 
 
 class CleanFloorBoundary(unittest.TestCase):
-    def test_minus_21_8_stays_clean_below_is_labelled(self):
+    def test_minus_21_8_stays_clean_below_routes_lottery_only(self):
         at = parity_leg(lb_ev=-0.218)
         self.assertFalse(leg_parity.below_clean_floor(at))
         self.assertEqual(leg_parity.clean_floor_penalty_pts(at), 0.0)
         self.assertIsNone(
             leg_parity.lottery_label("steady_5", [at]))
+        self.assertTrue(leg_parity.clean_lb_ok("steady_5", at))
         self.assertTrue(leg_parity.slip_admission_ok("steady_5", at))
+        self.assertNotIn(
+            "below_clean_floor_lottery_only",
+            leg_parity.admission_reasons("steady_5", at))
 
         below = parity_leg(lb_ev=-0.30)
         self.assertTrue(leg_parity.below_clean_floor(below))
         self.assertGreater(
             leg_parity.clean_floor_penalty_pts(below), 0.0)
-        # Current main keeps the leg on the clean category, labelled
-        # and penalty-ranked; it is never silently dropped.
-        self.assertTrue(leg_parity.slip_admission_ok("steady_5", below))
-        label = leg_parity.lottery_label("steady_5", [below])
-        self.assertIn("cautious value margin below", label)
-        self.assertIn("1 of 1", label)
+        # Peter, 29 Dec 2026: below minus 21.8 percent is refused
+        # on clean categories by name and admitted on Lottery
+        # subject to its fence, labelled and penalty-ranked there.
+        self.assertFalse(leg_parity.clean_lb_ok("steady_5", below))
+        self.assertFalse(
+            leg_parity.slip_admission_ok("steady_5", below))
+        self.assertIn(
+            "below_clean_floor_lottery_only",
+            leg_parity.admission_reasons("steady_5", below))
+        self.assertTrue(leg_parity.clean_lb_ok(
+            "lottery_ticket", below))
+        self.assertTrue(leg_parity.slip_admission_ok(
+            "lottery_ticket", below))
+        self.assertNotIn(
+            "below_clean_floor_lottery_only",
+            leg_parity.admission_reasons("lottery_ticket", below))
+        # The Lottery fence still binds: below its own floor the
+        # leg is refused there too, by the fence name.
+        too_low = parity_leg(lb_ev=-0.40)
+        self.assertFalse(leg_parity.slip_admission_ok(
+            "lottery_ticket", too_low))
+        self.assertIn(
+            "lottery_lb_ev_below_floor",
+            leg_parity.admission_reasons("lottery_ticket", too_low))
+        # Already-booked Overnight keeps its label-only exception;
+        # a fresh Overnight leg is a clean category.
+        booked = parity_leg(lb_ev=-0.30, early_pass_done=True)
+        self.assertTrue(leg_parity.clean_lb_ok("overnight", booked))
+        self.assertTrue(
+            leg_parity.slip_admission_ok("overnight", booked))
+        self.assertFalse(
+            leg_parity.slip_admission_ok("overnight", below))
         lottery = leg_parity.lottery_label("lottery_ticket", [below])
         self.assertIn("Lottery ticket", lottery)
+        self.assertIn("cautious value margin below", lottery)
         pool = slip_builder._clean_pool(
             "steady_5", [below, parity_leg("e2", -0.10)])
-        self.assertEqual(len(pool), 2)
-        self.assertTrue(any(row.get("below_clean_floor")
-                            for row in pool))
+        self.assertEqual(len(pool), 1)
+        self.assertFalse(any(row.get("below_clean_floor")
+                             for row in pool))
 
 
 class SignedFinalIntact(unittest.TestCase):
