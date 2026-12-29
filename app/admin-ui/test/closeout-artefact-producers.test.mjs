@@ -29,10 +29,6 @@ const board = {
       decision: 'no_bet', home: 'Liverpool', away: 'Everton',
       odds: 2.1, confidencePct: 40, lbEv: null,
     },
-    {
-      decision: 'selection', home: 'Broken', away: 'Odds',
-      odds: null, confidencePct: 60, lbEv: 0.01,
-    },
   ],
   slips: [{ category: 'steady_2', code: 'RETNXD' }],
   board51: [{ category: 'steady_2', code: 'RETNXD' }],
@@ -109,8 +105,8 @@ test('booking receipts cross-check board codes and generation', () => {
   const produced = produceBookingReceipts(board, reload);
   assert.equal(produced.ok, true);
   assert.deepEqual(produced.artefact.receipts, [{
-    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
-    booking_reload_exact: true,
+    category: 'steady_2', categories: ['steady_2'], code: 'RETNXD',
+    generation_id: 'g1', booking_reload_exact: true,
   }]);
   for (const bad of [
     [],
@@ -152,4 +148,145 @@ test('written artefacts read back through the registered loaders', () => {
   // carry the generation binding the backend caller checks.
   assert.equal(receipts[0].generation_id, 'g1');
   assert.equal(receipts[0].booking_reload_exact, true);
+});
+
+test('booking receipts prove completeness over the booked population', () => {
+  const twoBooked = {
+    ...board,
+    slips: [
+      { category: 'steady_2', code: 'RETNXD' },
+      { category: 'value_six', code: 'ABC123' },
+    ],
+    board51: [],
+  };
+  // A partial set refuses: value_six was booked but never verified.
+  assert.equal(
+    produceBookingReceipts(twoBooked, reload).reason,
+    'booking_receipts_incomplete');
+  const complete = produceBookingReceipts(twoBooked, [
+    ...reload,
+    {
+      category: 'value_six', code: 'ABC123', generation_id: 'g1',
+      booking_reload_exact: true,
+    },
+  ]);
+  assert.equal(complete.ok, true);
+  assert.equal(complete.artefact.receipts.length, 2);
+  // An invalid board code can never earn a receipt.
+  assert.equal(
+    produceBookingReceipts(
+      { ...board, slips: [{ category: 'steady_2', code: 'x' }], board51: [] },
+      [{
+        category: 'steady_2', code: 'x', generation_id: 'g1',
+        booking_reload_exact: true,
+      }]).reason,
+    'booking_receipts_board_code_invalid');
+  // No booked code refuses by name, never an empty receipts file.
+  assert.equal(
+    produceBookingReceipts({ ...board, slips: [], board51: [] }, []).reason,
+    'booking_receipts_no_booked_codes');
+});
+
+test('alias codes and featured rows join the booked population', () => {
+  const aliased = {
+    ...board,
+    slips: [
+      { category: 'steady_2', code: 'RETNXD' },
+      { category: 'steady_5', code: 'RETNXD' },
+    ],
+    board51: [],
+    featured12: {
+      slips: [
+        { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
+        { key: 'goal_rush', status: 'EMPTY', code: null },
+        {
+          key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+          code: null,
+        },
+      ],
+    },
+  };
+  // The featured booked code is part of the population, so a set
+  // covering only the aliased code is incomplete.
+  assert.equal(
+    produceBookingReceipts(aliased, reload).reason,
+    'booking_receipts_incomplete');
+  const produced = produceBookingReceipts(aliased, [
+    ...reload,
+    {
+      category: 'featured12:value_six', code: 'ABC123',
+      generation_id: 'g1', booking_reload_exact: true,
+    },
+  ]);
+  assert.equal(produced.ok, true);
+  // One receipt per code; the alias receipt names both categories.
+  assert.deepEqual(produced.artefact.receipts, [
+    {
+      category: 'steady_2', categories: ['steady_2', 'steady_5'],
+      code: 'RETNXD', generation_id: 'g1', booking_reload_exact: true,
+    },
+    {
+      category: 'featured12:value_six',
+      categories: ['featured12:value_six'], code: 'ABC123',
+      generation_id: 'g1', booking_reload_exact: true,
+    },
+  ]);
+});
+
+test('a refused producer clears the stale artefact in the folder', () => {
+  const dir = folder();
+  const first = writeCloseoutArtefacts(dir, {
+    chatsBundle: produceChatsBundle(board),
+  });
+  assert.equal(Object.keys(first.written).length, 1);
+  const path = join(dir, CLOSEOUT_ARTEFACT_FILES.chatsBundle);
+  assert.equal(existsSync(path), true);
+  const refused = produceChatsBundle({ ...board, status: 'withheld' });
+  const second = writeCloseoutArtefacts(dir, { chatsBundle: refused });
+  assert.equal(second.refused.chatsBundle, 'chats_bundle_board_unbound');
+  assert.equal(existsSync(path), false);
+  assert.equal(
+    closeoutArtefactLoaders(() => dir).loadChatsBundle(), null);
+});
+
+test('a hand-made producer result is refused and clears stale files', () => {
+  const dir = folder();
+  writeCloseoutArtefacts(dir, { chatsBundle: produceChatsBundle(board) });
+  const path = join(dir, CLOSEOUT_ARTEFACT_FILES.chatsBundle);
+  assert.equal(existsSync(path), true);
+  const outcome = writeCloseoutArtefacts(dir, {
+    chatsBundle: {
+      ok: true,
+      reason: null,
+      artefact: {
+        date: '2026-12-29', generation_id: 'g1',
+        source_id: 'closeout-chats-bundle-producer',
+        picks: [{ fixture: 'A vs B', pick: 'Over 1.5 Yes', odds: 9.9 }],
+      },
+    },
+  });
+  assert.deepEqual(outcome.written, {});
+  assert.equal(outcome.refused.chatsBundle, 'producer_result_unminted');
+  assert.equal(existsSync(path), false);
+});
+
+test('chats bundle refuses selections it cannot carry whole', () => {
+  const selection = board.fixtures[0];
+  for (const broken of [
+    { ...selection, odds: null },
+    { ...selection, home: '' },
+    { ...selection, away: null },
+    { ...selection, pick: null },
+    { ...selection, pick: '' },
+    { ...selection, confidencePct: 999, lbEv: 5 },
+    { ...selection, confidencePct: 0 },
+    { ...selection, confidencePct: null },
+    { ...selection, lbEv: null },
+    { ...selection, lbEv: 5 },
+    { ...selection, lbEv: -2 },
+  ]) {
+    assert.equal(
+      produceChatsBundle({ ...board, fixtures: [selection, broken] }).reason,
+      'chats_bundle_pick_unbound');
+  }
 });
