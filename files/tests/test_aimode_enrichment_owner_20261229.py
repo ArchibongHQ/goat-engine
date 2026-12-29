@@ -1131,3 +1131,218 @@ class Lane6035HardGateFreshBlockersTest(unittest.TestCase):
             self.assertTrue(any(
                 "not_count" in b for b in gate["blockers"]),
                 gate["blockers"])
+
+
+class Lane6043IdentityUnionProofTest(unittest.TestCase):
+    """Lane 6041 fresh and security blockers on head 71543a5a."""
+
+    def _stale_record(self, run_dir):
+        """Ready record restamped stale, manifest included."""
+        write_gate_record(run_dir, [_ready_task()],
+                          answers={"q1": "verbatim answer"})
+
+        def stale_census(census):
+            census["board_date"] = "2020-01-01"
+            census["generation_id"] = "oldgen"
+            cov = census["acquired_fixture_coverage"]
+            cov["board_date"] = "2020-01-01"
+            cov["generation_id"] = "oldgen"
+            cov["pack_provenance"]["board_date"] = "2020-01-01"
+            cov["pack_provenance"]["generation"] = "oldgen"
+        _rewrite_json(run_dir, "aimode_enrichment_census.json",
+                      stale_census)
+        _rewrite_json(
+            run_dir, "aimode_owner_job.json",
+            lambda job: job.update(
+                board_date="2020-01-01", generation_id="oldgen"))
+        _rewrite_json(
+            run_dir, "aimode_cloud_query_pack.json",
+            lambda pack_doc: pack_doc["producer"].update(
+                board_date="2020-01-01", generation="oldgen"))
+        _rewrite_json(
+            run_dir, "board_generation.json",
+            lambda doc: doc.update(
+                run_date="2020-01-01", generation_id="oldgen"))
+
+    def _assert_entries_block(self, run_dir, date, generation):
+        """Analysis and board entries refuse, writing nothing."""
+        import build_report
+        import one_engine
+        events = os.path.join(run_dir, "events.json")
+        self.assertEqual(one_engine.main(
+            [events, "--out", run_dir, "--date", date,
+             "--generation", generation]), 2)
+        self.assertFalse(os.path.exists(
+            os.path.join(run_dir, "story_verdicts.json")))
+        old_base = build_report.BASE
+        build_report.BASE = run_dir
+        try:
+            self.assertEqual(build_report.main(
+                ["--date", date, "--generation", generation]), 2)
+        finally:
+            build_report.BASE = old_base
+        self.assertFalse(os.path.exists(
+            os.path.join(run_dir, "report.html")))
+
+    def test_stale_copied_manifest_new_date_folder_blocks(self):
+        """Copied manifest cannot self-certify a stale record."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as parent:
+            run_dir = os.path.join(parent, "2026-12-29")
+            os.makedirs(run_dir)
+            self._stale_record(run_dir)
+            for kwargs in (
+                    {},
+                    {"expected_board_date": "2026-12-29",
+                     "expected_generation_id": "gen1"},
+                    {"expected_generation_id": "gen1"},
+                    {"expected_board_date": "2026-12-29"}):
+                gate = hard_gate(run_dir, **kwargs)
+                self.assertFalse(gate["ready"], (kwargs, gate))
+                self.assertTrue(any(
+                    "stale_identity" in b
+                    for b in gate["blockers"]),
+                    (kwargs, gate["blockers"]))
+            self._assert_entries_block(
+                run_dir, "2026-12-29", "gen1")
+
+    def test_caller_differing_while_manifest_matches_blocks(self):
+        """Caller authority is exact, manifest only fills missing."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            for kwargs in (
+                    {"expected_board_date": "2026-12-29",
+                     "expected_generation_id": "gen2"},
+                    {"expected_board_date": "2026-12-28",
+                     "expected_generation_id": "gen1"},
+                    {"expected_generation_id": "gen2"},
+                    {"expected_board_date": "2026-12-28"}):
+                gate = hard_gate(run_dir, **kwargs)
+                self.assertFalse(gate["ready"], (kwargs, gate))
+                self.assertTrue(any(
+                    "stale_identity" in b and "caller" in b
+                    for b in gate["blockers"]),
+                    (kwargs, gate["blockers"]))
+            self._assert_entries_block(
+                run_dir, "2026-12-29", "gen2")
+
+    def test_folder_differing_while_manifest_matches_blocks(self):
+        """Folder date disagreement blocks even if caller matches."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as parent:
+            run_dir = os.path.join(parent, "2026-12-28")
+            os.makedirs(run_dir)
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(any(
+                "stale_identity" in b and "folder" in b
+                for b in gate["blockers"]), gate["blockers"])
+            self._assert_entries_block(
+                run_dir, "2026-12-29", "gen1")
+
+    def test_proof_bound_to_run_folder_date_generation(self):
+        """Generation 1 proof cannot authorise generation 2."""
+        import one_engine
+        import story_selector
+        from aimode_enrichment_owner import hard_gate
+        event = {"eventId": "sr:match:1"}
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [_ready_task()],
+                              answers={"q1": "verbatim answer"})
+            gate = hard_gate(
+                run_dir, expected_board_date="2026-12-29",
+                expected_generation_id="gen1")
+            self.assertTrue(gate["ready"], gate["blockers"])
+            proof = gate["proof"]
+            with self.assertRaises(ValueError) as caught:
+                one_engine.analyse_fixture(
+                    event, run_dir=run_dir,
+                    board_date="2026-12-29",
+                    generation_id="gen2", _gate_proof=proof)
+            self.assertIn("gate_proof_identity_mismatch",
+                          str(caught.exception))
+            with self.assertRaises(ValueError) as caught:
+                story_selector.select_fixture(
+                    event, run_dir=run_dir,
+                    board_date="2026-12-29",
+                    generation_id="gen2", _gate_proof=proof)
+            self.assertIn("gate_proof_identity_mismatch",
+                          str(caught.exception))
+            with self.assertRaises(ValueError) as caught:
+                one_engine.analyse_board(
+                    [], run_dir=os.path.join(run_dir, "elsewhere"),
+                    board_date="2026-12-29",
+                    generation_id="gen1", _gate_proof=proof)
+            self.assertIn("gate_proof_identity_mismatch",
+                          str(caught.exception))
+            pick = story_selector.get_story_pick(
+                "sr:match:1", event, run_dir=run_dir,
+                board_date="2026-12-29", generation_id="gen2",
+                _gate_proof=proof)
+            self.assertTrue(pick["no_bet"], pick)
+            self.assertIn("gate_proof_identity_mismatch",
+                          pick["evidence"])
+            self.assertTrue(proof.verify(
+                run_dir=run_dir, board_date="2026-12-29",
+                generation_id="gen1"))
+            self.assertEqual(one_engine.analyse_board(
+                [], run_dir=run_dir, board_date="2026-12-29",
+                generation_id="gen1", _gate_proof=proof), [])
+
+    def test_events_rows_unique_identity_row_count_bounded(self):
+        """Duplicate, identity-less, malformed rows block bounded."""
+        from aimode_enrichment_owner import hard_gate
+        sys.path.insert(0, os.path.dirname(__file__))
+        from hard_gate_fixture import present_event
+        ready = present_event(xg_home=False)
+        cases = {
+            "duplicate": [ready, dict(ready)],
+            "identity_less": [ready, {"home": "Team A"}],
+            "non_record": [ready, "secret-shaped-row-value"],
+            "blank_identity": [ready, {"eventId": "  "}],
+            "numeric_identity": [ready, {"eventId": 123}],
+            "split_identity": [ready, {
+                "eventId": "sr:match:2",
+                "event_id": "sr:match:3"}],
+            "empty": [],
+        }
+        for case, rows in cases.items():
+            with tempfile.TemporaryDirectory() as run_dir:
+                write_gate_record(run_dir, [_ready_task()],
+                                  answers={"q1": "verbatim answer"})
+                raw = json.dumps(rows, sort_keys=True).encode()
+                with open(os.path.join(run_dir, "events.json"),
+                          "wb") as h:
+                    h.write(raw)
+                sha = hashlib.sha256(raw).hexdigest()
+                _rewrite_json(
+                    run_dir, "aimode_cloud_query_pack.json",
+                    lambda pack_doc, sha=sha: pack_doc[
+                        "producer"].update(events_sha256=sha))
+
+                def restamp(census, sha=sha):
+                    census["acquired_fixture_coverage"][
+                        "pack_provenance"]["events_sha256"] = sha
+                _rewrite_json(
+                    run_dir, "aimode_enrichment_census.json",
+                    restamp)
+                gate = hard_gate(
+                    run_dir, expected_board_date="2026-12-29",
+                    expected_generation_id="gen1")
+                self.assertFalse(gate["ready"], (case, gate))
+                self.assertTrue(any(
+                    "events_packet" in b and "row" in b
+                    for b in gate["blockers"]),
+                    (case, gate["blockers"]))
+                self.assertTrue(all(
+                    len(b) <= 180 for b in gate["blockers"]),
+                    (case, gate["blockers"]))
+                self.assertNotIn(
+                    "secret-shaped-row-value",
+                    " ".join(gate["blockers"]))

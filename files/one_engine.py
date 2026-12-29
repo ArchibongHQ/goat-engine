@@ -495,12 +495,16 @@ def _mint_gate_proof(run_dir, board_date, generation_id, proof):
     """Valid proof, or run the hard gate and mint one.
 
     A caller supplied boolean is gone. Only a proof object
-    minted by a ready hard gate check, or a ready gate check
-    here against expected identity, lets analysis proceed.
+    minted by a ready hard gate check and bound to the
+    supplied run folder, board date and generation, or a
+    ready gate check here against expected identity, lets
+    analysis proceed.
     """
     from aimode_enrichment_owner import (
         HardGateProof, require_hard_gate)
     if HardGateProof.is_valid(proof):
+        proof.verify(run_dir=run_dir, board_date=board_date,
+                     generation_id=generation_id)
         return proof
     if proof is not None:
         raise ValueError(

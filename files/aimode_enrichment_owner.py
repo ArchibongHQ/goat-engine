@@ -120,6 +120,43 @@ class HardGateProof:
         return isinstance(proof, cls) \
             and proof._token is cls._TOKEN
 
+    def verify(self, run_dir=None, board_date=None,
+               generation_id=None):
+        """Supplied identity must match this proof exactly.
+
+        The proof binds the run folder, board date and
+        generation its ready gate check proved. A caller that
+        names any of those for another board is refused by
+        name, so a proof minted for one board cannot
+        authorise analysis for another in the same process.
+        Unsupplied fields are the internal board flow, which
+        passes its own minted proof straight to fixtures.
+        Returns True on agreement, raises ValueError bounded
+        by label and count on mismatch.
+        """
+        supplied = (("run_dir", run_dir, self.run_dir),
+                    ("board_date", board_date, self.board_date),
+                    ("generation_id", generation_id,
+                     self.generation_id))
+        for label, value, bound in supplied:
+            if value is None:
+                continue
+            if label == "run_dir":
+                agree = isinstance(value, str) \
+                    and bool(value.strip()) \
+                    and isinstance(bound, str) \
+                    and os.path.abspath(value) \
+                    == os.path.abspath(bound)
+            else:
+                agree = isinstance(value, str) \
+                    and bool(value.strip()) and value == bound
+            if not agree:
+                raise ValueError(
+                    "hard AI Mode enrichment gate blocks "
+                    "analysis: gate_proof_identity_mismatch "
+                    "%s count 1" % label)
+        return True
+
 
 def _write_json(path, payload):
     """Write one JSON record atomically beside its target.
@@ -636,23 +673,36 @@ def _read_json_record(run_dir, name, blockers, absent_label):
 
 def _expected_identity(run_dir, expected_board_date,
                        expected_generation_id):
-    """Expected identity from caller, folder name and manifest.
+    """Expected identity sources, labelled, never unioned.
 
-    Returns date sources, generation sources. A stale record
-    copied into a new run folder disagrees with at least one
-    source that the record itself does not control.
+    Caller authority is exact: a supplied caller board date
+    or generation is the expected value, and the run folder
+    date name and board generation manifest only fill a
+    missing caller field. Every present source is returned
+    so the gate can require all of them to agree with the
+    record. A stale record copied with its manifest into a
+    new folder therefore disagrees with the folder, and a
+    caller naming another generation disagrees however well
+    the manifest matches the record.
+    Returns labelled date sources, labelled generation
+    sources, and caller fields supplied blank or malformed.
     """
-    dates, generations = set(), set()
-    if isinstance(expected_board_date, str) \
-            and expected_board_date.strip():
-        dates.add(expected_board_date)
-    if isinstance(expected_generation_id, str) \
-            and expected_generation_id.strip():
-        generations.add(expected_generation_id)
+    dates, generations, malformed_caller = [], [], []
+    for key, value, sources in (
+            ("board_date", expected_board_date, dates),
+            ("generation_id", expected_generation_id,
+             generations)):
+        if value is None:
+            continue
+        if isinstance(value, str) and value.strip() \
+                and value == value.strip():
+            sources.append(("caller", value))
+        else:
+            malformed_caller.append(key)
     if run_dir:
         folder = os.path.basename(os.path.normpath(str(run_dir)))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
-            dates.add(folder)
+            dates.append(("folder", folder))
         for name in ("board_generation.json",
                      "early_board_generation.json"):
             path = os.path.join(run_dir, name)
@@ -665,13 +715,14 @@ def _expected_identity(run_dir, expected_board_date,
                 continue
             if not isinstance(doc, dict):
                 continue
-            if isinstance(doc.get("run_date"), str) \
-                    and doc["run_date"].strip():
-                dates.add(doc["run_date"])
-            if isinstance(doc.get("generation_id"), str) \
-                    and doc["generation_id"].strip():
-                generations.add(doc["generation_id"])
-    return dates, generations
+            for key, sources in (("run_date", dates),
+                                 ("generation_id",
+                                  generations)):
+                value = doc.get(key)
+                if isinstance(value, str) and value.strip() \
+                        and value == value.strip():
+                    sources.append(("manifest", value))
+    return dates, generations, malformed_caller
 
 
 def _identity_blockers(census, job, run_dir=None,
@@ -680,11 +731,13 @@ def _identity_blockers(census, job, run_dir=None,
     """Exact identity agreement plus expected identity freshness.
 
     Identity is required in both records and must agree.
-    Expected board date and generation come from the calling
-    entry, the run folder date name, or the board generation
-    manifest. Missing expected identity blocks, and a record
-    identity outside every expected source is stale and
-    blocks, however consistent the record set is internally.
+    Every present expected source, caller, run folder date
+    name and manifest alike, must agree with the record
+    identity, and sources disagreeing with each other block
+    as stale. Folder and manifest values only fill a
+    missing caller field; they never override or widen a
+    supplied caller value. Missing expected identity blocks
+    only when no source exists for that field.
     """
     blockers = []
     for key in ("board_date", "generation_id"):
@@ -705,24 +758,29 @@ def _identity_blockers(census, job, run_dir=None,
                 and values["census"] != values["owner_job"]:
             blockers.append(
                 "census_mismatch: %s differs count 1" % key)
-    dates, generations = _expected_identity(
+    dates, generations, malformed_caller = _expected_identity(
         run_dir, expected_board_date, expected_generation_id)
+    for key in malformed_caller:
+        blockers.append(
+            "stale_identity: caller %s absent or blank count 1"
+            % key)
     for key, sources in (("board_date", dates),
                          ("generation_id", generations)):
         if not sources:
-            blockers.append(
-                "missing_expected_identity: %s expected source "
-                "absent count 1" % key)
-            continue
-        for label, record in (("census", census),
-                              ("owner_job", job)):
-            value = record.get(key) if isinstance(
-                record, dict) else None
-            if isinstance(value, str) and value.strip() \
-                    and value not in sources:
+            if key not in malformed_caller:
                 blockers.append(
-                    "stale_identity: %s %s differs from expected "
-                    "count 1" % (label, key))
+                    "missing_expected_identity: %s expected "
+                    "source absent count 1" % key)
+            continue
+        record_value = census.get(key) if isinstance(
+            census, dict) else None
+        for source, expected in sources:
+            if isinstance(record_value, str) \
+                    and record_value.strip() \
+                    and record_value != expected:
+                blockers.append(
+                    "stale_identity: %s %s differs from "
+                    "expected count 1" % (source, key))
     return blockers
 
 
@@ -1008,10 +1066,48 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     events, event_blockers = _events_packet(run_dir, stamp)
     blockers.extend(event_blockers)
     if events is not None:
-        packet_ids = sorted({
-            str(event.get("eventId") or event.get("event_id"))
-            for event in events if isinstance(event, dict)
-            and (event.get("eventId") or event.get("event_id"))})
+        # Every acquired row is one record with one non-empty
+        # unique identity. Row count equals acquired count.
+        # Malformed, identity-less, duplicate and non-record
+        # rows block by bounded label and count only; no
+        # recorded identity or row value ever echoes.
+        row_ids = []
+        row_counts = {"non_record": 0, "identity_less": 0,
+                      "malformed_identity": 0}
+        for event in events:
+            if not isinstance(event, dict):
+                row_counts["non_record"] += 1
+                continue
+            values = [event[key] for key in
+                      ("eventId", "event_id") if key in event]
+            present = [v for v in values if v is not None
+                       and not (isinstance(v, str)
+                                and not v.strip())]
+            if not present:
+                row_counts["identity_less"] += 1
+            elif len(set(map(repr, present))) != 1 \
+                    or not isinstance(present[0], str) \
+                    or present[0] != present[0].strip():
+                row_counts["malformed_identity"] += 1
+            else:
+                row_ids.append(present[0])
+        if len(events) != count:
+            blockers.append(
+                "events_packet: row count differs row_count %d "
+                "acquired %s"
+                % (len(events), _bounded_count(count)))
+        for label in ("non_record", "identity_less",
+                      "malformed_identity"):
+            if row_counts[label]:
+                blockers.append(
+                    "events_packet: %s rows count %d"
+                    % (label, row_counts[label]))
+        duplicate_rows = len(row_ids) - len(set(row_ids))
+        if duplicate_rows:
+            blockers.append(
+                "events_packet: duplicate identity rows "
+                "count %d" % duplicate_rows)
+        packet_ids = sorted(set(row_ids))
         stamp_id_list = stamp_ids if isinstance(
             stamp_ids, list) and all(
                 isinstance(v, str) for v in stamp_ids) else []
