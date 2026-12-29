@@ -631,6 +631,51 @@ class NestedScheduleTruncationTest(unittest.TestCase):
                                           today=TODAY)
                     self.assertEqual(plan[0]["action"], expected)
 
+    def test_marker_line_inside_schedule_refuses(self):
+        # An indented marker, or a zero-indent marker with a
+        # trailing space, inside the schedule block is not the
+        # frontmatter delimiter. It must not truncate the time
+        # stated after it into an in-sync or accepted row.
+        for marker in ("  ---\n", "--- \n"):
+            with self.subTest(marker=repr(marker)):
+                variant = ("schedule:\n  kind: daily\n"
+                           "  timezone: Africa/Lagos\n"
+                           + marker + "  time: %s\n")
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, self._text(variant, "00:05:00"),
+                        self._text(variant, "00:06:00"))
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertTrue(
+                        plan[0]["action"].startswith("refuse-"),
+                        plan[0]["action"])
+                path = ("daily/oddxg-aimode-acquisition-owner__"
+                        "daily@00:05:00.md")
+                allowlist = _allowlist("saved-only", path, "true")
+                with tempfile.TemporaryDirectory() as td:
+                    repo, saved, _ = _tree(
+                        td, None,
+                        self._text(variant, "00:06:00"),
+                        allowlist)
+                    plan = sync.plan_sync(repo, saved,
+                                          today=TODAY)
+                    self.assertTrue(
+                        plan[0]["action"].startswith("refuse-"),
+                        plan[0]["action"])
+
+    def test_duplicate_time_after_marker_refuses(self):
+        text = self._text(
+            "schedule:\n  kind: daily\n"
+            "  timezone: Africa/Lagos\n  time: 00:05:00\n"
+            "  ---\n  time: %s\n", "00:06:00")
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, text, text)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            self.assertTrue(
+                plan[0]["action"].startswith("refuse-"),
+                plan[0]["action"])
+
     def test_duplicate_time_after_comment_refuses(self):
         text = self._text(
             "schedule:\n  kind: daily\n  time: 00:05:00\n"

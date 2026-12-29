@@ -114,10 +114,12 @@ def _duplicate_keys(frontmatter):
                     duplicates.add(key)
                 seen.add(key)
             elif line.strip() and not line.strip().startswith("#") \
+                    and line.strip() != "---" \
                     and not re.match(r"^\s*:", line):
-                # An explicit key value line, a blank line and a
-                # comment line all keep the block open: a nested
-                # key after any of them is still schedule state.
+                # An explicit key value line, a blank line, a
+                # comment line and a marker line all keep the
+                # block open: a nested key after any of them is
+                # still schedule state, duplicate included.
                 in_schedule = False
     return sorted(duplicates)
 
@@ -255,10 +257,17 @@ def _noncanonical_keys(frontmatter):
     # Identity scalar whose value an indented line would extend
     # (block content, plain or quoted continuation, list item).
     continuation_of = None
-    for line in (frontmatter or "").splitlines():
+    lines = (frontmatter or "").splitlines()
+    for index, line in enumerate(lines):
         stripped = line.strip()
-        if not stripped or stripped == "---" \
-                or stripped.startswith("#"):
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped == "---" and index in (0, len(lines) - 1):
+            # Only the opening and closing delimiters. A marker
+            # line inside the block, indented or with trailing
+            # space, is content this reader cannot see whole:
+            # skipping it truncated the schedule stated after
+            # it and compared the remainder as in sync.
             continue
         top = re.match(r"^([A-Za-z0-9_-]+):(.*)$", line)
         if top:
@@ -373,7 +382,14 @@ def _schedule_key(frontmatter):
             continue
         if in_sched:
             stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
+            if not stripped or stripped.startswith("#") \
+                    or stripped == "---":
+                # A marker line inside the block does not end
+                # it here either. The noncanonical gate refuses
+                # that shape; reading past it keeps the stated
+                # time visible to every comparison meanwhile.
+                # The closing delimiter ends the frontmatter
+                # this reader is given, so nothing follows it.
                 continue
             if line[:1].isspace() and ":" in line:
                 key, value = stripped.split(":", 1)
