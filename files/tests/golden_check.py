@@ -158,6 +158,25 @@ def setup_scratch():
     staged_il = os.path.join(STAGE, "independent_lambda.py")
     tmp_il = os.path.join(TMP, "independent_lambda.py")
     shutil.copyfile(staged_il, tmp_il)
+    # Hard gate fixture and owner closure: every batch driver
+    # now fails closed without a ready AI Mode enrichment
+    # record in the run folder, so the scratch run carries the
+    # positive ready fixture for the 2 Dec board. The
+    # instrumented copies run from TMP, so the owner closure
+    # stages beside them too, exactly like the scorer copies
+    # above, or they import a stale owner from elsewhere. The
+    # gate itself is unchanged.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from hard_gate_fixture import write_ready_gate
+    write_ready_gate(RUN, board_date="2026-12-02",
+                     generation_id="gen1")
+    for _owner_name in ("aimode_enrichment_owner.py",
+                        "aimode_owner_caller.py",
+                        "aimode_owner_pipeline.py",
+                        "aimode_acquisition_owner.py",
+                        "aimode_cloud_dispatch.py"):
+        shutil.copyfile(os.path.join(STAGE, _owner_name),
+                        os.path.join(TMP, _owner_name))
     staged_il_tables = os.path.join(STAGE, "data", "f6_tables.json")
     tmp_il_tables = os.path.join(TMP, "data", "f6_tables.json")
     os.makedirs(os.path.dirname(tmp_il_tables), exist_ok=True)

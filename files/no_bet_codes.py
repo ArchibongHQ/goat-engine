@@ -37,4 +37,8 @@ NO_BET_CODES = frozenset({
     # Batch C data-honesty gate (F-330): divergent/thin data score,
     # and mandatory fresh odds_check on the shipped market.
     "data_honesty_gate", "odds_check_gate",
+    # Hard AI Mode enrichment gate (29 Dec 2026): the verifier
+    # pick entry returns this code when no ready gate proof
+    # exists, so no selector analysis runs at all.
+    "hard_gate_withheld",
 })

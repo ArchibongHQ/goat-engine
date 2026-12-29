@@ -292,9 +292,17 @@ class TestBatch5Phase1Pricing(unittest.TestCase):
             # earlier test in the same worker pointed it at a temp
             # run with no batch_5.json (suite failure 17 Dec 2026).
             env = dict(os.environ)
-            env["GOAT_RUN_DIR"] = materialize_archived_run(
+            run_dir = materialize_archived_run(
                 "/home/hatch/workspace/daily-runs/2026-12-02",
                 os.path.join(tmp, "run"))
+            # Hard gate fixture: the batch driver now fails
+            # closed without a ready AI Mode enrichment record,
+            # so the staged run carries the positive ready
+            # fixture. The gate itself is unchanged.
+            from hard_gate_fixture import write_ready_gate
+            write_ready_gate(run_dir, board_date="2026-12-02",
+                             generation_id="gen1")
+            env["GOAT_RUN_DIR"] = run_dir
             proc = subprocess.run(
                 [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)
