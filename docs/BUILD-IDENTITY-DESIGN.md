@@ -70,7 +70,13 @@ or direct-commit fallback. The exact shape is:
 The reader refuses a relative path, a missing, symlinked,
 oversized, future-dated, or wrongly shaped record, any file named
 `build-identity.json`, and any record inside the artefact tree,
-so the artefact can never supply its own expectation.
+so the artefact can never supply its own expectation. In a
+checkout, the backend caller also refuses a record anywhere in
+the repository tree, including the repository root outside
+`app/`, because a committed record there would leave the tree
+clean and bind the artefact to its own record. When only the app
+artefact is deployed, its parent folder carries no checkout
+marker and a record beside the artefact stays allowed.
 
 ## Packaging and closeout commands
 
@@ -85,9 +91,14 @@ npm --prefix app run package:build-identity -- \
 The writer first removes any previous manifest, then reads the
 operator record, verifies the checkout head equals the recorded
 commit and the tree is clean, writes `app/build-identity.json`
-atomically, and reads it back field by field. A dirty tree, wrong
-head, invalid record, or failed write refuses by name and leaves
-no usable stale manifest. The manifest shape is:
+atomically, and reads it back field by field. Clean means an
+empty status and no hidden index flag: skip-worktree and
+assume-unchanged entries hide tracked changes from status, so
+packaging refuses them by name, and the checkout-clean identity
+source counts them as dirty for the same reason. A sparse
+checkout therefore refuses until its flags are cleared. A dirty
+tree, wrong head, invalid record, or failed write refuses by
+name and leaves no usable stale manifest. The manifest shape is:
 
 ```json
 { "commit": "<40 hex merged commit>", "built_at": "<ISO time>" }
