@@ -85,8 +85,11 @@ export function dashboardEvidence(source = {}) {
     history_rows: history.length > 0
       && history.every((r) => nonEmptyString(obj(r).kind)),
     settings: obj(s.settings).persisted === true,
+    // Both fences must be observed: boardForTier views and the
+    // createDashboard service itself. Either alone is not proof.
     featured12_tier_fence:
-      obj(s.featured12).tier_fence_enforced === true,
+      obj(s.featured12).tier_fence_enforced === true
+      && obj(s.featured12).service_fence_enforced === true,
   };
 }
 
