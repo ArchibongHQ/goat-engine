@@ -16,6 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
+import arbiter_core as core
 import arbiter_judge as judge
 
 
@@ -163,7 +164,7 @@ class JudgeAuthorityRegistryTests(
             judge.ADAPTER_REGISTRY = original
         self.assertIn(
             "gemini_testing.authority",
-            checker.authority_problems)
+            checker.registry_problems)
         with self.assertRaises(judge.JudgeUnavailable) as caught:
             checker(_packet())
         self.assertEqual(
@@ -171,20 +172,42 @@ class JudgeAuthorityRegistryTests(
 
     def test_unconfigured_route_still_degrades_by_name(self):
         checker = judge.default_judge_checker(environ=self.environ)
-        self.assertEqual(checker.authority_problems, ())
+        self.assertEqual(checker.registry_problems, ())
         self.assertEqual(
-            checker.authority_scope, "proof_spin_only")
-        self.assertEqual(checker.max_routed_rows, 100)
+            checker.gate_scope, "proof_spin_only")
+        self.assertEqual(checker.row_cap, 100)
         self.assertIs(checker.booking_allowed, False)
         self.assertIs(checker.proof_spin_only, True)
         self.assertEqual(
-            checker.authority_fields["authorised_by"],
+            checker.gate_fields["by"],
             "Peter Archibong")
         with self.assertRaises(judge.JudgeUnavailable) as caught:
             checker(_packet())
         self.assertEqual(
             caught.exception.kind,
             "credential_route_not_configured")
+
+    def test_checker_gate_metadata_is_not_identity(self):
+        # Regression: authority shaped checker attributes were
+        # read by arbiter_core as provider declarations, and
+        # their container values overflowed every checker into
+        # judge_route_misconfigured. Gate metadata must leave
+        # the declared identity exactly the configured route.
+        for checker in (
+                judge.default_judge_checker(
+                    environ=self.environ),
+                judge.make_judge_checker(
+                    sender=lambda request: {},
+                    provider="vercel_gateway",
+                    route_name="vercel_gateway",
+                    intended_model="moonshotai/kimi-k2-thinking")):
+            declared = core.collect_declared_identity(
+                core.identity_attributes(checker))
+            self.assertFalse(declared["overflow"], declared)
+            self.assertEqual(
+                declared["route"], [checker.judge_route])
+            self.assertEqual(
+                declared["provider"], [checker.judge_provider])
 
     def test_proof_spin_cap_refuses_row_101_by_name(self):
         calls = []

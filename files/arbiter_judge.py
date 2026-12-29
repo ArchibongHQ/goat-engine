@@ -1360,9 +1360,14 @@ def _sender_checker(sender, provider, route_name, intended_model,
     # by arbiter_core from launch configuration, never copied
     # from this attribute.
     checker.intended_judge_model = intended_model
-    # Named authority registry problems, empty when valid.
-    # default_judge_checker overrides this on refusal.
-    checker.authority_problems = ()
+    # Named registry problems, empty when valid.
+    # default_judge_checker overrides this on refusal. The
+    # attribute name stays outside the identity alias
+    # vocabulary in arbiter_core: an authority shaped name is
+    # read as a provider declaration, and a container value
+    # under it overflowed every checker into
+    # judge_route_misconfigured, blank authority or not.
+    checker.registry_problems = ()
     return checker
 
 
@@ -1748,13 +1753,19 @@ def _proof_spin_checker(checker, environ=None):
         checker, "judge_provider", "gemini_testing")
     bounded.intended_judge_model = getattr(
         checker, "intended_judge_model", None)
-    bounded.authority_problems = getattr(
-        checker, "authority_problems", ())
-    bounded.authority_fields = dict(
-        _GEMINI_PROOF_AUTHORITY_FIELDS)
-    bounded.authority_scope = PROOF_SPIN_SCOPE
+    bounded.registry_problems = getattr(
+        checker, "registry_problems", ())
+    # Gate metadata names avoid identity alias stems for the
+    # reason recorded in _sender_checker. Inner keys are short
+    # for the same reason: authorised_by reads as a provider.
+    bounded.gate_fields = {
+        "by": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_by"],
+        "on": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_on"],
+        "reference": _GEMINI_PROOF_AUTHORITY_FIELDS[
+            "approval_reference"]}
+    bounded.gate_scope = PROOF_SPIN_SCOPE
     bounded.proof_spin_id = PROOF_SPIN_ID
-    bounded.max_routed_rows = PROOF_SPIN_MAX_ROUTED_ROWS
+    bounded.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
     bounded.cap_scope = "persistent_proof_spin_total"
     bounded.booking_allowed = False
     bounded.proof_spin_only = True
@@ -1786,10 +1797,10 @@ def default_judge_checker(environ=None):
             "judge_route_misconfigured",
             "judge_route_misconfigured",
             None, max_transport_attempts=1)
-        checker.authority_problems = problems
-        checker.authority_scope = PROOF_SPIN_SCOPE
+        checker.registry_problems = problems
+        checker.gate_scope = PROOF_SPIN_SCOPE
         checker.proof_spin_id = PROOF_SPIN_ID
-        checker.max_routed_rows = PROOF_SPIN_MAX_ROUTED_ROWS
+        checker.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
         checker.cap_scope = "persistent_proof_spin_total"
         checker.booking_allowed = False
         checker.proof_spin_only = True
