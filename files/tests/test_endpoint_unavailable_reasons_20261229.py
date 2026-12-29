@@ -137,6 +137,32 @@ class DeriveTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 producer.derive_unavailable_reasons(bad)
 
+    def test_padded_identity_refuses_by_name(self):
+        # A padded identity coded under its raw key would never
+        # match the clean census lookup, and stripping it could
+        # collide two rows under one key, so it refuses instead.
+        for padded in (" " + EVENT_ID, EVENT_ID + " ",
+                       "\t" + EVENT_ID + "\n"):
+            with self.assertRaises(ValueError) as caught:
+                producer.derive_unavailable_reasons(
+                    [event(event_id=padded)])
+            self.assertIn("whitespace padded", str(caught.exception))
+        with self.assertRaises(ValueError):
+            producer.derive_unavailable_reasons(
+                [event(), event(event_id=" " + EVENT_ID)])
+
+    def test_overlong_reason_capped_in_report_earns_no_code(self):
+        first = FAMILY_WRAPPERS[0]
+        rows = {first.FAMILY: {"status": "missing", "value": None,
+                               "reason": "x" * 100000}}
+        reasons, report = producer.derive_unavailable_reasons(
+            [event(rows)])
+        self.assertEqual(reasons[first.FAMILY], {})
+        self.assertEqual(report["unproven_total"], 1)
+        recorded = report["unproven"][0]["recorded_reason"]
+        self.assertEqual(len(recorded), producer.MAX_REASON_CHARS)
+        self.assertEqual(recorded, "x" * producer.MAX_REASON_CHARS)
+
 
 class RunProducerTest(unittest.TestCase):
     """The written mapping is census shaped and stale proof."""
