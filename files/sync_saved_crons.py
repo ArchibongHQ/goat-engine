@@ -19,7 +19,11 @@ frontmatter with a duplicated top-level or schedule key, any
 frontmatter whose keys are not plain canonical spelling (quoted,
 explicit, tagged, anchored, escaped or case-variant identity
 keys read as absent here while another YAML reader acts on
-them), and any repo and saved pair whose enabled states differ.
+them), any identity value this reader cannot see (an alias,
+block scalar, anchored or tagged container, empty scalar or
+indented continuation, where the same token on both sides can
+resolve to different state elsewhere), and any repo and saved
+pair whose enabled states differ.
 Flat and nested schedule frontmatter canonicalise to the same key
 only when kind, time, timezone, interval and anchor all match.
 The main pipeline body must carry
@@ -115,49 +119,121 @@ IDENTITY_KEYS = ("enabled", "id", "name", "schedule", "timezone")
 SCHEDULE_KEYS = ("kind", "time", "timezone", "every", "dow", "at")
 
 
-def _noncanonical_keys(frontmatter):
-    """Frontmatter key lines that are not plain canonical spelling.
+def _opaque_identity_value(value, allow_empty=False):
+    """True when an identity value is not visible on its line.
 
-    This reader only sees plain ``key:`` lines. A quoted, explicit
-    ``? key``, tagged, anchored, unicode-escaped or case-variant
-    identity key therefore reads as absent, and the same spelling
-    on both sides compares equal (None against None) even when
-    the live enabled state, id or schedule differs. Another YAML
-    reader acts on that differing state, so any key line that is
-    not plain canonical spelling refuses instead of being read
-    partially. Nested schedule lines get the same rule, as does
-    an identity key indented outside the schedule block, where a
-    uniformly indented mapping would hide it the same way.
+    Alias (``*a``), block scalar (``|`` or ``>``), a value made
+    only of anchor or tag tokens (``&s``, ``!!map``) whose node
+    sits in the indented block below, an alias inside a flow
+    mapping, and an empty or comment-only scalar all carry the
+    same token on both sides while a YAML reader resolves the
+    real enabled state, id or schedule from elsewhere. Anchored
+    or tagged scalars with the value stated inline (``&a false``,
+    ``!!bool false``) stay visible and are compared as written.
+    ``allow_empty`` is for the nested schedule header only, and
+    even there a comment-only value refuses, because this reader
+    would take the comment as a flat schedule and never reach
+    the nested block.
+    """
+    text = (value or "").strip()
+    if not text:
+        return not allow_empty
+    if text.startswith("#"):
+        return True
+    # Strip anchor and tag prefixes; what remains must be the
+    # stated value itself.
+    while True:
+        prefix = re.match(r"^(?:&[^\s\[\]{},]+|![^\s\[\]{},]*)"
+                          r"(?:\s+(.*))?$", text, re.DOTALL)
+        if not prefix:
+            break
+        text = (prefix.group(1) or "").strip()
+        if not text or text.startswith("#"):
+            return True
+    if re.match(r"^\*[^\s\[\]{},#]+(?:\s+#.*)?$", text):
+        return True
+    if re.match(r"^[|>](?:[+-][1-9]?|[1-9][+-]?)?"
+                r"(?:\s+#.*)?$", text):
+        return True
+    if text[:1] in "{[" and re.search(
+            r"[{\[,:]\s*\*[^\s\[\]{},#]+", text):
+        return True
+    return False
+
+
+def _noncanonical_keys(frontmatter):
+    """Frontmatter this reader cannot see exactly, sorted.
+
+    This reader only sees plain ``key:`` lines with the value
+    stated on the same line. A quoted, explicit ``? key``,
+    tagged, anchored, unicode-escaped or case-variant identity
+    key therefore reads as absent, and the same spelling on
+    both sides compares equal (None against None) even when the
+    live enabled state, id or schedule differs. An opaque
+    identity value (alias, block scalar, anchored or tagged
+    container, empty scalar, indented continuation) hides the
+    same way behind an identical token. Another YAML reader
+    acts on that differing state, so either refuses instead of
+    being read partially. Nested schedule lines get the same
+    rule, as does an identity key indented outside the schedule
+    block, where a uniformly indented mapping would hide it the
+    same way.
     """
     bad = set()
     in_schedule = False
+    schedule_flat = False
+    # Identity scalar whose value an indented line would extend
+    # (block content, plain or quoted continuation, list item).
+    continuation_of = None
     for line in (frontmatter or "").splitlines():
         stripped = line.strip()
         if not stripped or stripped == "---" \
                 or stripped.startswith("#"):
             continue
-        top = re.match(r"^([A-Za-z0-9_-]+):", line)
+        top = re.match(r"^([A-Za-z0-9_-]+):(.*)$", line)
         if top:
-            key = top.group(1)
+            key, value = top.group(1), top.group(2)
             if key.lower() in IDENTITY_KEYS \
                     and key not in IDENTITY_KEYS:
                 bad.add(key)
+            if key in IDENTITY_KEYS and _opaque_identity_value(
+                    value, allow_empty=key == "schedule"):
+                bad.add(key)
             in_schedule = key == "schedule"
+            schedule_flat = in_schedule and bool(value.strip())
+            continuation_of = (
+                key if key in IDENTITY_KEYS
+                and key != "schedule" else None)
             continue
         if not line[0].isspace():
             # Quoted, explicit, tagged, anchored, escaped, flow
             # mapping or any other non-plain top-level key line.
             bad.add(stripped.split(":", 1)[0].strip())
             in_schedule = False
+            schedule_flat = False
+            continuation_of = None
             continue
-        nested = re.match(r"^\s+([A-Za-z0-9_-]+):", line)
-        if in_schedule:
+        nested = re.match(r"^\s+([A-Za-z0-9_-]+):(.*)$", line)
+        if schedule_flat:
+            # Indented lines under a flat schedule value are a
+            # folded continuation this reader never compares.
+            bad.add("schedule")
+        elif in_schedule:
             if not nested:
                 bad.add("schedule." + stripped.split(":", 1)[0]
                         .strip())
-            elif nested.group(1).lower() in SCHEDULE_KEYS \
-                    and nested.group(1) not in SCHEDULE_KEYS:
-                bad.add("schedule." + nested.group(1))
+            else:
+                key, value = nested.group(1), nested.group(2)
+                if key.lower() in SCHEDULE_KEYS \
+                        and key not in SCHEDULE_KEYS:
+                    bad.add("schedule." + key)
+                if _opaque_identity_value(
+                        value,
+                        allow_empty=key not in SCHEDULE_KEYS):
+                    bad.add("schedule." + key)
+                continuation_of = "schedule." + key
+        elif continuation_of:
+            bad.add(continuation_of)
         elif re.search(r"\b(%s)\b\s*:" % "|".join(IDENTITY_KEYS),
                        stripped, re.IGNORECASE):
             bad.add(stripped.split(":", 1)[0].strip())

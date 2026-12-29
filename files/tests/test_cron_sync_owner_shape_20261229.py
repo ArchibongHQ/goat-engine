@@ -372,5 +372,95 @@ class NoncanonicalIdentityTest(unittest.TestCase):
                                 action)
 
 
+class OpaqueIdentityValueTest(unittest.TestCase):
+    """Opaque identity values refuse instead of comparing tokens.
+
+    An alias, block scalar or anchored or tagged container can
+    carry the same token on both sides while a YAML reader
+    resolves different enabled state, id or schedule from the
+    anchor definition or the indented block. Fail closed.
+    """
+
+    PATH = DuplicateAndBindingTest.PATH
+
+    def _action(self, repo_text, saved_text, allowlist=""):
+        with tempfile.TemporaryDirectory() as td:
+            repo, saved, _ = _tree(td, repo_text, saved_text,
+                                   allowlist)
+            plan = sync.plan_sync(repo, saved, today=TODAY)
+            return plan[0]["action"]
+
+    def test_alias_enabled_both_sides_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "enabled: true", "x: &a false\nenabled: *a")
+        saved_text = NESTED_OWNER.replace(
+            "enabled: true", "x: &a true\nenabled: *a")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_alias_id_both_sides_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            "x: &a job-a\nid: *a")
+        saved_text = NESTED_OWNER.replace(
+            "id: oddxg-aimode-acquisition-owner",
+            "x: &a job-b\nid: *a")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_alias_nested_time_both_sides_refuses(self):
+        repo_text = NESTED_OWNER.replace(
+            "schedule:\n",
+            "x: &a '00:05:00'\nschedule:\n").replace(
+                "  time: 00:05:00", "  time: *a")
+        saved_text = NESTED_OWNER.replace(
+            "schedule:\n",
+            "x: &a '00:06:00'\nschedule:\n").replace(
+                "  time: 00:05:00", "  time: *a")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_anchored_or_tagged_schedule_map_refuses(self):
+        for token in ("&s", "!!map"):
+            with self.subTest(token=token):
+                repo_text = NESTED_OWNER.replace(
+                    "schedule:\n", "schedule: %s\n" % token)
+                saved_text = repo_text.replace(
+                    "00:05:00", "00:06:00")
+                action = self._action(repo_text, saved_text)
+                self.assertTrue(action.startswith("refuse-"),
+                                action)
+
+    def test_block_scalar_enabled_both_sides_refuses(self):
+        repo_text = FLAT_OWNER.replace(
+            "enabled: true", "enabled: |\n  false")
+        saved_text = NESTED_OWNER.replace(
+            "enabled: true", "enabled: |\n  true")
+        action = self._action(repo_text, saved_text)
+        self.assertTrue(action.startswith("refuse-"), action)
+
+    def test_opaque_identity_values_refuse_one_sided(self):
+        cases = (
+            FLAT_OWNER.replace(
+                "schedule: daily@00:05:00", "schedule: *a"),
+            FLAT_OWNER.replace(
+                "timezone: Africa/Lagos", "timezone: *a"),
+            FLAT_OWNER.replace(
+                "id: oddxg-aimode-acquisition-owner",
+                "name: *a\nid: oddxg-aimode-acquisition-owner"),
+            FLAT_OWNER.replace(
+                "enabled: true", "enabled: >-\n  false"),
+            NESTED_OWNER.replace(
+                "  timezone: Africa/Lagos", "  timezone: *a"),
+        )
+        for repo_text in cases:
+            with self.subTest(repo_text=repo_text):
+                action = self._action(
+                    repo_text, None,
+                    _allowlist("repo-only", self.PATH, "false"))
+                self.assertEqual(
+                    action, "refuse-noncanonical-frontmatter-repo")
+
+
 if __name__ == "__main__":
     unittest.main()
