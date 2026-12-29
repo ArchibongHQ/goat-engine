@@ -1,7 +1,7 @@
 ---
 id: goat-loop-research-trigger
 title: GOAT AI Loop — weekly research trigger, Sundays 11:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

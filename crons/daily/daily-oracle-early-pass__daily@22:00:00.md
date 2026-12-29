@@ -1,7 +1,7 @@
 ---
 id: daily-oracle-early-pass
 title: GOAT AI — early pass, 22:00 night before
-enabled: false
+enabled: true
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

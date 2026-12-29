@@ -1,7 +1,7 @@
 ---
 id: goat-livescore-mark-loaded
 title: Livescore backfill — mark loaded + promote bank (post-refresh)
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:

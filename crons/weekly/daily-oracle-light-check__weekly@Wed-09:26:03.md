@@ -1,7 +1,7 @@
 ---
 id: daily-oracle-light-check
 title: GOAT AI — midweek light check, Wednesdays 09:26
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:
