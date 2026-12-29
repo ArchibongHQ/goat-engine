@@ -1553,3 +1553,217 @@ class Wave2ShapeTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "quarantined", verdict)
         self.assertIn("as_of_before_season_window",
                       verdict["problems"], verdict)
+
+    def test_wave2_league_and_key_conflicts_named(self):
+        """League stated in key, value or envelope never drops.
+
+        Review of 01c05155: a key naming another field, team
+        or league, a value dict naming another league, entry
+        competition beside a different entry league, and an
+        envelope league naming neither the fixture league
+        nor the data league all accepted silently.
+        """
+        entry = {"field": "clean_sheets", "team": "Hull City",
+                 "league": "Championship", "value": 7,
+                 "sample": "n=20",
+                 "source": "https://footystats.org/clubs/hull-city"}
+        key = "clean_sheets|hull city|championship|"
+        cases = (
+            (dict(entry, key="clean_sheets|Hull City|Premier League"),
+             {}),
+            (dict(entry, key="clean_sheets|Norwich City|Championship"),
+             {}),
+            (dict(entry, key="btts|Hull City|Championship"), {}),
+            (dict(entry, key="clean_sheets|Hull City|Championship|"
+                             "2025/26"), {}),
+            (dict(entry, competition="Championship",
+                  league="Premier League"), {}),
+            (dict(entry, value={"clean_sheets": 7,
+                                "clean_sheet_rate": 0.35,
+                                "league": "Premier League"}), {}),
+            (entry, {"league": "Premier League"}),
+            (entry, {"identity": {"league": "Premier League"}}),
+        )
+        for bad, envelope in cases:
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle([bad], **envelope))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", verdicts[key])
+            self.assertTrue(any(
+                "conflict" in p
+                for p in verdicts[key]["problems"]),
+                verdicts[key])
+
+    def test_wave2_event_value_and_referee_conflicts_named(self):
+        """Event value facts and referee names never last-win.
+
+        Review of 01c05155: referee entries stated for each
+        side with different names accepted the second, and
+        season, as_of, team, source and marker facts inside
+        an event value dict were dropped.
+        """
+        src = "https://example.com/hull-leeds-news"
+        player = [{"player": "A Player", "status": "Injured"}]
+        bundles = (
+            [{"field": "injuries", "team": "Hull City",
+              "value": [], "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src},
+             {"field": "referee", "team": "Hull City",
+              "value": "Ref A", "source": src},
+             {"field": "referee", "team": "Leeds United",
+              "value": "Ref B", "source": src}],
+            [{"field": "rest", "team": "Hull City",
+              "value": {"rest_days": 3, "season": "2025/26"},
+              "source": src},
+             {"field": "rest", "team": "Leeds United",
+              "value": 3, "source": src}],
+            [{"field": "rest", "team": "Hull City",
+              "value": {"rest_days": 3, "as_of": "2026-12-29"},
+              "source": src},
+             {"field": "rest", "team": "Leeds United",
+              "value": 3, "source": src}],
+            [{"field": "rest", "team": "Hull City",
+              "value": {"rest_days": 3, "team": "Norwich City"},
+              "source": src},
+             {"field": "rest", "team": "Leeds United",
+              "value": 3, "source": src}],
+            [{"field": "lineups", "team": "Hull City",
+              "value": {"players": ["A"], "source": "example.com"},
+              "source": src},
+             {"field": "lineups", "team": "Leeds United",
+              "value": ["B"], "source": src}],
+            [{"field": "injuries", "team": "Hull City",
+              "league": "Premier League", "value": player,
+              "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+            [{"field": "injuries", "team": "Hull City",
+              "key": "injuries|Norwich City|Premier League",
+              "value": player, "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+        )
+        keys = ("referee_injuries|sr:match:1",
+                "rest_congestion|sr:match:1",
+                "rest_congestion|sr:match:1",
+                "rest_congestion|sr:match:1",
+                "lineups_availability|sr:match:1",
+                "referee_injuries|sr:match:1",
+                "referee_injuries|sr:match:1")
+        for records, key in zip(bundles, keys):
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle(records))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", verdicts[key])
+
+    def test_wave2_markers_never_upgraded_or_dropped(self):
+        """Unknown, synonym and event markers are judged.
+
+        Review of 01c05155: status available or estimated
+        beside figures accepted as measured, not_available
+        beside figures accepted, partial or none-reported
+        event entries accepted as measured, unavailable
+        beside an empty injuries list terminalised, and
+        measured empty injuries with no source terminalised
+        unavailable instead of quarantining.
+        """
+        src = "https://example.com/hull-leeds-news"
+        base = {"field": "clean_sheets", "team": "Hull City",
+                "league": "Championship", "sample": "n=20",
+                "source": "https://footystats.org/clubs/hull-city"}
+        key = "clean_sheets|hull city|championship|"
+        for bad in (dict(base, value=7, status="available"),
+                    dict(base, value=7, status="estimated"),
+                    dict(base, value=7, status="not_available"),
+                    dict(base, value=7, basis="estimated"),
+                    dict(base, value=None, status="available")):
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle([bad]))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", verdicts[key])
+        # A stated unavailable synonym beside a null value is
+        # an unavailable answer, transcribed not dropped.
+        _r, _p, verdicts = self.verdicts(self._event_bundle([
+            dict(base, value=None, status="not_available")]))
+        self.assertEqual(verdicts[key]["status"], "unavailable",
+                         verdicts[key])
+        player = [{"player": "A Player", "status": "Injured"}]
+        event_cases = (
+            [{"field": "injuries", "team": "Hull City",
+              "value": player, "status": "partial", "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+            [{"field": "injuries", "team": "Hull City",
+              "value": player, "status": "none_reported",
+              "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+            [{"field": "injuries", "team": "Hull City",
+              "value": [], "status": "unavailable", "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+            [{"field": "injuries", "team": "Hull City",
+              "value": [], "status": "measured"},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "status": "measured"}],
+            [{"field": "referee", "team": "both",
+              "value": {"name": "Ref A", "status": "unavailable"},
+              "source": src},
+             {"field": "injuries", "team": "Hull City",
+              "value": [], "source": src},
+             {"field": "injuries", "team": "Leeds United",
+              "value": [], "source": src}],
+        )
+        for records in event_cases:
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle(records))
+            verdict = verdicts["referee_injuries|sr:match:1"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             verdict)
+
+    def test_wave2_envelope_conflicts_named(self):
+        """Envelope facts beside the records are never ignored.
+
+        Review of 01c05155: envelope status unavailable,
+        a bare envelope source, a conflicting envelope
+        sample, nested identity naming another event or
+        sides, and a records dict beside a conflicting data
+        map all accepted the records silently.
+        """
+        entry = {"field": "clean_sheets", "team": "Hull City",
+                 "league": "Championship", "value": 7,
+                 "sample": "n=20",
+                 "source": "https://footystats.org/clubs/hull-city"}
+        key = "clean_sheets|hull city|championship|"
+        for envelope in (
+                {"status": "unavailable"},
+                {"status": "estimated"},
+                {"source_urls": ["footystats.org"]},
+                {"sample": "n=99"},
+                {"identity": {"event_id": "sr:match:999"}},
+                {"identity": {"home": "Norwich City",
+                              "away": "Arsenal"}},
+                {"identity": {"season": "2025/26"}},
+                {"data": {"clean_sheets|Hull City|Championship|"
+                          "2026/27": None},
+                 "home": "Hull City", "away": "Leeds United"}):
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle([entry], **envelope))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", (envelope, verdicts[key]))
+        bundle = {
+            "event_id": "sr:match:1", "season": "2026/27",
+            "as_of": "2026-12-28", "league": "Championship",
+            "records": {"clean_sheets|Hull City|Championship|": {
+                "team": "Hull City", "competition": "Championship",
+                "season": "2026/27", "as_of": "2026-12-28",
+                "status": "measured", "matches_sample": 20,
+                "clean_sheets": 7, "clean_sheet_rate": 0.35,
+                "source_urls": [
+                    "https://footystats.org/clubs/hull-city"]}},
+            "data": {"clean_sheets|Hull City|Championship|"
+                     "2026/27": None}}
+        _r, _p, verdicts = self.verdicts(bundle)
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
