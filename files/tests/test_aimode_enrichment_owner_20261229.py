@@ -217,17 +217,22 @@ class EnrichmentOwnerTest(unittest.TestCase):
                             body.rindex("delivery"), rel)
 
     def test_manifest_note_names_eighth_module_recount(self):
-        """Manifest note recounts 54 plus 362 equals 416 by name."""
+        """Bundle note kept; native chosen recounts 54 plus 363."""
         root = os.path.join(os.path.dirname(__file__), "..")
         with open(os.path.join(root, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
             manifest = json.load(handle)
-        note = manifest["notes"][-1]
-        self.assertIn("aimode_fixture_bundle.py", note)
+        bundle_notes = [note for note in manifest["notes"]
+                        if note.startswith("Deterministic fixture bundle")]
+        self.assertTrue(bundle_notes)
         self.assertIn("54 core plus 362 import closure equals 416",
+                      bundle_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("oracle_native_chosen.py", note)
+        self.assertIn("54 core plus 363 import closure equals 417",
                       note)
         self.assertEqual(len(manifest["modules"]), 54)
-        self.assertEqual(len(manifest["import_closure"]), 362)
+        self.assertEqual(len(manifest["import_closure"]), 363)
 
 
 if __name__ == "__main__":

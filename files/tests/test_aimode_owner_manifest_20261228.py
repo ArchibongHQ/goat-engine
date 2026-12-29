@@ -65,11 +65,12 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # recount moved to 357 closure and 410 unique. The pin moves with
         # the named addition, never silently. Lane 6085 added
         # aimode_fixture_bundle.py to the closure for the deterministic
-        # one-request-per-fixture bundle, so the recount is 362 closure
-        # and 416 unique.
-        self.assertEqual(len(closure), 362)
+        # one-request-per-fixture bundle, and the Oracle native chosen
+        # population slot added oracle_native_chosen.py beside it, so
+        # the recount is 363 closure and 417 unique.
+        self.assertEqual(len(closure), 363)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 416)
+        self.assertEqual(len(set(core + closure)), 417)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
