@@ -94,11 +94,16 @@ core plus one, closure plus sixteen, never a copied total.
   suite proof, and a fresh board before consumption counts as
   proven in the pipeline.
 - Census caller: endpoint_census_caller.py runs the thirteen wrappers
-  over events.json and verdicts.json, writes the census artefact bound
-  to the generation identity, refuses empty, missing, unreadable,
-  duplicate identity and generation mismatched artefacts by name, then
-  runs stage order and census verdict gates with a nonzero exit on any
-  refusal. Branch only, targeted tests only, not wired into any job.
+  over events.json and verdicts.json, derives the generation identity
+  from the verdict rows (the real envelope may carry no top level
+  generation field), requires the expected identity from an
+  independent record, binds events, verdicts and the recorded fixture
+  universe to one population, writes the census artefact bound to
+  that generation, refuses empty, missing, unreadable, duplicate or
+  malformed identity, population mismatch and generation mismatch
+  artefacts by name, then runs stage order and census verdict gates
+  with a nonzero exit on any refusal. Branch only, targeted tests
+  only, not wired into any job.
 - Cron stage order: saved job bodies do not run the re-attach stage,
   the census caller or the census gate yet. Body changes go through
   the cron sync gates with readback, never a hand edit.

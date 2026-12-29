@@ -10,7 +10,10 @@ contribution rows count as consumed, exactly as the wrappers judge.
 Inputs: a run folder holding events.json and verdicts.json, an
 optional endpoint_unavailable_reasons.json mapping family to event
 identifier to a lawful reason code from that family closed list, and
-an optional expected generation identity from an independent record.
+the expected generation identity from an independent record. The
+generation is derived from the verdict rows themselves, because the
+real verdicts envelope may carry no top level generation field, and
+an expected identity the caller cannot prove refuses by name.
 Outputs: endpoint_consumption_census.json in the run folder and a
 verdict dict naming ok or every refusal. The command line exits 2 on
 any refusal, so a withheld census never reads as success.
@@ -86,15 +89,153 @@ def _load_json(path, refusals, required=True):
         return None
 
 
-def _generation_of(doc):
-    """Return the recorded generation identity of a mapping, or None."""
-    if not isinstance(doc, dict):
-        return None
-    for key in GENERATION_KEYS:
-        value = doc.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
+def _generation_values(doc):
+    """Return every distinct generation identity one record carries."""
+    values = set()
+    if isinstance(doc, dict):
+        for key in GENERATION_KEYS:
+            value = doc.get(key)
+            if isinstance(value, str) and value.strip():
+                values.add(value.strip())
+            elif value not in (None, ""):
+                values.add(str(value).strip())
+    return values
+
+
+def _derive_generation(verdicts_doc, rows, expected_generation_id,
+                       refusals):
+    """Bind the census to the generation the verdict rows prove.
+
+    Every verdict row must carry the same generation identity, an
+    envelope identity when present must agree with the rows, and the
+    caller must supply the expected identity from an independent
+    record. Any gap refuses by name, because a census written with
+    a null or self asserted generation proves no board at all.
+    """
+    row_values = set()
+    missing = 0
+    for row in rows:
+        values = _generation_values(row)
+        if len(values) > 1:
+            refusals.append(
+                "generation binding conflict: one verdict row carries "
+                + ", ".join(sorted(values)))
+        elif values:
+            row_values.update(values)
+        else:
+            missing += 1
+    if rows and missing:
+        refusals.append(
+            "generation binding missing: %d verdict rows carry no "
+            "generation identity" % missing)
+    if len(row_values) > 1:
+        refusals.append(
+            "generation binding conflict: verdict rows carry "
+            + ", ".join(sorted(row_values)))
+    generation = next(iter(row_values)) if len(row_values) == 1 else None
+    envelope_values = _generation_values(verdicts_doc)
+    if len(envelope_values) > 1:
+        refusals.append(
+            "generation binding conflict: verdicts envelope carries "
+            + ", ".join(sorted(envelope_values)))
+    elif envelope_values and generation is not None \
+            and envelope_values != {generation}:
+        refusals.append(
+            "generation binding conflict: verdicts envelope "
+            + next(iter(envelope_values)) + " rows " + generation)
+    expected = str(expected_generation_id or "").strip()
+    if not expected:
+        refusals.append(
+            "generation binding missing: expected generation identity "
+            "not supplied from an independent record")
+    elif generation is not None and generation != expected:
+        refusals.append(
+            "generation binding mismatch: verdicts " + generation
+            + " expected " + expected)
+    return expected or generation
+
+
+def _index_events(events, refusals):
+    """Index events by Sportradar event identifier, refusing clashes.
+
+    A duplicated, missing or malformed event identity would let the
+    census judge a population that is not the acquired fixture
+    universe, so it refuses by name like duplicate verdicts do.
+    """
+    index = {}
+    if not isinstance(events, list):
+        return index
+    for row in events:
+        if not isinstance(row, dict):
+            refusals.append("event row malformed: not a record")
+            continue
+        event_id = row.get("eventId")
+        fallback = row.get("event_id")
+        if event_id and fallback and str(event_id) != str(fallback):
+            refusals.append(
+                "event identity conflict: eventId and event_id differ")
+            continue
+        key = str(event_id or fallback or "").strip()
+        if not key:
+            refusals.append("event identity missing: no eventId")
+            continue
+        if key in index:
+            refusals.append("event identity duplicate: " + key)
+            continue
+        index[key] = row
+    return index
+
+
+def _population_mismatch(name, left, right, refusals):
+    """Refuse by name when two fixture identity sets differ."""
+    if left == right:
+        return
+    only_left = sorted(left - right)
+    only_right = sorted(right - left)
+    refusals.append(
+        "fixture population mismatch: " + name
+        + " only in first " + str(len(only_left))
+        + " (" + ", ".join(only_left[:5]) + ")"
+        + " only in second " + str(len(only_right))
+        + " (" + ", ".join(only_right[:5]) + ")")
+
+
+def _check_populations(verdicts_doc, event_index, verdict_index,
+                       refusals):
+    """Bind events, verdicts and the recorded universe together."""
+    events_set = set(event_index)
+    verdicts_set = set(verdict_index)
+    if events_set and verdicts_set:
+        _population_mismatch(
+            "events against verdicts", events_set, verdicts_set,
+            refusals)
+    if not isinstance(verdicts_doc, dict) \
+            or "fixture_universe_event_ids" not in verdicts_doc:
+        return
+    universe = verdicts_doc.get("fixture_universe_event_ids")
+    if not isinstance(universe, list) or not universe:
+        refusals.append(
+            "fixture universe malformed: fixture_universe_event_ids "
+            "is not a non-empty list")
+        return
+    universe_set = set()
+    for value in universe:
+        key = str(value or "").strip()
+        if not key:
+            refusals.append("fixture universe identity missing")
+            continue
+        if key in universe_set:
+            refusals.append("fixture universe identity duplicate: " + key)
+            continue
+        universe_set.add(key)
+    if universe_set and events_set:
+        _population_mismatch(
+            "events against fixture universe", events_set,
+            universe_set, refusals)
+    if universe_set and verdicts_set:
+        _population_mismatch(
+            "verdicts against fixture universe", verdicts_set,
+            universe_set, refusals)
 
 
 def _verdict_rows(doc, refusals):
@@ -156,7 +297,8 @@ def run_endpoint_census(run_dir, expected_generation_id=None):
     """Run the thirteen family censuses over one run folder.
 
     Inputs: run_dir path and the expected board generation identity
-    from an independent operator record, when the caller holds one.
+    from an independent operator record. It is required: without it
+    the binding cannot be proven and the census refuses by name.
     Outputs: verdict dict with ok, refusals, census path and the
     census payload when written. Failure behaviour: any refusal
     before the census runs writes nothing and returns ok false.
@@ -176,22 +318,20 @@ def run_endpoint_census(run_dir, expected_generation_id=None):
     rows = _verdict_rows(verdicts_doc, refusals)
     if not rows:
         refusals.append("verdicts population empty")
-    generation = _generation_of(verdicts_doc)
-    if expected_generation_id:
-        expected = str(expected_generation_id).strip()
-        if generation is None:
-            refusals.append(
-                "generation binding missing: verdicts carry no "
-                "generation identity for expected " + expected)
-        elif generation != expected:
-            refusals.append(
-                "generation binding mismatch: verdicts " + generation
-                + " expected " + expected)
-        generation = expected
+    generation = _derive_generation(
+        verdicts_doc, rows, expected_generation_id, refusals)
     if unavailable is not None and not isinstance(unavailable, dict):
         refusals.append("unavailable reasons artefact shape refused")
         unavailable = None
+    elif isinstance(unavailable, dict):
+        for family, reasons in sorted(unavailable.items()):
+            if reasons is not None and not isinstance(reasons, dict):
+                refusals.append(
+                    "unavailable reasons artefact shape refused: "
+                    "family " + str(family) + " is not a mapping")
+    event_index = _index_events(events, refusals)
     index = _index_verdicts(rows, refusals)
+    _check_populations(verdicts_doc, event_index, index, refusals)
     if refusals:
         return {"ok": False, "refusals": refusals, "census": None}
 
