@@ -278,6 +278,44 @@ class ProbabilityIdentity(unittest.TestCase):
         self.assertTrue(
             any("chosen_engine" in f for f in fails), fails)
 
+    def test_empty_best40_claim_fails_both_gate_entries(self):
+        # Lane 6032: the best40 prefix is itself a sourcing
+        # claim. An empty or malformed suffix names no engine,
+        # so it fails closed inside the five Best 40 categories
+        # and in a core category. The core leg probability is
+        # matched to the verdict card, so only the claim can
+        # fail it. The release gate is exercised through its
+        # board route, not only the reconciliation helper.
+        cases = [
+            ("goal_rush", "Goal Rush"),
+            ("oracle_best_40", "Oracle only Best 40"),
+        ]
+        for claim in ("best40:", "best40", "best40foo"):
+            for category, display in cases:
+                leg = dict(verdict())
+                leg["sourced_from"] = claim
+                fails = []
+                validate_board._check_slip_leg(
+                    display, leg, {"sr:match:1": verdict()},
+                    fails.append)
+                self.assertTrue(
+                    any("category" in f and "engine" in f
+                        for f in fails),
+                    (claim, category, fails))
+                gate = release_gates.release_gate({
+                    "cards": [verdict()],
+                    "slips": {category: {"legs": [leg]}},
+                    "booking_time":
+                        "2026-12-29 12:00:00+01:00",
+                })
+                failures = gate["checks"]["reconciliation"][
+                    "failures"]
+                self.assertTrue(
+                    any("best40_engine_missing" in f
+                        or "best40_category_engine_mismatch" in f
+                        for f in failures),
+                    (claim, category, failures))
+
     def test_gate_probability_rewrite_marks_board_changed(self):
         row = verdict()
         row.update({"raw_prob": 56.0, "confidence": 59.0,

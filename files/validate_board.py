@@ -2093,10 +2093,14 @@ def _check_slip_leg(name, leg, byid, fail):
     best40_record = None
     best40_category_mismatch = False
     best40_chosen_mismatch = False
+    # Lane 6032: the best40 prefix is itself a sourcing claim.
+    # An empty or malformed suffix names no engine and fails
+    # closed, inside and outside the five categories.
+    best40_claim = isinstance(sourced, str) and \
+        sourced.startswith("best40")
     if isinstance(sourced, str) and sourced.startswith("best40:"):
         best40_engine = sourced.split(":", 1)[1] or None
-    if _best40_category_engines is not None or \
-            best40_engine is not None:
+    if _best40_category_engines is not None or best40_claim:
         _origin = leg.get("engine_origin") if isinstance(
             leg, dict) else None
         if _best40_category_engines is None or \
@@ -2176,7 +2180,7 @@ def _check_slip_leg(name, leg, byid, fail):
                      f"(market_id={leg.get('market_id')!r}, specifier={leg.get('specifier')!r}, "
                      f"outcome={leg.get('outcome')!r}) is not the Tier 1 triple "
                      f"(market_id='18', specifier='total=1.5', outcome='Over 1.5')")
-        elif best40_engine is not None or \
+        elif best40_claim or \
                 _best40_category_engines is not None:
             if best40_category_mismatch:
                 fail(f"R26 slip {name}: leg {x.get('home')} v {x.get('away')} "
@@ -2254,7 +2258,7 @@ def _check_slip_leg(name, leg, byid, fail):
         elif abs(raw_leg - p_model) > 0.01:
             fail(f"R19 slip {name}: leg {x.get('home')} v {x.get('away')} raw_prob {raw_leg} "
                  f"!= p_model_pct {p_model}")
-    elif best40_engine is not None:
+    elif best40_claim:
         if best40_record is not None:
             _prob = _num(best40_record.get("probability"))
             raw_engine = (_prob * 100.0 if _prob is not None
