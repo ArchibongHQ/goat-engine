@@ -1,10 +1,11 @@
 """Judge authority registry shape and fail closed validation.
 
-Lane 6075a, 29 December 2026. The authority values are owed by
-Peter, so every shipped value stays blank. Blank must be named,
-never filled in by code, and a route that claims a state outside
-the known not enabled states must refuse until Peter supplies
-the values. The deterministic fallback stays degraded.
+Lane 6075a, 29 December 2026. Peter filled the Gemini testing
+row for a proof spin only, maximum 100 routed rows, booking
+off. Every other route stays blank. Blank must be named, never
+filled in by code, and a route that claims a state outside the
+known not enabled states must refuse until Peter supplies the
+values. The deterministic fallback stays degraded.
 """
 import copy
 import os
@@ -30,17 +31,38 @@ def _packet():
 
 
 class JudgeAuthorityRegistryTests(unittest.TestCase):
-    def test_every_route_has_blank_peter_authority_fields(self):
+    def test_gemini_proof_authority_filled_others_blank(self):
         self.assertEqual(
             judge.AUTHORITY_FIELDS,
             ("authorised_by", "authorised_on",
              "approval_reference"))
         self.assertIn("Peter", judge.PETER_AUTHORITY_GATE)
+        gemini = judge.ADAPTER_REGISTRY["gemini_testing"]
+        self.assertEqual(
+            gemini["authority_fields"]["authorised_by"],
+            "Peter Archibong")
+        self.assertEqual(
+            gemini["authority_fields"]["authorised_on"],
+            "2026-12-29")
+        self.assertIn(
+            "Peter gates batch 2026-12-29, gate 1",
+            gemini["authority_fields"]["approval_reference"])
+        self.assertIn(
+            "Approve all recommended Peter gates",
+            gemini["authority_fields"]["approval_reference"])
+        self.assertEqual(
+            gemini["authority_scope"], "proof_spin_only")
+        self.assertEqual(gemini["max_routed_rows"], 100)
+        self.assertIs(gemini["booking_allowed"], False)
+        self.assertEqual(
+            judge.missing_authority_fields("gemini_testing"), ())
         for route, row in judge.ADAPTER_REGISTRY.items():
             self.assertTrue(row["authority"].strip(), route)
             self.assertEqual(
                 tuple(row["authority_fields"]),
                 judge.AUTHORITY_FIELDS, route)
+            if route == "gemini_testing":
+                continue
             for field in judge.AUTHORITY_FIELDS:
                 self.assertIsNone(
                     row["authority_fields"][field],
@@ -87,11 +109,25 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
         row["state"] = "live"
         row["authority_fields"] = {
             field: "recorded" for field in judge.AUTHORITY_FIELDS}
+        row["authority_scope"] = "proof_spin_only"
+        row["max_routed_rows"] = 100
+        row["booking_allowed"] = False
         self.assertEqual(
             judge.validate_adapter_registry(registry), ())
         self.assertEqual(
             judge.missing_authority_fields(
                 "kimi_token_pass", registry), ())
+
+    def test_filled_fields_without_proof_scope_fail_closed(self):
+        for key, widened in (
+                ("authority_scope", "live"),
+                ("max_routed_rows", 101),
+                ("booking_allowed", True)):
+            registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
+            registry["gemini_testing"][key] = widened
+            problems = judge.validate_adapter_registry(registry)
+            self.assertIn(
+                "gemini_testing." + key, problems, key)
 
     def test_unknown_route_names_every_field_missing(self):
         self.assertEqual(
@@ -118,11 +154,37 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
     def test_unconfigured_route_still_degrades_by_name(self):
         checker = judge.default_judge_checker(environ={})
         self.assertEqual(checker.authority_problems, ())
+        self.assertEqual(
+            checker.authority_scope, "proof_spin_only")
+        self.assertEqual(checker.max_routed_rows, 100)
+        self.assertIs(checker.booking_allowed, False)
+        self.assertIs(checker.proof_spin_only, True)
+        self.assertEqual(
+            checker.authority_fields["authorised_by"],
+            "Peter Archibong")
         with self.assertRaises(judge.JudgeUnavailable) as caught:
             checker(_packet())
         self.assertEqual(
             caught.exception.kind,
             "credential_route_not_configured")
+
+    def test_proof_spin_cap_refuses_row_101_by_name(self):
+        calls = []
+
+        def fake(packet, feedback=None, route=None):
+            calls.append(packet)
+            return {"verdict": "A_stands"}
+
+        checker = judge._proof_spin_checker(fake)
+        for _ in range(100):
+            checker(_packet())
+        with self.assertRaises(judge.JudgeUnavailable) as caught:
+            checker(_packet())
+        self.assertEqual(
+            caught.exception.kind, "judge_route_misconfigured")
+        self.assertIn("100 routed rows", str(caught.exception))
+        self.assertEqual(len(calls), 100)
+        self.assertIs(checker.booking_allowed, False)
 
 
 if __name__ == "__main__":
