@@ -337,3 +337,81 @@ test('class-context regex earns no featured renderer proof', () => {
     `class A { static { const y = x / 2; } }\n${live}`),
   true, 'live after static block division');
 });
+
+// A class field needs no semicolon before the next member when
+// a line terminator separates them. Member-key expectation must
+// be restored at that boundary, or the next async or generator
+// method reads as a plain call and block, await or yield reads
+// as a plain identifier, and the regex after it leaks. Each
+// shape below carries the exact call shape inside such a regex
+// after a no-semicolon field and earns nothing.
+test('no-semicolon class field leaks no featured proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const asyncMethod = `async m() { await /${shape}/.test(x); }`;
+  const cases = [
+    [`class A { x = 1\n ${asyncMethod} }`,
+      'async method after field initializer'],
+    [`class A { x\n ${asyncMethod} }`,
+      'async method after bare field'],
+    [`class A { x\n *m() { yield /${shape}/.test(x); } }`,
+      'generator method after bare field'],
+    [`class A { x = 1\n static ${asyncMethod} }`,
+      'static async method after field initializer'],
+    [`class A { x = 1\n async *m() { yield /${shape}/.test(x); } }`,
+      'async generator after field initializer'],
+    [`class A { 'x' = 1\n ${asyncMethod} }`,
+      'async method after string field'],
+    [`class A { ['x'] = 1\n ${asyncMethod} }`,
+      'async method after computed field'],
+    [`class A { #x = 1\n ${asyncMethod} }`,
+      'async method after private field'],
+    [`class A { x = f(1)\n ${asyncMethod} }`,
+      'async method after call initializer'],
+    [`class A { x = {}\n ${asyncMethod} }`,
+      'async method after object initializer'],
+    [`class A { x = () => 1\n ${asyncMethod} }`,
+      'async method after arrow initializer'],
+    [`class A { x = async () => await y\n ${asyncMethod} }`,
+      'async method after async arrow initializer'],
+    ['class A { x = `t`\n ' + asyncMethod + ' }',
+      'async method after template initializer'],
+    [`class A { x = 1\n y = 2\n ${asyncMethod} }`,
+      'async method after chained fields'],
+    [`class A { x\n async ['m']() { await /${shape}/.test(x); } }`,
+      'computed async method after bare field'],
+    [`class A { x = 1\n async #m() { await /${shape}/.test(x); } }`,
+      'private async method after field initializer'],
+    [`class A { x = 1\n async 'm'() { await /${shape}/.test(x); } }`,
+      'string async method after field initializer'],
+    [`class A { accessor x = 1\n ${asyncMethod} }`,
+      'async method after accessor field'],
+    [`class A { static x = 1\n ${asyncMethod} }`,
+      'async method after static field'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Multi-line initializer continuations beside the live shape
+  // still prove true: restoration must not refuse lawful code
+  // or mask the division inside the following method.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  const continuations = [
+    'class A { x = a\n .b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n instanceof B\n async m() { const y = x / 2; } }',
+    'class A { x = a +\n b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n [b]\n async m() { const y = x / 2; } }',
+    'class A { x = a\n (b)\n async m() { const y = x / 2; } }',
+    'class A { x = a\n * b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n / b\n async m() { const y = x / 2; } }',
+    'class A { x = () => a\n instanceof B\n'
+      + ' async m() { const y = x / 2; } }',
+    'class A { x = 1\n async m() { const y = x / 2; } }',
+  ];
+  for (const code of continuations) {
+    assert.equal(parseFeaturedRenderer(`${code}\n${live}`), true, code);
+  }
+});
