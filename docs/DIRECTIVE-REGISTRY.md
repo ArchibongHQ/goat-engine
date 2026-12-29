@@ -586,7 +586,7 @@ Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorde
 
 Verbatim sha256: b54308acbde37658be09ec2df9307b05a3697c3e739cf676cf654a3796e4ffe1
 
-Scope (non-authoritative summary): Free Trial reveal rules in product and app surfaces: signup day no reveal, next day one 3 odds code once ever to a trial user who never received it, signed-in dashboard only, 24 hour expiry. Reveal eligibility and delivery timing follow the quote.
+Scope (non-authoritative summary): Free Trial reveal: signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.
 
 Artefact field (D24): Free Trial reveal record and dashboard trial state
 
@@ -608,7 +608,7 @@ Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorde
 
 Verbatim sha256: bbbc8a5d56c5128e937d620884e0415bbd90d4e19192cb048855230c91cdaab3
 
-Scope (non-authoritative summary): Three Odds and Enhanced population in the adopted 51: lawful pool only, thin pool ships short, never padded, identical leg sets alias one booking code. Population eligibility and booking alias follow the quote.
+Scope (non-authoritative summary): Three-odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code.
 
 Artefact field (D25): slips.json three_odds and enhanced legs, population trace and booking code alias
 
@@ -630,7 +630,7 @@ Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorde
 
 Verbatim sha256: 6f2dcee7f8dd4fe06d758d3f732b40badd9cdee8c7f78534deaa420238d71779
 
-Scope (non-authoritative summary): Test fixtures and fixture-code scanner: synthetic TEST codes only, real-looking booking codes in fixtures are refused by the scanner, named category identifiers exempted only by name. Scanner eligibility follows the quote.
+Scope (non-authoritative summary): No real-looking fixture codes in tests, synthetic codes only.
 
 Artefact field (D26): app fixture-code scan result over test fixtures
 
