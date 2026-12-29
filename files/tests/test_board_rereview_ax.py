@@ -27,6 +27,23 @@ def pick(home, **kw):
     return v
 
 
+def _write_hard_gate_ready(folder):
+    """Ready hard AI Mode enrichment gate record for fixtures.
+
+    Test-change-reason lane 6009: board entry refuses without
+    enrichment for all acquired fixtures, so report fixtures
+    carry a proven-empty census and owner job.
+    """
+    census = {"queried": 0, "answered": 0, "accepted": 0,
+              "joined": 0, "consumed": 0, "rejected": 0,
+              "pending": 0, "unavailable": 0, "expired": 0,
+              "stop_reason": None, "structured_present": []}
+    for name, payload in (
+            ("aimode_enrichment_census.json", census),
+            ("aimode_owner_job.json", {"tasks": []}),
+            ("aimode_owner_answers.json", {})):
+        with open(os.path.join(folder, name), "w") as handle:
+            json.dump(payload, handle)
 def test_headline_pool_positive_proof_only():
     good = pick("Good")
     watch_neg = pick("WatchNeg", confidence=40.0, odds=2.0,
@@ -113,6 +130,7 @@ def test_main_writes_report_and_board_data_counts_match(
          for v in verdicts]))
     (tmp_path / "slips.json").write_text(json.dumps(
         {"slips": [{"name": "Steady", "legs": []}]}))
+    _write_hard_gate_ready(str(tmp_path))
     monkeypatch.setattr(br, "BASE", str(tmp_path))
     assert br.main(["--use-existing-slips"]) in (None, 0)
     report = (tmp_path / "report.html").read_text(encoding="utf-8")

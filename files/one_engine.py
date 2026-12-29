@@ -641,7 +641,41 @@ def main(argv=None):
     difference is the path: every fixture goes through
     analyse_fixture, so story, analysis and selection are one
     pipeline and every written record carries the one-engine stamp,
-    both blend arms and the one published score."""
+    both blend arms and the one published score.
+
+    Hard gate first, Peter 29 Dec 2026 1:54am Nigerian time:
+    no analysis without AI Mode enrichment for all acquired
+    fixtures. The run folder is the --out folder, or the
+    events file folder. Pending, captcha, malformed, expired
+    or absent census returns exit 2 with blockers named and
+    writes no verdicts. No degraded proceed."""
+    import os
+    import sys
+    args = list(sys.argv[1:] if argv is None else argv)
+    run_dir = None
+    events_path = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--out" and index + 1 < len(args):
+            run_dir = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--out="):
+            run_dir = arg.split("=", 1)[1]
+        elif not arg.startswith("-") and events_path is None:
+            events_path = arg
+        index += 1
+    if run_dir is None and events_path:
+        run_dir = os.path.dirname(os.path.abspath(events_path))
+    if run_dir is not None:
+        from aimode_enrichment_owner import hard_gate
+        gate = hard_gate(run_dir)
+        if not gate["ready"]:
+            print("WITHHELD: hard AI Mode enrichment gate "
+                  "blocks analysis: %s"
+                  % "; ".join(gate["blockers"][:20]))
+            return 2
     return _ss().main(argv)
 
 

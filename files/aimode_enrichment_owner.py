@@ -31,6 +31,15 @@ census and dispatch. No Google answer is fabricated. Structured
 evidence already present is validated, applied and consumed.
 Analysis proceeds only when the gate is ready; otherwise the
 gate-only check withholds by name, never silent.
+Hard gate, Peter 29 Dec 2026 1:54am Nigerian time: no analysis
+and no board without AI Mode enrichment for all acquired
+fixtures. Every missing field is queried. Each task ends
+reader-stamp consumed, or unavailable named with verbatim
+evidence. Pending, captcha, malformed evidence, expired and
+absent census block by name. No degraded proceed and no
+partial fixture set. Structured present fields are named not
+queried in the census. The analysis entry and the board entry
+both enforce hard_gate before any output.
 Captcha and usage limit stop a shard with pending named. HMAC
 signing stays a named limit until Peter decides; no secret is
 created on silence. Oracle code is never edited here.
@@ -53,6 +62,11 @@ FIELD_RANK = {"xg": 0, "referee": 1, "injuries": 1, "stats": 2}
 DEFAULT_PACE_SECONDS = 5
 DETERMINISTIC_AGENT = "deterministic-driver"
 JOB_NAME = "aimode_owner_job.json"
+ANSWERS_NAME = "aimode_owner_answers.json"
+# Hard gate terminal states. Expired is not terminal here: an
+# expired task was never answered and never named unavailable
+# with verbatim evidence, so it blocks analysis and board.
+HARD_TERMINAL_STATES = frozenset({"consumed", "unavailable_named"})
 
 
 def _write_json(path, payload):
@@ -115,9 +129,10 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
             "status": ("unavailable_named" if agent_id
                        == DETERMINISTIC_AGENT
                        else "shard_dispatch_named"),
-            "rule": "pending named in census; analysis gate "
-                    "withholds by name, never silent, no "
-                    "fabricated answers"},
+            "rule": "pending named in census; hard gate "
+                    "blocks analysis and board by name, no "
+                    "degraded proceed, no partial fixture "
+                    "set, no fabricated answers"},
         "query_count": len(ordered),
         "shard_count": count,
         "pace_seconds": pace_seconds,
@@ -151,6 +166,14 @@ def _census_view(census, refused):
         "owner": census.get("owner"),
         "lease_expires_at": census.get("lease_expires_at"),
         "stop_reason": census.get("stop_reason"),
+        # Structured present fields are named not queried, so
+        # the hard gate can tell a lawful skip from a missing
+        # query. Absent means none were recorded.
+        "structured_present": census.get("structured_present")
+        or [],
+        "hard_gate_rule": "no analysis or board without AI "
+                          "Mode enrichment for all acquired "
+                          "fixtures; no degraded proceed",
     }
 
 
@@ -418,6 +441,170 @@ def _duplicate_result(board_date, generation_id, lease):
             "census": census, "gate": None}
 
 
+def _read_json_record(run_dir, name, blockers, absent_label):
+    """Read one run-folder JSON record, blocker named on failure.
+
+    Returns the record dict, or None with a blocker appended.
+    Absent and malformed are different named defects.
+    """
+    path = os.path.join(run_dir, name)
+    if not os.path.exists(path):
+        blockers.append("%s: %s absent in run folder"
+                        % (absent_label, name))
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError) as error:
+        blockers.append("malformed_%s: %s unreadable: %s"
+                        % (absent_label.replace("absent_", ""),
+                           name, error))
+        return None
+    if not isinstance(record, dict):
+        blockers.append("malformed_%s: %s is not a record"
+                        % (absent_label.replace("absent_", ""),
+                           name))
+        return None
+    return record
+
+
+def hard_gate(run_dir):
+    """Hard AI Mode enrichment gate for analysis and board.
+
+    Peter, 29 Dec 2026 1:54am Nigerian time: no analysis and
+    no board without AI Mode enrichment for all acquired
+    fixtures. Ready only when the census and owner job agree,
+    every task is reader-stamp consumed or unavailable named
+    with verbatim evidence, and no stop reason stands.
+    Pending, claimed, answered, accepted, joined and expired
+    all block by fixture and field. Absent or malformed
+    census blocks. There is no degraded proceed and no
+    partial fixture set. Structured present fields stay
+    named not queried in the census and never block.
+    Returns ready, exit_code, blockers, census and
+    structured_present. Writes nothing.
+    """
+    blockers = []
+    census = _read_json_record(
+        run_dir, CENSUS_NAME, blockers, "absent_census")
+    job = _read_json_record(
+        run_dir, JOB_NAME, blockers, "absent_owner_job")
+    answers = {}
+    answers_path = os.path.join(run_dir, ANSWERS_NAME)
+    if os.path.exists(answers_path):
+        try:
+            with open(answers_path, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                answers = loaded
+            else:
+                blockers.append(
+                    "malformed_answers: %s is not a map"
+                    % ANSWERS_NAME)
+        except (OSError, ValueError) as error:
+            blockers.append("malformed_answers: %s unreadable: %s"
+                            % (ANSWERS_NAME, error))
+    tasks = []
+    if job is not None:
+        raw_tasks = job.get("tasks")
+        if isinstance(raw_tasks, list):
+            tasks = [t for t in raw_tasks if isinstance(t, dict)]
+            if len(tasks) != len(raw_tasks):
+                blockers.append(
+                    "malformed_owner_job: task rows are not "
+                    "records")
+        else:
+            blockers.append(
+                "malformed_owner_job: no task list recorded")
+    for task in tasks:
+        state = task.get("state")
+        label = "%s %s %s" % (task.get("event_id"),
+                              task.get("field"),
+                              task.get("side"))
+        if state not in HARD_TERMINAL_STATES:
+            blockers.append(
+                "enrichment_incomplete: %s state %s reason %s"
+                % (label, state, task.get("reason")))
+            continue
+        if state == "consumed":
+            milestones = set(task.get("milestones") or [])
+            if not {"accepted", "joined"} <= milestones:
+                blockers.append(
+                    "consumed_without_reader_stamp: %s lacks "
+                    "accepted and joined proof" % label)
+            if not answers.get(task.get("query")):
+                blockers.append(
+                    "consumed_without_verbatim_evidence: %s"
+                    % label)
+        if state == "unavailable_named":
+            if not task.get("reason"):
+                blockers.append(
+                    "unavailable_without_reason: %s" % label)
+            if not answers.get(task.get("query")):
+                blockers.append(
+                    "unavailable_without_verbatim_evidence: %s"
+                    % label)
+    if census is not None:
+        stop_reason = census.get("stop_reason")
+        if stop_reason:
+            blockers.append("enrichment_stop_reason: %s"
+                            % stop_reason)
+        counts = {
+            "queried": len(tasks),
+            "consumed": sum(1 for t in tasks
+                            if t.get("state") == "consumed"),
+            "unavailable": sum(
+                1 for t in tasks
+                if t.get("state") == "unavailable_named"),
+            "expired": sum(1 for t in tasks
+                           if t.get("state") == "expired"),
+            "pending": sum(
+                1 for t in tasks
+                if t.get("state") not in HARD_TERMINAL_STATES
+                and t.get("state") != "expired"),
+        }
+        for key, expected in sorted(counts.items()):
+            recorded = census.get(key)
+            if recorded != expected:
+                blockers.append(
+                    "census_mismatch: %s recorded %r, owner "
+                    "job holds %d" % (key, recorded, expected))
+        if census.get("board_date") and job is not None and \
+                job.get("board_date") and \
+                census["board_date"] != job["board_date"]:
+            blockers.append(
+                "census_mismatch: board_date %r against owner "
+                "job %r" % (census["board_date"],
+                            job["board_date"]))
+    structured = []
+    if census is not None and isinstance(
+            census.get("structured_present"), list):
+        structured = census["structured_present"]
+    ready = not blockers
+    return {"ready": ready,
+            "exit_code": 0 if ready else 2,
+            "blockers": blockers,
+            "census": census,
+            "structured_present": structured,
+            "rule": "no analysis or board without AI Mode "
+                    "enrichment for all acquired fixtures; "
+                    "no degraded proceed"}
+
+
+def require_hard_gate(run_dir, stage):
+    """Raise by name unless the hard enrichment gate is ready.
+
+    Stage names the refusing entry, analysis or board, so the
+    withheld reason says exactly what did not happen.
+    """
+    gate = hard_gate(run_dir)
+    if not gate["ready"]:
+        raise ValueError(
+            "hard AI Mode enrichment gate blocks %s: %s"
+            % (stage, "; ".join(gate["blockers"][:20])))
+    return gate
+
+
 def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                          agent_id, evidence=None, now=None,
                          shard_count=4,
@@ -544,14 +731,33 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Run AI Mode owner at enrichment time.")
     parser.add_argument("--run-dir", required=True)
-    parser.add_argument("--date", required=True)
-    parser.add_argument("--generation", required=True)
-    parser.add_argument("--pack", required=True)
+    parser.add_argument("--date")
+    parser.add_argument("--generation")
+    parser.add_argument("--pack")
     parser.add_argument("--agent")
     parser.add_argument("--evidence")
     parser.add_argument("--now", type=float)
     parser.add_argument("--shards", type=int, default=4)
+    parser.add_argument(
+        "--gate-only", action="store_true",
+        help="hard gate check only: exit 0 ready, exit 2 "
+             "blocked with every blocker named, writes nothing")
     args = parser.parse_args(argv)
+    if args.gate_only:
+        gate = hard_gate(args.run_dir)
+        if gate["ready"]:
+            print("hard AI Mode enrichment gate ready: every "
+                  "acquired fixture consumed or unavailable "
+                  "named with verbatim evidence")
+        else:
+            print("hard AI Mode enrichment gate blocks "
+                  "analysis and board: %s"
+                  % "; ".join(gate["blockers"][:20]))
+        return gate["exit_code"]
+    for flag in ("date", "generation", "pack"):
+        if not getattr(args, flag):
+            parser.error("--%s is required without --gate-only"
+                         % flag)
     agent_id = args.agent or DETERMINISTIC_AGENT
     now = args.now if args.now is not None else time.time()
     lease = _live_lease(args.run_dir, agent_id, now)

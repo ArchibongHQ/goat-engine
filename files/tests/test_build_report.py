@@ -72,6 +72,31 @@ def sha_file(path):
     return h.hexdigest()
 
 
+def _write_hard_gate_ready(folder):
+    """Ready hard AI Mode enrichment gate record for fixtures.
+
+    Test-change-reason lane 6009: board entry refuses without
+    enrichment for all acquired fixtures, so report fixtures
+    carry a proven-empty census and owner job. The gate
+    itself is proven in the enrichment owner tests.
+    """
+    census = {"board_date": "2026-12-01", "generation_id": "gen1",
+              "queried": 0, "answered": 0, "accepted": 0,
+              "joined": 0, "consumed": 0, "rejected": 0,
+              "pending": 0, "unavailable": 0, "expired": 0,
+              "stop_reason": None, "structured_present": []}
+    with open(os.path.join(
+            folder, "aimode_enrichment_census.json"), "w") as f:
+        json.dump(census, f)
+    with open(os.path.join(folder, "aimode_owner_job.json"),
+              "w") as f:
+        json.dump({"board_date": "2026-12-01",
+                   "generation_id": "gen1", "tasks": []}, f)
+    with open(os.path.join(folder, "aimode_owner_answers.json"),
+              "w") as f:
+        json.dump({}, f)
+
+
 class TestParseRunDate(unittest.TestCase):
     def test_fresh_suffix_parses_calendar_date(self):
         self.assertEqual(
@@ -204,6 +229,7 @@ class TestMainNoBetNone(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self._orig_base = br.BASE
         br.BASE = self.dir  # main() reads the module-level BASE
+        _write_hard_gate_ready(self.dir)
 
     def tearDown(self):
         br.BASE = self._orig_base
@@ -291,6 +317,7 @@ class TestUseExistingSlips(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self._orig_base = br.BASE
         br.BASE = self.dir  # main() reads the module-level BASE
+        _write_hard_gate_ready(self.dir)
 
     def tearDown(self):
         br.BASE = self._orig_base
