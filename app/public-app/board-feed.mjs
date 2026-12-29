@@ -447,6 +447,10 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // bound, never the raw codes or verdicts value.
     generatedAt: boundTimestamp(codes.generated_at_utc)
       ?? boundTimestamp(verdictsDoc.generated_at_utc),
+    // Generation identity for closeout binding. A board without a
+    // recorded generation stays null and readiness callers refuse
+    // it by name instead of binding date and source alone.
+    generationId: generationId ? String(generationId) : null,
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
     featured12: cleanFeatured12(field(codes, 'featured12')
