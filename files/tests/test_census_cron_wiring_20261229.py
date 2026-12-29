@@ -225,7 +225,8 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
         errors = sync_saved_crons.required_step_order_errors(
             MAIN_NAME, body)
         self.assertIn(
-            "ARBITER PRODUCER STEP after ENDPOINT CENSUS STEP",
+            "ARBITER PRODUCER STEP after ENDPOINT "
+            "UNAVAILABLE-REASONS PRODUCER STEP",
             errors)
         with tempfile.TemporaryDirectory() as td:
             row = self._plan(td, body, body)
