@@ -100,10 +100,16 @@ def write_ready_gate(folder, board_date="2026-12-01",
     # producer stamp reads, so verdicts, slips, manifest and
     # gate record all agree on date and generation.
     if isinstance(verdicts, dict):
-        verdicts["generation_id"] = generation_id
-        verdicts["date"] = board_date
-        with open(verdicts_path, "w") as handle:
-            json.dump(verdicts, handle)
+        # Fill missing identity only. A record already stamped
+        # with another generation is a deliberate conflict
+        # fixture and must keep it, or the conflict under test
+        # disappears before the entry runs.
+        if not verdicts.get("generation_id"):
+            verdicts["generation_id"] = generation_id
+            if not verdicts.get("date"):
+                verdicts["date"] = board_date
+            with open(verdicts_path, "w") as handle:
+                json.dump(verdicts, handle)
     slips_path = os.path.join(folder, "slips.json")
     if os.path.exists(slips_path):
         try:
@@ -111,9 +117,11 @@ def write_ready_gate(folder, board_date="2026-12-01",
                 slips = json.load(handle)
         except (OSError, ValueError):
             slips = None
-        if isinstance(slips, dict):
+        if isinstance(slips, dict) and not slips.get(
+                "generation_id"):
             slips["generation_id"] = generation_id
-            slips["date"] = board_date
+            if not slips.get("date"):
+                slips["date"] = board_date
             with open(slips_path, "w") as handle:
                 json.dump(slips, handle)
     events_raw = json.dumps(
