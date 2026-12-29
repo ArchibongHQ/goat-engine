@@ -22,7 +22,15 @@ live lease is held by another agent, 4 when an empty pack has no
 producer provenance proving empty, named in the census with no
 traceback. Exit 5 is malformed evidence or pack, named in census, no traceback. A duplicate exit 3 writes
 neither dispatch nor census, so it cannot race the lease owner.
-Answered is never consumed.
+Answered is never consumed. With no agent present the
+deterministic driver runs the same entry successfully: claim,
+pack, dispatch manifest, evidence ingest, census and gate are
+deterministic code. Cloud browser queries are the one
+agent-needed substep, named unavailable with pending keys in
+census and dispatch. No Google answer is fabricated. Structured
+evidence already present is validated, applied and consumed.
+Analysis proceeds only when the gate is ready; otherwise the
+gate-only check withholds by name, never silent.
 Captcha and usage limit stop a shard with pending named. HMAC
 signing stays a named limit until Peter decides; no secret is
 created on silence. Oracle code is never edited here.
@@ -36,13 +44,15 @@ import os
 import tempfile
 import time
 
-from aimode_owner_caller import run_caller
-from aimode_owner_pipeline import tasks_from_tiers
+from aimode_owner_caller import _check_pack_provenance, run_caller
+from aimode_owner_pipeline import claim_job_file, tasks_from_tiers
 
 DISPATCH_NAME = "aimode_enrichment_dispatch.json"
 CENSUS_NAME = "aimode_enrichment_census.json"
 FIELD_RANK = {"xg": 0, "referee": 1, "injuries": 1, "stats": 2}
 DEFAULT_PACE_SECONDS = 5
+DETERMINISTIC_AGENT = "deterministic-driver"
+JOB_NAME = "aimode_owner_job.json"
 
 
 def _write_json(path, payload):
@@ -98,6 +108,16 @@ def build_dispatch(tasks, board_date, generation_id, agent_id,
         "board_date": board_date,
         "generation_id": generation_id,
         "owner_agent": agent_id,
+        "driver_mode": ("deterministic" if agent_id
+                        == DETERMINISTIC_AGENT else "agent"),
+        "agent_needed": {
+            "substep": "cloud browser shard queries",
+            "status": ("unavailable_named" if agent_id
+                       == DETERMINISTIC_AGENT
+                       else "shard_dispatch_named"),
+            "rule": "pending named in census; analysis gate "
+                    "withholds by name, never silent, no "
+                    "fabricated answers"},
         "query_count": len(ordered),
         "shard_count": count,
         "pace_seconds": pace_seconds,
@@ -352,6 +372,52 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
             consumed_record["consumed_task_ids"])
 
 
+def _live_lease(run_dir, agent_id, now):
+    """Live lease held by another owner, read only, or None.
+
+    Checked before any evidence, pack, apply, consumed or census
+    write, so a duplicate agent is write-free from the first byte.
+    A malformed saved record is not a lease; the atomic claim
+    below refuses it by name under the lock.
+    """
+    path = os.path.join(run_dir, JOB_NAME)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    owner = record.get("owner")
+    expires = record.get("lease_expires_at")
+    if owner and owner != agent_id and isinstance(
+            expires, (int, float)) and not isinstance(expires, bool) \
+            and expires > now:
+        return {"owner": owner, "lease_expires_at": expires,
+                "record": record}
+    return None
+
+
+def _duplicate_result(board_date, generation_id, lease):
+    """Exit 3 result for a duplicate, census view only, no writes."""
+    record = lease.get("record") or {}
+    tasks = record.get("tasks") or []
+    by_state = {}
+    for task in tasks:
+        if isinstance(task, dict):
+            state = task.get("state") or "pending"
+            by_state[state] = by_state.get(state, 0) + 1
+    census = _census_view(
+        {"board_date": board_date, "generation_id": generation_id,
+         "total": len(tasks), "by_state": by_state,
+         "owner": lease["owner"],
+         "lease_expires_at": lease["lease_expires_at"],
+         "stop_reason": "duplicate_live_lease"}, [])
+    return {"exit_code": 3, "claimed": False,
+            "owner": lease["owner"], "dispatch_ready": False,
+            "census": census, "gate": None}
+
+
 def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                          agent_id, evidence=None, now=None,
                          shard_count=4,
@@ -369,6 +435,38 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
     """
     if now is None:
         now = time.time()
+    if not agent_id:
+        # No agent present: deterministic driver owns queue state,
+        # retries, preservation, validators, ingest, census and
+        # gates. Browser queries are the named agent-needed
+        # substep, unavailable and pending, never fabricated.
+        agent_id = DETERMINISTIC_AGENT
+    lease = _live_lease(run_dir, agent_id, now)
+    if lease is not None:
+        return _duplicate_result(board_date, generation_id, lease)
+    try:
+        _check_pack_provenance(
+            pack, board_date, generation_id, tasks_from_tiers(pack))
+    except ValueError as error:
+        census = _census_view(
+            {"board_date": board_date,
+             "generation_id": generation_id, "total": 0,
+             "stop_reason": "empty_pack_refused: %s" % error}, [])
+        _write_json(os.path.join(run_dir, CENSUS_NAME), census)
+        return {"exit_code": 4, "claimed": False, "owner": None,
+                "dispatch_ready": False, "census": census,
+                "gate": None}
+    # Atomic claim before evidence normalisation or validate and
+    # apply writes. A duplicate refused here has written nothing.
+    claim = claim_job_file(
+        os.path.join(run_dir, JOB_NAME), pack, board_date,
+        generation_id, agent_id, now, pace_seconds=0,
+        batch_size=50, lease_seconds=300)
+    if not claim["claimed"]:
+        return _duplicate_result(board_date, generation_id, {
+            "owner": claim.get("owner"),
+            "lease_expires_at": claim.get("lease_expires_at"),
+            "record": {}})
     try:
         if evidence is None:
             evidence = _evidence_from_shards(run_dir, pack)
@@ -449,11 +547,18 @@ def main(argv=None):
     parser.add_argument("--date", required=True)
     parser.add_argument("--generation", required=True)
     parser.add_argument("--pack", required=True)
-    parser.add_argument("--agent", required=True)
+    parser.add_argument("--agent")
     parser.add_argument("--evidence")
     parser.add_argument("--now", type=float)
     parser.add_argument("--shards", type=int, default=4)
     args = parser.parse_args(argv)
+    agent_id = args.agent or DETERMINISTIC_AGENT
+    now = args.now if args.now is not None else time.time()
+    lease = _live_lease(args.run_dir, agent_id, now)
+    if lease is not None:
+        print("enrichment owner exit=3 duplicate live lease "
+              "owner=%s writes nothing" % lease["owner"])
+        return 3
     if not os.path.exists(args.pack):
         # Pack building is part of the entry, never a remembered
         # manual step. Missing events refuse by name in census.
@@ -489,7 +594,7 @@ def main(argv=None):
         with open(args.evidence, encoding="utf-8") as handle:
             evidence = json.load(handle)
     result = run_enrichment_owner(
-        args.run_dir, args.date, args.generation, pack, args.agent,
+        args.run_dir, args.date, args.generation, pack, agent_id,
         evidence=evidence, now=args.now, shard_count=args.shards,
         pack_path=args.pack)
     census = result["census"]

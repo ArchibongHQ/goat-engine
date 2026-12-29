@@ -337,3 +337,91 @@ class EnrichmentFix2Test(unittest.TestCase):
                     run_dir, "aimode_enrichment_census.json")) as h:
                 census = json.load(h)
             self.assertIn("malformed", census["stop_reason"])
+
+
+def snapshot(run_dir):
+    """Byte snapshot of every file in the run folder."""
+    result = {}
+    for root, _dirs, names in os.walk(run_dir):
+        for name in names:
+            path = os.path.join(root, name)
+            with open(path, "rb") as handle:
+                result[os.path.relpath(path, run_dir)] = handle.read()
+    return result
+
+
+class NoAgentClaimFirstTest(unittest.TestCase):
+    """Lane 6003: deterministic no-agent mode, claim before writes."""
+
+    def test_duplicate_malformed_write_free(self):
+        """Duplicate malformed evidence exits 3, writes nothing."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            before = snapshot(run_dir)
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-y",
+                evidence={"unknown query": 7}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            self.assertEqual(snapshot(run_dir), before)
+
+    def test_duplicate_valid_write_free(self):
+        """Duplicate valid evidence exits 3, writes nothing."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(first["exit_code"], 2)
+            before = snapshot(run_dir)
+            answer = {"team": "Team A", "xg_basis": "expected_goals",
+                      "xg_for_per_match": 1.5,
+                      "xg_against_per_match": 1.1}
+            second = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([dict(entry("sr:match:1", "q1"),
+                           team="Team A", league="League")]),
+                "agent-y", evidence={"q1": answer}, now=1001.0)
+            self.assertEqual(second["exit_code"], 3)
+            self.assertEqual(snapshot(run_dir), before)
+
+    def test_no_agent_deterministic_dispatch_named(self):
+        """No agent: deterministic driver claims, dispatch named."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = run_enrichment_owner(
+                run_dir, "2026-12-29", "gen1",
+                pack([entry("sr:match:1", "q1")]), None,
+                evidence={}, now=1000.0)
+            self.assertEqual(result["exit_code"], 2)
+            self.assertTrue(result["claimed"])
+            self.assertTrue(result["dispatch_ready"])
+            self.assertEqual(result["census"]["pending"], 1)
+            self.assertEqual(result["census"]["consumed"], 0)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_dispatch.json")) as h:
+                manifest = json.load(h)
+            self.assertEqual(manifest["driver_mode"], "deterministic")
+            self.assertIn("agent_needed", manifest)
+            self.assertEqual(manifest["agent_needed"]["status"],
+                             "unavailable_named")
+
+    def test_no_agent_cli_without_agent_flag(self):
+        """Command line runs with no agent flag, exit named."""
+        from aimode_enrichment_owner import main
+        with tempfile.TemporaryDirectory() as run_dir:
+            pack_path = os.path.join(run_dir, "pack.json")
+            with open(pack_path, "w") as h:
+                json.dump(pack([entry("sr:match:1", "q1")]), h)
+            code = main(["--run-dir", run_dir, "--date", "2026-12-29",
+                         "--generation", "gen1", "--pack", pack_path,
+                         "--now", "1000"])
+            self.assertEqual(code, 2)
+            with open(os.path.join(
+                    run_dir, "aimode_enrichment_census.json")) as h:
+                census = json.load(h)
+            self.assertEqual(census["pending"], 1)
+            self.assertEqual(census["consumed"], 0)
