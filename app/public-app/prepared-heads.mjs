@@ -54,11 +54,16 @@ export function backendEvidence(source = {}) {
   const auth = obj(s.auth);
   const persistence = obj(s.persistence);
   return {
-    // Health ok alone is a constant in the handler. It counts only
-    // when bound to the expected running build, a named local store
-    // mode, and money movement off.
+    // Health ok alone is a constant in the handler, and an identity
+    // the caller injected into the server environment proves nothing.
+    // It counts only when the server itself reports the independently
+    // derived checkout head, build binding is bound, the store mode
+    // is a named local mode, and money movement is off. A reported
+    // local-unversioned identity stays missing by name.
     api_health: health.status === 'ok'
+      && health.build_binding === 'bound'
       && nonEmptyString(health.build_id)
+      && health.build_id === health.checkout_head
       && health.build_id === health.expected_build_id
       && ['local-file', 'local-memory'].includes(health.database_mode)
       && health.money === false,
@@ -69,9 +74,15 @@ export function backendEvidence(source = {}) {
       && auth.isolated_store === true,
     persistence: persistence.round_trip === true
       && persistence.reloaded_from_disk === true,
+    // Pipeline counts only from verified booking receipts: every
+    // booked code reconciled to a reload-exact receipt, never a
+    // summary record asserting its own counts.
     board_pipeline: obj(s.pipeline).board_produced === true
       && obj(s.pipeline).booking_reload_exact === true
-      && nonEmptyString(obj(s.pipeline).generation_id),
+      && nonEmptyString(obj(s.pipeline).generation_id)
+      && Number.isInteger(obj(s.pipeline).codes_booked)
+      && obj(s.pipeline).codes_booked > 0
+      && obj(s.pipeline).receipts_verified === obj(s.pipeline).codes_booked,
   };
 }
 

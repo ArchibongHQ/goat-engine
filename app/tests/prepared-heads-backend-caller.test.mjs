@@ -1,6 +1,6 @@
-// Backend prepared-heads caller: real local server health bound to
-// the expected build, isolated auth and persistence probes, and board
-// pipeline missing by name without a bound published record.
+// Backend prepared-heads caller: local server health mechanics with
+// no injected build identity, isolated auth and persistence probes,
+// and board pipeline missing by name without bound artefacts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -10,68 +10,125 @@ import { backendEvidence } from '../public-app/prepared-heads.mjs';
 
 const now = () => Date.parse('2026-12-29T10:00:00Z');
 
-test('health, auth and persistence prove; pipeline missing by name', async () => {
-  const r = await backendPreparedHeads({ expectedBuildId: 'head-test-1', now });
+test('health mechanics, auth and persistence prove; binding and pipeline missing', async () => {
+  const r = await backendPreparedHeads({ now });
   assert.deepEqual(r.checks, {
-    health_build_bound: true,
+    health_local_mechanics: true,
+    health_build_bound: false,
     auth_session_revoked: true,
     persistence_reloaded: true,
   });
+  // The caller injects no build identity, so the server reports its
+  // own honest local identity and binding stays missing by name.
+  assert.equal(r.build_id, 'local-unversioned');
+  assert.equal(r.build_binding, 'missing');
+  assert.match(r.checkout_head, /^[0-9a-f]{40}$/);
   assert.deepEqual(r.evidence, {
-    api_health: true,
+    api_health: false,
     auth_session: true,
     persistence: true,
     board_pipeline: false,
   });
-  assert.deepEqual(r.backend.missing, ['board_pipeline']);
-  assert.equal(r.build_id, 'head-test-1');
+  assert.deepEqual(r.backend.missing, ['api_health', 'board_pipeline']);
   assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
   assert.ok(r.surfaces.frontend.missing.length > 0);
 });
 
-test('missing expected build identity fails health closed', async () => {
-  const { source } = await observeBackendSource({ now });
-  assert.equal(backendEvidence(source).api_health, false);
+test('asserted summary pipeline record never proves pipeline', async () => {
+  const { source } = await observeBackendSource({
+    now,
+    pipelineRecord: {
+      board_date: '2026-12-29', generation_id: 'gen-1',
+      status: 'published', codes_booked: 51, booking_reload_exact: true,
+    },
+  });
+  assert.equal(backendEvidence(source).board_pipeline, false);
   assert.equal(backendEvidence(source).auth_session, true);
 });
 
-test('withheld or stale pipeline record never proves pipeline', async () => {
-  for (const pipelineRecord of [
-    { board_date: '2026-12-29', generation_id: 'gen-1', status: 'withheld', codes_booked: 0, booking_reload_exact: false },
-    { board_date: '2026-12-28', generation_id: 'gen-1', status: 'published', codes_booked: 51, booking_reload_exact: true },
-    { board_date: '2026-12-29', status: 'published', codes_booked: 51, booking_reload_exact: true },
+const artefacts = (overrides = {}) => ({
+  expected_generation_id: 'gen-2026-12-29-main',
+  board: {
+    board_date: '2026-12-29', generation_id: 'gen-2026-12-29-main',
+    status: 'published',
+  },
+  receipts: [
+    {
+      category: 'core-3-odds', code: 'CODE1',
+      generation_id: 'gen-2026-12-29-main', booking_reload_exact: true,
+    },
+    {
+      category: 'oracle-native-1', code: 'CODE2',
+      generation_id: 'gen-2026-12-29-main', booking_reload_exact: true,
+    },
+  ],
+  ...overrides,
+});
+
+test('withheld, stale, mismatched or unreconciled artefacts never prove pipeline', async () => {
+  for (const pipelineArtefacts of [
+    artefacts({ board: { board_date: '2026-12-29', generation_id: 'gen-2026-12-29-main', status: 'withheld' } }),
+    artefacts({ board: { board_date: '2026-12-28', generation_id: 'gen-2026-12-29-main', status: 'published' } }),
+    artefacts({ expected_generation_id: 'gen-other' }),
+    artefacts({ receipts: [] }),
+    artefacts({
+      receipts: [{
+        category: 'core-3-odds', code: 'CODE1',
+        generation_id: 'gen-other', booking_reload_exact: true,
+      }],
+    }),
+    artefacts({
+      receipts: [{
+        category: 'core-3-odds', code: 'CODE1',
+        generation_id: 'gen-2026-12-29-main', booking_reload_exact: false,
+      }],
+    }),
+    artefacts({
+      receipts: [
+        {
+          category: 'core-3-odds', code: 'CODE1',
+          generation_id: 'gen-2026-12-29-main', booking_reload_exact: true,
+        },
+        {
+          category: 'core-3-odds', code: 'CODE2',
+          generation_id: 'gen-2026-12-29-main', booking_reload_exact: true,
+        },
+      ],
+    }),
   ]) {
-    const r = await backendPreparedHeads({
-      expectedBuildId: 'head-test-1', pipelineRecord, now,
-    });
+    const r = await backendPreparedHeads({ pipelineArtefacts, now });
     assert.equal(r.evidence.board_pipeline, false);
-    assert.deepEqual(r.backend.missing, ['board_pipeline']);
+    assert.ok(r.backend.missing.includes('board_pipeline'));
   }
 });
 
-test('bound published pipeline record completes backend surface only', async () => {
+test('bound board and receipt artefacts prove pipeline only', async () => {
   const r = await backendPreparedHeads({
-    expectedBuildId: 'head-test-1',
-    pipelineRecord: {
-      board_date: '2026-12-29', generation_id: 'gen-2026-12-29-main',
-      status: 'published', codes_booked: 51, booking_reload_exact: true,
-    },
-    now,
+    pipelineArtefacts: artefacts(), now,
   });
-  assert.equal(r.backend.ready, true);
+  assert.equal(r.evidence.board_pipeline, true);
   assert.equal(r.generation_id, 'gen-2026-12-29-main');
-  // Other surfaces still missing: overall ready and spend stay false.
+  // Build binding still missing, so backend and overall stay not
+  // ready and spend stays false.
+  assert.deepEqual(r.backend.missing, ['api_health']);
   assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
 });
 
-test('producer rejects unbound health and unrevoked session shapes', () => {
+test('producer rejects unbound health and unreconciled pipeline shapes', () => {
   const e = backendEvidence({
-    health: { status: 'ok' },
+    health: {
+      status: 'ok', build_id: 'head-test-1',
+      expected_build_id: 'head-test-1', checkout_head: 'head-test-1',
+      database_mode: 'local-file', money: false,
+    },
     auth: { session_verified: true },
     persistence: { round_trip: true },
-    pipeline: { board_produced: true, booking_reload_exact: true },
+    pipeline: {
+      board_produced: true, booking_reload_exact: true,
+      generation_id: 'gen-1', codes_booked: 51, receipts_verified: 50,
+    },
   });
   assert.deepEqual(e, {
     api_health: false, auth_session: false,
