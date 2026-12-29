@@ -20,9 +20,11 @@ frontmatter whose keys are not plain canonical spelling (quoted,
 explicit, tagged, anchored, escaped or case-variant identity
 keys read as absent here while another YAML reader acts on
 them), any identity value this reader cannot see (an alias,
-block scalar, anchored or tagged container, empty scalar or
-indented continuation, where the same token on both sides can
-resolve to different state elsewhere), and any repo and saved
+block scalar, anchored or tagged container, empty scalar,
+indented continuation, or a flow or quoted value left open to
+continue on a later line at any indentation, where the same
+first line on both sides can resolve to different state
+elsewhere), and any repo and saved
 pair whose enabled states differ.
 Flat and nested schedule frontmatter canonicalise to the same key
 only when kind, time, timezone, interval and anchor all match.
@@ -119,21 +121,80 @@ IDENTITY_KEYS = ("enabled", "id", "name", "schedule", "timezone")
 SCHEDULE_KEYS = ("kind", "time", "timezone", "every", "dow", "at")
 
 
+def _incomplete_identity_value(text):
+    """True when a flow or quoted value continues past its line.
+
+    Flow collections and quoted scalars may continue on the
+    next line at zero indentation, where the continuation can
+    look like a plain top-level key (``time: *a}`` under
+    ``schedule: {kind: daily,``). This reader compares only
+    the first line, so the same first line on both sides can
+    hide a differing time, alias or id in the continuation.
+    A value balanced and closed on its own line is complete.
+    """
+    if text[:1] in ("\"", "'"):
+        quote = text[0]
+        index = 1
+        while index < len(text):
+            char = text[index]
+            if quote == '"' and char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                if quote == "'" and text[index + 1:index + 2] \
+                        == "'":
+                    index += 2
+                    continue
+                return False
+            index += 1
+        return True
+    if text[:1] in "{[":
+        stack = []
+        quote = None
+        index = 0
+        while index < len(text):
+            char = text[index]
+            if quote == '"' and char == "\\":
+                index += 2
+                continue
+            if quote:
+                if char == quote:
+                    if quote == "'" and \
+                            text[index + 1:index + 2] == "'":
+                        index += 2
+                        continue
+                    quote = None
+            elif char in ("\"", "'"):
+                quote = char
+            elif char in "{[":
+                stack.append(char)
+            elif char in "}]":
+                if not stack or (stack[-1] == "{") != \
+                        (char == "}"):
+                    return True
+                stack.pop()
+            index += 1
+        return bool(stack or quote)
+    return False
+
+
 def _opaque_identity_value(value, allow_empty=False):
     """True when an identity value is not visible on its line.
 
     Alias (``*a``), block scalar (``|`` or ``>``), a value made
     only of anchor or tag tokens (``&s``, ``!!map``) whose node
     sits in the indented block below, an alias inside a flow
-    mapping, and an empty or comment-only scalar all carry the
-    same token on both sides while a YAML reader resolves the
-    real enabled state, id or schedule from elsewhere. Anchored
-    or tagged scalars with the value stated inline (``&a false``,
-    ``!!bool false``) stay visible and are compared as written.
-    ``allow_empty`` is for the nested schedule header only, and
-    even there a comment-only value refuses, because this reader
-    would take the comment as a flat schedule and never reach
-    the nested block.
+    mapping, a flow or quoted value left open to continue on a
+    later line at any indentation, and an empty or
+    comment-only scalar all carry the same token on both sides
+    while a YAML reader resolves the real enabled state, id or
+    schedule from elsewhere. Anchored or tagged scalars with
+    the value stated inline (``&a false``, ``!!bool false``)
+    stay visible and are compared as written. ``allow_empty``
+    is for the nested schedule header only, and even there a
+    comment-only value refuses, because this reader would take
+    the comment as a flat schedule and never reach the nested
+    block.
     """
     text = (value or "").strip()
     if not text:
@@ -156,7 +217,9 @@ def _opaque_identity_value(value, allow_empty=False):
                 r"(?:\s+#.*)?$", text):
         return True
     if text[:1] in "{[" and re.search(
-            r"[{\[,:]\s*\*[^\s\[\]{},#]+", text):
+            r"[{\[,:?]\s*\*[^\s\[\]{},#]+", text):
+        return True
+    if _incomplete_identity_value(text):
         return True
     return False
 
@@ -171,8 +234,10 @@ def _noncanonical_keys(frontmatter):
     both sides compares equal (None against None) even when the
     live enabled state, id or schedule differs. An opaque
     identity value (alias, block scalar, anchored or tagged
-    container, empty scalar, indented continuation) hides the
-    same way behind an identical token. Another YAML reader
+    container, empty scalar, indented continuation, or a flow
+    or quoted value continuing past its line, at zero
+    indentation included) hides the same way behind an
+    identical first line. Another YAML reader
     acts on that differing state, so either refuses instead of
     being read partially. Nested schedule lines get the same
     rule, as does an identity key indented outside the schedule
