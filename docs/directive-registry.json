@@ -1,6 +1,6 @@
 {
   "schema": "directive-registry-v1",
-  "generated_at_wat": "2026-12-25 Nigerian time, lane 232",
+  "generated_at_wat": "2026-12-29 21:23 Nigerian time, lane 1177",
   "authority_rule": "Exact rows quote the whole recorded directive. Partial rows quote an exact fragment and quote_covers names what the fragment does not cover; the rest is recorded substance, never Peter words. Unknown rows carry no wording as Peter words; a brief citing one must copy the recorded substance line from verbatim_note labelled not Peter words. Summaries are non-authoritative and never substitute. Duplicate exact wording across rows is refused.",
   "rows": [
     {
@@ -604,7 +604,7 @@
       "verbatim_status": "exact",
       "date": "2026-12-29 21:23 Nigerian time",
       "source": "Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.",
-      "scope": "Free Trial reveal: signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.",
+      "scope": "Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.",
       "artefact_field": "Free Trial reveal record and dashboard trial state",
       "status": "approved, reflection proof owed in serial slot",
       "owner": "Coordinator, pull request 1177 serial slot",
