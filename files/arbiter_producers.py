@@ -187,6 +187,13 @@ _VERDICT_KEYS = (
     "odds_source", "evidence_ids", "engine_version", "tags",
     "honesty_prior",
     "decision_source_contributions", "restored_decision_signal",
+    # Endpoint reader markers survive the slim verdict as one
+    # record: the marker list, the read rows it names (bounded by
+    # the thirteen named families), the identity cross-checks and
+    # the read basis. Dropping them here would erase the read
+    # claim before the census or any later reader can count it.
+    "endpoint_family_reads", "restored_endpoint_context",
+    "endpoint_identity_cross_checks", "endpoint_read_basis",
 )
 
 
