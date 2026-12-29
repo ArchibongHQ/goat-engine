@@ -16,7 +16,7 @@ import {
   ADOPTED_51_CATEGORIES, preparedHeadsFromSources,
 } from '../public-app/prepared-heads.mjs';
 import {
-  featuredRendererBound, frontendPreparedHeads,
+  adoptedRendererBound, featuredRendererBound, frontendPreparedHeads,
   observeFrontendSource, parseRenderedSections,
 } from '../public-app/prepared-heads-frontend-caller.mjs';
 
@@ -206,6 +206,44 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
   assert.equal(featuredRendererBound(
     "$('featured12').innerHTML = featuredCards(b.featured12);"
     + "const empty = 'No featured picks today';"), true);
+  // Renderer-shaped text inside a dead string literal is not a
+  // renderer, for featured or adopted, in quotes, backticks or
+  // a regex literal.
+  assert.equal(featuredRendererBound(
+    'const dead = "$(\'featured12\').innerHTML = f(b.featured12)";'
+    + "const label = 'No featured empty';"), false);
+  assert.equal(featuredRendererBound(
+    'const dead = `$(\'featured12\').innerHTML = f(b.featured12)`;'
+    + "const label = 'No featured empty';"), false);
+  assert.equal(featuredRendererBound(
+    "const dead = /\\$\\('featured12'\\)\\.innerHTML = f\\(b\\.featured12\\)/;"
+    + "const label = 'No featured empty';"), false);
+  assert.equal(adoptedRendererBound(
+    'const dead = "$(\'boardSlips\').innerHTML = slipCards(b.board51)";'),
+  false);
+  assert.equal(adoptedRendererBound(
+    "$('boardSlips').innerHTML = slipCards(b.board51);"), true);
+  // A class-hidden or stylesheet-hidden featured container earns
+  // no section, inline style block or app stylesheet alike.
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12" class="hidden"></div>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12" class="card visually-hidden"></div>'
+    + '<div id="boardSlips"></div>'), ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<style>#featured12{display:none}</style>'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'),
+  ['adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12" class="featured-wrap"></div>'
+    + '<div id="boardSlips"></div>',
+    '.featured-wrap{visibility:hidden}'), ['adopted51']);
+  // A descendant rule hides the card, not the container.
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12"></div><div id="boardSlips"></div>',
+    '#featured12 .card{display:none}'),
+  ['featured12', 'adopted51']);
 });
 
 test('producer exact categories match the board contract', () => {
