@@ -181,12 +181,16 @@ class Lane6011Test(unittest.TestCase):
             share_read=lambda code: {"legs": []})
         self.assertEqual(result["rows"][0]["decision"], "awaiting_a7")
         self.assertEqual(result["minted"], 0)
-        # Native chosen population: live bind seam books and reloads.
+        # Native chosen population: live bind seam books and
+        # reloads. Lane 6031: present artefact stamp and present
+        # current generation must agree exactly to book.
         native_entry = entry("STATS_GOALS", [leg(1)],
                              population="native_chosen")
+        stamp = "2026-12-29-main-010000-bbbbbbbb"
         with open(os.path.join(run, "oracle_native_categories.json"),
                   "w", encoding="utf-8") as fh:
-            json.dump({"entries": [native_entry]}, fh)
+            json.dump({"entries": [native_entry],
+                       "generation_id": stamp}, fh)
         bound = []
 
         def bind(bound_leg):
@@ -197,7 +201,8 @@ class Lane6011Test(unittest.TestCase):
             run, path, bind=bind,
             create_code=lambda sels: ({"code": "DAILY1",
                                        "loadUrl": None}, {}),
-            share_read=lambda code: {"legs": [reload_leg(leg(1))]})
+            share_read=lambda code: {"legs": [reload_leg(leg(1))]},
+            generation_id=stamp)
         self.assertEqual(result["rows"][0]["decision"], "booked")
         self.assertEqual(bound[0]["market"], "Draw No Bet")
         self.assertEqual(bound[0]["outcome"], "Home")
