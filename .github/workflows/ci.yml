@@ -97,8 +97,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run affected tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/changed.txt
+          git diff --name-only "$BASE_SHA"...HEAD > /tmp/changed.txt
           python3 files/tests/affected_tests.py < /tmp/changed.txt > /tmp/modules.txt
           if [ ! -s /tmp/modules.txt ]; then echo "docs only, nothing affected"; exit 0; fi
           cd files && python3 -m unittest $(sed 's/^/tests./' /tmp/modules.txt)
