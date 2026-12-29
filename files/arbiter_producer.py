@@ -2202,6 +2202,12 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    else:
+        # Promotion requires booking_allowed exactly True, so a
+        # verified board stamps it explicitly. Judge authority
+        # and held mode below can still force it back off.
+        result["booking_allowed"] = True
+        result["withheld"] = False
     # Judge booking authority is enforced, not merely carried:
     # a proof spin checker forces booking off and withheld on
     # the result and board verification before promotion.
