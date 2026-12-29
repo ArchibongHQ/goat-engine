@@ -75,7 +75,12 @@ class TestAttach(unittest.TestCase):
             out["coverage"]["espn_fixture_discovery"]["present"], 1)
         entry = [e for e in out["consumption_ledger"]
                  if e["family"] == "espn_fixture_discovery"][0]
-        self.assertTrue(entry["consumed"])
+        # Presence is not consumption: this audit-only row was
+        # never read downstream, so consumed stays zero.
+        self.assertEqual(entry["present"], 1)
+        self.assertEqual(entry["consumed"], 0)
+        self.assertEqual(entry["affected"], 0)
+        self.assertEqual(entry["unread"], 1)
 
     def test_missing_family_named_honestly(self):
         events = [event()]
@@ -89,7 +94,10 @@ class TestAttach(unittest.TestCase):
             self.assertTrue(row["lawful_route"])
         self.assertEqual(len(out["consumption_ledger"]), 13)
         for entry in out["consumption_ledger"]:
-            self.assertFalse(entry["consumed"])
+            self.assertEqual(entry["consumed"], 0)
+            self.assertEqual(entry["affected"], 0)
+            self.assertEqual(entry["display"],
+                             "Not publicly available")
             self.assertTrue(entry["honest_gap"])
 
     def test_identity_mismatch_never_attaches(self):
@@ -1483,6 +1491,135 @@ class TestLivescoreProducerTiming(unittest.TestCase):
                 producer=lambda *a: calls.append(a))
             self.assertEqual(out["status"], "refused")
             self.assertEqual(calls, [])
+
+
+class TestConsumptionCensus(unittest.TestCase):
+    """Presence, consumed and affected are separate counts."""
+
+    def entry(self, out, family):
+        return [e for e in out["consumption_ledger"]
+                if e["family"] == family][0]
+
+    def test_decision_present_consumed_one_affected_nonzero(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("betfair_exchange", value={"lean": "home"}),
+            retrieved_at=NOW)
+        entry = self.entry(out, "betfair_exchange")
+        self.assertEqual(
+            (entry["present"], entry["consumed"],
+             entry["affected"], entry["unread"]), (1, 1, 1, 0))
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["rows_read"], 1)
+        self.assertTrue(signal["affects_selections"])
+
+    def test_decision_zero_lean_consumed_one_affected_zero(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("live_odds_consensus",
+                   value={"market": "1X2",
+                          "fair_probs": {"Home": 0.6}}),
+            retrieved_at=NOW)
+        entry = self.entry(out, "live_odds_consensus")
+        self.assertEqual(
+            (entry["present"], entry["consumed"],
+             entry["affected"], entry["unread"]), (1, 1, 0, 0))
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["rows_read"], 1)
+        self.assertFalse(signal["affects_selections"])
+
+    def test_missing_prints_not_publicly_available(self):
+        events = [event()]
+        out = ref.attach_restored_context(events, {},
+                                          retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["display"], "Not publicly available")
+        entry = self.entry(out, "espn_fixture_discovery")
+        self.assertEqual(
+            (entry["missing"], entry["failure"]), (1, 0))
+
+    def test_identity_mismatch_counts_failure_not_missing(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("betfair_exchange", eventId="sr:match:999"),
+            retrieved_at=NOW)
+        entry = self.entry(out, "betfair_exchange")
+        self.assertEqual(
+            (entry["present"], entry["failure"],
+             entry["missing"], entry["consumed"]), (0, 1, 0, 0))
+
+    def test_synthetic_counted_separately_zero_consumed(self):
+        events = [event()]
+        out = ref.attach_restored_context(
+            events,
+            record("betfair_exchange", synthetic=True,
+                   value={"lean": "home"}),
+            retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "betfair_exchange"]
+        self.assertEqual(row["status"], "synthetic")
+        entry = self.entry(out, "betfair_exchange")
+        self.assertEqual(
+            (entry["present"], entry["synthetic"],
+             entry["consumed"], entry["affected"]), (0, 1, 0, 0))
+        self.assertEqual(
+            events[0]["restored_decision_signal"]["rows_read"], 0)
+
+    def test_simulated_excluded_counted_zero(self):
+        events = [event(),
+                  event(eventId="sr:match:2",
+                        league="SRL Simulated League")]
+        out = ref.attach_restored_context(
+            events,
+            record("betfair_exchange", value={"lean": "home"}),
+            retrieved_at=NOW)
+        entry = self.entry(out, "betfair_exchange")
+        self.assertEqual(entry["simulated"], 1)
+        self.assertEqual(entry["eligible"], 1)
+        self.assertNotIn("restored_decision_signal", events[1])
+
+    def test_value_shape_refused_by_name(self):
+        for value in (True, "  ", {}, []):
+            events = [event()]
+            out = ref.attach_restored_context(
+                events,
+                record("espn_fixture_discovery", value=value),
+                retrieved_at=NOW)
+            row = events[0]["restored_endpoint_context"][
+                "espn_fixture_discovery"]
+            self.assertEqual(row["status"], "missing")
+            self.assertIn("value shape refused", row["reason"])
+            entry = self.entry(out, "espn_fixture_discovery")
+            self.assertEqual(entry["failure"], 1)
+
+    def test_producer_evaluator_blank_or_equal_refused(self):
+        for kwargs in ({"producer": ""}, {"evaluator": " "},
+                       {"producer": "same", "evaluator": "SAME"}):
+            with self.assertRaises(ValueError):
+                ref.attach_restored_context(
+                    [event()], {}, retrieved_at=NOW, **kwargs)
+
+    def test_census_equations_reconcile(self):
+        events = [event(), event(eventId="sr:match:2",
+                                 home="Gamma", away="Delta")]
+        records = record("betfair_exchange",
+                         value={"lean": "home"})
+        records.update(record("espn_fixture_discovery"))
+        out = ref.attach_restored_context(events, records,
+                                          retrieved_at=NOW)
+        for entry in out["consumption_ledger"]:
+            self.assertEqual(
+                entry["present"] + entry["synthetic"] +
+                entry["failure"] + entry["missing"],
+                entry["eligible"])
+            self.assertEqual(entry["consumed"] + entry["unread"],
+                             entry["present"])
+            self.assertLessEqual(entry["affected"],
+                                 entry["consumed"])
 
 
 if __name__ == "__main__":
