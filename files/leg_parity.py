@@ -901,17 +901,20 @@ def push_corrected_lb_ev(leg):
 
 def below_clean_floor(leg):
     """True when push-corrected lb_ev is below minus 21.8 percent
-    or missing. Information for ranking and labelling only."""
+    or missing. Clean categories refuse such a leg; Lottery and
+    the already-booked Overnight record keep it labelled and
+    penalty-ranked (Peter, 29 Dec 2026)."""
     lb_pc = push_corrected_lb_ev(leg)
     return lb_pc is None or lb_pc < CLEAN_LB_FLOOR
 
 
 def clean_floor_penalty_pts(leg):
-    """Ranking penalty points for a leg below the former floor.
+    """Ranking penalty points for a leg below the clean floor.
 
-    Peter authorised discarding the clean floor as a fence on
-    24 Dec 2026. The penalty is one point for each percentage
-    point of lower-bound expected value below minus 21.8
+    The penalty ranks Lottery and already-booked Overnight legs,
+    the only slips that may carry a below-floor leg. It is one
+    point for each percentage point of lower-bound expected
+    value below minus 21.8
     percent, capped at fifty points. A missing lower-bound
     value carries a fixed twenty five points, because the leg
     is unproven on this measure but proof fences elsewhere
@@ -925,14 +928,20 @@ def clean_floor_penalty_pts(leg):
 
 
 def clean_lb_ok(category, leg):
-    """Always True since Peter discarded the clean floor as a
-    fence on 24 Dec 2026. Below minus 21.8 percent is a ranking
-    penalty and a printed label through below_clean_floor and
-    clean_floor_penalty_pts. The Lottery sanity fence, the
-    NOT_SUPPORTED bar, thin data, coherence and the direction
-    bans are separate fences and still bind in
-    slip_admission_ok."""
-    return True
+    """True when a leg may sit on this category under the clean
+    floor (Peter, 29 Dec 2026): clean slips admit lower-bound
+    expected value down to minus 21.8 percent inclusive; below
+    that, or with the value missing, the leg routes to Lottery
+    only, subject to the Lottery fence. The already-booked
+    Overnight record keeps its label-only exception because it
+    cannot be unbooked. Label and penalty still print through
+    below_clean_floor and clean_floor_penalty_pts wherever a
+    below-floor leg lawfully ships."""
+    if overnight_record_exempt(category, leg):
+        return True
+    if _cat(category) in LOTTERY_CATEGORIES:
+        return True
+    return not below_clean_floor(leg)
 
 
 LOTTERY_ODDS_MIN = 1.10
@@ -1145,10 +1154,10 @@ def slip_admission_ok(category, leg, odds=None):
         return False
     if _cat(category) in LOTTERY_CATEGORIES:
         return lottery_fence(leg, odds=odds)[0]
-    # Peter, 24 Dec 2026: the clean floor is ranking penalty
-    # and label information, never an admission fence, on fresh
-    # Overnight and every other category alike.
-    return True
+    # Peter, 29 Dec 2026: below minus 21.8 percent routes to
+    # Lottery only. Fresh Overnight is a clean category here;
+    # only the already-booked record above is exempt.
+    return clean_lb_ok(category, leg)
 
 
 def admission_reasons(category, leg, odds=None):
@@ -1162,8 +1171,10 @@ def admission_reasons(category, leg, odds=None):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
         reasons.extend(lottery_fence(leg, odds=odds)[1])
-    # Below the former clean floor is labelled and penalty
-    # ranked, never an admission reason (Peter, 24 Dec 2026).
+    elif not clean_lb_ok(category, leg):
+        # Named so drop records say where the leg may go instead
+        # of silently vanishing from the clean pool.
+        reasons.append("below_clean_floor_lottery_only")
     return reasons
 
 
@@ -1241,6 +1252,9 @@ def bound_admission_reason(category, leg, bound_odds):
         return None
     if slip_admission_ok(category, probe, odds=analysed):
         return None
+    if "below_clean_floor_lottery_only" in admission_reasons(
+            category, probe, odds=analysed):
+        return "below_clean_floor_lottery_only"
     return "slip_admission_bound"
 
 
@@ -1447,8 +1461,10 @@ def apply_clean_lb_filter(category, legs):
     the clean floor stay under the face label. The already-booked
     Overnight record is untouched."""
     legs = list(legs or [])
-    if _cat(category) == "overnight":
-        return legs, [], lottery_label(category, legs)
+    # No blanket Overnight pass: slip_admission_ok exempts only
+    # the already-booked record leg by leg, and a fresh Overnight
+    # leg below the floor routes to Lottery only like any clean
+    # category (Peter, 29 Dec 2026).
     kept = [l for l in legs if slip_admission_ok(category, l)]
     removed = [l for l in legs
                if not slip_admission_ok(category, l)]
