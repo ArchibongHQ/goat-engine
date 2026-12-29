@@ -46,3 +46,21 @@ class T(unittest.TestCase):
   live={l["event_id"]:{'odds':1.2} for l in s["legs"]}
   self.assertEqual(f.rebind_featured(s,live,NOW)["status"],"EMPTY")
 if __name__=="__main__": unittest.main()
+
+class Wiring(unittest.TestCase):
+ def test_arbiter_nested_and_booking_presentation(self):
+  legs=[]
+  for i in range(10):
+   x=leg(i); x["fixture"]="<script>x</script> A v B"
+   x["oracle_pick"]=dict(x,model_prob=.70,data_completeness=1,audit_status="SUPPORTED",story_strength=1,exact_identity=True)
+   x["goat_pick"]=dict(x,model_prob=.69,data_completeness=0,audit_status="WEAK")
+   legs.append(x)
+  r=f.build_featured12(legs,NOW)
+  self.assertIn("Featured 12",r["presentation_html"]); self.assertNotIn("<script>",r["presentation_html"])
+  booked=f.book_featured12(r,lambda l:{"odds":l["bookie_odds"]},lambda chunk:"CODE%d"%len(chunk),now=NOW,link_builder=lambda c:"https://sportybet.example/"+c)
+  self.assertTrue(booked["booking_codes"])
+  self.assertTrue(any(s.get("sportybet_link") for s in booked["slips"]))
+ def test_hardening(self):
+  self.assertEqual(f.normalize({"model_prob":150,"data_tier":"x"})["model_prob"],None)
+  self.assertEqual(f.normalize({"data_tier":"x"})["data_tier"],2)
+  self.assertEqual(f.arbiter_choose({"no_bet":True},{"no_bet":True})["winner"],None)
