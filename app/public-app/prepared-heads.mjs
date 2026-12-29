@@ -76,14 +76,31 @@ export function frontendEvidence(source = {}) {
   const s = obj(source);
   const sections = arr(s.sections);
   const motion = obj(s.mobile_motion);
+  const categories = arr(s.adopted_categories);
+  const missingFields = arr(s.unavailable_missing_fields);
   return {
     featured12_first: sections[0] === 'featured12'
       && sections.indexOf('adopted51') > 0,
-    adopted51_rows: s.adopted_rows === ADOPTED_CATEGORY_ROWS,
+    // Count alone never passes: the caller must name 51 unique
+    // adopted categories in contract order beside the count.
+    adopted51_rows: s.adopted_rows === ADOPTED_CATEGORY_ROWS
+      && categories.length === ADOPTED_CATEGORY_ROWS
+      && categories.every(nonEmptyString)
+      && new Set(categories).size === ADOPTED_CATEGORY_ROWS,
+    // Booleans alone never pass: the device proof artefact must
+    // carry its bound head, capture time and mobile viewport.
     mobile_motion: motion.mobile_proven === true
-      && motion.reduced_motion_respected === true,
+      && motion.reduced_motion_respected === true
+      && nonEmptyString(motion.head)
+      && nonEmptyString(motion.captured_at)
+      && Number.isInteger(motion.viewport_width)
+      && motion.viewport_width >= 240
+      && motion.viewport_width <= 480,
     unavailable_verbatim: nonEmptyString(s.unavailable_text)
-      && s.unavailable_text.includes('Not publicly available'),
+      && s.unavailable_text.includes('Not publicly available')
+      && missingFields.length > 0
+      && missingFields.every((m) => nonEmptyString(m)
+        && s.unavailable_text.includes(m)),
   };
 }
 
