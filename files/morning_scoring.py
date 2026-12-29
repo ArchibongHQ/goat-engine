@@ -1757,6 +1757,9 @@ def main(argv=None):
     if historical:
         day_record["historical_scoring"] = {
             "authority_ref": args.historical_authority.strip(),
+            "authority": (dict(_historical_guard.HISTORICAL_AUTHORITY)
+                          if date_iso == _historical_guard
+                          .HISTORICAL_AUTHORITY["scope_date"] else None),
             "second_source": (results_doc or {}).get("second_source"),
             "once_guard": "inserted once; a second run refuses and "
                           "changes nothing",
