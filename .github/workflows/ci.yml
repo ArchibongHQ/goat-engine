@@ -13,6 +13,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**.md", "docs/**"]
   merge_group:
   workflow_dispatch:
 
@@ -32,7 +34,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3]
-    runs-on: ubuntu-latest
+    # Draft PRs run the light affected job below; ready PRs and the
+    # merge queue run the full sharded suite. A skipped heavy job on
+    # a draft is never a merge pass: ready_for_review retriggers.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -77,3 +83,22 @@ jobs:
           gate=$?
           if [ $gate -ne 0 ]; then exit $gate; fi
           exit $rc
+
+  affected:
+    # Draft-only light job: affected tests, same runner switch.
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Run affected tests
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/changed.txt
+          python3 files/tests/affected_tests.py < /tmp/changed.txt > /tmp/modules.txt
+          if [ ! -s /tmp/modules.txt ]; then echo "docs only, nothing affected"; exit 0; fi
+          cd files && python3 -m unittest $(sed 's/^/tests./' /tmp/modules.txt)
