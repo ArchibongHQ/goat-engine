@@ -313,6 +313,100 @@ test('hidden, commented or dead-string featured proof earns nothing', () => {
   assert.deepEqual(parseRenderedSections(
     '<script>const x = \'<div id="featured12"></div>\';</script>'
     + '<div id="boardSlips"></div>'), ['adopted51']);
+  // Element, universal and other-attribute selectors hide a
+  // matching container or ancestor exactly as an id rule does,
+  // and unquoted attributes count alike.
+  for (const [html, css] of [
+    ['<section id="featured12"></section>', 'section{display:none}'],
+    ['<div id="featured12"></div>', '*{display:none}'],
+    ['<div id="featured12" data-hide></div>',
+      '[data-hide]{display:none}'],
+    ['<div id="featured12" data-hide="yes"></div>',
+      '[data-hide=yes]{visibility:hidden}'],
+    ['<section><div id="featured12"></div></section>',
+      'section{display:none}'],
+    ['<div data-hide><div id="featured12"></div></div>',
+      '[data-hide]{opacity:0}'],
+    ['<div class=hidden><div id="featured12"></div></div>', ''],
+    ['<div id=featured12 class=hidden></div>', ''],
+    ['<div id="featured12" aria-hidden=true></div>', ''],
+  ]) {
+    assert.deepEqual(parseRenderedSections(
+      `${html}<div id="boardSlips"></div>`, css),
+    css === '*{display:none}' ? [] : ['adopted51'], css || html);
+  }
+  // A selector that cannot match this element, and a showing
+  // rule that wins the cascade, still earn the section.
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12"></div><div id="boardSlips"></div>',
+    'section{display:none}'), ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<section id="featured12" class="on"></section>'
+    + '<div id="boardSlips"></div>',
+    'section{display:none}section.on{display:block}'),
+  ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    '<div id="featured12" style="display:block"></div>'
+    + '<div id="boardSlips"></div>', '#featured12{display:none}'),
+  ['featured12', 'adopted51']);
+  // The empty state must sit on the empty path only, and rows
+  // on the non-empty path only. A conversion beside an
+  // unconditional empty label, and dead fragments after an
+  // early return, earn nothing.
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = String(b.featured12)"
+    + " + 'No featured picks today';"), false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) { return "";'
+    + " const label = 'No featured slips today.';"
+    + ' return featured.slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + " return String(featured) + 'No featured slips today.'; }"
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  false);
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? 'No featured picks today'"
+    + ' : featuredCards(b.featured12);'), false);
+  // The real renderer shape, guarded empty return then mapped
+  // rows, and the mirrored guards, still earn the proof.
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const slips = featured.slips;'
+    + " if (!slips.length) return '<p>No featured slips.</p>';"
+    + ' return slips.map((s) => card(s)).join(""); }'
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  true);
+  assert.equal(featuredRendererBound(
+    'function featured12Cards(featured) {'
+    + ' const slips = featured.slips;'
+    + ' if (slips.length) return slips.map((s) => card(s)).join("");'
+    + " return 'No featured slips today.'; }"
+    + "$('featured12').innerHTML = featured12Cards(b.featured12);"),
+  true);
+  assert.equal(featuredRendererBound(
+    "$('featured12').innerHTML = !b.featured12.slips.length"
+    + " ? 'No featured picks today'"
+    + ' : featuredCards(b.featured12);'), true);
+  // A tab section hidden by an element rule earns its order
+  // only when the showing rule and the router toggle that
+  // activates it are both present; either alone still hides.
+  const tabHtml = '<section id="board"><div id="featured12"></div>'
+    + '<div id="boardSlips"></div></section>';
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const router = "document.querySelectorAll('main section')"
+    + ".forEach(s=>s.classList.toggle('on',s.id===h));";
+  assert.deepEqual(parseRenderedSections(tabHtml, tabCss),
+    []);
+  assert.deepEqual(parseRenderedSections(tabHtml, tabCss, router),
+    ['featured12', 'adopted51']);
+  assert.deepEqual(parseRenderedSections(
+    tabHtml, 'section{display:none}', router), []);
+  assert.deepEqual(parseRenderedSections(tabHtml, tabCss,
+    "s.classList.toggle('open',s.id===h);"), []);
 });
 
 test('producer exact categories match the board contract', () => {
