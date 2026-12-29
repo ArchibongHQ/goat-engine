@@ -418,6 +418,62 @@ def _wave2_sources(value):
     return [text] if text else []
 
 
+WAVE2_MARKERS = ("measured", "unavailable", "partial",
+                 "probable", "predicted", "none_reported")
+WAVE2_BAD_MARKERS = ("available", "estimated", "estimate",
+                     "approximate", "forecast", "projected")
+
+
+def _wave2_marker(value):
+    """Normalised stated marker, synonyms transcribed.
+
+    Not-available wordings are unavailable answers, never
+    dropped into measured. Available and estimated are not
+    measured: they stay named so the value is judged
+    against them instead of upgraded.
+    """
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"[^a-z]+", "_", value.strip().lower()).strip("_")
+    if text in ("not_available", "unavailable_named", "no_data",
+                "not_found", "none_available"):
+        return "unavailable"
+    return text or None
+
+
+def _wave2_markers(stated, envelope=False):
+    """Markers and conflicts from status and basis fields.
+
+    Stated is a list of (kind, value) pairs. An unknown
+    entry status quarantines by name; a descriptive basis
+    beside a recognised status is provenance wording, as in
+    the canonical normaliser, but an estimated or available
+    basis never upgrades to measured. Envelope status only
+    judges when it states a marker: completed and similar
+    envelope wording is not a record marker.
+    """
+    markers, conflicts, recognised = set(), [], False
+    parsed = [(kind, _wave2_marker(value), value)
+              for kind, value in stated if value is not None]
+    for _kind, marker, _value in parsed:
+        if marker in WAVE2_MARKERS:
+            recognised = True
+    for kind, marker, value in parsed:
+        if marker is None:
+            if isinstance(value, str) and value.strip():
+                conflicts.append("marker_unrecognised:%s" % value)
+            continue
+        if marker in WAVE2_MARKERS or marker in WAVE2_BAD_MARKERS:
+            markers.add(marker)
+        elif marker in ("expected_goals",):
+            continue
+        elif kind == "status" and not envelope:
+            conflicts.append("marker_unrecognised:%s" % value)
+        elif kind == "basis" and not recognised:
+            conflicts.append("marker_unrecognised:%s" % value)
+    return markers, conflicts
+
+
 def _wave2_entry_record(field, entry, envelope):
     """Canonical team record from one wave2 entry, stated only.
 
@@ -430,6 +486,20 @@ def _wave2_entry_record(field, entry, envelope):
     record, conflicts = {}, []
     value = entry.get("value")
     stated = value if isinstance(value, dict) else {}
+    identity = envelope.get("identity") \
+        if isinstance(envelope.get("identity"), dict) else {}
+    key_parts = str(entry.get("key") or "").split("|")
+    if len(key_parts) > 1 and key_parts[0]:
+        key_field = WAVE2_FIELD_ALIASES.get(
+            key_parts[0], key_parts[0])
+        if key_field != field:
+            conflicts.append("key_field_conflict:%s" % key_parts[0])
+    key_team = key_parts[1] if len(key_parts) > 1 else None
+    if key_team and (key_team.lower() in ("both", "event")
+                     or key_team.startswith("sr:")):
+        key_team = None
+    key_league = key_parts[2] if len(key_parts) > 2 else None
+    key_season = key_parts[3] if len(key_parts) > 3 else None
 
     def claim(key, values, normalise=None):
         """Transcribe one stated fact, conflict when they differ."""
@@ -450,59 +520,76 @@ def _wave2_entry_record(field, entry, envelope):
     team = entry.get("team")
     if team and str(team).lower() == "both":
         team = None
-    claim("team", [team, stated.get("team")], _norm_team)
-    # Entry or value competition is the team league claim; the
-    # envelope league is the fixture competition, which on a
-    # cup fixture differs from the data league by design, so
-    # it only fills an unstated competition, never conflicts.
+    claim("team", [team, stated.get("team"), key_team],
+          _norm_team)
+    # Every league spelling stated for the figures is the
+    # team league claim: entry competition, entry league,
+    # value competition, value league and the key league.
+    # Two different claims quarantine; neither wins silently.
+    # The envelope league is the fixture competition, which
+    # on a cup fixture differs from the data league by
+    # design, so it only fills an unstated competition and
+    # is judged against the fixture in _wave2_records.
     claim("competition",
-          [entry.get("competition") or entry.get("league"),
-           stated.get("competition")], _norm_team)
+          [entry.get("competition"), entry.get("league"),
+           stated.get("competition"), stated.get("league"),
+           key_league], _norm_team)
     if not record.get("competition") and envelope.get("league"):
         record["competition"] = envelope["league"]
-    claim("scope", [entry.get("scope"), stated.get("scope")],
+    claim("scope", [entry.get("scope"), stated.get("scope"),
+                    envelope.get("scope"), identity.get("scope")],
           _norm_team)
     claim("season", [entry.get("season"), envelope.get("season"),
-                     stated.get("season")])
+                     stated.get("season"), key_season,
+                     identity.get("season")])
     claim("as_of", [entry.get("as_of"), envelope.get("as_of"),
-                    stated.get("as_of")])
+                    stated.get("as_of"), identity.get("as_of")])
+    envelope_sample = envelope.get("sample") \
+        if not isinstance(envelope.get("sample"), dict) else None
     samples = [_wave2_sample(entry.get("sample")),
                _wave2_sample(entry.get("matches_sample")),
                _wave2_sample(stated.get("sample")),
-               _wave2_sample(stated.get("matches_sample"))]
+               _wave2_sample(stated.get("matches_sample")),
+               _wave2_sample(envelope_sample)]
     claim("matches_sample", samples,
           lambda item: str(float(item)))
     sources = []
     for source in (entry.get("source"), entry.get("source_urls"),
-                   stated.get("source"), stated.get("source_urls")):
+                   stated.get("source"), stated.get("source_urls"),
+                   envelope.get("source"),
+                   envelope.get("source_urls")):
         for url in _wave2_sources(source):
             if url not in sources:
                 sources.append(url)
     record["source_urls"] = sources
-    markers = {str(marker).strip().lower()
-               for marker in (entry.get("status"),
-                              entry.get("basis"),
-                              stated.get("status"),
-                              stated.get("basis"))
-               if isinstance(marker, str)
-               and marker.strip().lower() in (
-                   "measured", "unavailable", "partial",
-                   "probable", "none_reported")}
+    markers, marker_conflicts = _wave2_markers([
+        ("status", entry.get("status")),
+        ("basis", entry.get("basis")),
+        ("status", stated.get("status")),
+        ("basis", stated.get("basis"))])
+    envelope_markers, _ignored = _wave2_markers([
+        ("status", envelope.get("status")),
+        ("basis", envelope.get("basis"))], envelope=True)
+    markers |= envelope_markers
+    conflicts.extend(marker_conflicts)
     xg_basis = entry.get("xg_basis") or stated.get("xg_basis")
     if entry.get("xg_basis") and stated.get("xg_basis") and \
             entry["xg_basis"] != stated["xg_basis"]:
         conflicts.append("xg_basis_conflict:%s,%s" % (
             entry["xg_basis"], stated["xg_basis"]))
     if "measured" in markers and markers & {
-            "partial", "probable", "none_reported"}:
+            "partial", "probable", "predicted", "none_reported"}:
         conflicts.append("marker_conflict:measured_partial")
+    if markers & set(WAVE2_BAD_MARKERS):
+        conflicts.append("marker_conflict:%s" % ",".join(
+            sorted(markers & set(WAVE2_BAD_MARKERS))))
     if value is None:
         # A stated null beside stated identity is an unavailable
         # answer. Figures stay null; nothing is estimated. A
         # stated measured marker beside the null contradicts
         # it and quarantines instead of terminalising.
         if markers & {"measured", "partial", "probable",
-                      "none_reported"}:
+                      "predicted", "none_reported"}:
             conflicts.append("marker_conflict:measured_null_value")
         if field == "xg" and xg_basis not in (None, "unavailable"):
             conflicts.append("xg_basis_conflict:%s" % xg_basis)
@@ -526,7 +613,7 @@ def _wave2_entry_record(field, entry, envelope):
         # transcribes as stated; upgrading it to measured
         # would accept figures the reply only partly claimed.
         marker = markers.pop() if len(markers) == 1 and \
-            markers <= {"partial", "probable",
+            markers <= {"partial", "probable", "predicted",
                         "none_reported"} else "measured"
         record["basis"] = marker
         record["status"] = marker
@@ -550,9 +637,14 @@ def _wave2_entry_record(field, entry, envelope):
                     # other basis wording was judged as a marker
                     # above and never overwrites measured.
                     if field == "xg" and item in (
-                            "expected_goals", "unavailable") \
-                            and not record.get("xg_basis"):
-                        record["xg_basis"] = item
+                            "expected_goals", "unavailable"):
+                        if record.get("xg_basis") and \
+                                record["xg_basis"] != item:
+                            conflicts.append(
+                                "xg_basis_conflict:%s,%s" % (
+                                    record["xg_basis"], item))
+                        elif not record.get("xg_basis"):
+                            record["xg_basis"] = item
                     continue
                 if key in record and record[key] != item:
                     conflicts.append("value_conflict:%s" % key)
@@ -631,7 +723,7 @@ def _wave2_records(bundle, pending_items):
             if isinstance(bundle.get("sample"), dict) else {}
         for key, value in data.items():
             parts = str(key).split("|")
-            if len(parts) < 2 or not parts[0]:
+            if len(parts) < 2 or len(parts) > 4 or not parts[0]:
                 malformed += 1
                 continue
             team = parts[1]
@@ -659,13 +751,47 @@ def _wave2_records(bundle, pending_items):
     # produced quarantines by name, and per-team entries merge
     # onto the fixture sides, never the envelope sides.
     global_conflicts = []
+    identity = bundle.get("identity")
+    if identity is not None and not isinstance(identity, dict):
+        global_conflicts.append("envelope_identity_malformed")
+        identity = {}
+    identity = identity or {}
     for side, stated_side, pending_side in (
             ("home", bundle.get("home"), pending_home),
-            ("away", bundle.get("away"), pending_away)):
+            ("away", bundle.get("away"), pending_away),
+            ("home", identity.get("home"), pending_home),
+            ("away", identity.get("away"), pending_away)):
         if stated_side and pending_side and _norm_team(
                 stated_side) != _norm_team(pending_side):
             global_conflicts.append(
                 "envelope_side_conflict:%s:%s" % (side, stated_side))
+    pending_leagues = {_norm_team(i.get("league"))
+                       for i in pending_items if i.get("league")}
+    pending_leagues |= {_norm_team(_data_league(i))
+                        for i in pending_items if _data_league(i)}
+    for stated_league in (bundle.get("league"),
+                          identity.get("league")):
+        if stated_league and pending_leagues and _norm_team(
+                stated_league) not in pending_leagues:
+            global_conflicts.append(
+                "envelope_league_conflict:%s" % stated_league)
+    pending_event = next(
+        (str(i["event_id"]) for i in pending_items
+         if i.get("event_id")), None)
+    for stated_event in (identity.get("event_id"),):
+        if stated_event and pending_event and str(
+                stated_event) != pending_event:
+            global_conflicts.append(
+                "envelope_event_id_conflict:%s" % stated_event)
+    if isinstance(listed, list) and listed and isinstance(
+            data, dict) and data:
+        global_conflicts.append("envelope_records_data_conflict")
+    if any("|" in str(k) for k in bundle):
+        global_conflicts.append("envelope_flat_records_conflict")
+    if isinstance(data, dict) and isinstance(
+            bundle.get("sources"), dict) and set(
+                bundle["sources"]) - set(data):
+        global_conflicts.append("envelope_sources_conflict")
     if malformed:
         global_conflicts.append(
             "malformed_wave2_entry:%d" % malformed)
@@ -716,41 +842,133 @@ def _wave2_records(bundle, pending_items):
                   "as_of": bundle.get("as_of"),
                   "source_urls": []}
         conflicts = []
+        envelope_identity = bundle.get("identity") \
+            if isinstance(bundle.get("identity"), dict) else {}
         for stamp in ("season", "as_of"):
-            stated = sorted(
-                {str(entry[stamp]) for _g, _t, entry in parts
-                 if entry.get(stamp)}
-                | ({str(bundle[stamp])} if bundle.get(stamp)
-                   else set()))
+            stated_values = {
+                str(entry[stamp]) for _g, _t, entry in parts
+                if entry.get(stamp)}
+            stated_values |= {
+                str(entry["value"][stamp])
+                for _g, _t, entry in parts
+                if isinstance(entry.get("value"), dict)
+                and entry["value"].get(stamp)}
+            stated_values |= {
+                str(entry["key"]).split("|")[3]
+                for _g, _t, entry in parts
+                if stamp == "season" and entry.get("key")
+                and len(str(entry["key"]).split("|")) > 3
+                and str(entry["key"]).split("|")[3]}
+            if bundle.get(stamp):
+                stated_values.add(str(bundle[stamp]))
+            if envelope_identity.get(stamp):
+                stated_values.add(str(envelope_identity[stamp]))
+            stated = sorted(stated_values)
             if len(stated) > 1:
                 conflicts.append("%s_conflict:%s"
                                  % (stamp, ",".join(stated)))
             elif stated:
                 record[stamp] = stated[0]
+        referee_names = {
+            _norm_team(entry["value"] if isinstance(
+                entry.get("value"), str) else
+                entry["value"].get("name"))
+            for group, _t, entry in parts if group == "referee"
+            and (isinstance(entry.get("value"), str)
+                 or (isinstance(entry.get("value"), dict)
+                     and entry["value"].get("name")))}
+        referee_names.discard("")
+        if len(referee_names) > 1:
+            conflicts.append("referee_conflict:%s"
+                             % ",".join(sorted(referee_names)))
         seen = set()
         for group, team, entry in parts:
-            identity = (group, _norm_team(team) or "both")
-            if identity in seen:
-                conflicts.append("duplicate_wave2_event:%s:%s"
-                                 % (group, team))
-            seen.add(identity)
+            # Referee entries stated per side are one fact:
+            # distinct names conflict above, the same or a
+            # null name beside a stated name merges.
+            if group != "referee":
+                identity = (group, _norm_team(team) or "both")
+                if identity in seen:
+                    conflicts.append("duplicate_wave2_event:%s:%s"
+                                     % (group, team))
+                seen.add(identity)
             side = _side_for(team, home, away)
             if team and str(team).lower() != "both" and not side:
                 conflicts.append("wrong_team_event_entry:%s:%s"
                                  % (group, team))
             value = entry.get("value")
-            entry_markers = {
-                str(marker).strip().lower()
-                for marker in (entry.get("status"),
-                               entry.get("basis"))
-                if isinstance(marker, str)}
-            if "unavailable" in entry_markers and value:
+            stated_value = value if isinstance(value, dict) else {}
+            key_parts = str(entry.get("key") or "").split("|")
+            if len(key_parts) > 1 and key_parts[0]:
+                key_group = WAVE2_EVENT_GROUPS.get(
+                    key_parts[0]) or WAVE2_EVENT_GROUPS.get(
+                        WAVE2_FIELD_ALIASES.get(
+                            key_parts[0], key_parts[0]))
+                if key_group != group:
+                    conflicts.append(
+                        "key_field_conflict:%s" % key_parts[0])
+                key_team = key_parts[1]
+                if key_team and team and _norm_team(
+                        key_team) != _norm_team(team):
+                    conflicts.append(
+                        "key_team_conflict:%s" % key_team)
+            for stated_league in (
+                    entry.get("league"), entry.get("competition"),
+                    stated_value.get("league"),
+                    stated_value.get("competition"),
+                    key_parts[2] if len(key_parts) > 2 else None):
+                if stated_league and pending_leagues and \
+                        _norm_team(stated_league) not in \
+                        pending_leagues:
+                    conflicts.append("league_conflict:%s:%s"
+                                     % (group, stated_league))
+            if stated_value.get("team") and team and _norm_team(
+                    stated_value["team"]) != _norm_team(team):
+                conflicts.append("value_team_conflict:%s"
+                                 % stated_value["team"])
+            entry_markers, marker_conflicts = _wave2_markers([
+                ("status", entry.get("status")),
+                ("basis", entry.get("basis")),
+                ("status", stated_value.get("status")),
+                ("basis", stated_value.get("basis"))])
+            envelope_markers, _ignored = _wave2_markers([
+                ("status", bundle.get("status")),
+                ("basis", bundle.get("basis"))], envelope=True)
+            entry_markers |= envelope_markers
+            conflicts.extend(marker_conflicts)
+            content = (
+                isinstance(value, list) if group == "injuries"
+                else bool(value.get("name")) if group == "referee"
+                and isinstance(value, dict)
+                else bool(value) if group == "referee"
+                else _wave2_rest_days(value) is not None
+                if group == "rest"
+                else bool(value.get("players"))
+                if isinstance(value, dict)
+                else bool(value))
+            if "unavailable" in entry_markers and content:
                 conflicts.append(
                     "marker_conflict:unavailable_with_value:%s"
                     % group)
             if "measured" in entry_markers and value is None:
                 conflicts.append(
                     "marker_conflict:measured_null_value:%s" % group)
+            if "partial" in entry_markers:
+                conflicts.append(
+                    "marker_conflict:partial:%s" % group)
+            if entry_markers & {"probable", "predicted"} \
+                    and group != "lineups":
+                conflicts.append(
+                    "marker_conflict:probable:%s" % group)
+            if "none_reported" in entry_markers and not (
+                    group == "injuries"
+                    and isinstance(value, list) and not value):
+                conflicts.append(
+                    "marker_conflict:none_reported:%s" % group)
+            if entry_markers & set(WAVE2_BAD_MARKERS):
+                conflicts.append("marker_conflict:%s:%s" % (
+                    group, ",".join(sorted(
+                        entry_markers & set(WAVE2_BAD_MARKERS)))))
             if group in ("injuries", "lineups", "rest") \
                     and not side and (
                         not team
@@ -763,24 +981,30 @@ def _wave2_records(bundle, pending_items):
                     and not isinstance(value, list):
                 conflicts.append(
                     "untranscribable_wave2_event:injuries:%s" % team)
-            if group == "lineups" and value and not (
-                    isinstance(value, (list, str)) or (
-                        isinstance(value, dict) and isinstance(
-                            value.get("players"), list))):
+            if group == "lineups" and value is not None and not (
+                    (isinstance(value, list) and value)
+                    or (isinstance(value, str) and value.strip())
+                    or (isinstance(value, dict) and isinstance(
+                        value.get("players"), list)
+                        and value["players"])):
                 conflicts.append(
                     "untranscribable_wave2_event:lineups:%s" % team)
-            if group == "rest" and value and _wave2_rest_days(
-                    value) is None:
+            if group == "rest" and value is not None \
+                    and _wave2_rest_days(value) is None:
                 conflicts.append(
                     "untranscribable_wave2_event:rest:%s" % team)
-            if group == "referee" and value and not (
-                    isinstance(value, str) or (
-                        isinstance(value, dict)
+            if group == "referee" and value is not None and not (
+                    (isinstance(value, str) and value.strip())
+                    or (isinstance(value, dict)
                         and value.get("name"))):
                 conflicts.append(
                     "untranscribable_wave2_event:referee:%s" % team)
             for source in (entry.get("source"),
-                           entry.get("source_urls")):
+                           entry.get("source_urls"),
+                           stated_value.get("source"),
+                           stated_value.get("source_urls"),
+                           bundle.get("source"),
+                           bundle.get("source_urls")):
                 for url in _wave2_sources(source):
                     if url not in record["source_urls"]:
                         record["source_urls"].append(url)
@@ -805,7 +1029,10 @@ def _wave2_records(bundle, pending_items):
             value = entry.get("value")
             if side and isinstance(value, list):
                 record["%s_unavailable" % side] = value
-                stated = stated or bool(value)
+                # An empty list states none reported for that
+                # side: measured content needing its source,
+                # never an unavailable terminal.
+                stated = True
             elif side and value is None:
                 record.setdefault("%s_unavailable" % side, None)
         record.setdefault("referee", None)
@@ -917,6 +1144,11 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
                 break
     stated_event = bundle.get("event_id") if isinstance(
         bundle, dict) else None
+    nested_identity = bundle.get("identity") if isinstance(
+        bundle, dict) else None
+    if stated_event is None and isinstance(
+            nested_identity, dict):
+        stated_event = nested_identity.get("event_id")
     if stated_event is not None and expected_event_id is not None \
             and str(stated_event) != str(expected_event_id):
         problems = ["event_id_mismatch:stated_%s_expected_%s"
@@ -927,6 +1159,18 @@ def split_bundle(bundle, pending_items, expected_event_id=None):
     records = None
     if isinstance(bundle, dict):
         records = bundle.get("records")
+        if isinstance(records, dict) and records and (
+                (isinstance(bundle.get("data"), dict)
+                 and bundle["data"])
+                or any("|" in str(k) for k in bundle)):
+            # Two reply shapes in one envelope: neither wins
+            # silently, every record quarantines by name.
+            records = {
+                k: dict(v, _wave2_conflicts=sorted(set(
+                    (v.get("_wave2_conflicts") or [])
+                    + ["envelope_records_data_conflict"])))
+                if isinstance(v, dict) else v
+                for k, v in records.items()}
         if not isinstance(records, dict):
             # Wave2 records list or data map, normalised first.
             records = _wave2_records(bundle, pending_items)
