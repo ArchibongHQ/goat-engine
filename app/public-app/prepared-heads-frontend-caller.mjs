@@ -157,14 +157,18 @@ function maskJsLiterals(text) {
   // which the inserted semicolon also closes), only across a
   // line terminator, and only where the previous token can end
   // a bare field (the member name itself) or a field
-  // initializer (a value). Continuation shapes never restore:
-  // an operator, member access, call, index, tagged template
-  // or the instanceof and in words on the next line continue
-  // the initializer, and a computed name or generator star
-  // after an initializer is index or multiplication
-  // continuation in the grammar, so those restore only after
-  // a bare field. Anything else the parser gate already
-  // refused, so no shape here needs a fail-closed refusal.
+  // initializer (a value, including a value parenthesis: a
+  // call, grouping, optional call or arrow-body call close,
+  // never a control-head or parameter close, which end no
+  // initializer). Continuation shapes never restore: an
+  // operator, member access, call, index, tagged template or,
+  // where an initializer is open, the instanceof and in words
+  // on the next line continue the initializer, and a computed
+  // name or generator star after an initializer is index or
+  // multiplication continuation in the grammar, so those and
+  // in or instanceof method names restore only after a bare
+  // field. Anything else the parser gate already refused, so
+  // no shape here needs a fail-closed refusal.
   const restoreClassMember = (startsMember, bareOnly = false) => {
     if (!startsMember || !prev || line <= prev.endLine) return false;
     let depth = stack.length - 1;
@@ -177,7 +181,15 @@ function maskJsLiterals(text) {
       || frame.ternary > 0) return false;
     const bare = Boolean(prev.wasKey);
     if (bareOnly && !bare) return false;
-    if (!bare && !(frame.fieldInit && prev.kind === 'value')) {
+    // A closing parenthesis ends an initializer only when it
+    // closes a value parenthesis. Control-head and parameter
+    // closes are told apart by the frame recorded on the
+    // token, so a method or function parameter list or an if
+    // head never restores member-key expectation.
+    const valueParen = prev.value === ')' && prev.parenFrame
+      && !prev.parenFrame.control && !prev.parenFrame.params;
+    if (!bare && !(frame.fieldInit
+      && (prev.kind === 'value' || valueParen))) {
       return false;
     }
     stack.length = depth + 1;
@@ -257,7 +269,8 @@ function maskJsLiterals(text) {
     }
     if (/\s/.test(ch)) { i += 1; out += ch; continue; }
     if (ch === '/' && next === '/') {
-      while (i < src.length && src[i] !== '\n') i += 1;
+      while (i < src.length && src[i] !== '\n'
+        && src[i] !== '\u2028' && src[i] !== '\u2029') i += 1;
       out += ' ';
       continue;
     }
@@ -265,7 +278,12 @@ function maskJsLiterals(text) {
       i += 2;
       let closed = false;
       while (i < src.length) {
-        if (src[i] === '\n') line += 1;
+        // Every line terminator counts, including U+2028 and
+        // U+2029: one inside a block comment still separates
+        // a class field from the next member for automatic
+        // semicolon insertion.
+        if (src[i] === '\n' || src[i] === '\u2028'
+          || src[i] === '\u2029') line += 1;
         if (src[i] === '*' && src[i + 1] === '/') {
           closed = true; i += 2; break;
         }
@@ -276,12 +294,14 @@ function maskJsLiterals(text) {
       continue;
     }
     if (ch === '<' && src.startsWith('<!--', i)) {
-      while (i < src.length && src[i] !== '\n') i += 1;
+      while (i < src.length && src[i] !== '\n'
+        && src[i] !== '\u2028' && src[i] !== '\u2029') i += 1;
       out += ' ';
       continue;
     }
     if (i === 0 && ch === '#' && next === '!') {
-      while (i < src.length && src[i] !== '\n') i += 1;
+      while (i < src.length && src[i] !== '\n'
+        && src[i] !== '\u2028' && src[i] !== '\u2029') i += 1;
       continue;
     }
     // An arrow with an expression body opens a scope so await
@@ -401,7 +421,11 @@ function maskJsLiterals(text) {
         j += char.length;
       }
       const word = src.slice(i, j);
-      restoreClassMember(word !== 'instanceof' && word !== 'in');
+      // in and instanceof continue an open initializer, so
+      // they restore only after a bare field, where they can
+      // only be the next member name.
+      restoreClassMember(true,
+        word === 'instanceof' || word === 'in');
       frame = top();
       const isProperty = prev
         && (prev.value === '.' || prev.value === '?.');
