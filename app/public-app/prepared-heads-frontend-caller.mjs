@@ -234,55 +234,111 @@ function tagAttribute(tag, name) {
   return match ? match[1] : null;
 }
 
-// Stylesheet rules that hide the container: a rule whose last
-// compound selector names the container id, its data-section or
-// one of its classes, with display none or visibility hidden in
-// the body. Descendant rules such as '#featured12 .card' target
-// the card, not the container, and do not hide the section.
-function stylesheetHides(css, tag) {
+// Declarations that hide an element, in a style attribute or a
+// stylesheet rule body. Opacity zero and content-visibility
+// hidden hide as surely as display none, so all are read.
+function declarationsHide(text) {
+  return /display\s*:\s*none\b/i.test(text)
+    || /visibility\s*:\s*(?:hidden|collapse)\b/i.test(text)
+    || /content-visibility\s*:\s*hidden\b/i.test(text)
+    || /opacity\s*:\s*0(?:\.0+)?%?(?:\s|;|$|!)/i.test(text);
+}
+
+// Whether one compound selector can match this element. The
+// container identity may sit anywhere in the compound, after an
+// element name as in section#featured12 or section.promo, in an
+// unquoted attribute selector, or beside other classes. Reading
+// only a target at the start of the compound misses those.
+function compoundMatchesElement(compound, tag) {
   const id = tagAttribute(tag, 'id');
   const section = tagAttribute(tag, 'data-section');
-  const classes = (tagAttribute(tag, 'class') || '').split(/\s+/).filter(Boolean);
-  const targets = [
-    ...(id ? [`#${id}`] : []),
-    ...(section ? [`[data-section="${section}"]`, `[data-section='${section}']`] : []),
-    ...classes.map((name) => `.${name}`),
-  ];
-  if (!targets.length) return false;
-  const rules = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
-  for (const rule of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (!/display\s*:\s*none|visibility\s*:\s*hidden/i.test(rule[2])) continue;
-    for (const selector of rule[1].split(',')) {
-      const compounds = selector.trim().split(/[\s>+~]+/).filter(Boolean);
-      const last = compounds[compounds.length - 1] || '';
-      if (targets.some((target) => last === target
-        || last.startsWith(`${target}.`) || last.startsWith(`${target}#`)
-        || last.startsWith(`${target}[`) || last.startsWith(`${target}:`))) {
-        return true;
-      }
+  const classes = new Set((tagAttribute(tag, 'class') || '')
+    .split(/\s+/).filter(Boolean));
+  for (const match of compound.matchAll(/#([\w-]+)/g)) {
+    if (id && match[1] === id) return true;
+  }
+  for (const match of compound.matchAll(/\.([\w-]+)/g)) {
+    if (classes.has(match[1])) return true;
+  }
+  for (const match of compound.matchAll(
+    /\[([\w-]+)\s*(?:[~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))/g)) {
+    const value = match[2] ?? match[3] ?? match[4];
+    if (match[1].toLowerCase() === 'id' && id && value === id) {
+      return true;
+    }
+    if (match[1].toLowerCase() === 'data-section'
+      && section && value === section) return true;
+    if (match[1].toLowerCase() === 'class' && classes.has(value)) {
+      return true;
     }
   }
   return false;
 }
 
-function visibleContainerAt(html, idPattern, css) {
-  const tagPattern = new RegExp(
-    `<[^>]+(?:id=["'](?:${idPattern})["']`
-    + `|data-section=["'](?:${idPattern})["'])[^>]*>`, 'i');
-  const match = tagPattern.exec(html);
-  if (!match) return -1;
-  const tag = match[0];
+// Stylesheet rules that hide the element: a rule whose last
+// compound selector can match it, with a hiding declaration in
+// the body. Descendant rules such as '#featured12 .card' target
+// the card, not the container, and do not hide the section,
+// because only the last compound is read.
+function stylesheetHides(css, tag) {
+  const rules = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!declarationsHide(rule[2])) continue;
+    for (const selector of rule[1].split(',')) {
+      const compounds = selector.trim().split(/[\s>+~]+/).filter(Boolean);
+      const last = compounds[compounds.length - 1] || '';
+      if (compoundMatchesElement(last, tag)) return true;
+    }
+  }
+  return false;
+}
+
+// One element hidden by attribute, class, inline style or
+// stylesheet. Used for the container and every ancestor, so
+// moving the hiding class one level up earns nothing either.
+function tagHidden(tag, css) {
   const classes = (tagAttribute(tag, 'class') || '')
     .split(/\s+/).filter(Boolean);
-  if (/\shidden(?:\s|=|>)/i.test(tag)
+  const style = tagAttribute(tag, 'style') || '';
+  return /\shidden(?:\s|=|>)/i.test(tag)
     || /aria-hidden=["']true["']/i.test(tag)
-    || /style=["'][^"']*display\s*:\s*none/i.test(tag)
-    || /style=["'][^"']*visibility\s*:\s*hidden/i.test(tag)
+    || declarationsHide(style)
     || classes.some((name) => HIDDEN_CLASSES.has(name.toLowerCase()))
-    || stylesheetHides(css, tag)) {
-    return -1;
+    || stylesheetHides(css, tag);
+}
+
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
+function visibleContainerAt(html, idPattern, css) {
+  const idRe = new RegExp(`^(?:${idPattern})$`, 'i');
+  const stack = [];
+  for (const match of html.matchAll(
+    /<(\/?)([a-z][\w-]*)\b[^>]*?(\/?)>/gi)) {
+    const tag = match[0];
+    const name = match[2].toLowerCase();
+    if (match[1] === '/') {
+      const at = stack.map((entry) => entry.name).lastIndexOf(name);
+      if (at >= 0) stack.length = at;
+      continue;
+    }
+    const id = tagAttribute(tag, 'id');
+    const section = tagAttribute(tag, 'data-section');
+    if ((id && idRe.test(id)) || (section && idRe.test(section))) {
+      const hiddenByAncestor = stack.some((entry) => entry.hidden);
+      return hiddenByAncestor || tagHidden(tag, css)
+        ? -1 : match.index;
+    }
+    if (!VOID_TAGS.has(name) && match[3] !== '/') {
+      stack.push({
+        name,
+        hidden: name === 'template' || tagHidden(tag, css),
+      });
+    }
   }
-  return match.index;
+  return -1;
 }
 
 // Rendered section order from subscriber markup. A visible
@@ -297,8 +353,13 @@ export function parseRenderedSections(html, css = '') {
   const inlineCss = [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
     .map((match) => match[1]).join('\n');
   const allCss = `${inlineCss}\n${typeof css === 'string' ? css : ''}`;
-  const featuredAt = visibleContainerAt(text, 'featured12|featuredSlips', allCss);
-  const adoptedAt = visibleContainerAt(text, 'boardSlips', allCss);
+  // Script and style text is not markup: a container named only
+  // inside a script string earns no section.
+  const markup = text
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '');
+  const featuredAt = visibleContainerAt(markup, 'featured12|featuredSlips', allCss);
+  const adoptedAt = visibleContainerAt(markup, 'boardSlips', allCss);
   const sections = [];
   if (featuredAt >= 0 && adoptedAt >= 0) {
     sections.push(...(featuredAt < adoptedAt
@@ -311,25 +372,99 @@ export function parseRenderedSections(html, css = '') {
   return sections;
 }
 
-// A renderer is bound only when live code assigns rendered
-// featured rows into the featured container from the board
-// featured section, with a named empty state. A comment, a dead
-// string or a bare featured word earns nothing.
-export function featuredRendererBound(js) {
-  const code = maskJsLiterals(js);
-  const assigns = /(?:\$\(\s*['"](?:featured12|featuredSlips)['"]\s*\)|getElementById\(\s*['"](?:featured12|featuredSlips)['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*/.test(code);
-  const consumes = /\b\w+\.(?:featured12|featuredSlips)\b/.test(code);
-  const emptyState = /No featured|featured12-empty|featured[\s\S]{0,80}empty/i
-    .test(code);
-  return assigns && consumes && emptyState;
+// Every right-hand side assigned into a named container, read
+// from masked code. Proof is judged on the assignment itself,
+// never on fragments elsewhere in the file: an empty-string
+// assignment beside an unrelated board read and a dead empty
+// label is not a renderer.
+function containerAssignments(code, ids) {
+  const pattern = new RegExp(
+    `(?:\\$\\(\\s*['"](?:${ids})['"]\\s*\\)`
+    + `|getElementById\\(\\s*['"](?:${ids})['"]\\s*\\))`
+    + `[^;{}]{0,80}\\.innerHTML\\s*=(?!=)`, 'g');
+  const sides = [];
+  for (const match of code.matchAll(pattern)) {
+    let depth = 0;
+    let end = match.index + match[0].length;
+    const start = end;
+    while (end < code.length) {
+      const ch = code[end];
+      if ('([{'.includes(ch)) depth += 1;
+      else if (')]}'.includes(ch)) {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (ch === ';' && depth === 0) break;
+      end += 1;
+    }
+    sides.push(code.slice(start, end));
+  }
+  return sides;
 }
 
-// The adopted renderer is bound only when live code assigns the
-// board51 rows into the board slips container.
+// The body of a named function definition in masked code, or
+// null. The real featured renderer keeps its empty state inside
+// the renderer function, so that body is part of the proof.
+function functionBody(code, name) {
+  const pattern = new RegExp(
+    `(?:function\\s+${name}\\s*\\([^)]*\\)`
+    + `|(?:const|let|var)\\s+${name}\\s*=\\s*`
+    + `(?:function\\s*)?\\([^)]*\\)\\s*(?:=>)?)\\s*\\{`);
+  const match = pattern.exec(code);
+  if (!match) return null;
+  let depth = 1;
+  let end = match.index + match[0].length;
+  const start = end;
+  while (end < code.length && depth > 0) {
+    if (code[end] === '{') depth += 1;
+    else if (code[end] === '}') depth -= 1;
+    end += 1;
+  }
+  return depth === 0 ? code.slice(start, end - 1) : null;
+}
+
+// A call in the assigned expression whose argument reads the
+// named board section, returning the callee name. A bare board
+// word, or a conditional empty string beside one, is not a
+// render call.
+function renderCall(side, sectionPattern) {
+  const pattern = new RegExp(
+    `([A-Za-z_$][\\w$]*)\\s*\\((?:[^()]|\\([^()]*\\))*`
+    + `\\b\\w+\\.(?:${sectionPattern})\\b`);
+  const match = pattern.exec(side);
+  return match ? match[1] : null;
+}
+
+// A renderer is bound only when the assignment into the
+// featured container itself renders the board featured section
+// with a named empty state: either the assigned expression
+// carries both the featured render call and the empty state,
+// or it calls a defined renderer with the featured section and
+// that renderer renders rows and returns the empty state when
+// there are none. A comment, a dead string, a bare featured
+// word or fragments assembled from elsewhere earn nothing.
+export function featuredRendererBound(js) {
+  const code = maskJsLiterals(js);
+  return containerAssignments(code, 'featured12|featuredSlips')
+    .some((side) => {
+      const callee = renderCall(side, 'featured12|featuredSlips');
+      if (!callee) return false;
+      if (side.includes("'featured12-empty'")) return true;
+      const body = functionBody(code, callee);
+      return Boolean(body)
+        && body.includes("'featured12-empty'")
+        && /\.map\s*\(/.test(body)
+        && /\.length\b/.test(body);
+    });
+}
+
+// The adopted renderer is bound only when the assignment into
+// the board slips container itself renders the board51 rows
+// through a call taking them. A conditional empty string beside
+// a bare board51 word earns nothing.
 export function adoptedRendererBound(js) {
   const code = maskJsLiterals(js);
-  return /(?:\$\(\s*['"]boardSlips['"]\s*\)|getElementById\(\s*['"]boardSlips['"]\s*\))[^;]{0,80}\.innerHTML\s*=[^;]*\bboard51\b/
-    .test(code);
+  return containerAssignments(code, 'boardSlips')
+    .some((side) => Boolean(renderCall(side, 'board51')));
 }
 
 // Observe the subscriber files on disk. Featured proof needs the
