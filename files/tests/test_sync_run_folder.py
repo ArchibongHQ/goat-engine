@@ -171,5 +171,88 @@ class SyncCase(unittest.TestCase):
                 self.assertEqual(a.read(), b.read(), name)
 
 
+class WithheldManifestSyncTest(unittest.TestCase):
+    """Lane 6066c: withheld writers ride the manifest sync route."""
+
+    CORE = ("goat_verify", "run_verifier_agent.sh", "verifier_agent.py")
+    CLOSURE = ("verifier_agent_audit.py", "verifier_fixloop.py",
+               "fix_config.json")
+
+    def setUp(self):
+        SyncCase.setUp(self)
+
+    def write_live(self, name, content="x = 1\n"):
+        SyncCase.write_live(self, name, content)
+
+    def _real_manifest(self):
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_six_names_present_once_with_placement(self):
+        manifest = self._real_manifest()
+        for name in self.CORE:
+            self.assertEqual(manifest["modules"].count(name), 1, name)
+            self.assertNotIn(name, manifest["import_closure"], name)
+        for name in self.CLOSURE:
+            self.assertEqual(manifest["import_closure"].count(name), 1, name)
+            self.assertNotIn(name, manifest["modules"], name)
+
+    def test_local_imports_of_entrypoints_are_manifest_names(self):
+        import ast
+        names = set(sync_mod.load_manifest(
+            os.path.join(FILES, "gate_modules_manifest.json")))
+        for entry in ("goat_verify", "verifier_agent.py"):
+            with open(os.path.join(FILES, entry), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for node in ast.walk(tree):
+                mods = []
+                if isinstance(node, ast.Import):
+                    mods = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    mods = [node.module]
+                for mod in mods:
+                    top = mod.split(".")[0]
+                    for cand in (top + ".py", mod.replace(".", "/") + ".py"):
+                        if os.path.isfile(os.path.join(FILES, cand)):
+                            self.assertIn(cand, names,
+                                          "%s imports %s" % (entry, cand))
+
+    def test_sync_preserves_executable_and_plain_modes(self):
+        self.write_live("tool.sh", "#!/bin/sh\n")
+        os.chmod(os.path.join(self.live, "tool.sh"), 0o755)
+        self.write_live("plain.py")
+        os.chmod(os.path.join(self.live, "plain.py"), 0o644)
+        m = _manifest(self.tmp, ["tool.sh", "plain.py"])
+        ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+        self.assertTrue(ok, failures)
+        self.assertEqual(os.stat(os.path.join(self.run, "tool.sh")).st_mode
+                         & 0o777, 0o755)
+        self.assertEqual(os.stat(os.path.join(self.run, "plain.py")).st_mode
+                         & 0o777, 0o644)
+
+    def test_real_manifest_sync_carries_six_byte_for_byte(self):
+        manifest = os.path.join(FILES, "gate_modules_manifest.json")
+        names = sync_mod.load_manifest(manifest)
+        live = os.path.join(self.tmp, "real-live")
+        for name in names:
+            dst = os.path.join(live, name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(FILES, name), dst)
+            shutil.copymode(os.path.join(FILES, name), dst)
+        shutil.copyfile(os.path.join(self.live, "release_sha.json"),
+                        os.path.join(live, "release_sha.json"))
+        ok, failures, copied = sync_mod.sync(live, self.run, manifest)
+        self.assertTrue(ok, failures)
+        for name in self.CORE + self.CLOSURE:
+            self.assertIn(name, copied)
+            with open(os.path.join(FILES, name), "rb") as a, open(
+                    os.path.join(self.run, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
+        for name in ("goat_verify", "run_verifier_agent.sh"):
+            self.assertTrue(os.access(os.path.join(self.run, name),
+                                      os.X_OK), name)
+
+
 if __name__ == "__main__":
     unittest.main()

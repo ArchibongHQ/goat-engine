@@ -117,6 +117,12 @@ def sync(live_dir, run_dir, manifest_path, check_only=False,
                 fd, tmp = tempfile.mkstemp(prefix=".sync-",
                                            dir=os.path.dirname(dst) or run_dir)
                 try:
+                    # Carry the source permission bits across, masked
+                    # to the ordinary nine bits: mkstemp creates mode
+                    # 0600, so without this an executable source such
+                    # as goat_verify syncs as a file that cannot run.
+                    # Bits come from the source only, never widened.
+                    os.fchmod(fd, os.stat(src).st_mode & 0o777)
                     with os.fdopen(fd, "wb") as out:
                         with open(src, "rb") as inp:
                             shutil.copyfileobj(inp, out)
