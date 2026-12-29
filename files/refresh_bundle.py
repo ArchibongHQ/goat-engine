@@ -24,12 +24,15 @@ retrieval, span and stale oldest price from recorded times.
 
 Failure behaviour: every defect raises ``RefreshBundleError``
 with a named reason from the design refusal set and nothing is
-priced for the refused scope. Double Chance identities refuse
-at pricing time while Peter pricing decision among Options A
-to E is open, and the 1UP variant refuses as unruled, so this
-preparation can never be wired as the R32 snapshot closure
-with that decision unmade. No production caller runs this
-module yet, and it computes no implied probability or claim.
+priced for the refused scope. Double Chance identities price
+under Option E, decided 29 December 2026: complete triple
+margin-removed with fair probabilities summing to 2,
+cross-checked against the home, draw, away partition when
+complete, refused by name on disagreement beyond
+2 percentage points, labelled no-cross-check when the
+partition is absent, and refused when the triple is
+incomplete or impossible. The 1UP variant refuses as
+unruled. No production caller runs this module yet.
 """
 
 import copy
@@ -40,6 +43,8 @@ import os
 import re
 import tempfile
 from datetime import datetime, timezone
+
+import double_chance_pricing
 
 SCHEMA_VERSION = 1
 HASH_ALGORITHM = "sha256"
@@ -565,20 +570,47 @@ def _is_double_chance_1up(market, market_name):
     return False
 
 
-def price_identity(bundle, event_id, market_name, specifier,
+def _partition_outcomes(entry, dc_market_name):
+    """Home, draw, away outcomes beside a Double Chance market.
+
+    Same scope rule as snapshot wiring: the 1X2 or Match
+    Result market matching the Double Chance scope. Absent
+    or ambiguous means no cross-check, labelled by the claim
+    method, never an invented partition.
+    """
+    scope = re.sub(r"double[\s_/-]*chance", "",
+                   str(dc_market_name or ""),
+                   flags=re.IGNORECASE).strip(" -_/")
+    wanted = {"1x2", "match result", "full time result"}
+    if scope:
+        wanted = {"%s %s" % (scope.lower(), item)
+                  for item in wanted} | {
+                      "%s - %s" % (scope.lower(), item)
+                      for item in wanted}
+    matches = [market for market in entry.get("markets") or []
+               if isinstance(market, dict)
+               and str(market.get("name") or "").strip().lower()
+               in wanted
+               and not str(market.get("specifier") or "").strip()]
+    if len(matches) != 1:
+        return None
+    return matches[0].get("outcomes") or {}
+
+
+def _price_identity_claim(bundle, event_id, market_name, specifier,
                    outcome, decision_time,
                    window_seconds=DEFAULT_WINDOW_SECONDS, *,
                    expected_generation_id, expected_source=None,
                    expected_board_date=None):
     """Price one exact identity from a validated bundle.
 
-    Returns the numeric odds recorded for market name,
-    specifier and outcome inside ``event_id``. A gone market,
-    suspended status, inactive or unusable outcome, a refused
-    fixture, and any freshness defect refuse by name. A Double
-    Chance identity refuses while the pricing decision is
-    open, and the 1UP variant refuses as unruled; this reader
-    computes no claim for either. The caller must name the
+    Returns (odds, claim) where claim is the Option E Double
+    Chance claim dict or None for other markets. A gone
+    market, suspended status, inactive or unusable outcome,
+    a refused fixture, and any freshness defect refuse by
+    name. A Double Chance identity prices only after Option E
+    validation, and the 1UP variant refuses as unruled. The
+    caller must name the
     expected generation from the independent record, and the
     expected source and board date where it holds them, so a
     foreign bundle refuses by name instead of pricing.
@@ -607,14 +639,12 @@ def price_identity(bundle, event_id, market_name, specifier,
             "market_gone: %s %r specifier %r"
             % (event_id, market_name, specifier))
     market = matches[0]
-    if _is_double_chance(market) \
-            or _names_double_chance(market_name):
-        if _is_double_chance_1up(market, market_name):
-            raise RefreshBundleError(
-                "double_chance_variant_unruled: %s %r"
-                % (event_id, market.get("name")))
+    is_double_chance = (_is_double_chance(market)
+                        or _names_double_chance(market_name))
+    if is_double_chance and _is_double_chance_1up(
+            market, market_name):
         raise RefreshBundleError(
-            "double_chance_pricing_decision_pending: %s %r"
+            "double_chance_variant_unruled: %s %r"
             % (event_id, market.get("name")))
     status = market.get("status")
     if status not in (None, 0, "0", "active"):
@@ -631,4 +661,61 @@ def price_identity(bundle, event_id, market_name, specifier,
         raise RefreshBundleError(
             "outcome_unusable: %s %r %r odds %r"
             % (event_id, market_name, outcome, odds))
-    return float(odds)
+    claim = None
+    if is_double_chance:
+        try:
+            implied, method = (
+                double_chance_pricing.option_e_claim(
+                    market.get("outcomes") or {}, outcome,
+                    _partition_outcomes(entry, market_name)))
+        except double_chance_pricing.DoubleChanceError as error:
+            raise RefreshBundleError(
+                "%s: %s %r" % (error, event_id,
+                                market.get("name"))) from None
+        claim = {"odds": float(odds), "implied_prob": implied,
+                 "devig_method": method}
+    return float(odds), claim
+
+
+def price_identity(bundle, event_id, market_name, specifier,
+                   outcome, decision_time,
+                   window_seconds=DEFAULT_WINDOW_SECONDS, *,
+                   expected_generation_id, expected_source=None,
+                   expected_board_date=None):
+    """Numeric odds for one exact identity, or refuse by name.
+
+    A Double Chance identity returns odds only after Option E
+    validation passes, so this reader can never become a
+    price-only back door around the triple and cross-check
+    rules. Use double_chance_claim_identity for the claim.
+    """
+    odds, _claim = _price_identity_claim(
+        bundle, event_id, market_name, specifier, outcome,
+        decision_time, window_seconds,
+        expected_generation_id=expected_generation_id,
+        expected_source=expected_source,
+        expected_board_date=expected_board_date)
+    return odds
+
+
+def double_chance_claim_identity(
+        bundle, event_id, market_name, specifier, outcome,
+        decision_time, window_seconds=DEFAULT_WINDOW_SECONDS, *,
+        expected_generation_id, expected_source=None,
+        expected_board_date=None):
+    """Option E claim dict for a Double Chance identity.
+
+    Returns odds, margin-removed implied percent and the
+    method label naming cross-checked or no-cross-check.
+    A non-Double-Chance identity refuses by name.
+    """
+    _odds, claim = _price_identity_claim(
+        bundle, event_id, market_name, specifier, outcome,
+        decision_time, window_seconds,
+        expected_generation_id=expected_generation_id,
+        expected_source=expected_source,
+        expected_board_date=expected_board_date)
+    if claim is None:
+        raise RefreshBundleError(
+            "not_double_chance: %s %r" % (event_id, market_name))
+    return claim

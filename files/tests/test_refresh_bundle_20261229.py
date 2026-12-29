@@ -11,7 +11,8 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), ".."))
 
 from refresh_bundle import (  # noqa: E402
-    RefreshBundleError, build_bundle, price_identity, read_bundle,
+    RefreshBundleError, build_bundle,
+    double_chance_claim_identity, price_identity, read_bundle,
     validate_bundle, validate_freshness, write_bundle)
 
 SNAPSHOT_ID = "snap-2026-12-29-0600"
@@ -310,7 +311,10 @@ class PricingContractTest(unittest.TestCase):
             price_identity(doc, "sr:match:1", "Total Goals",
                            "2.5", "Over", DECISION, expected_generation_id=GENERATION)
 
-    def test_double_chance_refuses_while_decision_open(self):
+    def test_double_chance_option_e_prices_complete_triple(self):
+        # Every separator spelling routes to Option E; a
+        # complete triple with no partition prices and the
+        # claim label says no-cross-check.
         for market in (double_chance(),
                        double_chance(family="engine_label"),
                        double_chance("1st Half - Double Chance"),
@@ -326,11 +330,57 @@ class PricingContractTest(unittest.TestCase):
                                      family="doublechance")):
             doc = bundle({"sr:match:1": collected(
                 markets=[market])})
-            with self.assertRaisesRegex(
-                    RefreshBundleError,
-                    "double_chance_pricing_decision_pending"):
-                price_identity(doc, "sr:match:1", market["name"],
-                               "", "Home or Draw", DECISION, expected_generation_id=GENERATION)
+            odds = price_identity(
+                doc, "sr:match:1", market["name"], "",
+                "Home or Draw", DECISION,
+                expected_generation_id=GENERATION)
+            self.assertEqual(odds, 1.30)
+            claim = double_chance_claim_identity(
+                doc, "sr:match:1", market["name"], "",
+                "Home or Draw", DECISION,
+                expected_generation_id=GENERATION)
+            self.assertTrue(claim["devig_method"].endswith(
+                "no_cross_check"))
+
+    def test_double_chance_cross_check_and_refusals(self):
+        partition = {
+            "name": "1X2", "specifier": "", "status": 0,
+            "outcomes": {"Home": 2.12, "Draw": 3.81,
+                         "Away": 3.17},
+            "outcomes_inactive": [],
+        }
+        market = double_chance()
+        market["outcomes"] = {"Home or Draw": 1.30,
+                              "Home or Away": 1.22,
+                              "Draw or Away": 1.66}
+        doc = bundle({"sr:match:1": collected(
+            markets=[market, partition])})
+        claim = double_chance_claim_identity(
+            doc, "sr:match:1", "Double Chance", "",
+            "Home or Draw", DECISION,
+            expected_generation_id=GENERATION)
+        self.assertTrue(claim["devig_method"].endswith(
+            "cross_checked"))
+        partition["outcomes"] = {"Home": 1.50, "Draw": 4.00,
+                                 "Away": 6.00}
+        doc = bundle({"sr:match:1": collected(
+            markets=[market, partition])})
+        with self.assertRaisesRegex(
+                RefreshBundleError,
+                "double_chance_cross_check_disagreement"):
+            price_identity(doc, "sr:match:1", "Double Chance",
+                           "", "Home or Draw", DECISION,
+                           expected_generation_id=GENERATION)
+        market["outcomes"] = {"Home or Draw": 1.30,
+                              "Home or Away": 1.22}
+        doc = bundle({"sr:match:1": collected(
+            markets=[market])})
+        with self.assertRaisesRegex(
+                RefreshBundleError,
+                "double_chance_triple_incomplete"):
+            price_identity(doc, "sr:match:1", "Double Chance",
+                           "", "Home or Draw", DECISION,
+                           expected_generation_id=GENERATION)
 
     def test_double_chance_1up_refuses_as_unruled(self):
         market = double_chance("Double Chance - 1UP")
