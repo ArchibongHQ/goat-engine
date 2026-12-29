@@ -6883,23 +6883,61 @@ def _aimode_gate_inputs(verdicts_sorted, slips):
 
 
 def _write_oracle_native_held_artefact(verdicts_sorted,
-                                       generation_id=None):
-    """Generation caller for native Oracle categories (lane 269).
+                                       generation_id=None,
+                                       events=None, now_ts=None):
+    """Generation caller for native Oracle categories.
 
     Writes oracle_native_categories.json beside slips.json on
-    every board build. Entries are held and unbooked until
-    recorded Peter rulings supply live stories and nonsenior
-    booking; the artefact names every Arbiter final covered or
-    uncovered so adoption is reflected in the board record
-    without pre-empting those rulings or booking anything.
+    every board build, stamped with the exact board generation.
+    The population is the imported Oracle native chosen
+    population: the same frozen bucket the Arbiter read
+    (events plus verdicts) runs through oracle_native_chosen,
+    and categories build from chosen, analysed legs and
+    nonsenior chosen verbatim. Booking stays off here; the
+    booking caller owns journal and reload proof.
+
+    Only when the native producer cannot run does the artefact
+    fall back to the held mapped-Arbiter population, with the
+    producer failure named on the artefact so mapped rows are
+    never dressed as native and decision A7 still holds them.
     """
     import oracle_native_slips
-    held = oracle_native_slips.build_held_artefact(
-        verdicts_sorted, generation_id=generation_id)
+    artefact = None
+    if events:
+        try:
+            import time as _time
+            import arbiter_producers
+            import oracle_native_chosen
+            packet = arbiter_producers.build_bucket(
+                events, verdicts_sorted,
+                generation_id or "oracle-native-artefact")
+            population = oracle_native_chosen.produce(
+                packet["fixtures"],
+                _time.time() if now_ts is None else now_ts)
+            artefact = oracle_native_chosen.build_artefact(
+                population, generation_id=generation_id)
+        except Exception as exc:  # noqa: BLE001 - named fallback
+            artefact = oracle_native_slips.build_held_artefact(
+                verdicts_sorted, generation_id=generation_id)
+            # Exception text can carry paths, payload fragments
+            # or credential material. The artefact names the
+            # class and a fixed reason only.
+            artefact["native_producer_error"] = (
+                "%s: native producer failed; detail in local "
+                "logs only" % type(exc).__name__)
+            artefact["status"] = (
+                "native producer failed, held mapped artefact; "
+                "mapped rows print only under decision A7")
+    if artefact is None:
+        artefact = oracle_native_slips.build_held_artefact(
+            verdicts_sorted, generation_id=generation_id)
+        artefact["native_producer_error"] = (
+            "events absent at board generation; native chosen "
+            "population not produced")
     path = os.path.join(BASE, "oracle_native_categories.json")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(held, fh, indent=2)
+        json.dump(artefact, fh, indent=2)
     os.replace(tmp, path)
     return path
 
@@ -7465,7 +7503,8 @@ def main(argv=None):
     # its older fingerprint and composition refuses the
     # changed board instead of laundering the pass.
     _write_oracle_native_held_artefact(
-        verdicts_sorted, generation_id=_generation_id)
+        verdicts_sorted, generation_id=_generation_id,
+        events=events)
     _bind_governing_records_after_build(
         BASE, args.slips_only, _release_gate_result)
     if args.slips_only:

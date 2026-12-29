@@ -47,6 +47,15 @@ from tools.hfpts_stats_story import (  # noqa: E402
     DEFAULT_BAND, DEFAULT_STATS, STORIES, in_band)
 from market_register import is_simulated_fixture  # noqa: E402
 
+# The one exact native chance provenance stamp. Producer legs
+# carry it, and native labelling below accepts this string only.
+# Any other truthy string keeps mapped labelling, so a caller
+# cannot launder mapped Arbiter confidence by naming it native.
+NATIVE_CHANCE_PROVENANCE = (
+    "native stats story chance from imported "
+    "hfpts_stats_story.analyse_fixture via oracle_adapter; "
+    "not mapped Arbiter confidence")
+
 # Display names as printed on the external Oracle board of
 # 25 Dec 2026, beside the imported kind keys.
 DISPLAY = {
@@ -482,7 +491,7 @@ def _suppress_identical(entry, other):
 
 def build_native_categories(chosen, live_stories=None, cfg=None,
                             legs_all=None, nonsenior_chosen=None,
-                            ruling=None):
+                            ruling=None, population_provenance=None):
     """Invoke imported builders in board order. Returns entries.
 
     Print population and booking permission are separate
@@ -670,18 +679,40 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             "%d fixture(s) in this category repeat across native "
             "categories; repetition is printed, never hidden"
             % len(repeated) if repeated else None)
+    # Native labelling needs the exact producer stamp and the
+    # same stamp on every population leg. A truthy string, or
+    # the exact string beside mapped legs, stays mapped.
+    population_legs = (list(chosen) + list(nonsenior_all)
+                       + list(legs_all or []))
+    native_population = (
+        population_provenance == NATIVE_CHANCE_PROVENANCE
+        and all(isinstance(leg, dict)
+                and leg.get("chance_provenance")
+                == NATIVE_CHANCE_PROVENANCE
+                for leg in population_legs))
     for entry in entries:
         entry["ruling_source"] = ruling_source
         entry["cfg_override_keys"] = list(cfg_override_keys)
         entry["print_population"] = True
-        entry["print_population_reason"] = (
-            "print population from mapped Arbiter finals for "
-            "population proof; not a booking ruling and not "
-            "native stats chance")
-        entry.setdefault("booking_proof_reason", (
-            "mapped non-story entry never books from mapped "
-            "confidence until the native chosen population "
-            "runs; prints unbooked under decision A7"))
+        if native_population:
+            entry["chance_provenance"] = NATIVE_CHANCE_PROVENANCE
+            entry["print_population_reason"] = (
+                "native chosen population from imported Oracle; "
+                "chance is native stats story chance, not mapped "
+                "Arbiter confidence; artefact alone is not a "
+                "booking ruling")
+            entry.setdefault("booking_proof_reason", (
+                "native entry prints unbooked in this artefact; "
+                "booking needs its own journal and reload path"))
+        else:
+            entry["print_population_reason"] = (
+                "print population from mapped Arbiter finals for "
+                "population proof; not a booking ruling and not "
+                "native stats chance")
+            entry.setdefault("booking_proof_reason", (
+                "mapped non-story entry never books from mapped "
+                "confidence until the native chosen population "
+                "runs; prints unbooked under decision A7"))
     by_kind = {e["category"]: e for e in entries}
     by_kind["NONSENIOR"]["booking_proof_reason"] = (
         "nonsenior prints only and never books under decision A5")
