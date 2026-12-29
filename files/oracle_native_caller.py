@@ -103,7 +103,7 @@ def _generation_label(value):
 
     The raw stamp never prints, however long or hostile it is.
     """
-    if value is None or value == "":
+    if value is None or (type(value) is str and not value.strip()):
         return "absent"
     raw = value if type(value) is str else type(value).__name__
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
@@ -111,13 +111,18 @@ def _generation_label(value):
 
 
 def _safe_error(value, fallback):
-    if value is None:
-        return fallback
-    try:
-        text = str(value)
-    except Exception:
-        return fallback
-    return native_booking._safe_reason(text, fallback)
+    """Generic safe reason for mint and reload error paths.
+
+    Lane 6038: mint, create_code and reload error text is
+    untrusted, the same as bind refusal text. A lowercase
+    credential, address or code passes character filtering, so
+    filtering is not a safe reason. The raw value is dropped
+    whole and only the generic reason for the path survives
+    into output or journal. The decision name on the row,
+    mint_ambiguous, mint_failed or reload_failed, is the
+    internal code a reader needs.
+    """
+    return fallback
 
 
 def is_mapped_entry(entry):
@@ -669,10 +674,9 @@ def book_native_entries(entries, journal_path, mint, reload=None,
                     code, code_info.get("loadUrl"))
                 record["loadUrl"] = load_url
                 record["error"] = "reload verification pending"
-            except (ValueError, TypeError) as exc:
+            except (ValueError, TypeError):
                 message = _safe_error(
-                    "minted code refused (%s); a code may exist "
-                    "server-side, never retried" % exc,
+                    None,
                     "minted code refused; a code may exist "
                     "server-side, never retried")
                 record = _ambiguous_record(
@@ -708,8 +712,11 @@ def book_native_entries(entries, journal_path, mint, reload=None,
                 continue
             try:
                 payload = reload(code)
-            except Exception as exc:  # noqa: BLE001
-                payload = {"error": str(exc)}
+            except Exception:  # noqa: BLE001
+                # Raw reload exception text is dropped whole,
+                # lane 6038. It can carry a code, credential
+                # or address into output or journal.
+                payload = {"error": "reload call failed"}
             legs, error = normalise_reload_legs(payload)
             if error is None and type(payload) is dict \
                     and payload.get("error") and not legs:
@@ -849,8 +856,8 @@ def book_oracle_native_daily(run_dir, journal_path, bind,
         type(entry) is dict and is_mapped_entry(entry)
         for entry in entries)
     generation_proven = (
-        type(doc_generation) is str and bool(doc_generation)
-        and type(generation_id) is str and bool(generation_id)
+        type(doc_generation) is str and bool(doc_generation.strip())
+        and type(generation_id) is str and bool(generation_id.strip())
         and doc_generation == generation_id)
     if not all_mapped and not generation_proven:
         return {
