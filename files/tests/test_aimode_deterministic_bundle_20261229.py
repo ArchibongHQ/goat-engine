@@ -1127,8 +1127,11 @@ class Wave2ShapeTest(unittest.TestCase):
                          "accepted", verdicts)
         self.assertEqual(status["referee_injuries|sr:match:1"],
                          "unavailable", verdicts)
+        # Lineups stated null for both teams beside stated
+        # rest is unavailable lineups, never accepted on days
+        # rest alone.
         self.assertEqual(status["lineups_availability|sr:match:1"],
-                         "accepted", verdicts)
+                         "unavailable", verdicts)
         self.assertEqual(status["rest_congestion|sr:match:1"],
                          "accepted", verdicts)
 
@@ -1393,6 +1396,143 @@ class Wave2ShapeTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "quarantined", verdict)
         self.assertTrue(any(
             p.startswith("wrong_team_event_entry:")
+            for p in verdict["problems"]), verdict)
+
+    def test_wave2_identity_conflicts_named(self):
+        """Envelope, entry and value identity never silently win.
+
+        Residual review of 8a93d679: an entry season beside a
+        different envelope season, a value dict restating team
+        or season, and a second source field beside the first
+        were each picked silently, so a conflicting reply
+        could still accept.
+        """
+        entry = {"field": "clean_sheets", "team": "Hull City",
+                 "league": "Championship", "value": 7,
+                 "sample": "n=20",
+                 "source": "https://footystats.org/clubs/hull-city"}
+        key = "clean_sheets|hull city|championship|"
+        cases = (
+            dict(entry, season="2025/26"),
+            dict(entry, value={"clean_sheets": 7,
+                               "clean_sheet_rate": 0.35,
+                               "season": "2025/26"}),
+            dict(entry, matches_sample=99),
+        )
+        for bad in cases:
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle([bad]))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", verdicts[key])
+            self.assertTrue(any(
+                "conflict" in p
+                for p in verdicts[key]["problems"]),
+                verdicts[key])
+        # A second source field merges instead of being
+        # dropped: the bare domain quarantines beside the
+        # good team page.
+        _r, _p, verdicts = self.verdicts(self._event_bundle([
+            dict(entry, source_urls=["footystats.org"])]))
+        self.assertEqual(verdicts[key]["status"], "quarantined",
+                         verdicts[key])
+
+    def test_wave2_marker_conflict_never_dropped(self):
+        """Stated marker contradicting the value quarantines.
+
+        Residual review of 8a93d679: status unavailable beside
+        stated figures accepted as measured, and status
+        measured beside a null value terminalised unavailable.
+        """
+        base = {"field": "clean_sheets", "team": "Hull City",
+                "league": "Championship", "sample": "n=20",
+                "source": "https://footystats.org/clubs/hull-city"}
+        key = "clean_sheets|hull city|championship|"
+        for bad in (dict(base, value=7, status="unavailable"),
+                    dict(base, value=None, status="measured"),
+                    dict(base, value=7, status="partial"),
+                    dict(base, value=None,
+                         figures={"clean_sheets": 7})):
+            _r, _p, verdicts = self.verdicts(
+                self._event_bundle([bad]))
+            self.assertEqual(verdicts[key]["status"],
+                             "quarantined", verdicts[key])
+
+    def test_wave2_untranscribable_event_never_unavailable(self):
+        """Anonymous or unshaped event content never drops.
+
+        Residual review of 8a93d679: injuries content with no
+        team, both-team injuries content, and dict-shaped
+        injuries content were ignored and the task
+        terminalised unavailable.
+        """
+        src = "https://example.com/hull-leeds-news"
+        player = [{"player": "A Player", "status": "Injured"}]
+        for bad in (
+                {"field": "injuries", "value": player,
+                 "source": src},
+                {"field": "injuries", "team": "both",
+                 "value": player, "source": src},
+                {"field": "injuries", "team": "Hull City",
+                 "value": {"players": player}, "source": src},
+                {"field": "injuries", "team": "Hull City",
+                 "value": player, "status": "unavailable",
+                 "source": src}):
+            bundle = self._event_bundle([
+                bad,
+                {"field": "injuries", "team": "Leeds United",
+                 "value": [], "source": src}])
+            _r, _p, verdicts = self.verdicts(bundle)
+            verdict = verdicts["referee_injuries|sr:match:1"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             verdict)
+
+    def test_null_lineups_beside_rest_never_accept_lineups(self):
+        """Null lineups plus rest is unavailable, never accepted.
+
+        Residual review of 8a93d679: lineups entries stated
+        null for both teams beside stated rest accepted as
+        lineups_availability on days rest alone.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "lineups", "team": "Hull City",
+             "value": None, "source": None},
+            {"field": "lineups", "team": "Leeds United",
+             "value": None, "source": None},
+            {"field": "rest", "team": "Hull City",
+             "value": {"rest_days": 3}, "source": src},
+            {"field": "rest", "team": "Leeds United",
+             "value": {"rest_days": 4}, "source": src},
+        ])
+        _r, _p, verdicts = self.verdicts(bundle)
+        self.assertEqual(
+            verdicts["lineups_availability|sr:match:1"]["status"],
+            "unavailable", verdicts)
+        self.assertEqual(
+            verdicts["rest_congestion|sr:match:1"]["status"],
+            "accepted", verdicts)
+
+    def test_swapped_envelope_sides_quarantine_event(self):
+        """Envelope home and away swapped never swaps sides.
+
+        Residual review of 8a93d679: a reply envelope naming
+        Leeds United as home and Hull City as away merged
+        per-team injuries onto the wrong sides and accepted.
+        """
+        src = "https://example.com/hull-leeds-news"
+        bundle = self._event_bundle([
+            {"field": "injuries", "team": "Hull City",
+             "value": [{"player": "A Player",
+                        "status": "Injured"}], "source": src},
+            {"field": "injuries", "team": "Leeds United",
+             "value": [], "source": src},
+        ], home="Leeds United", away="Hull City")
+        _r, _p, verdicts = self.verdicts(bundle)
+        verdict = verdicts["referee_injuries|sr:match:1"]
+        self.assertEqual(verdict["status"], "quarantined",
+                         verdict)
+        self.assertTrue(any(
+            p.startswith("envelope_side_conflict")
             for p in verdict["problems"]), verdict)
 
     def test_stale_as_of_unavailable_never_terminalises(self):

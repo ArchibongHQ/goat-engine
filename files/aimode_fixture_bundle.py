@@ -402,37 +402,114 @@ def _wave2_sources(value):
     text = str(value).strip()
     found = re.findall(r"https?://[^\s;,]+", text)
     if found:
-        return found
+        # A bare domain stated beside a url stays named: one
+        # bad source quarantines beside a good one, so the
+        # adapter never drops it into a clean source list.
+        rest = text
+        for url in found:
+            rest = rest.replace(url, " ")
+        bare = [token.strip(";,()[]")
+                for token in re.split(r"[\s;,]+", rest)
+                if re.fullmatch(
+                    r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+"
+                    r"(/[^\s]*)?",
+                    token.strip(";,()[]"))]
+        return bare + found
     return [text] if text else []
 
 
 def _wave2_entry_record(field, entry, envelope):
-    """Canonical team record from one wave2 entry, stated only."""
-    record = {}
-    team = entry.get("team")
-    if team and str(team).lower() != "both":
-        record["team"] = team
-    competition = entry.get("competition") or entry.get("league") \
-        or envelope.get("league")
-    if competition:
-        record["competition"] = competition
-    season = entry.get("season") or envelope.get("season")
-    if season:
-        record["season"] = season
-    as_of = entry.get("as_of") or envelope.get("as_of")
-    if as_of:
-        record["as_of"] = as_of
-    sample = _wave2_sample(entry.get("sample"))
-    if sample is None:
-        sample = _wave2_sample(entry.get("matches_sample"))
-    if sample is not None:
-        record["matches_sample"] = sample
-    record["source_urls"] = _wave2_sources(
-        entry.get("source", entry.get("source_urls")))
+    """Canonical team record from one wave2 entry, stated only.
+
+    Identity, season, as_of, sample, source and marker facts
+    may be stated on the entry, in the reply envelope or
+    inside a value dict. Two different stated values for one
+    fact quarantine by name; the adapter never picks a winner
+    silently and never fills a fact from the pending item.
+    """
+    record, conflicts = {}, []
     value = entry.get("value")
+    stated = value if isinstance(value, dict) else {}
+
+    def claim(key, values, normalise=None):
+        """Transcribe one stated fact, conflict when they differ."""
+        seen = []
+        for item in values:
+            if item is None or item == "":
+                continue
+            token = normalise(item) if normalise else str(item)
+            if token not in [seen_token for seen_token, _ in seen]:
+                seen.append((token, item))
+        if len(seen) > 1:
+            conflicts.append("%s_conflict:%s" % (
+                key, ",".join(str(item) for _t, item in seen)))
+        if seen:
+            record[key] = seen[0][1]
+        return record.get(key)
+
+    team = entry.get("team")
+    if team and str(team).lower() == "both":
+        team = None
+    claim("team", [team, stated.get("team")], _norm_team)
+    # Entry or value competition is the team league claim; the
+    # envelope league is the fixture competition, which on a
+    # cup fixture differs from the data league by design, so
+    # it only fills an unstated competition, never conflicts.
+    claim("competition",
+          [entry.get("competition") or entry.get("league"),
+           stated.get("competition")], _norm_team)
+    if not record.get("competition") and envelope.get("league"):
+        record["competition"] = envelope["league"]
+    claim("scope", [entry.get("scope"), stated.get("scope")],
+          _norm_team)
+    claim("season", [entry.get("season"), envelope.get("season"),
+                     stated.get("season")])
+    claim("as_of", [entry.get("as_of"), envelope.get("as_of"),
+                    stated.get("as_of")])
+    samples = [_wave2_sample(entry.get("sample")),
+               _wave2_sample(entry.get("matches_sample")),
+               _wave2_sample(stated.get("sample")),
+               _wave2_sample(stated.get("matches_sample"))]
+    claim("matches_sample", samples,
+          lambda item: str(float(item)))
+    sources = []
+    for source in (entry.get("source"), entry.get("source_urls"),
+                   stated.get("source"), stated.get("source_urls")):
+        for url in _wave2_sources(source):
+            if url not in sources:
+                sources.append(url)
+    record["source_urls"] = sources
+    markers = {str(marker).strip().lower()
+               for marker in (entry.get("status"),
+                              entry.get("basis"),
+                              stated.get("status"),
+                              stated.get("basis"))
+               if isinstance(marker, str)
+               and marker.strip().lower() in (
+                   "measured", "unavailable", "partial",
+                   "probable", "none_reported")}
+    xg_basis = entry.get("xg_basis") or stated.get("xg_basis")
+    if entry.get("xg_basis") and stated.get("xg_basis") and \
+            entry["xg_basis"] != stated["xg_basis"]:
+        conflicts.append("xg_basis_conflict:%s,%s" % (
+            entry["xg_basis"], stated["xg_basis"]))
+    if "measured" in markers and markers & {
+            "partial", "probable", "none_reported"}:
+        conflicts.append("marker_conflict:measured_partial")
     if value is None:
         # A stated null beside stated identity is an unavailable
-        # answer. Figures stay null; nothing is estimated.
+        # answer. Figures stay null; nothing is estimated. A
+        # stated measured marker beside the null contradicts
+        # it and quarantines instead of terminalising.
+        if markers & {"measured", "partial", "probable",
+                      "none_reported"}:
+            conflicts.append("marker_conflict:measured_null_value")
+        if field == "xg" and xg_basis not in (None, "unavailable"):
+            conflicts.append("xg_basis_conflict:%s" % xg_basis)
+        if entry.get("figures") or entry.get("matches") or any(
+                entry.get(key) is not None
+                for key in FIGURE_KEYS.get(field, ())):
+            conflicts.append("unavailable_with_figures")
         record["basis"] = "unavailable"
         record["status"] = "unavailable"
         if field == "xg":
@@ -441,44 +518,84 @@ def _wave2_entry_record(field, entry, envelope):
             record.setdefault(key, None)
         if field == "recent_results":
             record["matches"] = None
-        return record
-    record["basis"] = "measured"
-    record["status"] = "measured"
-    if field == "xg" and entry.get("xg_basis"):
-        # Stated basis transcribes; unstated basis is never
-        # invented here and quarantines in the validator.
-        record["xg_basis"] = entry["xg_basis"]
-    if isinstance(value, dict):
-        for key, item in value.items():
-            record[key] = item
-        if field == "xg" and record.get("basis") in (
-                "expected_goals", "unavailable") \
-                and not record.get("xg_basis"):
-            record["xg_basis"] = record["basis"]
-            record["basis"] = "measured"
-        if field == "halves":
-            for short, canonical in (
-                    ("1h_gf", "first_half_goals_for"),
-                    ("1h_ga", "first_half_goals_against"),
-                    ("2h_gf", "second_half_goals_for"),
-                    ("2h_ga", "second_half_goals_against")):
-                if short in record:
-                    record.setdefault(canonical, record.pop(short))
-    elif field == "clean_sheets" and isinstance(
-            value, (int, float)) and not isinstance(value, bool):
-        record["clean_sheets"] = value
-    elif field == "btts_rate" and isinstance(
-            value, (int, float)) and not isinstance(value, bool):
-        record["btts_count"] = value
-    elif field == "recent_results" and isinstance(value, list):
-        record["matches"] = value
     else:
-        # Scalar rate, xg or form-string values do not state
-        # for/against, per-match or dated matches. Keep the
-        # stated value named and let figures-missing quarantine
-        # it; the adapter never guesses the missing half.
-        record["stated_value"] = value
+        if "unavailable" in markers:
+            conflicts.append(
+                "marker_conflict:unavailable_with_value")
+        # A stated partial, probable or none-reported marker
+        # transcribes as stated; upgrading it to measured
+        # would accept figures the reply only partly claimed.
+        marker = markers.pop() if len(markers) == 1 and \
+            markers <= {"partial", "probable",
+                        "none_reported"} else "measured"
+        record["basis"] = marker
+        record["status"] = marker
+        if field == "xg" and xg_basis:
+            # Stated basis transcribes; unstated basis is never
+            # invented here and quarantines in the validator.
+            record["xg_basis"] = xg_basis
+        if isinstance(value, dict):
+            identity_keys = {
+                "team", "competition", "league", "scope",
+                "season", "as_of", "sample", "matches_sample",
+                "source", "source_urls", "status", "xg_basis",
+                "_wave2_conflicts", "_duplicate_wave2",
+                "_reply_key", "_raw"}
+            for key, item in value.items():
+                if key in identity_keys:
+                    continue
+                if key == "basis":
+                    # A value-dict basis naming the expected
+                    # goals basis transcribes as xg_basis; any
+                    # other basis wording was judged as a marker
+                    # above and never overwrites measured.
+                    if field == "xg" and item in (
+                            "expected_goals", "unavailable") \
+                            and not record.get("xg_basis"):
+                        record["xg_basis"] = item
+                    continue
+                if key in record and record[key] != item:
+                    conflicts.append("value_conflict:%s" % key)
+                    continue
+                record[key] = item
+            if field == "halves":
+                for short, canonical in (
+                        ("1h_gf", "first_half_goals_for"),
+                        ("1h_ga", "first_half_goals_against"),
+                        ("2h_gf", "second_half_goals_for"),
+                        ("2h_ga", "second_half_goals_against")):
+                    if short in record:
+                        record.setdefault(
+                            canonical, record.pop(short))
+        elif field == "clean_sheets" and isinstance(
+                value, (int, float)) \
+                and not isinstance(value, bool):
+            record["clean_sheets"] = value
+        elif field == "btts_rate" and isinstance(
+                value, (int, float)) \
+                and not isinstance(value, bool):
+            record["btts_count"] = value
+        elif field == "recent_results" and isinstance(value, list):
+            record["matches"] = value
+        else:
+            # Scalar rate, xg or form-string values do not state
+            # for/against, per-match or dated matches. Keep the
+            # stated value named and let figures-missing
+            # quarantine it; never guess the missing half.
+            record["stated_value"] = value
+    if conflicts:
+        record["_wave2_conflicts"] = sorted(set(conflicts))
     return record
+
+
+def _wave2_rest_days(value):
+    """Stated days rest from a rest entry value, else None."""
+    if isinstance(value, dict):
+        return value.get("rest_days", value.get("days_rest"))
+    if isinstance(value, (int, float)) \
+            and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _wave2_records(bundle, pending_items):
@@ -498,12 +615,14 @@ def _wave2_records(bundle, pending_items):
     """
     if not isinstance(bundle, dict):
         return None
-    entries = []
+    entries, malformed = [], 0
     listed = bundle.get("records")
     if isinstance(listed, list):
         for entry in listed:
             if isinstance(entry, dict):
                 entries.append(entry)
+            else:
+                malformed += 1
     data = bundle.get("data")
     if isinstance(data, dict):
         sources = bundle.get("sources") \
@@ -512,7 +631,8 @@ def _wave2_records(bundle, pending_items):
             if isinstance(bundle.get("sample"), dict) else {}
         for key, value in data.items():
             parts = str(key).split("|")
-            if len(parts) < 2:
+            if len(parts) < 2 or not parts[0]:
+                malformed += 1
                 continue
             team = parts[1]
             side = _side_for(team, bundle.get("home"),
@@ -528,11 +648,27 @@ def _wave2_records(bundle, pending_items):
                 "source": sources.get(key)})
     if not entries:
         return None
-    home = bundle.get("home")
-    away = bundle.get("away")
+    pending_home = pending_away = None
     for item in pending_items:
-        home = home or item.get("home")
-        away = away or item.get("away")
+        pending_home = pending_home or item.get("home")
+        pending_away = pending_away or item.get("away")
+    home = pending_home or bundle.get("home")
+    away = pending_away or bundle.get("away")
+    # A reply envelope naming different sides than the fixture
+    # contradicts the fixture identity: every record it
+    # produced quarantines by name, and per-team entries merge
+    # onto the fixture sides, never the envelope sides.
+    global_conflicts = []
+    for side, stated_side, pending_side in (
+            ("home", bundle.get("home"), pending_home),
+            ("away", bundle.get("away"), pending_away)):
+        if stated_side and pending_side and _norm_team(
+                stated_side) != _norm_team(pending_side):
+            global_conflicts.append(
+                "envelope_side_conflict:%s:%s" % (side, stated_side))
+    if malformed:
+        global_conflicts.append(
+            "malformed_wave2_entry:%d" % malformed)
     pending_fields = {i["field"] for i in pending_items}
     records, event_parts = {}, {}
 
@@ -548,6 +684,8 @@ def _wave2_records(bundle, pending_items):
             raw_field = str(entry["key"]).split("|")[0]
         field = WAVE2_FIELD_ALIASES.get(raw_field, raw_field)
         team = entry.get("team")
+        if not team and isinstance(entry.get("value"), dict):
+            team = entry["value"].get("team")
         if not team and entry.get("key"):
             parts = str(entry["key"]).split("|")
             team = parts[1] if len(parts) > 1 else None
@@ -562,8 +700,9 @@ def _wave2_records(bundle, pending_items):
             continue
         record = _wave2_entry_record(field, entry, bundle)
         league = record.get("competition") or ""
-        put("%s|%s|%s|" % (field, _norm_team(team),
-                           _norm_team(league)), record)
+        put("%s|%s|%s|" % (
+            field, _norm_team(record.get("team") or team),
+            _norm_team(league)), record)
 
     def event_record(parts):
         """Merged event record identity from the reply envelope.
@@ -578,8 +717,11 @@ def _wave2_records(bundle, pending_items):
                   "source_urls": []}
         conflicts = []
         for stamp in ("season", "as_of"):
-            stated = sorted({str(entry[stamp]) for _g, _t, entry
-                             in parts if entry.get(stamp)})
+            stated = sorted(
+                {str(entry[stamp]) for _g, _t, entry in parts
+                 if entry.get(stamp)}
+                | ({str(bundle[stamp])} if bundle.get(stamp)
+                   else set()))
             if len(stated) > 1:
                 conflicts.append("%s_conflict:%s"
                                  % (stamp, ",".join(stated)))
@@ -592,14 +734,56 @@ def _wave2_records(bundle, pending_items):
                 conflicts.append("duplicate_wave2_event:%s:%s"
                                  % (group, team))
             seen.add(identity)
-            if team and str(team).lower() != "both" \
-                    and not _side_for(team, home, away):
+            side = _side_for(team, home, away)
+            if team and str(team).lower() != "both" and not side:
                 conflicts.append("wrong_team_event_entry:%s:%s"
                                  % (group, team))
-            for url in _wave2_sources(
-                    entry.get("source", entry.get("source_urls"))):
-                if url not in record["source_urls"]:
-                    record["source_urls"].append(url)
+            value = entry.get("value")
+            entry_markers = {
+                str(marker).strip().lower()
+                for marker in (entry.get("status"),
+                               entry.get("basis"))
+                if isinstance(marker, str)}
+            if "unavailable" in entry_markers and value:
+                conflicts.append(
+                    "marker_conflict:unavailable_with_value:%s"
+                    % group)
+            if "measured" in entry_markers and value is None:
+                conflicts.append(
+                    "marker_conflict:measured_null_value:%s" % group)
+            if group in ("injuries", "lineups", "rest") \
+                    and not side and (
+                        not team
+                        or str(team).lower() == "both"):
+                # Per-team content with no stated side cannot
+                # merge onto either team; dropping it would
+                # terminalise the task on content never read.
+                conflicts.append("event_team_missing:%s" % group)
+            if group == "injuries" and value is not None \
+                    and not isinstance(value, list):
+                conflicts.append(
+                    "untranscribable_wave2_event:injuries:%s" % team)
+            if group == "lineups" and value and not (
+                    isinstance(value, (list, str)) or (
+                        isinstance(value, dict) and isinstance(
+                            value.get("players"), list))):
+                conflicts.append(
+                    "untranscribable_wave2_event:lineups:%s" % team)
+            if group == "rest" and value and _wave2_rest_days(
+                    value) is None:
+                conflicts.append(
+                    "untranscribable_wave2_event:rest:%s" % team)
+            if group == "referee" and value and not (
+                    isinstance(value, str) or (
+                        isinstance(value, dict)
+                        and value.get("name"))):
+                conflicts.append(
+                    "untranscribable_wave2_event:referee:%s" % team)
+            for source in (entry.get("source"),
+                           entry.get("source_urls")):
+                for url in _wave2_sources(source):
+                    if url not in record["source_urls"]:
+                        record["source_urls"].append(url)
         if conflicts:
             record["_wave2_conflicts"] = sorted(set(conflicts))
         return {k: v for k, v in record.items() if v is not None}
@@ -634,14 +818,22 @@ def _wave2_records(bundle, pending_items):
     lineups = event_parts.get("lineups", [])
     rest = event_parts.get("rest", [])
     if lineups or rest:
-        # Rest enriches a stated lineups record; rest alone
-        # answers only rest_congestion, never lineups.
-        wanted = ("lineups_availability", "rest_congestion") \
-            if lineups else ("rest_congestion",)
+        # Each target answers only from its own entries: rest
+        # enriches a lineups record that states lineup news,
+        # but null lineups beside rest stays unavailable and
+        # lineups alone never manufactures a rest answer.
+        # Sources likewise prove only their own target.
+        wanted = []
+        if lineups:
+            wanted.append("lineups_availability")
+        if rest:
+            wanted.append("rest_congestion")
         targets = [f for f in wanted if f in pending_fields] \
-            or [wanted[0]]
+            or wanted[:1]
         for target in targets:
-            record = event_record(lineups + rest)
+            parts = lineups if target == \
+                "lineups_availability" else rest
+            record = event_record(parts)
             stated = False
             if target == "lineups_availability":
                 for _group, team, entry in lineups:
@@ -650,9 +842,11 @@ def _wave2_records(bundle, pending_items):
                     if not side or not value:
                         continue
                     if isinstance(value, dict) \
-                            and isinstance(value.get("players"), list):
+                            and isinstance(
+                                value.get("players"), list):
                         record["%s_lineup_news" % side] = \
-                            ", ".join(str(p) for p in value["players"])
+                            ", ".join(
+                                str(p) for p in value["players"])
                     elif isinstance(value, list):
                         record["%s_lineup_news" % side] = \
                             ", ".join(str(p) for p in value)
@@ -660,25 +854,33 @@ def _wave2_records(bundle, pending_items):
                         record["%s_lineup_news" % side] = value
                     stated = stated or bool(
                         record.get("%s_lineup_news" % side))
-            for _group, team, entry in rest:
-                side = _side_for(team, home, away)
-                value = entry.get("value")
-                days = None
-                if isinstance(value, dict):
-                    days = value.get("rest_days",
-                                     value.get("days_rest"))
-                elif isinstance(value, (int, float)) \
-                        and not isinstance(value, bool):
-                    days = value
-                if side and days is not None:
-                    record["%s_days_rest" % side] = days
-                    stated = True
+                if stated:
+                    for _group, team, entry in rest:
+                        side = _side_for(team, home, away)
+                        days = _wave2_rest_days(
+                            entry.get("value"))
+                        if side and days is not None:
+                            record["%s_days_rest" % side] = days
+            else:
+                for _group, team, entry in rest:
+                    side = _side_for(team, home, away)
+                    days = _wave2_rest_days(entry.get("value"))
+                    if side and days is not None:
+                        record["%s_days_rest" % side] = days
+                        stated = True
             record["status"] = "measured" if stated \
                 else "unavailable"
             record["basis"] = record["status"]
             if not stated:
                 record["source_urls"] = []
             put("%s|event" % target, record)
+    if global_conflicts:
+        for record in records.values():
+            if isinstance(record, dict) and not record.get(
+                    "_duplicate_wave2"):
+                record["_wave2_conflicts"] = sorted(set(
+                    record.get("_wave2_conflicts") or [])
+                    | set(global_conflicts))
     return records
 
 
