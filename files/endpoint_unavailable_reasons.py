@@ -37,10 +37,11 @@ carries and could collide two rows under one clean key. A
 recorded reason copied into the report is capped at 512
 characters so one malformed row cannot bloat the report; the
 cap is on the report copy only and never earns a code. No
-network, no booking, no codes, no cron body change: wiring
-this producer into the saved pipeline body, after re-attach and
-immediately before the census step, is a serial slot step with
-its own gates.
+network, no booking, no codes. The repo pipeline body wires
+this producer after re-attach, immediately after Arbiter
+promotion and immediately before the census step; applying
+that body to the saved cron through the sync gates remains a
+serial slot step with its own gates.
 """
 import argparse
 import hashlib
