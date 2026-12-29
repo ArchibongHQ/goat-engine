@@ -73,6 +73,15 @@ run orphan-rule-audit python3 files/orphan_rule_audit.py \
   --registry-sha256 ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd73868cada3b65f \
   --base "$BASE" --head HEAD
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
+# QA-015 skip register truth: every static skip site has exactly one
+# register row with named owner, expiry inside ninety days and a
+# grounded unskip condition, and every row names a real site. The
+# checker exits nonzero on any violation, so this step fails the
+# gate closed by name. No allow flag belongs on this caller line.
+# This caller lands only in the register serial slot, after the
+# register itself; wiring it earlier would gate every merge on a
+# register that still carries unknown owners.
+run skip-register-truth python3 files/skip_register_truth.py --root .
 # B35: a secret committed then removed still sits in history. Scan
 # the pull request range; findings print commit, file and rule only.
 run history-secret-scan python3 scripts/history-secret-scan.py \

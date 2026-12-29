@@ -48,6 +48,8 @@ class CopiedOutputDecisionTest(unittest.TestCase):
         context = {"gemini_odds_gap_fill": {
             "status": "present",
             "source": records["gemini_odds_gap_fill"][0]["source"],
+            "retrieved_at": records["gemini_odds_gap_fill"][0][
+                "retrieved_at"],
             "value": records["gemini_odds_gap_fill"][0]["value"]}}
         votes = decision_sources.votes_from_context(context)
         self.assertTrue(votes)
@@ -55,7 +57,12 @@ class CopiedOutputDecisionTest(unittest.TestCase):
                "p_stats": 0.5, "odds": 2.0}
         before = leg["p_stats"]
         decision_sources.apply_votes_to_legs([leg], votes)
-        self.assertGreater(leg["p_stats"], before)
+        # Endpoints audit fence (29 Dec 2026): gemini odds family is
+        # audit only at weight zero, so the copied output is read and
+        # recorded but must not move the leg decision.
+        self.assertEqual(
+            decision_sources.FAMILY_WEIGHTS["gemini_odds_gap_fill"], 0.0)
+        self.assertEqual(leg["p_stats"], before)
 
     def test_outside_fixture_universe_is_dropped(self):
         events = [{"eventId": "sr:match:1", "home": "Home",

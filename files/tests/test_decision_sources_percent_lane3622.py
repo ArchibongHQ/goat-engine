@@ -19,6 +19,7 @@ def context(probability):
     """One present family row carrying a single probability."""
     return {"betfair_exchange": {
         "status": "present", "source": "test",
+        "retrieved_at": "2026-12-29T06:00:00+00:00",
         "value": {"probability": probability, "outcome": "Home",
                   "market": "1X2", "specifier": ""}}}
 

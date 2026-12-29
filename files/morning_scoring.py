@@ -76,6 +76,7 @@ TARGET_DAYS = 30
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import safety_gates  # noqa: E402 delivered board proof guard
 import claimed_probability as _claimed_probability
+import historical_scoring_guard as _historical_guard
 
 try:
     import calibration_sample as _cs
@@ -1607,6 +1608,12 @@ def main(argv=None):
     ap.add_argument("--tracker", default=TRACKER_JSON)
     ap.add_argument("--tracker-doc", default=TRACKER_DOC)
     ap.add_argument("--skip-tracker-doc", action="store_true")
+    ap.add_argument("--historical-authority", default=None,
+                    help="Peter's named authority reference; required "
+                         "to score a date older than yesterday")
+    ap.add_argument("--scored-bundle", default=None,
+                    help="scored bundle JSON in the validator shape; "
+                         "required for a historical date")
     args = ap.parse_args(argv)
 
     if args.date:
@@ -1629,6 +1636,19 @@ def main(argv=None):
         print(f"Nothing to score for {date_iso} — no board was built "
               f"(no verdicts.json in {run_dir}).")
         return 2
+    historical = _historical_guard.is_historical(
+        date_iso, datetime.now(WAT).date().isoformat())
+    if historical and not args.dry_run:
+        tracker_now = load_json(args.tracker) or {"days": []}
+        block = _historical_guard.historical_pre_block(
+            date_iso, datetime.now(WAT).date().isoformat(),
+            tracker_now.get("days") or [], args.historical_authority)
+        if block:
+            print(f"Refusing historical scoring for {date_iso}: {block}",
+                  file=sys.stderr)
+            return 2
+
+
 
     # Delivered board stop, in this program and not only in the
     # scoring caller wrapper: a withheld, superseded or codeless
@@ -1677,6 +1697,24 @@ def main(argv=None):
               f"nothing scored.", file=sys.stderr)
         return 1
 
+    if historical and not args.dry_run:
+        # Historical once-guard (lane 6075b): Peter authority, second
+        # source, validator-shaped scored bundle, and the date not
+        # already in the tracker. Refusal here writes no tracker row.
+        bundle_bytes = None
+        if args.scored_bundle and os.path.exists(args.scored_bundle):
+            with open(args.scored_bundle, "rb") as fh:
+                bundle_bytes = fh.read()
+        tracker_now = load_json(args.tracker) or {"days": []}
+        block = _historical_guard.historical_block(
+            date_iso, datetime.now(WAT).date().isoformat(),
+            tracker_now.get("days") or [], args.historical_authority,
+            load_json(results_path), bundle_bytes)
+        if block:
+            print(f"Refusing historical scoring for {date_iso}: {block}",
+                  file=sys.stderr)
+            return 2
+
     if not args.dry_run:
         score_cmd = [sys.executable, os.path.join(FILES, "scoring.py"),
                      "--run-dir", run_dir, "--write"]
@@ -1716,7 +1754,24 @@ def main(argv=None):
         print("\n[dry run — nothing written]")
         return 0
 
-    n_days, is_new = upsert_tracker_day(args.tracker, day_record)
+    if historical:
+        day_record["historical_scoring"] = {
+            "authority_ref": args.historical_authority.strip(),
+            "authority": (dict(_historical_guard.HISTORICAL_AUTHORITY)
+                          if date_iso == _historical_guard
+                          .HISTORICAL_AUTHORITY["scope_date"] else None),
+            "second_source": (results_doc or {}).get("second_source"),
+            "once_guard": "inserted once; a second run refuses and "
+                          "changes nothing",
+        }
+        n_days, is_new = _historical_guard.upsert_historical_day(
+            args.tracker, day_record)
+        if not is_new:
+            print(f"Historical once-guard: {date_iso} already scored; "
+                  "tracker unchanged.", file=sys.stderr)
+            return 2
+    else:
+        n_days, is_new = upsert_tracker_day(args.tracker, day_record)
     atomic_write_json(os.path.join(run_dir, f"postmortem_{date_iso}.json"), strip)
     atomic_write_text(os.path.join(run_dir, f"postmortem_{date_iso}.html"),
                       strip_html(date_iso, strip, weekday))

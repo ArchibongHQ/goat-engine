@@ -21,25 +21,59 @@ expected goals, and player rate inputs keep unverified provenance
 until a structured source confirms them, while still voting with
 their named weight.
 
+This module also owns the selector reader markers for all thirteen
+restored families. Context families are read only as an identity
+cross-check with evidence inside the present value, decision and
+audit families only when a lawful vote is extracted, and copied
+context without a marker never counts as consumed.
+
 Daily scoring reads settled rows carrying the vote record and reports
 each family Brier score, where the Brier score is the mean squared
 error of the claimed chance against the settled result, plus a fitted
 weight bounded so evidence can raise, cut, or retire a family vote.
 """
+import copy
 import math
+import re
+import unicodedata
 
 # Named weights. The weight is the share of the distance toward the
 # source probability that one family vote may move the model chance.
 FAMILY_WEIGHTS = {
     "betfair_exchange": 0.12,
     "live_odds_consensus": 0.10,
-    "perplexity_platform_predictions": 0.06,
+    "perplexity_platform_predictions": 0.0,
     "fixture_intel_panel": 0.06,
     "google_ai_mode": 0.05,
-    "gemini_odds_gap_fill": 0.05,
+    "gemini_odds_gap_fill": 0.0,
 }
 TOTAL_WEIGHT_CAP = 0.35
 BLEND_W = 0.20
+
+# The seven fixture discovery families are context only at weight
+# zero. The selector reads one only as an identity cross-check, and
+# only when the present value itself carries identity evidence for
+# both sides of this fixture. A copied context block is not a read.
+CONTEXT_FAMILIES = (
+    "espn_fixture_discovery",
+    "sky_sports_fixture_discovery",
+    "bbc_sport_fixture_discovery",
+    "flashscore_fixture_discovery",
+    "livescore_fixture_discovery",
+    "scores365_fixture_discovery",
+    "onefootball_fixture_discovery",
+)
+# Lane order for the thirteen restored families. Reader markers are
+# written in this order so two runs over the same context produce
+# the same verdict record.
+ENDPOINT_FAMILIES = CONTEXT_FAMILIES + (
+    "betfair_exchange",
+    "live_odds_consensus",
+    "perplexity_platform_predictions",
+    "fixture_intel_panel",
+    "google_ai_mode",
+    "gemini_odds_gap_fill",
+)
 
 
 def _clip(value, low=0.001, high=0.999):
@@ -82,6 +116,31 @@ def _devig(odds_by_outcome):
             for outcome, value in inverse.items()}
 
 
+def _present_row(context, family):
+    """Present row with provenance for one family, or None.
+
+    A read claim needs the same provenance the census checks, a
+    named source and a retrieved time, so a marker never claims a
+    read the census must refuse for missing provenance.
+    """
+    if type(context) is not dict:
+        return None
+    row = context.get(family)
+    if type(row) is not dict or row.get("status") != "present":
+        return None
+    if type(row.get("source")) is not str \
+            or not row["source"].strip() \
+            or len(row["source"]) > 256:
+        return None
+    if type(row.get("retrieved_at")) is not str \
+            or not row["retrieved_at"].strip() \
+            or len(row["retrieved_at"]) > 64:
+        return None
+    if row.get("value") is None:
+        return None
+    return row
+
+
 def votes_from_context(context):
     """Exact leg votes from the restored endpoint context block.
 
@@ -90,14 +149,17 @@ def votes_from_context(context):
     the retrieved time, and the unverified flag. Generic leans vote
     on the matching direction markets. Expected goals, injury, and
     referee records vote as a bounded probability for goal and card
-    direction through their named fields when present.
+    direction through their named fields when present. A row
+    without provenance, a named source and a retrieved time,
+    earns no vote: probability must never move on a row the
+    reader cannot name as read.
     """
     votes = []
     if not isinstance(context, dict):
         return votes
     for family, weight in FAMILY_WEIGHTS.items():
-        row = context.get(family)
-        if not isinstance(row, dict) or row.get("status") != "present":
+        row = _present_row(context, family)
+        if row is None:
             continue
         value = row.get("value")
         if not isinstance(value, dict):
@@ -196,6 +258,130 @@ def votes_from_context(context):
                 "basis": "injury imbalance, unverified"})
             votes.append(vote)
     return votes
+
+
+def _norm_name(value):
+    """Accent folded team name for identity comparison, or empty."""
+    if type(value) is not str or len(value) > 256:
+        return ""
+    text = unicodedata.normalize("NFKD", value)
+    text = "".join(char for char in text
+                   if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _identity_basis(value, home, away):
+    """Identity evidence inside a context value, or None.
+
+    Two lawful shapes earn a read. The producer matched both sides
+    of this fixture, recorded as matched_sides naming home and
+    away, which is the shape the news feed and livescore cross-check
+    producers write. Or the value itself names this fixture home
+    and away teams exactly, accent folded. Headline text alone
+    earns nothing here, because team text matching carries
+    seniority traps the producers already judged. Anything else
+    is copied context, and copied context is not consumption.
+    """
+    if type(value) is not dict:
+        return None
+    sides = value.get("matched_sides")
+    if type(sides) in (list, tuple) \
+            and all(type(side) is str for side in sides) \
+            and set(sides) == {"home", "away"}:
+        return "matched_sides_both"
+    home_norm = _norm_name(home)
+    away_norm = _norm_name(away)
+    if home_norm and away_norm and home_norm != away_norm \
+            and _norm_name(value.get("home")) == home_norm \
+            and _norm_name(value.get("away")) == away_norm:
+        return "value_names_both_teams"
+    return None
+
+
+def read_endpoint_context(context, home=None, away=None):
+    """Read restored endpoint context the way the selector does.
+
+    Purpose: produce the reader markers the endpoint census counts,
+    written by the code path that actually read each family.
+    Inputs: the restored_endpoint_context block from selector
+    features, plus this fixture home and away team names.
+    Outputs: a record with endpoint_family_reads in lane order,
+    restored_endpoint_context holding copies of the read rows only,
+    endpoint_identity_cross_checks for context families, the read
+    basis per family, and the decision votes extracted from the
+    same context so the caller applies exactly the votes it read.
+    Failure behaviour: malformed, missing, provenance free, or
+    identity free rows earn no marker and are not copied. Context
+    families move no probability. Decision and audit families earn
+    a marker only when a lawful vote was extracted from the row;
+    whether that vote moves a leg stays with the apply path and
+    its contribution record at the exact named weight.
+    """
+    votes = votes_from_context(context)
+    vote_families = {
+        vote["family"] for vote in votes
+        if type(vote) is dict and _prob(vote.get("probability"))
+        is not None}
+    reads = []
+    read_rows = {}
+    cross_checks = {}
+    basis = {}
+    for family in ENDPOINT_FAMILIES:
+        row = _present_row(context, family)
+        if row is None:
+            continue
+        if family in CONTEXT_FAMILIES:
+            found = _identity_basis(row.get("value"), home, away)
+            if found is None:
+                continue
+            cross_checks[family] = {
+                "basis": found,
+                "matched_sides": ["home", "away"],
+                "weight": 0.0,
+                "source": row.get("source"),
+                "retrieved_at": row.get("retrieved_at"),
+            }
+        elif family in vote_families:
+            found = "lawful_vote_extracted"
+        else:
+            continue
+        reads.append(family)
+        basis[family] = found
+        try:
+            read_rows[family] = copy.deepcopy(row)
+        except Exception:
+            read_rows[family] = dict(row)
+    return {
+        "endpoint_family_reads": reads,
+        "restored_endpoint_context": read_rows,
+        "endpoint_identity_cross_checks": cross_checks,
+        "endpoint_read_basis": basis,
+        # Only votes from families the verdict names as read may
+        # be applied, so a contribution can never belong to a
+        # family with no marker.
+        "votes": [vote for vote in votes
+                  if vote.get("family") in reads],
+    }
+
+
+def stamp_verdict_reads(verdict, context, home=None, away=None):
+    """Stamp reader markers on a selector verdict, return votes.
+
+    The verdict carries the marker list even when it is empty, so a
+    verdict that read nothing is told apart from a verdict written
+    before reader markers existed. Read rows travel on the verdict
+    so the census can check provenance and value against the event
+    row. Unread rows never travel. Returns the extracted votes for
+    the existing leg application path.
+    """
+    record = read_endpoint_context(context, home=home, away=away)
+    verdict["endpoint_family_reads"] = record["endpoint_family_reads"]
+    verdict["restored_endpoint_context"] = (
+        record["restored_endpoint_context"])
+    verdict["endpoint_identity_cross_checks"] = (
+        record["endpoint_identity_cross_checks"])
+    verdict["endpoint_read_basis"] = record["endpoint_read_basis"]
+    return record["votes"]
 
 
 def _matches(vote, leg):

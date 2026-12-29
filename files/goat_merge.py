@@ -1897,6 +1897,18 @@ XG_STAMP_FIELDS = (
     "xg_away_source",
 )
 
+# The endpoint reader marker record is one record, like the
+# expected-goals stamp. The marker list, the read rows it names,
+# the identity cross-checks and the read basis were written
+# together by the selector reader, so they move together or not
+# at all. Splicing a fresh marker list onto stale read rows
+# would let the census count a read whose provenance belongs to
+# another run.
+ENDPOINT_MARKER_FIELDS = (
+    "endpoint_family_reads", "restored_endpoint_context",
+    "endpoint_identity_cross_checks", "endpoint_read_basis",
+)
+
 DATA_CONSUMPTION_FIELDS = (
     "weather", "xg_kind", "xg_source", "xg_src", "xg_w_used",
     "xg_w_home", "xg_w_away", "xg_pair_complete", "xg_share",
@@ -1921,6 +1933,17 @@ def propagate_data_consumption_record(verdicts, story_by_eid):
     fields describe the fixture and its evidence, not the chosen
     market, so every verdict kind carries the story record when
     one exists. Missing story data stays missing and is counted.
+
+    The endpoint reader marker record moves the same way. The
+    selector stamps endpoint_family_reads on the story verdict,
+    and the census reads merged board verdicts, so a marker that
+    stops at the story verdict can never count as consumed. The
+    four marker fields copy atomically when the story verdict
+    carries the marker key, even when the list is empty, because
+    an empty list means the reader ran and read nothing and must
+    replace any stale marker on the final verdict. A story
+    verdict without the key predates reader markers and leaves
+    the final verdict untouched, so no empty record is invented.
     """
     counts = {"propagated": 0, "fields": 0, "no_story": 0,
               "no_record": 0}
@@ -1932,6 +1955,13 @@ def propagate_data_consumption_record(verdicts, story_by_eid):
             counts["no_story"] += 1
             continue
         copied = 0
+        if "endpoint_family_reads" in story:
+            for field in ENDPOINT_MARKER_FIELDS:
+                if field in story:
+                    verdict[field] = copy.deepcopy(story[field])
+                else:
+                    verdict.pop(field, None)
+                copied += 1
         if "xg_pair_complete" in story:
             for field in XG_STAMP_FIELDS:
                 if field in story:

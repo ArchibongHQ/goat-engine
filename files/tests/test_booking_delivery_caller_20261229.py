@@ -1651,9 +1651,9 @@ class ManifestWiringTest(unittest.TestCase):
                     self.assertIn(top, names, name)
         joined = " ".join(manifest["notes"])
         self.assertIn("booking_delivery_caller.py", joined)
-        self.assertEqual(len(manifest["modules"]), 56)
-        self.assertEqual(len(manifest["import_closure"]), 365)
-        self.assertEqual(len(names), 421)
+        self.assertEqual(len(manifest["modules"]), 60)
+        self.assertEqual(len(manifest["import_closure"]), 383)
+        self.assertEqual(len(names), 443)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

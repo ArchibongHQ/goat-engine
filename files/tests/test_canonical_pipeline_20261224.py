@@ -40,9 +40,19 @@ def cron_text(body, enabled="true", name="daily-oracle-pipeline"):
 
 
 FULL_BODY = (
+    "ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+    "ENRICHMENT REFRESH enrichment_v2.json "
+    "restored_endpoint_context restored_decision_signal\n"
+    "slim_events.py events_story.json preflight-story\n"
     "BATCH SPLIT STEP main_split_batches.py\n"
     "merge_main.py\n"
     "ARBITER PRODUCER STEP arbiter_producer.py\n"
+    "ENDPOINT UNAVAILABLE-REASONS PRODUCER STEP "
+    "endpoint_unavailable_reasons.py "
+    "endpoint_unavailable_reasons.json\n"
+    "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+    "--generation-id <generation>\n"
+    "ENGINE SELF-CHECK engine_selfcheck.py\n"
     "VALIDATION GATE validate_board.py\n"
     "suite_gate.py --suite-gate\n"
     "booking book_slips_api.py --run-dir <run folder> --book\n"

@@ -6130,6 +6130,25 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["thin_data"] = feats["thin_data"]
     verdict["thin_reasons"] = feats["thin_reasons"]
     verdict["fallbacks"] = feats["fallbacks"]
+    # Reader markers (endpoint caller design step 3): this selector
+    # path is the reader, so it writes endpoint_family_reads for
+    # the families it actually read, context identity cross-checks
+    # and extracted decision votes alike, before any early return.
+    # Copied context without a marker never counts as consumed.
+    # The votes extracted here are the votes applied to legs below,
+    # so the read claim and the contribution record cannot drift.
+    _endpoint_votes = []
+    try:
+        import decision_sources as _reader_sources
+        _endpoint_votes = _reader_sources.stamp_verdict_reads(
+            verdict, feats.get("restored_endpoint_context"),
+            home=event.get("home"), away=event.get("away"))
+    except Exception as _reader_error:
+        verdict["endpoint_family_reads"] = []
+        verdict["restored_endpoint_context"] = {}
+        verdict["endpoint_identity_cross_checks"] = {}
+        verdict["endpoint_read_basis"] = {}
+        verdict["endpoint_reader_error"] = str(_reader_error)
     idx = index_inventory(event)
     verdict["inventory_markets"] = sum(
         1 for m in (event.get("odds") or {}).get("markets") or []
@@ -6454,12 +6473,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # all change. A missing vote changes nothing.
     try:
         import decision_sources as _decision_sources
-        _votes = _decision_sources.votes_from_context(
-            feats.get("restored_endpoint_context"))
-        if _votes:
+        # Votes were extracted by the reader marker stamp above, so
+        # a contribution row here always belongs to a family the
+        # verdict already names in endpoint_family_reads.
+        if _endpoint_votes:
             verdict["decision_source_contributions"] = (
                 _decision_sources.apply_votes_to_legs(
-                    legs, _votes,
+                    legs, _endpoint_votes,
                     blend_arms=_one_engine().blend_arms))
     except Exception as _decision_error:
         verdict["decision_source_error"] = str(_decision_error)

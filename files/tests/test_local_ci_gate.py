@@ -145,3 +145,29 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SkipRegisterTruthCallerTests(unittest.TestCase):
+    """QA-015 caller seam: the merge gate runs the strict skip
+    register truth checker as a named step, in both modes (the step
+    sits before the mode case), with no allow flag that could soften
+    a violation into a pass. The checker exits nonzero on any
+    violation, so the gate fails closed by name. This caller lands
+    only in the register serial slot, after the register itself.
+    """
+
+    def test_gate_runs_skip_register_truth_fail_closed(self):
+        script = read("scripts/local-ci-gate.sh")
+        caller = ("run skip-register-truth python3 "
+                  "files/skip_register_truth.py --root .")
+        self.assertIn(caller, script)
+        # Both modes: the step is before the pr/nightly case split.
+        self.assertLess(script.index(caller),
+                        script.index('case "$MODE" in\n  pr)'))
+        # No softening flag on the caller line.
+        line = [item for item in script.splitlines()
+                if "skip-register-truth" in item][0]
+        for flag in ("--allow", "--warn", "--strict=false", "|| true"):
+            self.assertNotIn(flag, line)
+        self.assertIn("skip-register-truth",
+                      read("docs/local-ci-gate.md"))

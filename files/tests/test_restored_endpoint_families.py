@@ -46,10 +46,15 @@ class TestRegistry(unittest.TestCase):
         counts = {}
         for spec in ref.REGISTRY.values():
             counts[spec["group"]] = counts.get(spec["group"], 0) + 1
-            if spec["group"] in ref.DECISION_GROUPS:
+            if (spec["group"] in ref.DECISION_GROUPS
+                    and spec["role"] == "decision_maker"):
                 self.assertGreater(spec["weight"], 0.0)
                 self.assertTrue(spec["affects_selections"])
-                self.assertEqual(spec["role"], "decision_maker")
+            elif spec["role"] == "audit":
+                # Audit fence: perplexity and gemini families are
+                # recorded at weight zero and never move a pick.
+                self.assertEqual(spec["weight"], 0.0)
+                self.assertFalse(spec["affects_selections"])
             else:
                 self.assertEqual(spec["weight"], 0.0)
                 self.assertFalse(spec["affects_selections"])
