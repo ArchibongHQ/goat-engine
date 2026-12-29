@@ -4,9 +4,11 @@ The census caller and the re-attach stage exist and are in the
 synced manifest, but no saved job body ran them, so consumption
 could stay silent zero in production. These tests pin the repo
 pipeline body carrying both steps in lawful order (re-attach
-before analysis, census on the promoted finals before slips,
-report or booking) and the saved-cron sync refusing a repo body
-that drops or reorders either step. Branch preparation only:
+and its enrichment refresh before slim, preflight, split and
+analysis, census on the promoted finals immediately after
+promotion and before self-check, slips, report or booking)
+and the saved-cron sync refusing a repo body that drops or
+reorders either step. Branch preparation only:
 applying the body through the sync gates is the serial slot.
 """
 import os
@@ -46,11 +48,67 @@ class RepoBodyCarriesSteps(unittest.TestCase):
         self.assertEqual(
             sync_saved_crons.required_step_order_errors(
                 MAIN_NAME, body), [])
-        order = ("ENDPOINT RE-ATTACH STEP", "BATCH SPLIT STEP",
-                 "ARBITER PRODUCER STEP", "ENDPOINT CENSUS STEP",
+        order = ("ENDPOINT RE-ATTACH STEP", "ENRICHMENT REFRESH",
+                 "BATCH SPLIT STEP", "ARBITER PRODUCER STEP",
+                 "ENDPOINT CENSUS STEP", "ENGINE SELF-CHECK",
                  "VALIDATION GATE")
         positions = [body.index(marker) for marker in order]
         self.assertEqual(positions, sorted(positions))
+
+    def test_reader_path_order_in_item4_and_pinned_steps(self):
+        body = repo_body()
+        item4 = body[body.index("4. Pipeline in order"):
+                     body.index("5. ETA LOG")]
+        sequence = ("endpoint re-attach step below including its "
+                    "enrichment refresh of enrichment_v2.json",
+                    "enrichment owner gate-only check",
+                    "slim events to events_story.json",
+                    "preflight-story check",
+                    "batch split step below",
+                    "analysis through the six batch drivers")
+        positions = [item4.index(marker) for marker in sequence]
+        self.assertEqual(positions, sorted(positions))
+        pinned = body[body.index("\nPINNED PIPELINE STEPS"):
+                      body.index("ENGINE SELF-CHECK")]
+        sequence = ("ENRICHMENT OWNER SEQUENCE",
+                    "ENDPOINT RE-ATTACH STEP",
+                    "enrichment refresh syncs "
+                    "restored_endpoint_context and "
+                    "restored_decision_signal into "
+                    "enrichment_v2.json",
+                    "gate-only owner check",
+                    "slim_events.py to events_story.json",
+                    "preflight-story check",
+                    "BATCH SPLIT STEP",
+                    "six analysis batch drivers")
+        positions = [pinned.index(marker) for marker in sequence]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(
+            "re-attach, enrichment refresh, gate-only check, "
+            "slim, preflight-story, batch split, drivers, is "
+            "the only lawful order", pinned)
+        self.assertIn(
+            "producer rewrite after the re-attach step forces "
+            "the whole sequence again", pinned)
+
+    def test_refresh_is_not_separable_from_reattach(self):
+        body = repo_body()
+        section = body[body.index("ENDPOINT RE-ATTACH STEP"):
+                       body.index("\nBATCH SPLIT STEP")]
+        self.assertIn("ENRICHMENT REFRESH, same command, same "
+                      "step, never separable", section)
+        self.assertIn("restored_endpoint_context and "
+                      "restored_decision_signal", section)
+        self.assertIn("enrichment_v2.json entry by eventId",
+                      section)
+        self.assertIn("enrichment_refresh fixtures_synced",
+                      section)
+        self.assertIn("never start the drivers on pre-re-attach "
+                      "events or a pre-refresh enrichment packet",
+                      section)
+        self.assertIn("run this step again, then the gate-only "
+                      "check, slim, preflight-story check, split "
+                      "and drivers again", section)
 
     def test_census_binds_generation_from_independent_record(self):
         body = repo_body()
@@ -62,7 +120,7 @@ class RepoBodyCarriesSteps(unittest.TestCase):
     def test_census_refusal_withholds_before_booking(self):
         body = repo_body()
         census = body.index("ENDPOINT CENSUS STEP")
-        section = body[census:body.index("VALIDATION GATE")]
+        section = body[census:body.index("ENGINE SELF-CHECK")]
         self.assertIn("Exit 2", section)
         self.assertIn("WITHHELD", section)
         self.assertIn("never book", section)
@@ -99,13 +157,28 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
         self.assertIn("endpoint_reattach",
                       row["missing_required_steps"])
 
+    def test_dropping_refresh_is_refused_by_name(self):
+        body = repo_body()
+        dropped = body.replace("ENRICHMENT REFRESH", "REFRESH")
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, dropped, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+        self.assertIn("enrichment_refresh",
+                      row["missing_required_steps"])
+
     def test_census_before_arbiter_is_an_order_error(self):
         body = ("ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+                "ENRICHMENT REFRESH enrichment_v2.json "
+                "restored_endpoint_context "
+                "restored_decision_signal\n"
+                "slim_events.py events_story.json preflight-story\n"
                 "BATCH SPLIT STEP main_split_batches.py\n"
                 "merge_main.py\n"
                 "ENDPOINT CENSUS STEP endpoint_census_caller.py "
                 "--generation-id <generation>\n"
                 "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENGINE SELF-CHECK engine_selfcheck.py\n"
                 "VALIDATION GATE validate_board.py\n"
                 "suite_gate.py --suite-gate\n"
                 "book_slips_api.py --book\n"
@@ -114,6 +187,59 @@ class SyncRefusesDroppedSteps(unittest.TestCase):
             MAIN_NAME, body)
         self.assertIn(
             "ARBITER PRODUCER STEP after ENDPOINT CENSUS STEP",
+            errors)
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, body, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+
+
+    def test_refresh_before_reattach_is_an_order_error(self):
+        body = ("ENRICHMENT REFRESH enrichment_v2.json "
+                "restored_endpoint_context "
+                "restored_decision_signal\n"
+                "ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+                "slim_events.py events_story.json preflight-story\n"
+                "BATCH SPLIT STEP main_split_batches.py\n"
+                "merge_main.py\n"
+                "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+                "--generation-id <generation>\n"
+                "ENGINE SELF-CHECK engine_selfcheck.py\n"
+                "VALIDATION GATE validate_board.py\n"
+                "suite_gate.py --suite-gate\n"
+                "book_slips_api.py --book\n"
+                "Telegram WhatsApp Feeling Lucky WhatsApp-only\n")
+        errors = sync_saved_crons.required_step_order_errors(
+            MAIN_NAME, body)
+        self.assertIn(
+            "ENDPOINT RE-ATTACH STEP after ENRICHMENT REFRESH",
+            errors)
+        with tempfile.TemporaryDirectory() as td:
+            row = self._plan(td, body, body)
+        self.assertEqual(row["action"],
+                         "refuse-required-step-regression")
+
+    def test_selfcheck_before_census_is_an_order_error(self):
+        body = ("ENDPOINT RE-ATTACH STEP endpoint_reattach.py\n"
+                "ENRICHMENT REFRESH enrichment_v2.json "
+                "restored_endpoint_context "
+                "restored_decision_signal\n"
+                "slim_events.py events_story.json preflight-story\n"
+                "BATCH SPLIT STEP main_split_batches.py\n"
+                "merge_main.py\n"
+                "ARBITER PRODUCER STEP arbiter_producer.py\n"
+                "ENGINE SELF-CHECK engine_selfcheck.py\n"
+                "ENDPOINT CENSUS STEP endpoint_census_caller.py "
+                "--generation-id <generation>\n"
+                "VALIDATION GATE validate_board.py\n"
+                "suite_gate.py --suite-gate\n"
+                "book_slips_api.py --book\n"
+                "Telegram WhatsApp Feeling Lucky WhatsApp-only\n")
+        errors = sync_saved_crons.required_step_order_errors(
+            MAIN_NAME, body)
+        self.assertIn(
+            "ENDPOINT CENSUS STEP after ENGINE SELF-CHECK",
             errors)
         with tempfile.TemporaryDirectory() as td:
             row = self._plan(td, body, body)
