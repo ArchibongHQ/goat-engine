@@ -36,7 +36,8 @@ BUNDLE = {"event_id": "sr:match:1", "records": {
         "basis": "unavailable", "as_of": "2026-12-29",
         "source_urls": []},
     "referee_injuries|sr:match:1": {
-        "status": "measured", "referee": "Example Referee",
+        "status": "measured", "season": "2026/27",
+        "referee": "Example Referee",
         "referee_yellow_cards_per_match": 4.1,
         "home_unavailable": [], "away_unavailable": [],
         "as_of": "2026-12-29",

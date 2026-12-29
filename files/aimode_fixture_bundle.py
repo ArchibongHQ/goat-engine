@@ -53,6 +53,8 @@ SCHEMAS = {
            "basis": "measured or unavailable", "as_of": "YYYY-MM-DD",
            "source_urls": ["team page urls"]},
     "recent_results": {"team": "exact team name",
+           "competition": "league", "season": SEASON,
+           "matches_sample": "number of matches listed",
            "matches": [{"date": "YYYY-MM-DD", "opponent": "name",
                         "venue": "H or A", "goals_for": "number",
                         "goals_against": "number",
@@ -63,6 +65,7 @@ SCHEMAS = {
            "source_urls": ["urls"]},
     "clean_sheets": None, "btts_rate": None,  # same shape as splits
     "injuries": {"status": "measured or unavailable",
+           "season": SEASON,
            "referee": "name or null",
            "referee_yellow_cards_per_match": "number or null",
            "home_unavailable": [{"player": "name",
@@ -71,6 +74,7 @@ SCHEMAS = {
                                  "status": "injured, suspended or doubtful"}],
            "as_of": "YYYY-MM-DD", "source_urls": ["urls"]},
     "lineups_availability": {"status": "measured or unavailable",
+           "season": SEASON,
            "home_days_rest": "number or null",
            "away_days_rest": "number or null",
            "home_matches_last_14_days": "number or null",
@@ -141,14 +145,20 @@ def _key_parts(key):
     return field, token
 
 
-def split_bundle(bundle, pending_items):
+def split_bundle(bundle, pending_items, expected_event_id=None):
     """Split a bundle reply into canonical records by dedupe_key.
 
-    Key shapes observed live all match deterministically: exact
+    The reply is bound to its fixture: a stated event_id that
+    differs from the expected fixture refuses the whole bundle.
+    Key shapes observed live match only deterministically: exact
     key, trailing pipe dropped, fixture fields keyed |event or
-    |sr:match:<id>, and team tokens differing only by club suffix
-    (Norwich against Norwich City). Ambiguous or unmatched keys
-    are named problems, never silently dropped or guessed.
+    |sr:match:<id>, and team tokens equal after club suffixes
+    are removed (Hull City FC against Hull City). A bare prefix
+    never matches. Duplicate, ambiguous or extra records for a
+    task quarantine that task: its record is removed and the
+    problem names the dedupe_key, never first-wins and never
+    silently dropped. Extra records for no pending task are
+    named extra and retained in problems only.
     Returns (records keyed by pending dedupe_key, problems).
     """
     if isinstance(bundle, str):
@@ -157,6 +167,24 @@ def split_bundle(bundle, pending_items):
             bundle = json.loads(bundle[start:end + 1])
         except (ValueError, IndexError):
             return {}, ["bundle_not_json_object"]
+    if expected_event_id is None:
+        for item in pending_items:
+            if item.get("event_id"):
+                expected_event_id = str(item["event_id"])
+                break
+            _field, token = _key_parts(item["dedupe_key"])
+            if token.startswith("sr:"):
+                expected_event_id = token
+                break
+    stated_event = bundle.get("event_id") if isinstance(
+        bundle, dict) else None
+    if stated_event is not None and expected_event_id is not None \
+            and str(stated_event) != str(expected_event_id):
+        problems = ["event_id_mismatch:stated_%s_expected_%s"
+                    % (stated_event, expected_event_id)]
+        problems.extend("missing:%s" % i["dedupe_key"]
+                        for i in pending_items)
+        return {}, problems
     records = None
     if isinstance(bundle, dict):
         records = bundle.get("records")
@@ -167,45 +195,74 @@ def split_bundle(bundle, pending_items):
     if not isinstance(records, dict) or not records:
         return {}, ["bundle_records_missing"]
     by_exact = {i["dedupe_key"]: i for i in pending_items}
-    matched, problems, used = {}, [], set()
+    matched, problems, blocked = {}, [], set()
+
+    def block(item, problem):
+        blocked.add(item["dedupe_key"])
+        matched.pop(item["dedupe_key"], None)
+        problems.append(problem)
+
     for key, value in records.items():
         item = by_exact.get(key)
-        if item is None:
-            field, token = _key_parts(key)
-            candidates = []
-            for pending in pending_items:
-                pfield, ptoken = _key_parts(pending["dedupe_key"])
-                if pfield != field:
-                    continue
-                if token in ("event",) or token.startswith("sr:"):
-                    if ptoken in ("event",) or ptoken.startswith("sr:"):
-                        candidates.append(pending)
-                elif _norm_team(token) and (
-                        _norm_team(ptoken).startswith(
-                            _norm_team(token))
-                        or _norm_team(token).startswith(
-                            _norm_team(ptoken))
-                        or _norm_team(pending.get("team")).startswith(
-                            _norm_team(token))):
-                    candidates.append(pending)
-            candidates = [c for c in candidates
-                          if c["dedupe_key"] not in matched]
-            if len(candidates) == 1:
-                item = candidates[0]
-            elif len(candidates) > 1:
-                problems.append("ambiguous:%s" % key)
+        if item is not None:
+            if item["dedupe_key"] in matched or \
+                    item["dedupe_key"] in blocked:
+                block(item, "duplicate:%s:%s"
+                      % (item["dedupe_key"], key))
+            else:
+                matched[item["dedupe_key"]] = value
+            continue
+        field, token = _key_parts(key)
+        parts = str(key).split("|")
+        league_token = parts[2] if len(parts) > 2 else ""
+        candidates, related = [], []
+        for pending in pending_items:
+            pfield, ptoken = _key_parts(pending["dedupe_key"])
+            if pfield != field:
                 continue
-        if item is None:
+            if token in ("event",) or token.startswith("sr:"):
+                if ptoken in ("event",) or ptoken.startswith("sr:"):
+                    if token.startswith("sr:") and \
+                            expected_event_id is not None and \
+                            token != str(expected_event_id):
+                        related.append(pending)
+                    else:
+                        candidates.append(pending)
+                continue
+            team_match = bool(_norm_team(token)) and (
+                _norm_team(token) == _norm_team(ptoken)
+                or _norm_team(token)
+                == _norm_team(pending.get("team")))
+            if not team_match:
+                continue
+            league = pending.get("league")
+            if league_token and league and _norm_team(
+                    league_token) != _norm_team(league):
+                related.append(pending)
+            else:
+                candidates.append(pending)
+        if len(candidates) == 1:
+            item = candidates[0]
+            if item["dedupe_key"] in matched or \
+                    item["dedupe_key"] in blocked:
+                block(item, "duplicate:%s:%s"
+                      % (item["dedupe_key"], key))
+            else:
+                matched[item["dedupe_key"]] = value
+        elif len(candidates) > 1:
+            for candidate in candidates:
+                block(candidate, "ambiguous:%s:%s"
+                      % (candidate["dedupe_key"], key))
+        elif related:
+            for candidate in related:
+                block(candidate, "extra:%s:%s"
+                      % (candidate["dedupe_key"], key))
+        else:
             problems.append("extra:%s" % key)
-            continue
-        if item["dedupe_key"] in matched:
-            problems.append("duplicate:%s" % key)
-            continue
-        matched[item["dedupe_key"]] = value
-        used.add(key)
     problems.extend("missing:%s" % i["dedupe_key"]
                     for i in pending_items
-                    if i["dedupe_key"] not in matched)
+                    if i["dedupe_key"] not in matched
+                    and i["dedupe_key"] not in blocked)
     return matched, problems
 
 
@@ -266,8 +323,10 @@ def _player(entry):
         status = "suspended"
     elif "doubt" in note:
         status = "doubtful"
-    else:
+    elif note:
         status = "injured"
+    else:
+        status = "unknown"
     return {"player": name, "status": status}
 
 
@@ -296,14 +355,34 @@ def _split_side(value):
     return None, None, None
 
 
+def _side_for(token, home, away):
+    """Home or away only on full normalised team equality.
+
+    Club suffixes are removed by _norm_team, so Hull City FC
+    matches Hull City. A bare prefix such as Norwich against
+    Norwich City never matches and the record quarantines.
+    """
+    norm = _norm_team(token)
+    if not norm:
+        return None
+    if home and norm == _norm_team(home):
+        return "home"
+    if away and norm == _norm_team(away):
+        return "away"
+    return None
+
+
 def normalise_record(field, record, item=None):
     """Canonicalise one bundle record, problems named not hidden.
 
-    Deterministic unwrap of every shape observed live: null
-    unavailable, sample/source/status/data wrappers, source
+    Deterministic unwrap of every shape observed live:
+    sample/source/status/data wrappers, source
     string, list or null, nested splits, recent arrays, halves
     variants, count and rate, rate aliases, injury strings,
-    team suffix aliases. Raw record preserved under _raw.
+    team suffix aliases. Identity, competition, season and
+    basis are never filled from the pending item; missing or
+    unrecognised values quarantine for a re-ask. Raw record
+    preserved under _raw.
     Conflicting canonical and alias values quarantine, never a
     silent pick. A measured record whose every source is a bare
     domain quarantines: a domain alone does not prove the team
@@ -313,14 +392,10 @@ def normalise_record(field, record, item=None):
     """
     item = item or {}
     if record is None:
-        return {"status": "unavailable", "basis": "unavailable",
-                "team": item.get("team"),
-                "competition": item.get("league"),
-                "season": SEASON, "matches_sample": None,
-                "for_per_match": None, "against_per_match": None,
-                "xg_basis": "unavailable",
-                "as_of": item.get("as_of"),
-                "source_urls": [], "_raw": None}, []
+        # A bare null states no team, season or basis. Identity
+        # is never filled from the pending item, so the task
+        # quarantines and is re-asked in the exact shape.
+        return {"_raw": None}, ["record_null_identity_missing"]
     if not isinstance(record, dict):
         return record, ["record_not_object"]
     out = dict(record)
@@ -345,26 +420,23 @@ def normalise_record(field, record, item=None):
     # status and basis: long basis text beside measured status.
     status, basis = out.get("status"), out.get("basis")
     if basis not in ("measured", "unavailable", None):
+        # Long basis text is provenance wording, never proof of
+        # measured. Only a stated measured, unavailable or
+        # partial status transcribes; otherwise quarantine.
         out["basis_text"] = basis
-        out["basis"] = status if status in (
-            "measured", "unavailable", "partial") else "measured"
+        if status in ("measured", "unavailable", "partial"):
+            out["basis"] = status
+        else:
+            out["basis"] = None
+            problems.append("basis_unrecognised")
     if status in ("measured", "unavailable", "partial") \
             and out.get("basis") is None:
         out["basis"] = status
-    # Identity from the pending item when the record omits it or
-    # differs only by club suffix; a real mismatch stays for the
-    # validator to quarantine as wrong team.
-    expected_team = item.get("team")
-    if expected_team:
-        if not out.get("team") or _norm_team(out.get("team")) in (
-                _norm_team(expected_team),) or _norm_team(
-                expected_team).startswith(_norm_team(out.get("team"))):
-            out["team"] = expected_team
-    if item.get("league") and not out.get("competition"):
-        out["competition"] = item["league"]
-    out.setdefault("season", SEASON)
-    if item.get("as_of") and not out.get("as_of"):
-        out["as_of"] = item["as_of"]
+    # Identity, competition, season and as-of are never filled
+    # from the pending item. A stated team differing only by a
+    # club suffix stays as stated in the record and _raw; the
+    # validator same-team rule judges it. Missing or wrong
+    # identity quarantines for a re-ask, never completed here.
     marker = out.get("basis") or out.get("status")
     if field == "xg":
         for alias, canonical in (
@@ -376,8 +448,7 @@ def normalise_record(field, record, item=None):
                 _merge(out, canonical, out[alias], problems)
         if out.get("xg_basis") not in ("expected_goals",
                                        "unavailable"):
-            out["xg_basis"] = ("unavailable" if marker == "unavailable"
-                               else "expected_goals")
+            problems.append("xg_basis_missing_or_unrecognised")
     prefix = RATE_ALIASES.get(field)
     if prefix:
         for side in ("for", "against"):
@@ -432,23 +503,13 @@ def normalise_record(field, record, item=None):
                     entry["venue"] = "H" if venue == "home" else "A"
                 normalised.append(entry)
             out["matches"] = normalised
-            if marker is None:
-                out["status"] = out["basis"] = "measured"
     if field in ("injuries", "referee_injuries"):
         groups = out.get("injuries_suspensions") or \
             out.get("injuries_by_team") or {}
         home, away = item.get("home"), item.get("away")
         for team_name, players in groups.items() if isinstance(
                 groups, dict) else []:
-            side = None
-            if home and _norm_team(team_name) in (
-                    _norm_team(home),) or home and _norm_team(
-                    home).startswith(_norm_team(team_name)):
-                side = "home"
-            elif away and _norm_team(team_name) in (
-                    _norm_team(away),) or away and _norm_team(
-                    away).startswith(_norm_team(team_name)):
-                side = "away"
+            side = _side_for(team_name, home, away)
             if side and isinstance(players, list):
                 _merge(out, "%s_unavailable" % side,
                        [_player(p) for p in players], problems)
@@ -459,11 +520,7 @@ def normalise_record(field, record, item=None):
             for suffix in ("_out", "_doubtful"):
                 if key.endswith(suffix):
                     token = key[:-len(suffix)].replace("_", " ")
-                    side = ("home" if home and _norm_team(
-                        home).startswith(_norm_team(token)) else
-                        "away" if away and _norm_team(
-                            away).startswith(_norm_team(token))
-                        else None)
+                    side = _side_for(token, home, away)
                     if side:
                         existing = out.get("%s_unavailable" % side) or []
                         out["%s_unavailable" % side] = existing + [
@@ -480,10 +537,7 @@ def normalise_record(field, record, item=None):
         lineups = out.get("probable_lineups") or {}
         if isinstance(lineups, dict):
             for team_name, players in lineups.items():
-                side = ("home" if home and _norm_team(home).startswith(
-                    _norm_team(team_name)) else
-                    "away" if away and _norm_team(away).startswith(
-                        _norm_team(team_name)) else None)
+                side = _side_for(team_name, home, away)
                 if side and players:
                     _merge(out, "%s_lineup_news" % side,
                            ", ".join(str(p) for p in players)
@@ -497,10 +551,7 @@ def normalise_record(field, record, item=None):
         for team_name, values in groups.items():
             if not isinstance(values, dict):
                 continue
-            side = ("home" if home and _norm_team(home).startswith(
-                _norm_team(team_name)) else
-                "away" if away and _norm_team(away).startswith(
-                    _norm_team(team_name)) else None)
+            side = _side_for(team_name, home, away)
             if not side:
                 continue
             _merge(out, "%s_days_rest" % side,
@@ -514,17 +565,10 @@ def normalise_record(field, record, item=None):
         for key, value in list(out.items()):
             if isinstance(value, str) and home and away:
                 token = key.replace("_", " ")
-                side = ("home" if _norm_team(home).startswith(
-                    _norm_team(token)) else
-                    "away" if _norm_team(away).startswith(
-                        _norm_team(token)) else None)
+                side = _side_for(token, home, away)
                 if side and len(value) > 20:
                     _merge(out, "%s_lineup_news" % side, value,
                            problems)
-        if marker in ("measured", "probable") and (
-                out.get("home_days_rest") is not None
-                or out.get("home_lineup_news")):
-            out["status"] = "partial"
     urls = out.get("source_urls")
     if isinstance(urls, list):
         seen, deduped = set(), []
@@ -540,42 +584,268 @@ def normalise_record(field, record, item=None):
     return out, problems
 
 
-def _structural_status(field, record):
-    """Measured or unavailable from basis or status, both read."""
-    if not isinstance(record, dict):
-        return "quarantined", []
-    marker = record.get("basis") or record.get("status")
-    if marker in ("unavailable", "unknown", "none_reported"):
-        return "unavailable", []
+FIGURE_KEYS = {
+    "xg": ("xg_for_per_match", "xg_against_per_match",
+           "xg_for_total", "xg_against_total",
+           "for_per_match", "against_per_match"),
+    "halves": ("first_half_goals_for_per_match",
+               "first_half_goals_against_per_match",
+               "second_half_goals_for_per_match",
+               "second_half_goals_against_per_match"),
+    "home_away_splits": ("home_goals_for_per_match",
+                         "home_goals_against_per_match",
+                         "away_goals_for_per_match",
+                         "away_goals_against_per_match"),
+    "clean_sheets": ("clean_sheets", "clean_sheet_rate", "count",
+                     "rate"),
+    "btts_rate": ("btts_count", "btts_rate", "count", "rate"),
+}
+for _f in RATE_FIELDS:
+    FIGURE_KEYS[_f] = ("for_per_match", "against_per_match")
+TEAM_FIELDS = frozenset(FIGURE_KEYS) | {"recent_results"}
+
+
+def _is_number(value):
+    """Finite stated number, never a boolean or a string."""
+    return isinstance(value, (int, float)) \
+        and not isinstance(value, bool) \
+        and value == value and abs(value) != float("inf")
+
+
+def _marker(record):
+    """Stated measured or unavailable marker, conflicts named."""
+    markers = {record.get(k) for k in ("basis", "status")
+               if record.get(k) in ("measured", "unavailable",
+                                    "partial", "probable",
+                                    "none_reported")}
+    if record.get("xg_basis") == "unavailable":
+        markers.add("unavailable")
+    if "measured" in markers and "unavailable" in markers:
+        return "conflict"
+    if "unavailable" in markers:
+        return "unavailable"
+    if markers:
+        return sorted(markers)[0]
+    return None
+
+
+def _identity_problems(field, record, item):
+    """Stated team, competition and season judged, never filled."""
+    from aimode_validation import _competition_matches, same_team
+    problems = []
+    if field in TEAM_FIELDS:
+        if not record.get("team"):
+            problems.append("team_missing")
+        elif item.get("team") and not same_team(
+                item["team"], record.get("team")):
+            problems.append("wrong_team")
+        if not record.get("competition"):
+            problems.append("competition_missing")
+        elif item.get("league") and not _competition_matches(
+                item["league"], record.get("competition")):
+            problems.append("competition_mismatch")
+    if not record.get("season"):
+        problems.append("season_missing")
+    elif str(record.get("season")).strip() != SEASON:
+        problems.append("season_mismatch")
+    return problems
+
+
+def _source_problems(record, item, allow_bare=False):
+    """Allowlisted team-page source, same bar as rate fields."""
+    from aimode_validation import validate_source_url
+    urls = record.get("source_urls")
+    if not isinstance(urls, list) or not urls:
+        return ["source_url_missing"]
+    problems = []
+    checks = [validate_source_url(u) for u in urls]
+    for check in checks:
+        if not check["ok"]:
+            if allow_bare and check["reason"] == \
+                    "generic_source_url_no_team_page":
+                continue
+            problems.append(check["reason"])
+    if problems:
+        return sorted(set(problems))
+    team_tokens = set(_norm_team(item.get("team")).split())
+    team_tokens |= set(_norm_team(record.get("team")).split())
+    competition_tokens = {
+        t for t in _norm_team(record.get("competition")).split()
+        if t not in ("the", "league", "cup", "division")}
+    for url in urls:
+        path = str(url).split("://", 1)[-1]
+        path = path.split("/", 1)[1] if "/" in path else ""
+        path_tokens = set(_norm_team(path).split())
+        if team_tokens & path_tokens:
+            return []
+        if competition_tokens and len(
+                competition_tokens & path_tokens) >= min(
+                    2, len(competition_tokens)):
+            return []
+    return ["source_identity_mismatch"]
+
+
+def _https_source_problems(record):
+    """Stated https page source for event fields."""
+    urls = record.get("source_urls")
+    if not isinstance(urls, list) or not urls:
+        return ["source_url_missing"]
+    for url in urls:
+        text = str(url or "")
+        if not text.startswith("https://") or _is_bare_domain(text):
+            return ["source_url_not_https_page"]
+    return []
+
+
+def _figures_present(field, record):
+    """Any stated figure beside an unavailable marker."""
+    if any(record.get(k) is not None
+           for k in FIGURE_KEYS.get(field, ())):
+        return True
+    if field == "recent_results":
+        return bool(record.get("matches"))
+    if field in ("injuries", "referee_injuries"):
+        return bool(record.get("referee")) or bool(
+            record.get("home_unavailable")) or bool(
+            record.get("away_unavailable")) or record.get(
+            "referee_yellow_cards_per_match") is not None
     if field in ("lineups_availability", "rest_congestion"):
+        return any(record.get(k) is not None for k in (
+            "home_days_rest", "away_days_rest",
+            "home_matches_last_14_days",
+            "away_matches_last_14_days", "home_lineup_news",
+            "away_lineup_news"))
+    return False
+
+
+def _unavailable_problems(field, record, item):
+    """Unavailable terminal only after identity and null checks."""
+    problems = _identity_problems(field, record, item)
+    if _figures_present(field, record):
+        problems.append("unavailable_with_figures")
+    urls = record.get("source_urls")
+    if isinstance(urls, list) and urls:
+        problems.extend(_source_problems(
+            record, item, allow_bare=True)
+            if field in TEAM_FIELDS else
+            _https_source_problems(record))
+    elif urls not in (None, []):
+        problems.append("source_urls_not_list")
+    return sorted(set(problems))
+
+
+def _structural_status(field, record, item=None):
+    """Structural verdict with figures, identity and source proof.
+
+    Measured halves, splits, clean sheets, BTTS rate and recent
+    results need stated figures, sample, season, team identity
+    and an allowlisted team-page source, the same bar as rate
+    fields. An empty measured record from any source
+    quarantines. Injuries measured needs a referee, named
+    unavailable players with a stated status, or an explicit
+    none-reported statement, each with a stated source.
+    Unavailable needs identity stated and every figure null.
+    """
+    item = item or {}
+    if not isinstance(record, dict):
+        return "quarantined", ["record_not_object"]
+    marker = _marker(record)
+    if marker == "conflict":
+        return "quarantined", ["marker_conflict"]
+    if marker == "unavailable":
+        problems = _unavailable_problems(field, record, item)
+        return ("unavailable", []) if not problems else (
+            "quarantined", problems)
+    if field in ("lineups_availability", "rest_congestion"):
+        problems = _identity_problems(field, record, item)
+        problems.extend(_https_source_problems(record))
         numeric = [record.get(k) for k in (
             "home_days_rest", "away_days_rest",
             "home_matches_last_14_days",
             "away_matches_last_14_days")]
-        sources = record.get("source_urls")
-        if marker in ("measured", "partial", "probable") and (
-                any(isinstance(v, (int, float)) for v in numeric)
-                or record.get("home_lineup_news")
-                or record.get("away_lineup_news")) \
-                and isinstance(sources, list) and sources:
-            missing = [k for k in ("home_lineup_news",
-                                   "away_lineup_news")
-                       if record.get(k) is None]
-            return "accepted", ["unavailable_subfield:%s" % k
-                                for k in missing]
-        return "quarantined", []
+        if marker not in ("measured", "partial", "probable"):
+            problems.append("basis_not_measured")
+        if not any(_is_number(v) for v in numeric) and not (
+                record.get("home_lineup_news")
+                or record.get("away_lineup_news")):
+            problems.append("lineups_content_missing")
+        if problems:
+            return "quarantined", sorted(set(problems))
+        missing = [k for k in ("home_lineup_news",
+                               "away_lineup_news")
+                   if record.get(k) is None]
+        return "accepted", ["unavailable_subfield:%s" % k
+                            for k in missing]
     if field in ("injuries", "referee_injuries"):
-        if marker == "measured" and record.get("source_urls"):
-            return "accepted", []
-        return "quarantined", []
-    if marker == "measured" and isinstance(
-            record.get("source_urls"), list) and record["source_urls"]:
+        problems = _identity_problems(field, record, item)
+        problems.extend(_https_source_problems(record))
+        named = []
+        for side in ("home", "away"):
+            players = record.get("%s_unavailable" % side)
+            if isinstance(players, list):
+                named.extend(players)
+            elif players is not None:
+                problems.append("unavailable_list_not_list")
+        valid_named = [p for p in named if isinstance(p, dict)
+                       and p.get("player") and p.get("status") in (
+                           "injured", "suspended", "doubtful")]
+        if len(valid_named) != len(named):
+            problems.append("named_player_status_missing")
+        none_reported = marker == "none_reported" or \
+            record.get("none_reported") is True
+        if marker not in ("measured", "none_reported"):
+            problems.append("basis_not_measured")
+        if not record.get("referee") and not valid_named \
+                and not none_reported:
+            problems.append("injuries_content_missing")
+        if problems:
+            return "quarantined", sorted(set(problems))
         return "accepted", []
-    return "quarantined", []
+    problems = _identity_problems(field, record, item)
+    if marker != "measured":
+        problems.append("basis_not_measured")
+    sample = record.get("matches_sample")
+    if not _is_number(sample) or sample <= 0:
+        problems.append("sample_size_missing")
+    if field == "recent_results":
+        matches = record.get("matches")
+        if not isinstance(matches, list) or not matches or any(
+                not isinstance(m, dict)
+                or not _is_number(m.get("goals_for"))
+                or not _is_number(m.get("goals_against"))
+                or not m.get("date") or not m.get("opponent")
+                for m in matches):
+            problems.append("recent_matches_missing")
+    elif field == "clean_sheets":
+        if not _is_number(record.get("clean_sheets")) or not (
+                _is_number(record.get("clean_sheet_rate"))
+                or _is_number(record.get("rate"))):
+            problems.append("figures_missing")
+    elif field == "btts_rate":
+        if not _is_number(record.get("btts_count")) or not (
+                _is_number(record.get("btts_rate"))
+                or _is_number(record.get("rate"))):
+            problems.append("figures_missing")
+    elif any(not _is_number(record.get(k))
+             for k in FIGURE_KEYS.get(field, ())):
+        problems.append("figures_missing")
+    problems.extend(_source_problems(record, item))
+    if problems:
+        return "quarantined", sorted(set(problems))
+    return "accepted", []
 
 
 def validate_split_detail(records, pending_items):
-    """Status plus named problems per dedupe_key, adapter applied."""
+    """Status plus named problems per dedupe_key, adapter applied.
+
+    Unavailable is terminal only from this validator verdict,
+    after stated identity, figure-null and source rules pass.
+    A contradictory unavailable answer quarantines for a
+    re-ask. Measured expected goals also needs stated season,
+    competition and an allowlisted team-page source here, so
+    an unsourced or wrong-source figure never reaches the
+    owner as accepted.
+    """
     from aimode_validation import parse_rate_answer
     from aimode_xg import parse_answer
     out = {}
@@ -584,23 +854,40 @@ def validate_split_detail(records, pending_items):
         record, problems = normalise_record(field, records.get(key), item)
         if key not in records:
             status = "quarantined"
+            problems = problems or ["missing_record"]
         elif problems:
             status = "quarantined"
+        elif isinstance(record, dict) and _marker(record) in (
+                "unavailable", "conflict"):
+            if _marker(record) == "conflict":
+                status, problems = "quarantined", ["marker_conflict"]
+            else:
+                problems = _unavailable_problems(field, record, item)
+                status = "unavailable" if not problems else \
+                    "quarantined"
         elif field == "xg":
             parsed, reasons = parse_answer(record, item.get("team"))
-            status = ("accepted" if parsed else
-                      "unavailable" if any("unavailable" in r
-                                           for r in reasons)
-                      else "quarantined")
-            problems = list(reasons)
+            extra = _identity_problems(field, record, item)
+            extra.extend(_source_problems(record, item))
+            if parsed and not extra:
+                status, problems = "accepted", []
+            else:
+                status = "quarantined"
+                problems = sorted(set(list(reasons) + extra))
         elif field in RATE_FIELDS:
             verdict = parse_rate_answer(
                 record, field=field, expected_team=item.get("team"),
                 competition=item.get("league"), season=SEASON,
                 kickoff=(item.get("kickoff_wat") or "")[:10] or None)
             status, problems = verdict["status"], verdict["reasons"]
+            if status == "unavailable":
+                # Rate validator unavailable is rechecked against
+                # identity and figure-null rules before terminal.
+                extra = _unavailable_problems(field, record, item)
+                if extra:
+                    status, problems = "quarantined", extra
         else:
-            status, extra = _structural_status(field, record)
+            status, extra = _structural_status(field, record, item)
             problems = problems + extra
         out[key] = {"status": status, "problems": problems,
                     "record": record}
