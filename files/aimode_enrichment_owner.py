@@ -31,15 +31,16 @@ census and dispatch. No Google answer is fabricated. Structured
 evidence already present is validated, applied and consumed.
 Analysis proceeds only when the gate is ready; otherwise the
 gate-only check withholds by name, never silent.
-Hard gate, Peter 29 Dec 2026 1:54am Nigerian time: no analysis
-and no board without AI Mode enrichment for all acquired
-fixtures. Every missing field is queried. Each task ends
-reader-stamp consumed, or unavailable named with verbatim
-evidence. Pending, captcha, malformed evidence, expired and
-absent census block by name. No degraded proceed and no
-partial fixture set. Structured present fields are named not
-queried in the census. The analysis entry and the board entry
-both enforce hard_gate before any output.
+Gate, Peter corrected rule 29 Dec 2026: enrichment runs for
+every acquired fixture, then analysis proceeds with whatever
+data was acquired and the gaps named Not publicly available
+at weight zero, never invented. Unavailable and quarantined
+fields never block. Pending, expired and uncovered required
+fields are named gaps. Nobody may claim pending zero or
+consumed where the census says otherwise. Only universe
+misalignment blocks: absent or malformed census, identity
+disagreement, or pack tiers not covering the gate universe.
+Structured present fields are named not queried.
 Captcha and usage limit stop a shard with pending named. HMAC
 signing stays a named limit until Peter decides; no secret is
 created on silence. Oracle code is never edited here.
@@ -1901,9 +1902,13 @@ def main(argv=None):
             args.run_dir, expected_board_date=args.date,
             expected_generation_id=args.generation)
         if gate["ready"]:
-            print("hard AI Mode enrichment gate ready: every "
-                  "acquired fixture consumed or unavailable "
-                  "named with verbatim evidence")
+            print("AI Mode enrichment gate ready: enrichment "
+                  "ran for every acquired fixture, analysis "
+                  "proceeds with gaps named")
+            if gate.get("gaps"):
+                print("AI Mode gaps named, Not publicly "
+                      "available, weight zero: %s"
+                      % "; ".join(gate["gaps"][:20]))
         else:
             print("hard AI Mode enrichment gate blocks "
                   "analysis and board: %s"

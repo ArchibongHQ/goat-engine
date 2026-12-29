@@ -7,6 +7,8 @@ carry, pacing, zero-consumed gate, census states and cron timing.
 """
 
 import hashlib
+import contextlib
+import io
 import json
 import os
 import sys
@@ -958,10 +960,16 @@ class HardEnrichmentGateTest(unittest.TestCase):
         from aimode_enrichment_owner import main
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [gate_task("pending")])
-            self.assertEqual(
-                main(["--run-dir", run_dir, "--gate-only",
-                      "--date", "2026-12-29",
-                      "--generation", "gen1"]), 0)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["--run-dir", run_dir, "--gate-only",
+                             "--date", "2026-12-29",
+                             "--generation", "gen1"])
+            self.assertEqual(code, 0)
+            printed = out.getvalue()
+            self.assertIn("gaps named", printed)
+            self.assertIn("Not publicly available", printed)
+            self.assertNotIn("consumed or unavailable", printed)
             task = gate_task(
                 "consumed",
                 milestones=["answered", "accepted", "joined",
