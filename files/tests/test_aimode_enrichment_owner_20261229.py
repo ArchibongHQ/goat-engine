@@ -345,17 +345,23 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       endpoint_notes[-1])
         self.assertIn("60 core plus 383 import closure equals 443",
                       endpoint_notes[-1])
-        # Test-change-reason: booking production caller note is
-        # the last manifest note after the serial slot landing.
+        # Test-change-reason: sharp binding note is the last
+        # manifest note after restacking onto the booking landing;
+        # union recount is 61 core plus 384 closure equals 445.
+        booking_notes = [note for note in manifest["notes"]
+                         if note.startswith("Booking production")]
+        self.assertTrue(booking_notes)
+        self.assertIn("booking_production_caller.py",
+                      booking_notes[-1])
         note = manifest["notes"][-1]
-        self.assertIn("booking_production_caller.py", note)
-        self.assertIn("61 core plus 383 import closure equals 444",
+        self.assertIn("sharp_record.py", note)
+        self.assertIn("61 core plus 384 import closure equals 445",
                       note)
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 383)
+        self.assertEqual(len(manifest["import_closure"]), 384)
 
 
 if __name__ == "__main__":

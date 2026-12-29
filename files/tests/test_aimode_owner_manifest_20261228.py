@@ -76,12 +76,12 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # scored_record.py to closure: recount 367 closure, 423 unique.
         # Halt body joined core (57); endpoints reattach, census caller
         # and reasons producer joined core (60) with sixteen closure
-        # modules: recount 383 closure, 444 unique.
-        self.assertEqual(len(closure), 383)
+        # modules: recount 384 closure, 445 unique.
+        self.assertEqual(len(closure), 384)
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 444)
+        self.assertEqual(len(set(core + closure)), 445)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
