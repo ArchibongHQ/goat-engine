@@ -122,12 +122,19 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
     };
     const free = viewFor('free-trial', rawBoard);
     const paid = viewFor('jjc', rawBoard);
+    // A corrupt entitlement tier must not throw or unlock: the
+    // service resolves it to free trial and names the empty
+    // featured surface unknown_tier.
+    const unknown = viewFor('not-a-real-tier', rawBoard);
     const withheld = { ...rawBoard, status: 'withheld' };
     const withheldFree = viewFor('free-trial', withheld);
     const withheldPaid = viewFor('jjc', withheld);
     const absentPaid = viewFor('jjc', null);
     return free.featured12.reason === 'free_trial_summary'
       && featuredEmpty(free.featured12) && noHostile(free)
+      && unknown.featured12.reason === 'unknown_tier'
+      && unknown.subscription?.tier === 'free-trial'
+      && featuredEmpty(unknown.featured12) && noHostile(unknown)
       && sameFeatured(paid.featured12, paidFeatured)
       && featuredSlips(paid.featured12).length === 12
       && featuredSlips(paid.featured12).at(-1)?.key
