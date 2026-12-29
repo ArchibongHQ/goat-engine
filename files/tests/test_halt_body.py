@@ -116,9 +116,25 @@ class HaltBodyTests(unittest.TestCase):
         with self.assertRaises(halt_body.HaltBodyRefusal):
             halt_body.render_body_prefix("some-other-job")
 
+    def test_prefix_command_path_is_absolute(self):
+        # Stage two proof body: the evening watcher. A cron agent working
+        # directory is not guaranteed to be the repo root, so the rendered
+        # command must name the guard by absolute path, pinned exactly.
+        job = "goat-withheld-watcher-evening"
+        script = os.path.abspath(halt_body.__file__)
+        self.assertTrue(os.path.isabs(script))
+        self.assertEqual(
+            halt_body.render_body_prefix(job),
+            "Halt guard, first step, before anything else: run "
+            f"`python3 {script} --job {job} --mode rehearsal`. "
+            "It refuses with codes=0 in rehearsal, before any lift. "
+            "On that refusal, stop this job at once and report the "
+            "HALT_BODY line. Do not continue past it.")
+
     def test_prefix_is_first_step_and_codes_zero(self):
         prefix = halt_body.render_body_prefix(JOB)
         self.assertIn("halt_body.py", prefix)
+        self.assertNotIn("python3 files/halt_body.py", prefix)
         self.assertIn(f"--job {JOB}", prefix)
         self.assertIn("--mode rehearsal", prefix)
         self.assertIn("codes=0", prefix)

@@ -99,15 +99,19 @@ def render_body_prefix(job):
 
     Inputs: literal job id from the checker table. Output: body text that
     runs this guard first, in rehearsal mode, and stops the job on its
-    refusal. Failure behaviour: an unknown job raises HaltBodyRefusal,
-    so a prefix can never be rendered for a job the checker does not
-    know. This renders text only; it applies it to no body.
+    refusal. The command names this module by its own absolute path, so
+    it works from any working directory; render it from the live synced
+    copy at application time so the path is the live one. Failure
+    behaviour: an unknown job raises HaltBodyRefusal, so a prefix can
+    never be rendered for a job the checker does not know. This renders
+    text only; it applies it to no body.
     """
     if not isinstance(job, str) or job not in JOB_ACTIONS:
         _refuse(f"unknown job {job!r}; no halt body prefix rendered")
+    script = os.path.abspath(__file__)
     return (
         "Halt guard, first step, before anything else: run "
-        f"`python3 files/halt_body.py --job {job} --mode rehearsal`. "
+        f"`python3 {script} --job {job} --mode rehearsal`. "
         "It refuses with codes=0 in rehearsal, before any lift. "
         "On that refusal, stop this job at once and report the "
         "HALT_BODY line. Do not continue past it."
