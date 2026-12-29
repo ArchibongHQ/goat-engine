@@ -2,7 +2,7 @@
 // asserted identity never does. Every refusal shape is named.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveBuildIdentity } from '../build-identity.mjs';
@@ -50,6 +50,39 @@ test('invalid manifest fails closed and never falls through', (t) => {
       source: 'artefact-manifest-invalid', boundEligible: false,
     });
   }
+});
+
+test('unreadable manifest fails closed and never falls through', (t) => {
+  // A directory at the manifest path is present but unreadable as
+  // a file. Env and a clean checkout are both available, and the
+  // identity must still refuse by name instead of masking it.
+  const dir = root(t);
+  mkdirSync(join(dir, 'build-identity.json'));
+  assert.deepEqual(
+    resolveBuildIdentity({
+      env: { GOAT_BUILD_ID: 'asserted' }, rootDir: dir, exec: git(''),
+    }),
+    {
+      buildId: 'local-unversioned',
+      source: 'artefact-manifest-invalid', boundEligible: false,
+    });
+});
+
+test('seam root reports by name and never binds', (t) => {
+  const manifestDir = root(t, { commit: OTHER });
+  assert.deepEqual(
+    resolveBuildIdentity({
+      env: {}, rootDir: manifestDir, seam: true, exec: git(''),
+    }),
+    {
+      buildId: OTHER, source: 'artefact-manifest-seam',
+      boundEligible: false,
+    });
+  assert.deepEqual(
+    resolveBuildIdentity({
+      env: {}, rootDir: root(t), seam: true, exec: git(''),
+    }),
+    { buildId: HEAD, source: 'checkout-clean-seam', boundEligible: false });
 });
 
 test('clean checkout binds, dirty checkout only reports', (t) => {
