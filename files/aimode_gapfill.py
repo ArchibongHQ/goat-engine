@@ -176,12 +176,17 @@ def _referee_name(event, enrich):
 
 
 def _referee_avg(event, enrich):
+    # Lane 6012: a zero average is a placeholder, never a measured
+    # card average. Unknown stays unknown and the field queues.
     for cand in (_get(event, "referee", "cards_per_match"),
+                 _get(event, "referee", "cards_avg"),
                  _get(enrich, "livescore_prep", "referee_avg", "cards_per_match"),
                  _get(enrich, "livescore_prep", "referee_avg", "avg_cards"),
                  _get(enrich, "enrichment", "referee", "cards_per_match")):
-        if _num(cand) is not None:
-            return _num(cand)
+        value = _num(cand)
+        if value is not None and value > 0 and not isinstance(
+                cand, bool):
+            return value
     return None
 
 

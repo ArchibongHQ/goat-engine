@@ -32,22 +32,39 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from aimode_validation import PREFERRED_SOURCE_DOMAINS as _PREFERRED
+
+# Canonical kinds only, lane 6012: the validator judges
+# measured_xg, goals_estimate and unavailable. The old template
+# asked for xg_basis expected_goals, a legacy spelling answers
+# then stated verbatim, and free text competition names the
+# validator rightly mismatched against the queue competition.
+# The template now demands the exact queue competition string,
+# the canonical metric_kind, and source team pages on the
+# validator preferred domains, one source of truth for the list.
 QUERY_TEMPLATE = (
     "{team} ({league}) football expected goals: what are {team}'s "
     "expected goals for and against per match this season in "
     "{league}, and over how many matches? Reply with only a JSON "
-    "object: {{\"team\": \"{team}\", \"competition\": competition name, "
+    "object: {{\"team\": \"{team}\", \"competition\": \"{league}\", "
     "\"season\": season label, \"matches_sample\": matches the rates "
     "cover, \"xg_for_per_match\": number or null, "
     "\"xg_against_per_match\": number or null, "
     "\"xg_for_total\": season total or null, "
     "\"xg_against_total\": season total or null, "
-    "\"xg_basis\": \"expected_goals\" or \"unavailable\", "
+    "\"metric_kind\": \"measured_xg\" if the figures are measured "
+    "expected goals, \"goals_estimate\" if only goals figures "
+    "exist, or \"unavailable\", "
     "\"as_of\": date the source data is current to, YYYY-MM-DD, "
     "\"source_urls\": [urls the figures come from]}}. "
+    "Cite team pages on preferred source domains "
+    + ", ".join(_PREFERRED) +
+    " in source_urls, and no other addresses. "
     "Use expected goals figures only, never goals scored. "
+    "If only goals figures exist, set metric_kind to "
+    "\"goals_estimate\" and the rates to null. "
     "If no expected goals data exists for this team, set "
-    "xg_basis to \"unavailable\" and the rates to null. "
+    "metric_kind to \"unavailable\" and the rates to null. "
     "Do not estimate."
 )
 

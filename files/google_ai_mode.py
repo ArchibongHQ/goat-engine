@@ -3622,7 +3622,13 @@ def _nested_value(value):
 
 
 def referee_injuries_gap(event) -> dict:
-    """Referee or injuries fields missing from acquired data."""
+    """Referee, card average or injuries missing from acquired data.
+
+    Lane 6012: the card average is its own field. A referee name
+    with no average, or a zero average placeholder, queued zero
+    times before because this check read name and injuries only.
+    Unknown average stays unknown and queues the shared query.
+    """
     event = event if isinstance(event, dict) else {}
     enrichment = event.get("enrichment") or {}
     inner = enrichment.get("enrichment") or {} if isinstance(
@@ -3634,6 +3640,23 @@ def referee_injuries_gap(event) -> dict:
             referee = (_nested_value(block.get("referee")) or
                        _nested_value(block.get("referee_livescore")) or
                        _nested_value(block.get("referee_gismo")))
+    def _avg_from(block):
+        if not isinstance(block, dict):
+            return None
+        for key in ("cards_per_match", "cards_avg", "avg_cards",
+                    "avgYellowCards"):
+            value = _nested_value(block.get(key))
+            if (isinstance(value, (int, float))
+                    and not isinstance(value, bool) and value > 0):
+                return value
+        return None
+    card_avg = _avg_from(event.get("referee"))
+    if card_avg is None and isinstance(inner, dict):
+        card_avg = _avg_from(inner.get("referee"))
+    if card_avg is None and isinstance(enrichment, dict):
+        prep = enrichment.get("livescore_prep") or {}
+        if isinstance(prep, dict):
+            card_avg = _avg_from(prep.get("referee_avg"))
     injuries = event.get("injuries")
     if injuries in (None, "", [], {}):
         injuries = enrichment.get("injuries") if isinstance(
@@ -3645,6 +3668,8 @@ def referee_injuries_gap(event) -> dict:
     reasons = []
     if not referee:
         reasons.append("referee_missing")
+    if card_avg is None:
+        reasons.append("referee_card_avg_missing")
     if injuries in (None, "", [], {}):
         reasons.append("injuries_missing")
     return {"gap": bool(reasons), "severity": len(reasons),
