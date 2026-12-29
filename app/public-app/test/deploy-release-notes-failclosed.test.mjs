@@ -9,8 +9,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const script = new URL("../../../scripts/release-notes.mjs", import.meta.url).pathname;
+const script = fileURLToPath(new URL("../../../scripts/release-notes.mjs", import.meta.url));
 
 function git(cwd, args) {
   return execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], {

@@ -4,6 +4,7 @@
 // tags, pushes or publishes. Tagging and the GitHub Release stay an
 // owner step until branch rulesets and required checks are set.
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const GROUPS = [
   ["feat", "Features"], ["fix", "Fixes"], ["perf", "Performance"],
@@ -32,7 +33,7 @@ export function releaseNotes({ version, date, commits }) {
   return lines.join("\n").trimEnd() + "\n";
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const fail = (message) => { console.error(message); process.exit(2); };
   if (process.argv.length > 3) fail("usage: node scripts/release-notes.mjs [v0.1.0]");
   const version = process.argv[2] || "v0.1.0";

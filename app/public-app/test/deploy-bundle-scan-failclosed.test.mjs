@@ -7,9 +7,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { scanBundle, servedBundle } from "../../scripts/scan-client-bundle.mjs";
 
-const script = new URL("../../scripts/scan-client-bundle.mjs", import.meta.url).pathname;
+const script = fileURLToPath(new URL("../../scripts/scan-client-bundle.mjs", import.meta.url));
 
 test("the served bundle still scans clean with all six assets", () => {
   const clean = scanBundle(servedBundle());

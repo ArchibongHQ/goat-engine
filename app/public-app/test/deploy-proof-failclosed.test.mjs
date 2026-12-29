@@ -9,6 +9,12 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+// The local proof stops the app with SIGTERM. Windows kills the child
+// abruptly instead of running the drain handler, so this deployment
+// proof is a Linux host check; the handler logic has in-process tests.
+const winSignal = process.platform === 'win32'
+  ? 'Windows host cannot deliver a catchable SIGTERM to a child'
+  : false;
 
 function runProof(env) {
   return new Promise((resolve) => {
@@ -30,7 +36,7 @@ function runProof(env) {
   });
 }
 
-test('proof ignores a hostile caller environment', async () => {
+test('proof ignores a hostile caller environment', { skip: winSignal }, async () => {
   const r = await runProof({
     PATH: process.env.PATH,
     NODE_ENV: 'production',
@@ -49,7 +55,7 @@ test('proof ignores a hostile caller environment', async () => {
   assert.ok(!r.out.includes('"ok":false'), 'every proof step passed');
 });
 
-test('proof never registers against a stranger on the old fixed port', async () => {
+test('proof never registers against a stranger on the old fixed port', { skip: winSignal }, async () => {
   const seen = [];
   const stranger = createServer((req, res) => {
     seen.push(`${req.method} ${req.url}`);

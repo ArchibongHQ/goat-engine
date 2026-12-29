@@ -18,6 +18,7 @@ import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProduct } from '../product.mjs';
 import { createLocalDb } from '../local-services.mjs';
 
@@ -200,12 +201,12 @@ test('case 7 two-claimant race after dead lock: sent once',
       { pid: deadPid, token: 'dead-owner', heartbeatAt: Date.now() }));
     const boardPath = join(dir, 'board.json');
     writeFileSync(boardPath, JSON.stringify(coded(code)));
-    const here = new URL('.', import.meta.url).pathname;
+    const here = fileURLToPath(new URL('.', import.meta.url));
     const childPath = join(dir, 'claim.mjs');
     writeFileSync(childPath, `
 import { readFileSync } from 'node:fs';
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
 const board = JSON.parse(readFileSync(process.env.BOARD, 'utf8'));
 const db = createLocalDb({ path: process.env.DB, lockWaitMs: 5000 });
 const product = createProduct({ db, prices: {},

@@ -6,6 +6,7 @@
 // outright, with no fixture allowlist: a client bundle has no
 // legitimate reason to carry either.
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { secretScan } from '../beta-ops/src/ops-security.mjs';
 import { MANIFEST, ICON_SVG, SERVICE_WORKER } from '../public-app/refill2.mjs';
 
@@ -66,7 +67,7 @@ export function servedBundle() {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length > 2) {
     console.error('usage: node scripts/scan-client-bundle.mjs');
     process.exit(2);

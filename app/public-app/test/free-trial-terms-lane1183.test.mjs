@@ -105,7 +105,9 @@ test('Trial no surface carries old coded day wording', () => {
 test('Trial no app text file carries old coded day wording', () => {
   const offenders = [];
   for (const full of textFiles(APP)) {
-    const rel = relative(APP, full);
+    // Exclusion keys use forward slashes; Windows relative() uses
+    // backslashes, so normalise before the lookup.
+    const rel = relative(APP, full).replace(/\\/g, '/');
     if (SCAN_EXCLUDED_FILES.has(rel)) continue;
     let text = readFileSync(full, 'utf8').replace(/\s+/g, ' ');
     for (const phrase of SCAN_ALLOWED_PHRASES) {

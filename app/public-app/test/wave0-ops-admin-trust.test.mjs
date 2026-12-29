@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHmac } from 'node:crypto';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadBoard, BOARD_CATEGORY_VERSION } from '../board-feed.mjs';
 import { createApp as createPublicApp } from '../server.mjs';
 import { signBundle, CATEGORY_DEFS } from '../../board-product/src/index.js';
@@ -232,8 +233,8 @@ test('W0-05 owner personal fields wait for audit, export raises a local alert', 
 });
 
 test('W0-06 compose keeps one isolated stack and signed board only', () => {
-  const root = new URL('../../../', import.meta.url).pathname;
-  const read = (p) => readFileSync(root + p, 'utf8');
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const read = (p) => readFileSync(join(root, p), 'utf8');
   const input = { dockerfile: read('deploy/Dockerfile'),
     compose: read('deploy/docker-compose.coolify.yml'),
     dockerignore: read('.dockerignore') };

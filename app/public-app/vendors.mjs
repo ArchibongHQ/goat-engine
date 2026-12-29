@@ -32,8 +32,11 @@ import {
 // user text, not a secret) and prints one JSON line,
 // {status, model, text, error}, exiting non-zero on a non-200 status.
 function runHelper(helperPath, args, timeoutMs) {
+  // The helper contract names python3 on POSIX hosts. Windows installs
+  // the same interpreter as python, so pick the launcher by platform.
+  const python = process.platform === 'win32' ? 'python' : 'python3';
   return new Promise((resolve) => {
-    execFile('python3', [helperPath, ...args],
+    execFile(python, [helperPath, ...args],
       { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
         let data = null;

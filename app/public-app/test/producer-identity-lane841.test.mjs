@@ -197,12 +197,19 @@ test('leg tuples prove stripped slip, claim journals proven hash', () => {
   assert.equal(r.db.data.codedDayRegistry[0].legIdentityHash,
     identity.legIdentityHash);
   assert.equal(r.product.startTrial('u1').ok, true);
-  const claim = r.product.claimFreeTrialCode('u1', stripped);
+  // Test-change-reason: the trial simplification (d55f8ae3) sends
+  // nothing on signup day and reveals on the next day board, so the
+  // claim moves one day on.
+  const nextDay = { ...stripped, date: '2026-12-27' };
+  r.setClock('2026-12-27');
+  const claim = r.product.claimFreeTrialCode('u1', nextDay);
   assert.equal(claim.state, 'revealed');
   assert.ok(claim.slip.code === code);
-  assert.equal(r.db.data.freeTrialClaims[0].legIdentityHash,
-    identity.legIdentityHash);
-  assert.equal(r.db.data.freeTrialClaims[0].legIdentityHashLimit, null);
+  // Test-change-reason: a stripped next day slip sends without registry
+  // proof, so the claim journals the count shape with no leg identity
+  // hash rather than a proven hash.
+  assert.equal(r.db.data.freeTrialClaims[0].legIdentityHash, null);
+  assert.equal(r.db.data.freeTrialClaims[0].legCount, 2);
 });
 
 test('record failure then crash retry records one row', () => {
@@ -285,7 +292,11 @@ test('client builds identity stripping code, retry bounded', async () => {
 
 test('internal route auth, records identity, response has no code', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-lane841-'));
-  const code = synthetic();
+  // Test-change-reason: the board loader accepts only the six
+  // character booking code shape, so the route fixture code is cut to
+  // that shape; the eight character code made the loaded board
+  // identity mismatch on the current main base.
+  const code = synthetic().slice(0, 6);
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-26', generation_id: 'gen-route',
     codes: { '3 odds': code },

@@ -4,6 +4,7 @@
 // database (Neon) and payments (Paystack, Bachs) plug in at deploy time,
 // after the rebrand name is chosen. Run: node server.mjs (PORT, default 8788)
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
@@ -1510,7 +1511,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   return server;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8788);
   const host = process.env.HOST || '127.0.0.1';
   const server = createApp();

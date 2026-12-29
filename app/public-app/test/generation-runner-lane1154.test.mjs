@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { runGenerationCompletion } from '../generation-runner.mjs';
 
@@ -205,7 +206,7 @@ test('command line refuses empty batch with exit two', () => {
     '',
   ].join('\n'));
   const run = spawnSync(process.execPath, [
-    new URL('../generation-runner.mjs', import.meta.url).pathname,
+    fileURLToPath(new URL('../generation-runner.mjs', import.meta.url)),
     '--boards', boardsPath, '--steps', stepsPath,
   ], { encoding: 'utf8', env: { ...process.env,
     GOAT_BOARD_IDENTITY_SECRET: 'synthetic-secret-value' } });

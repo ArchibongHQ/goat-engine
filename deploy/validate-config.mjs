@@ -2,6 +2,8 @@
 // Pure checks over file text, so CI and localhost prove the shape
 // before buy day. It never builds, pulls or contacts a host.
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 export const isPinnedDigest = (d) =>
@@ -191,7 +193,7 @@ export function validateDeployConfig(input = {}) {
   return { ok: problems.length === 0, problems };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   let target = "public";
   const positional = [];
@@ -206,8 +208,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log("usage: node deploy/validate-config.mjs [--local-beta|--target=public|production|staging|local-beta] [manifest.json]");
     process.exit(2);
   }
-  const root = new URL("..", import.meta.url).pathname;
-  const read = (p) => readFileSync(root + p, "utf8");
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const read = (p) => readFileSync(join(root, p), "utf8");
   const manifest = positional[0] ? JSON.parse(readFileSync(positional[0], "utf8")) : null;
   const r = validateDeployConfig({
     dockerfile: read("deploy/Dockerfile"),

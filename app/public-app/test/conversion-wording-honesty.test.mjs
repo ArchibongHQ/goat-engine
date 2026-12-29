@@ -5,10 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PROVEN_WORDING, SPIKE_TARGETS } from '../../conversion/src/spike.js';
 
-const root = new URL('../../..', import.meta.url).pathname;
-const read = (p) => readFileSync(root + p, 'utf8');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const read = (p) => readFileSync(join(root, p), 'utf8');
 const TARGETS = ['Bet9ja', '1xBet', 'BetKing', 'MSport', 'Betano', 'Premier Bet'];
 const BANNED = [/8 bookies/i, /Betway by link/i, /Betway is by link/i,
   /Betway works by link/i, /Betway, by link/i, /both directions/i,
@@ -27,7 +29,7 @@ function surfaceFiles() {
     'app/public-app/README.md', 'docs/brand/BRAND-KIT.md',
     'docs/goat-prd-final.md'];
   for (const dir of ['app/public-app']) {
-    for (const f of readdirSync(root + dir)) {
+    for (const f of readdirSync(join(root, dir))) {
       if (/\.(mjs|js)$/.test(f)) files.push(`${dir}/${f}`);
     }
   }

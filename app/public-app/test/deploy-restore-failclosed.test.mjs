@@ -89,8 +89,11 @@ test('restored backup keeps entitlement and webhook dedupe', (t) => {
   assert.equal(replay.entitlementGranted, false);
 
   // State file holds password hashes and session hashes: owner only,
-  // and no temp file is left beside it after a save.
-  assert.equal(statSync(restoredPath).mode & 0o777, 0o600);
+  // and no temp file is left beside it after a save. Windows reports
+  // synthetic mode bits (0o666) for every file, so mode is POSIX only.
+  if (process.platform !== "win32") {
+    assert.equal(statSync(restoredPath).mode & 0o777, 0o600);
+  }
   assert.deepEqual(readdirSync(dir).filter((f) => f.includes('.tmp')), []);
 });
 

@@ -41,7 +41,10 @@ test('Q46 ref124 user data escaped before innerHTML, no inline code interpolatio
   const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(page, /const esc=/);
   assert.match(page, /esc\(e\.code\)/);
-  assert.match(page, /esc\(s\.code\)/);
+  // Test-change-reason: the strict six character code fence derives
+  // validCode from s.code and escapes validCode before innerHTML.
+  assert.match(page, /const validCode=typeof s\.code==='string'/);
+  assert.match(page, /esc\(validCode\)/);
   assert.doesNotMatch(page, /onclick="reportCode\('\$\{/);
   assert.doesNotMatch(page, /clipboard\.writeText\('\$\{/);
   assert.match(page, /data-report=/);

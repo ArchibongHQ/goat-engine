@@ -37,7 +37,10 @@ test('a later Dockerfile line cannot undo the safe shape', () => {
 });
 
 test('a second compose spelling cannot undo the safe shape', () => {
-  const swap = (from, to) => good.compose.replace(from, to);
+  // Normalise CRLF checkouts so the multi-line build replacement below
+  // applies on Windows instead of silently leaving the text unchanged.
+  const composeText = good.compose.replace(/\r\n/g, '\n');
+  const swap = (from, to) => composeText.replace(from, to);
   for (const compose of [
     swap('    restart: unless-stopped', '    restart: unless-stopped\n    env_file:\n      - .env'),
     swap('    read_only: true', '    privileged: "true"\n    read_only: true'),

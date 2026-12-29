@@ -9,9 +9,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { scanLint } from "../../scripts/lint.mjs";
 
-const script = new URL("../../scripts/lint.mjs", import.meta.url).pathname;
+const script = fileURLToPath(new URL("../../scripts/lint.mjs", import.meta.url));
 const secret = "sk-proj-" + "A".repeat(24);
 
 function makeTree(t, files) {
@@ -58,8 +59,19 @@ test("unknown file type, symlink and invalid utf8 are refused", (t) => {
   const unknown = makeTree(t, { "data.zzz": "plain\n" });
   assert.equal(scanLint(unknown).ok, false, "unknown type");
   const linked = makeTree(t, { "real.mjs": "export const x = 1;\n" });
-  symlinkSync(join(linked, "real.mjs"), join(linked, "link.mjs"));
-  assert.equal(scanLint(linked).ok, false, "symlink");
+  // Windows hosts without SeCreateSymbolicLinkPrivilege refuse symlink
+  // creation with EPERM. Assert symlink refusal whenever the host can
+  // create one, and never hide a non-privilege error.
+  let symlinkCreated = false;
+  try {
+    symlinkSync(join(linked, "real.mjs"), join(linked, "link.mjs"));
+    symlinkCreated = true;
+  } catch (e) {
+    if (process.platform !== "win32" || e.code !== "EPERM") throw e;
+  }
+  if (symlinkCreated) {
+    assert.equal(scanLint(linked).ok, false, "symlink");
+  }
   const bad = makeTree(t, {});
   writeFileSync(join(bad, "a.mjs"), Buffer.from([0x66, 0x80, 0x81]));
   assert.equal(scanLint(bad).ok, false, "invalid utf8");

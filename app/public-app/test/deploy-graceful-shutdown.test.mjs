@@ -17,6 +17,12 @@ import { validateDeployConfig } from '../../../deploy/validate-config.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Windows cannot deliver a catchable SIGTERM to a child process:
+// child.kill('SIGTERM') terminates it abruptly, so the drain cannot be
+// observed from outside. The handler itself is still tested in process.
+const winSignal = process.platform === 'win32'
+  ? 'Windows host cannot deliver a catchable SIGTERM to a child'
+  : false;
 
 async function bootChild() {
   const dir = mkdtempSync(join(tmpdir(), 'defter-shutdown-'));
@@ -46,7 +52,7 @@ async function bootChild() {
   throw new Error(`child never became healthy: ${log}`);
 }
 
-test('SIGTERM drains an in-flight request, refuses new work, exits 0', async () => {
+test('SIGTERM drains an in-flight request, refuses new work, exits 0', { skip: winSignal }, async () => {
   const { child, port, exited, log } = await bootChild();
   try {
     // In-flight: headers plus half a webhook body, held open.
@@ -84,7 +90,7 @@ test('SIGTERM drains an in-flight request, refuses new work, exits 0', async () 
   }
 });
 
-test('SIGTERM with only an idle keep-alive socket exits 0 fast', async () => {
+test('SIGTERM with only an idle keep-alive socket exits 0 fast', { skip: winSignal }, async () => {
   const { child, port, exited, log } = await bootChild();
   try {
     const sock = connect(port, '127.0.0.1');

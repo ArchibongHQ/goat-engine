@@ -9,6 +9,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { createProduct } from '../product.mjs';
 import { createApp } from '../server.mjs';
@@ -192,11 +193,11 @@ test('Trial two processes send once against one disposable store', async () => {
   const db = createLocalDb({ path });
   const r = rig(empty('2026-12-26'), db);
   r.start();
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'claim.mjs');
   writeFileSync(child, `
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
 const db = createLocalDb({ path: process.env.B8_DB });
 const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
@@ -306,10 +307,10 @@ const deadPid = async () => {
   return pid;
 };
 const transactChild = (dir, path, lockWaitMs) => new Promise((resolve) => {
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'transact.mjs');
   writeFileSync(child, `
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
 const db = createLocalDb({ path: process.env.B8_DB,
   lockWaitMs: Number(process.env.B8_WAIT) });
 try {
@@ -402,13 +403,13 @@ export async function resolve(specifier, context, next) {
   return next(specifier, context);
 }
 `);
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'transact-unlink.mjs');
   writeFileSync(child, `
 import { register } from 'node:module';
 register('./hooks.mjs', import.meta.url);
 const { createLocalDb } = await import(
-  ${JSON.stringify(join(here, '..', 'local-services.mjs'))});
+  ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)});
 const db = createLocalDb({ path: process.env.B8_DB, lockWaitMs: 300 });
 try {
   db.transact((data) => {
@@ -452,11 +453,11 @@ test('Trial two stealers on a dead lock send once, never twice', async () => {
   // Both claim processes must first steal this dead-owner lock.
   writeFileSync(`${path}.lock`, JSON.stringify(
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'claim.mjs');
   writeFileSync(child, `
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
 const db = createLocalDb({ path: process.env.B8_DB });
 const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,

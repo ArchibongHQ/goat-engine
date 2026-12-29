@@ -185,6 +185,13 @@ operations preparation, provider burn in, isolated stack rules,
 migration, backup, rollback and alert steps live in
 deploy/OPS-RUNBOOK-W0-06.md.
 
+Board identity publish, server to server: GOAT_BOARD_IDENTITY_SECRET
+is the shared secret for the internal board identity route on the app
+and the publisher on the engine VM; deployed mode refuses every call
+when it is unset. GOAT_BOARD_IDENTITY_URL is the internal endpoint the
+engine publisher posts to, never a public subscriber route. Both live
+in Secure Vault and Coolify secrets, never in the repo or image.
+
 State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
 GOAT_RUNS_DIR (daily-runs folder the public record reads scores
 from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private
