@@ -1,0 +1,91 @@
+# Endpoint production caller design, PR1183 prep
+
+Date: 29 December 2026, Nigerian time, WAT, Africa/Lagos.
+Status: design only. No production caller is wired by this prep branch.
+Landing PR1183 with the manifest recount proves the census library and
+its sync membership. It does not prove endpoint consumption in the
+daily pipeline, Tier 1, or Tier 2.
+
+## What exists
+
+Thirteen family wrappers, one per restored family, each calling the
+shared endpoint_family_census contract with its named weight, effect
+and closed lawful unavailable list. endpoint_consumption_census counts
+present, consumed and affected per family from coverage, verdict
+contribution rows and explicit endpoint_family_reads reader markers.
+endpoint_reattach is a stage entry point that re-attaches late
+producer records after the last producer and before enrichment and
+analysis. endpoint_pipeline_wiring refuses by name when attach
+predates a producer artefact, a stage artefact is missing, or a
+family consumed zero without a lawful unavailable reason.
+
+## Caller sequence, one owner per stage
+
+1. Producers first. Existing producer stages write
+   restored_endpoint_records.json, msport_comparison.json and
+   consensus.json in the run folder. No new fixture source is added.
+   SportyBet Nigeria remains the only fixture universe.
+2. Re-attach second. The pipeline caller runs
+   files/endpoint_reattach.py RUN_FOLDER RUN_DATE after the last
+   producer and before enrichment and analysis, replacing the early
+   attach inside acquire.py as the coverage of record. The early
+   attach stays as a first pass only. The re-attach stamp, present
+   counts before and after, zero families named with missing reasons,
+   producer faults and refused family names, is written beside
+   restored_endpoint_coverage.json.
+3. Reader markers during analysis. The selector path that actually
+   reads a family context writes endpoint_family_reads naming that
+   family on the verdict, and decision families write their
+   decision_source_contributions row at the exact named weight.
+   Copied context without a reader marker never counts as consumed.
+   A stamp is not consumption.
+4. Census third. After verdicts exist and before report build, the
+   caller imports the thirteen wrappers and
+   endpoint_consumption_census, runs each family census over events,
+   verdicts by Sportradar event identifier, ablation rows where the
+   family claims an effect, and unavailable reasons from the family
+   closed list only. It writes endpoint_consumption_census.json
+   bound to the board generation identity.
+5. Stage order and verdict gate. The caller runs
+   endpoint_pipeline_wiring.check_stage_order on the run folder and
+   check_census_verdict on the census before booking. A refusal is
+   named on the board face with the family and reason. A silent zero
+   family never ships behind a green attachment count.
+6. Report face. build_report.py prints the census line per family,
+   present, consumed and affected, with unavailable reasons named.
+   Unavailable data prints Not publicly available, weight zero, and
+   is never invented. Arrival, attachment, consumption and effect
+   stay four separate numbers.
+
+## Manifest membership
+
+endpoint_reattach.py sits in core modules because it is a stage entry
+point a caller runs. The sixteen closure modules are the thirteen
+wrappers plus endpoint_family_census.py,
+endpoint_consumption_census.py and endpoint_pipeline_wiring.py.
+Recount on live main df047c91: 55 core plus 380 import closure equals
+435 unique names, overlap zero, duplicates zero. At the serial slot
+the recount is redone against the actual predecessor, because queue
+positions ahead of endpoints change the base count. The formula is
+core plus one, closure plus sixteen, never a copied total.
+
+## Blockers before wiring counts as proven
+
+- Reader marker producer: no selector code writes
+  endpoint_family_reads today, so context families would census
+  consumed zero and alarm by name until that producer lands.
+- Cron stage order: saved job bodies do not run the re-attach stage
+  or the census gate yet. Body changes go through the cron sync
+  gates with readback, never a hand edit.
+- Unavailable reason source: each family zero needs a lawful reason
+  from its closed list recorded at run time, with evidence. A reason
+  is never a bypass and no substitute record takes a family name.
+- Generation binding: the census artefact must bind to the same
+  board generation as the verdicts it counts, or a stale census
+  could pass a fresh board.
+- Proof owed in slot: targeted family and manifest tests below load
+  ceiling, fresh and security review of the combined patch, scanner,
+  exact suite in the sole heavy slot or sharded CI proof, isolated
+  one fixture run showing re-attach, reader marker, census and gate
+  in order, then a fresh board. Targeted tests were held in this
+  prep lane because load was above the ceiling of 8.
