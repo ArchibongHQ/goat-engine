@@ -91,13 +91,14 @@ test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async ()
   const board = await call('/api/board', { token });
   assert.equal(board.body.access, 'summary');
   assert.equal(board.body.tier, 'free-trial');
-  assert.deepEqual(board.body.slips.map((x) => x.code), ['TEST03']);
+  assert.deepEqual(board.body.slips, []);
+  assert.equal(board.body.freeTrialRevealState, 'awaiting_next_day');
   assert.ok(!JSON.stringify(board.body).includes('TEST22'));
   assert.ok(!JSON.stringify(board.body).includes('TEST23'));
   assert.ok(!JSON.stringify(board.body).includes('TEST33'));
   const second = await call('/api/board', { token });
   assert.deepEqual(second.body.slips, []);
-  assert.equal(second.body.freeTrialRevealState, 'already-revealed');
+  assert.equal(second.body.freeTrialRevealState, 'awaiting_next_day');
   assert.ok(!JSON.stringify(second.body).includes('TEST03'), 'code must not show twice');
   const dash = await call('/api/dashboard', { token });
   assert.ok(!JSON.stringify(dash.body).includes('TEST03'), 'dashboard must not reveal again');
@@ -217,8 +218,8 @@ test('trial: empty 3 odds day does not consume the one time reveal', () => {
   const db = { data: { trials: [], entitlements: [] }, save() {}, audit() {} };
   const legs = [{ eventId: 'sr:match:1', market: 'Total Goals',
     specifier: '1.5', outcome: 'Over 1.5' }];
-  const codedDay = { status: 'published', date: '2026-12-21',
-    generationId: 'gen-2026-12-21',
+  const codedDay = { status: 'published', date: '2026-12-22',
+    generationId: 'gen-2026-12-22',
     freeTrialSlip: { category: 'three_odds', code: 'TEST03', legs,
       combinedOdds: 3.1 } };
   let clock = Date.parse('2026-12-20T10:00:00+01:00');
@@ -226,12 +227,13 @@ test('trial: empty 3 odds day does not consume the one time reveal', () => {
     getBoard: () => ({ status: 'published', date: '2026-12-20',
       generationId: 'gen-2026-12-20', freeTrialSlip: null }) });
   assert.equal(product.startTrial('u1').ok, true);
+  clock = Date.parse('2026-12-21T10:00:00+01:00');
   const empty = product.revealFreeTrialCode('u1',
-    { status: 'published', date: '2026-12-20', generationId: 'gen-2026-12-20',
+    { status: 'published', date: '2026-12-21', generationId: 'gen-2026-12-21',
       freeTrialSlip: { category: 'three_odds', code: null } });
   assert.deepEqual(empty,
     { slip: null, state: 'empty-today', reason: 'three_odds_empty' });
-  clock = Date.parse('2026-12-21T10:00:00+01:00');
+  clock = Date.parse('2026-12-22T10:00:00+01:00');
   const revealed = product.revealFreeTrialCode('u1', codedDay);
   assert.equal(revealed.state, 'revealed');
   assert.ok(revealed.slip.code === 'TEST03');

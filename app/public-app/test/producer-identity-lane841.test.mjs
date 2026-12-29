@@ -13,7 +13,7 @@ import { createLocalDb } from '../local-services.mjs';
 import { buildBoardIdentity, publishBoardIdentity }
   from '../publish-board-identity.mjs';
 
-const synthetic = () => randomBytes(4).toString('hex').toUpperCase();
+const synthetic = () => randomBytes(3).toString('hex').toUpperCase();
 const hash = (kind, value) => createHash('sha256')
   .update(`free-trial-b8:${kind}:${value}`).digest('hex');
 const legs = () => [
@@ -196,7 +196,9 @@ test('leg tuples prove stripped slip, claim journals proven hash', () => {
   assert.deepEqual([pub.ok, pub.recorded], [true, true]);
   assert.equal(r.db.data.codedDayRegistry[0].legIdentityHash,
     identity.legIdentityHash);
+  r.setClock('2026-12-25');
   assert.equal(r.product.startTrial('u1').ok, true);
+  r.setClock('2026-12-26');
   const claim = r.product.claimFreeTrialCode('u1', stripped);
   assert.equal(claim.state, 'revealed');
   assert.ok(claim.slip.code === code);
