@@ -117,11 +117,36 @@ def _book_as(verdict):
 
 
 def _is_double_chance(verdict):
-    """True when the selection market family is Double Chance."""
+    """True when family or market name says Double Chance.
+
+    Either field naming it refuses, whatever the other field
+    carries: a family label from another engine or source must
+    not bypass the pending triple pricing decision.
+    """
     family = str(verdict.get("market_family") or "").strip().lower()
+    family = family.replace("-", "_").replace(" ", "_")
     return family == "double_chance" or (
-        not family and "double chance"
+        "double chance"
         in str(verdict.get("market") or "").lower())
+
+
+def _book_identity_mismatch(book, identity):
+    """First booking field naming another identity, or None.
+
+    The price is stamped onto the verdict identity, so a booking
+    market, specifier or outcome naming a different selection
+    must refuse, never inherit. The only allowance is the
+    refresh reader's own dialect specifier normalisation, for
+    example hcp=1:0 against hcp=1.
+    """
+    if str(book.get("market_name")) != identity[1]:
+        return "market"
+    if not refresh_selection_odds._specifier_matches(
+            identity[2], book.get("specifier")):
+        return "specifier"
+    if str(book.get("selection_desc")) != identity[3]:
+        return "outcome"
+    return None
 
 
 def _payload_entry(entry):
@@ -258,16 +283,17 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
     prices = {}
     gone = []
     implied_supplied = 0
-    book_identity_differs = 0
     for row, identity in zip(selections, identities):
         book = _book_as(row)
         if not str(book.get("market_name") or "").strip() \
                 or not str(book.get("selection_desc") or "").strip():
             raise SnapshotWiringError(
                 "snapshot_book_identity_missing: %r" % (identity,))
-        if str(book.get("market_name")) != identity[1] \
-                or str(book.get("selection_desc")) != identity[3]:
-            book_identity_differs += 1
+        mismatch = _book_identity_mismatch(book, identity)
+        if mismatch:
+            raise SnapshotWiringError(
+                "snapshot_book_identity_mismatch: %s for %r"
+                % (mismatch, identity))
         payload = retrieved[identity[0]][0]
         odds = refresh_selection_odds.find_price(payload, book)
         if odds is None or not math.isfinite(odds) or odds <= 1.0:
@@ -305,7 +331,6 @@ def snapshot_inputs_from_payloads(verdicts, payloads, snapshot_id,
         "fixtures": len(retrieved),
         "prices": len(prices),
         "implied_supplied": implied_supplied,
-        "book_identity_differs": book_identity_differs,
         "unused_payload_fixtures": len(
             set(payloads) - set(retrieved)),
         "window_seconds": SNAPSHOT_WINDOW_SECONDS,
