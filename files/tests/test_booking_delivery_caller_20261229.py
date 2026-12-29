@@ -688,13 +688,14 @@ class NativeCallerTest(TempDirCase):
         again = caller.book_native_entries(
             [entry("STATS_GOALS", [leg(1), leg(2)])], path,
             mint=lambda legs, cat: again_calls.append(cat) or {
-                "code": "OTHER2", "loadUrl": None})
-        self.assertEqual(again_calls, [])
-        self.assertEqual(again["rows"][0]["decision"],
-                         "blocked_failed")
-        self.assertIsNone(again["rows"][0]["code"])
+                "code": "OTHER2", "loadUrl": None},
+            reload=lambda code: {"legs": [
+                reload_leg(leg(1)), reload_leg(leg(2))]})
+        self.assertEqual(again_calls, ["STATS_GOALS"])
+        self.assertEqual(again["rows"][0]["decision"], "booked")
+        self.assertEqual(again["rows"][0]["code"], "OTHER2")
 
-    def test_failed_mint_no_retry_and_invalid_code_ambiguous(self):
+    def test_failed_mint_retryable_and_invalid_code_ambiguous(self):
         path = self.journal()
         result = caller.book_native_entries(
             [entry("STATS_GOALS", [leg(1)])], path,
@@ -710,10 +711,11 @@ class NativeCallerTest(TempDirCase):
         retry = caller.book_native_entries(
             [entry("STATS_GOALS", [leg(1)])], path,
             mint=lambda legs, cat: retry_calls.append(cat) or {
-                "code": "OTHER2", "loadUrl": None})
-        self.assertEqual(retry_calls, [])
-        self.assertEqual(retry["rows"][0]["decision"],
-                         "blocked_failed")
+                "code": "OTHER2", "loadUrl": None},
+            reload=lambda code: {"legs": [reload_leg(leg(1))]})
+        self.assertEqual(retry_calls, ["STATS_GOALS"])
+        self.assertEqual(retry["rows"][0]["decision"], "booked")
+        self.assertEqual(retry["rows"][0]["code"], "OTHER2")
         path2 = self.journal()
         bad = caller.book_native_entries(
             [entry("STATS_GOALS", [leg(1)])], path2,
@@ -1290,6 +1292,336 @@ class DeliveryCallerTest(TempDirCase):
         self.assertEqual(before, after)
 
 
+def journal_record(kind, legs, code, hash_category, status="booked"):
+    checked = [native_booking.journal_leg(item) for item in legs]
+    combined = 1.0
+    for item in checked:
+        combined *= item["odds"]
+    return {
+        "category": kind, "name": kind, "status": status,
+        "verified": False, "code": code,
+        "loadUrl": booking_links.load_url(code) if code else None,
+        "booked": len(checked) if code else 0,
+        "requested": len(checked), "requested_legs": len(checked),
+        "totalOdds": round(combined, 4) if code else None,
+        "leg_identity_hash": booking_journal.leg_identity_hash(
+            checked, hash_category),
+        "leg_set_hash": booking_journal.leg_set_hash(
+            checked, hash_category),
+        "error": None if code else "intent journaled before mint",
+        "superseded": [], "booked_at_utc": "2026-12-29T00:00:00+00:00",
+    }
+
+
+class ReviewFixesTest(TempDirCase):
+    SECRET = "secretlowercasevalue"
+
+    def test_generic_errors_drop_untrusted_text_whole(self):
+        mint = caller.make_booker_mint(
+            lambda item: (_ for _ in ()).throw(
+                RuntimeError(self.SECRET)),
+            lambda selections: {"code": "BOOK12"})
+        with self.assertRaises(caller.BindRefused) as ctx:
+            mint([leg(1)], "STATS_GOALS")
+        self.assertNotIn(self.SECRET, str(ctx.exception))
+        self.assertIn("bind_refused", str(ctx.exception))
+        mint2 = caller.make_booker_mint(
+            lambda item: (None, self.SECRET, {}),
+            lambda selections: {"code": "BOOK12"})
+        with self.assertRaises(caller.BindRefused) as ctx2:
+            mint2([leg(1)], "STATS_GOALS")
+        self.assertNotIn(self.SECRET, str(ctx2.exception))
+        for label, bad_mint, decision in (
+                ("raise", lambda legs, cat: (_ for _ in ()).throw(
+                    RuntimeError(self.SECRET)), "mint_ambiguous"),
+                ("error", lambda legs, cat: {
+                    "code": None, "error": self.SECRET},
+                 "mint_failed")):
+            with self.subTest(label=label):
+                path = self.journal()
+                result = caller.book_native_entries(
+                    [entry("STATS_GOALS", [leg(1)])], path,
+                    mint=bad_mint,
+                    reload=lambda code: {"legs": []})
+                self.assertEqual(result["rows"][0]["decision"],
+                                 decision)
+                self.assertNotIn(self.SECRET, str(result))
+                with open(path, encoding="utf-8") as fh:
+                    self.assertNotIn(self.SECRET, fh.read())
+        path = self.journal()
+        item = leg(1)
+        result = caller.book_native_entries(
+            [entry("STATS_GOALS", [item])], path,
+            mint=lambda legs, cat: {"code": "BOOK12",
+                                    "loadUrl": None},
+            reload=lambda code: (_ for _ in ()).throw(
+                RuntimeError(self.SECRET)))
+        self.assertEqual(result["rows"][0]["decision"],
+                         "reload_failed")
+        self.assertNotIn(self.SECRET, str(result))
+        with open(path, encoding="utf-8") as fh:
+            self.assertNotIn(self.SECRET, fh.read())
+
+    def test_sound_failed_retryable_native_and_goat(self):
+        path = self.journal()
+        item = leg(1)
+        first = caller.book_native_entries(
+            [entry("STATS_GOALS", [item])], path,
+            mint=lambda legs, cat: None,
+            reload=lambda code: {"legs": []})
+        self.assertEqual(first["rows"][0]["decision"], "mint_failed")
+        rec = booking_journal.load_journal_file(
+            path)["slips"]["STATS_GOALS"]
+        self.assertEqual(rec["status"], "failed")
+        self.assertTrue(rec["retryable"])
+        calls = []
+        retry = caller.book_native_entries(
+            [entry("STATS_GOALS", [item])], path,
+            mint=lambda legs, cat: calls.append(cat) or {
+                "code": "BOOK12", "loadUrl": None},
+            reload=lambda code: {"legs": [reload_leg(item)]})
+        self.assertEqual(calls, ["STATS_GOALS"])
+        self.assertEqual(retry["rows"][0]["decision"], "booked")
+        self.assertEqual(retry["rows"][0]["code"], "BOOK12")
+        run_dir = self.ready_run()
+        journal = os.path.join(run_dir, "journal.json")
+        goat = [{"category": "three_odds", "legs": [item]}]
+        bound = caller.book_board(
+            run_dir, board_date=DATE, generation_id=GEN,
+            goat_entries=goat, journal_path=journal,
+            mint=lambda legs, cat: {"code": "NOPE12"},
+            goat_mint=caller.make_booker_mint(
+                lambda row: (None, "BOOK_AS_NOT_OFFERED", {}),
+                lambda selections: {"code": "GOT999"}),
+            reload=lambda code: share_read([item]))
+        self.assertEqual(bound["rows"][0]["decision"],
+                         "bind_refused")
+        again = caller.book_board(
+            run_dir, board_date=DATE, generation_id=GEN,
+            goat_entries=goat, journal_path=journal,
+            mint=lambda legs, cat: {"code": "NOPE12"},
+            goat_mint=lambda legs, cat: {"code": "GOT123",
+                                         "loadUrl": None},
+            reload=lambda code: share_read([item]))
+        self.assertEqual(again["rows"][0]["decision"], "booked")
+        self.assertEqual(again["rows"][0]["code"], "GOT123")
+
+    def test_duplicate_mint_journal_scan_goat_and_native(self):
+        item = leg(1)
+        for label, other, hash_cat, code in (
+                ("goat", "value_picks", None, "GOT123"),
+                ("native", "STATS_GOALS", "STATS_GOALS", "NAT123")):
+            with self.subTest(label=label):
+                run_dir = self.ready_run()
+                journal = os.path.join(run_dir, "journal.json")
+                write_json(journal, {"slips": {other: journal_record(
+                    other, [item], code, hash_cat)}})
+                calls = []
+                result = caller.book_board(
+                    run_dir, board_date=DATE, generation_id=GEN,
+                    goat_entries=[{"category": "three_odds",
+                                   "legs": [item]}],
+                    journal_path=journal,
+                    mint=lambda legs, cat: calls.append(cat) or {
+                        "code": "NOPE12"},
+                    goat_mint=lambda legs, cat: calls.append(cat)
+                    or {"code": "DUP123"},
+                    reload=lambda code2: share_read([item]))
+                self.assertEqual(calls, [])
+                self.assertEqual(result["minted"], 0)
+                self.assertEqual(result["rows"][0]["decision"],
+                                 "alias")
+                self.assertEqual(result["rows"][0]["code"], code)
+                self.assertEqual(result["rows"][0]["alias_of"],
+                                 other)
+        run_dir = self.ready_run()
+        journal = os.path.join(run_dir, "journal.json")
+        write_json(journal, {"slips": {"value_picks": journal_record(
+            "value_picks", [item], None, None, status="intent")}})
+        calls = []
+        blocked = caller.book_board(
+            run_dir, board_date=DATE, generation_id=GEN,
+            goat_entries=[{"category": "three_odds",
+                           "legs": [item]}],
+            journal_path=journal,
+            mint=lambda legs, cat: calls.append(cat) or {
+                "code": "NOPE12"},
+            goat_mint=lambda legs, cat: calls.append(cat) or {
+                "code": "DUP123"},
+            reload=lambda code: share_read([item]))
+        self.assertEqual(calls, [])
+        self.assertEqual(blocked["rows"][0]["decision"],
+                         "blocked_ambiguous")
+        run_dir2 = self.ready_run()
+        journal2 = os.path.join(run_dir2, "journal.json")
+        write_json(journal2, {"slips": {"three_odds": journal_record(
+            "three_odds", [item], "GOT123", None)}})
+        calls2 = []
+        native_result = caller.book_board(
+            run_dir2, board_date=DATE, generation_id=GEN,
+            native_entries=[entry("STATS_GOALS", [item])],
+            journal_path=journal2,
+            mint=lambda legs, cat: calls2.append(cat) or {
+                "code": "DUP123"},
+            reload=lambda code: share_read([item]))
+        self.assertEqual(calls2, [])
+        self.assertEqual(native_result["rows"][0]["decision"],
+                         "alias")
+        self.assertEqual(native_result["rows"][0]["code"], "GOT123")
+
+    def test_signed_final_guard_is_per_entry(self):
+        verdict = {
+            "eventId": "sr:match:10",
+            "market": "Player Shots On Target",
+            "specifier": "player=42", "outcome": "Over 0.5",
+            "arbiter_final": True, "source": "arbiter_final",
+        }
+        exact = leg(10, "Player Shots On Target", "player=42",
+                    "Over 0.5", 2.00)
+        exact["eventId"] = "sr:match:10"
+        entries = [entry("STATS_PLAYER_SHOTS", [exact]),
+                   {"category": "three_odds",
+                    "legs": [dict(exact)]}]
+        report = caller.guard_signed_final(entries, [verdict])
+        self.assertTrue(report["ok"], report)
+        run_dir = self.ready_run()
+        journal = os.path.join(run_dir, "journal.json")
+        calls = []
+        result = caller.book_board(
+            run_dir, board_date=DATE, generation_id=GEN,
+            native_entries=entries[:1], goat_entries=entries[1:],
+            signed_finals=[verdict], journal_path=journal,
+            mint=lambda legs, cat: calls.append(cat) or {
+                "code": "SIGN12", "loadUrl": None},
+            goat_mint=lambda legs, cat: calls.append(cat) or {
+                "code": "DUP123", "loadUrl": None},
+            reload=lambda code: share_read([exact]))
+        self.assertTrue(result["ready"], result["reasons"])
+        self.assertEqual(calls, ["STATS_PLAYER_SHOTS"])
+        self.assertEqual(result["rows"][1]["decision"], "alias")
+
+    def test_goat_leg_checks_reuse_native_rules(self):
+        cases = [
+            ("under", [leg(1, "Total Goals", "total=2.5",
+                           "Under", 1.90)]),
+            ("gg_no", [leg(1, "Both Teams To Score", "",
+                           "No", 1.90)]),
+            ("duplicate", [leg(1), leg(1)]),
+            ("simulated", [dict(leg(1),
+                                league="Simulated Reality League")]),
+        ]
+        for label, legs in cases:
+            with self.subTest(label=label):
+                run_dir = self.ready_run()
+                journal = os.path.join(run_dir, "journal.json")
+                calls = []
+                result = caller.book_board(
+                    run_dir, board_date=DATE, generation_id=GEN,
+                    goat_entries=[{"category": "three_odds",
+                                   "legs": legs}],
+                    journal_path=journal,
+                    mint=lambda rows, cat: calls.append(cat) or {
+                        "code": "NOPE12"},
+                    goat_mint=lambda rows, cat: calls.append(cat)
+                    or {"code": "GOT123"},
+                    reload=lambda code: share_read(legs))
+                self.assertEqual(calls, [])
+                self.assertEqual(result["rows"][0]["decision"],
+                                 "held")
+                self.assertIsNone(result["rows"][0]["code"])
+
+    def test_seam_checks_before_any_mint(self):
+        item = leg(1)
+        for label, kwargs in (
+                ("goat_mint", {"goat_mint": object(),
+                               "reload": lambda code: {
+                                   "legs": [reload_leg(item)]}}),
+                ("reload_missing", {"goat_mint": lambda legs, cat: {
+                    "code": "GOT123"}, "reload": None}),
+                ("reload_bad", {"goat_mint": lambda legs, cat: {
+                    "code": "GOT123"}, "reload": object()})):
+            with self.subTest(label=label):
+                run_dir = self.ready_run()
+                journal = os.path.join(run_dir, "journal.json")
+                calls = []
+                result = caller.book_board(
+                    run_dir, board_date=DATE, generation_id=GEN,
+                    native_entries=[entry("STATS_GOALS", [item])],
+                    goat_entries=[{"category": "three_odds",
+                                   "legs": [leg(2)]}],
+                    journal_path=journal,
+                    mint=lambda legs, cat: calls.append(cat) or {
+                        "code": "NAT123"},
+                    **kwargs)
+                self.assertTrue(result["refused"], result)
+                self.assertEqual(calls, [])
+                self.assertFalse(os.path.exists(journal))
+        path = self.journal()
+        with self.assertRaises(ValueError):
+            caller.book_native_entries(
+                [entry("STATS_GOALS", [item])], path, mint=None)
+        self.assertFalse(os.path.exists(path))
+
+    def test_delivery_send_lock_and_bad_id_sent_unrecorded(self):
+        import threading
+        import time
+        run_dir = self.ready_run()
+        delivery_receipts.declare_correction(
+            run_dir, correction_id="board-2026-12-29",
+            generation_id=GEN)
+        sent = []
+
+        def sender(text, channel, recipient):
+            sent.append(channel)
+            time.sleep(0.3)
+            return "501"
+
+        args = dict(
+            channel="telegram", kind="board", text="final board",
+            recipient="chat", run_date=DATE, artifact="board.html",
+            size_bytes=10, board_date=DATE, generation_id=GEN,
+            correction_id="board-2026-12-29", sender=sender)
+        results = []
+        threads = [threading.Thread(
+            target=lambda: results.append(
+                caller.send_board_once(run_dir, **args)))
+            for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sorted(bool(r["sent"]) for r in results),
+                         [False, True])
+        self.assertEqual(len(delivery_receipts.load_delivery_receipts(
+            run_dir)["receipts"]), 1)
+        for bad_id in (None, "", "  ", 0, True, {"id": "x"}, 1.5):
+            with self.subTest(bad_id=repr(bad_id)):
+                bad_dir = self.ready_run()
+                delivery_receipts.declare_correction(
+                    bad_dir, correction_id="board-2026-12-29",
+                    generation_id=GEN)
+                calls = []
+                result = caller.send_board_once(
+                    bad_dir, channel="telegram", kind="board",
+                    text="final board", recipient="chat",
+                    run_date=DATE, artifact="board.html",
+                    size_bytes=10, board_date=DATE,
+                    generation_id=GEN,
+                    correction_id="board-2026-12-29",
+                    sender=lambda text, channel, recipient:
+                    calls.append(channel) or bad_id)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(result["sent"], result)
+                self.assertFalse(result["resend"])
+                self.assertFalse(result["already_recorded"])
+                self.assertIn("unrecorded",
+                              " ".join(result["reasons"]))
+                self.assertEqual(
+                    delivery_receipts.load_delivery_receipts(
+                        bad_dir)["receipts"], [])
+
+
 class ManifestWiringTest(unittest.TestCase):
     def test_manifest_registers_caller_and_imports(self):
         manifest_path = os.path.join(FILES, "gate_modules_manifest.json")
@@ -1319,7 +1651,11 @@ class ManifestWiringTest(unittest.TestCase):
                     self.assertIn(top, names, name)
         joined = " ".join(manifest["notes"])
         self.assertIn("booking_delivery_caller.py", joined)
-        self.assertIn("408", joined)
+        self.assertEqual(len(manifest["modules"]), 55)
+        self.assertEqual(len(manifest["import_closure"]), 361)
+        self.assertEqual(len(names), 416)
+        self.assertIn("55 core plus 361 import closure equals 416",
+                      joined)
 
 
 if __name__ == "__main__":
