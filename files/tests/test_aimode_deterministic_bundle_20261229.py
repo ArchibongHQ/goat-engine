@@ -143,10 +143,13 @@ class BundleAdapterTest(unittest.TestCase):
     def test_basis_structural_and_bare_domain(self):
         """Basis read beside status; bare-domain measured quarantines."""
         from aimode_fixture_bundle import validate_split_detail
-        items = [{"dedupe_key": "h", "field": "halves",
-                  "team": "Team A", "league": "League"},
-                 {"dedupe_key": "s", "field": "home_away_splits",
-                  "team": "Team A", "league": "League"}]
+        dated = {"kickoff_wat": "2026-12-29 20:30",
+                 "board_date": "2026-12-29"}
+        items = [dict(dated, dedupe_key="h", field="halves",
+                      team="Team A", league="League"),
+                 dict(dated, dedupe_key="s",
+                      field="home_away_splits",
+                      team="Team A", league="League")]
         records = {
             "h": {"team": "Team A", "competition": "League",
                   "season": "2026/27", "basis": "unavailable",
@@ -172,8 +175,11 @@ class BundleAdapterTest(unittest.TestCase):
     def test_lineups_partial_and_referee_unknown(self):
         """Partial lineups accept numeric; null lists stay unknown."""
         from aimode_fixture_bundle import validate_split_detail
-        items = [{"dedupe_key": "l", "field": "lineups_availability"},
-                 {"dedupe_key": "r", "field": "injuries"}]
+        dated = {"kickoff_wat": "2026-12-29 20:30",
+                 "board_date": "2026-12-29"}
+        items = [dict(dated, dedupe_key="l",
+                      field="lineups_availability"),
+                 dict(dated, dedupe_key="r", field="injuries")]
         records = {
             "l": {"status": "partial", "season": "2026/27",
                   "home_days_rest": 3,
@@ -210,17 +216,21 @@ class BundleShapeCensusTest(unittest.TestCase):
         items = [
             {"dedupe_key": "xg|norwich city|championship|",
              "field": "xg", "team": "Norwich City",
-             "league": "Championship", "as_of": "2026-12-29"},
+             "league": "Championship", "as_of": "2026-12-29",
+             "kickoff_wat": "2026-12-30 20:30"},
             {"dedupe_key": "corners_for_against|norwich city|"
                            "championship|",
              "field": "corners_for_against", "team": "Norwich City",
-             "league": "Championship", "as_of": "2026-12-29"},
+             "league": "Championship", "as_of": "2026-12-29",
+             "kickoff_wat": "2026-12-30 20:30"},
             {"dedupe_key": "home_away_splits|burnley|championship|",
              "field": "home_away_splits", "team": "Burnley",
-             "league": "Championship", "as_of": "2026-12-29"},
+             "league": "Championship", "as_of": "2026-12-29",
+             "kickoff_wat": "2026-12-30 20:30"},
             {"dedupe_key": "referee_injuries|sr:match:1",
              "field": "referee_injuries", "home": "Norwich City",
-             "away": "Charlton Athletic", "as_of": "2026-12-29"}]
+             "away": "Charlton Athletic", "as_of": "2026-12-29",
+             "kickoff_wat": "2026-12-30 20:30"}]
         bundle = {"records": {
             "xg|norwich city|championship": {
                 "status": "measured", "team": "Norwich City",
@@ -703,3 +713,102 @@ class PromptValidatorDriftTest(unittest.TestCase):
                 {"k": good}, [self._item(field)])["k"]
             self.assertEqual(verdict["status"], "accepted",
                              (field, verdict))
+
+    def test_as_of_lower_bound_strict_fail_closed(self):
+        """Stale, pre-season, junk and dateless items quarantine.
+
+        Fresh re-review residual on head ee70cf21: a measured
+        clean-sheets record with as_of 2020-01-01 labelled
+        2026/27 accepted, 2026-12-28junk accepted by slicing,
+        and with no kickoff or board date a 2027 as_of
+        accepted. The fence needs a season lower bound, the
+        rate-field staleness bar, strict full-date parsing and
+        fail-closed kickoff and board dates.
+        """
+        from aimode_fixture_bundle import validate_split_detail
+        record = {"team": "Hull City",
+                  "competition": "Championship",
+                  "season": "2026/27", "matches_sample": 23,
+                  "basis": "measured", "clean_sheets": 7,
+                  "clean_sheet_rate": 0.3,
+                  "source_urls": [
+                      "https://footystats.org/clubs/hull-city-fc"]}
+        item = self._item("clean_sheets")
+        # Pre-season and stale beyond the 14-day rate bar.
+        for as_of, problem in (
+                ("2020-01-01", "as_of_before_season_window"),
+                ("2026-06-30", "as_of_before_season_window"),
+                ("2026-12-14", "as_of_stale")):
+            verdict = validate_split_detail(
+                {"k": dict(record, as_of=as_of)}, [item])["k"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             (as_of, verdict))
+            self.assertIn(problem, verdict["problems"],
+                          (as_of, verdict))
+        # Exactly 14 days before kickoff is inside the bar.
+        verdict = validate_split_detail(
+            {"k": dict(record, as_of="2026-12-15")}, [item])["k"]
+        self.assertEqual(verdict["status"], "accepted", verdict)
+        # Strict full date only: no slicing junk or timestamps.
+        for as_of in ("2026-12-28junk", "2026-12-28T00:00:00",
+                      "2026-12-28 00:00", "28-12-2026", 20261228):
+            verdict = validate_split_detail(
+                {"k": dict(record, as_of=as_of)}, [item])["k"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             (as_of, verdict))
+            self.assertIn("as_of_invalid", verdict["problems"],
+                          (as_of, verdict))
+        # Fail closed when kickoff or board date is missing or
+        # unparseable: freshness cannot be judged by omission.
+        good = dict(record, as_of="2026-12-28")
+        for changes, problem in (
+                ({"kickoff_wat": None}, "kickoff_missing"),
+                ({"kickoff_wat": "kickoff not stated in pack"},
+                 "kickoff_invalid"),
+                ({"kickoff_wat": "2026-12-29junk"},
+                 "kickoff_invalid"),
+                ({"as_of": None}, "board_date_missing"),
+                ({"as_of": "2026-12-29junk"},
+                 "board_date_invalid")):
+            bad_item = dict(item, **changes)
+            verdict = validate_split_detail(
+                {"k": good}, [bad_item])["k"]
+            self.assertEqual(verdict["status"], "quarantined",
+                             (changes, verdict))
+            self.assertIn(problem, verdict["problems"],
+                          (changes, verdict))
+        # No kickoff and no board: a future as_of never accepts.
+        dateless = {k: v for k, v in item.items()
+                    if k not in ("kickoff_wat", "as_of")}
+        verdict = validate_split_detail(
+            {"k": dict(record, as_of="2027-01-05")},
+            [dateless])["k"]
+        self.assertEqual(verdict["status"], "quarantined", verdict)
+        # After board date but before a later kickoff.
+        later = dict(item, kickoff_wat="2027-01-05 20:30",
+                     board_date="2026-12-29")
+        later.pop("as_of", None)
+        verdict = validate_split_detail(
+            {"k": dict(record, as_of="2026-12-30")}, [later])["k"]
+        self.assertEqual(verdict["status"], "quarantined", verdict)
+        self.assertIn("as_of_after_board_date",
+                      verdict["problems"], verdict)
+
+    def test_task_verdict_passes_board_date(self):
+        """Owner route judges as_of against the board date."""
+        from aimode_enrichment_owner import _task_verdict
+        task = {"task_id": "k", "field": "clean_sheets",
+                "team": "Hull City", "league": "Championship",
+                "home": "Hull City", "away": "Leeds United",
+                "kickoff_utc": "2027-01-05T19:30:00Z"}
+        record = {"team": "Hull City",
+                  "competition": "Championship",
+                  "season": "2026/27", "matches_sample": 23,
+                  "basis": "measured", "clean_sheets": 7,
+                  "clean_sheet_rate": 0.3, "as_of": "2026-12-30",
+                  "source_urls": [
+                      "https://footystats.org/clubs/hull-city-fc"]}
+        status, _value, problems = _task_verdict(
+            task, {}, {}, record, board_date="2026-12-29")
+        self.assertEqual(status, "quarantined", problems)
+        self.assertIn("as_of_after_board_date", problems)
