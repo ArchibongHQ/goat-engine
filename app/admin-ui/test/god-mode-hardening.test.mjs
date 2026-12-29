@@ -253,7 +253,8 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
       method: 'POST', token: admin,
       body: { purpose: 'support_case', caseReference: 'case-9',
         secondApprover: 'local-owner', recipient: 'finance desk',
-        expiresAt: '2026-12-24T12:00:00Z', retention: 'delete after case',
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        retention: 'delete after case',
         reason: 'persist export proof' },
     });
     assert.equal(exported.status, 200, JSON.stringify(exported.body));
