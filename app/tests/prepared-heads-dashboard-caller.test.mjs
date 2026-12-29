@@ -47,6 +47,19 @@ test('dashboard surface proves from bound board and isolated store', () => {
   });
   assert.equal(result.user_dashboard.ready, true);
   assert.deepEqual(result.user_dashboard.missing, []);
+  // Evidence must come from both boardForTier views and a direct
+  // createDashboard raw-provider service fence probe.
+  assert.equal(result.checks.featured12_tier_fence, true);
+  assert.equal(result.checks.featured12_service_fence, true);
+  const observed = observeDashboardSource({
+    board,
+    expectedBoard: { board_date: board.date, source_id: board.source },
+    nowMs,
+  });
+  assert.deepEqual(observed.source.featured12, {
+    tier_fence_enforced: true,
+    service_fence_enforced: true,
+  });
   assert.deepEqual(result.evidence, {
     tier_fence: true,
     feeling_lucky_whatsapp_only: true,
