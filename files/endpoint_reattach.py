@@ -10,17 +10,22 @@ endpoint families read present 0 of 82 fixtures and consumed
 false, with no alarm. Arrival after attach was the same as
 never arriving.
 
-This stage runs after the last producer and before enrichment
-and analysis. It reloads events.json, collects producer records
-from the run folder in the same precedence acquire.py uses, and
-calls the existing attach_restored_context. Identity,
-validation, simulated refusal and the decision signal keep one
+This stage runs after the last producer and before slim,
+preflight, batch split and analysis. It reloads events.json,
+collects producer records from the run folder in the same
+precedence acquire.py uses, calls the existing
+attach_restored_context, then refreshes enrichment_v2.json:
+the batch drivers and story selector read the restored context
+and decision signal from that packet, not from events.json, so
+re-attaching events alone would leave the reader marking a
+stale packet. Identity, validation, simulated refusal and the decision signal keep one
 implementation in restored_endpoint_families. Nothing here adds
 a fixture, edits supplied Oracle code, opens a network route,
 or books anything. A family still at zero after re-attach is
 named in the stage result with its missing reasons, never
 silent. The census gate decides whether a named zero may ship.
 """
+import copy
 import json
 import os
 import sys
@@ -165,34 +170,120 @@ def reattach(events, records_by_family, retrieved_at=None):
     return summary
 
 
+def sync_enrichment_packet(events, enrichment):
+    """Copy restored reader fields from events into the packet.
+
+    Inputs: re-attached event dicts and the enrichment_v2.json
+    mapping keyed by eventId. Each packet entry keeps every
+    other field and gains the event restored_endpoint_context
+    and restored_decision_signal, with the same missing and
+    zero defaults enrich_v2.py writes when an event carries
+    neither. Output: a stamp naming how many fixtures synced.
+    Failure: ValueError naming the defect when the packet is
+    not a mapping, an event identity is missing or duplicated,
+    a packet entry is missing, extra or not a mapping. The
+    reader must never mark consumption from a packet that does
+    not cover exactly the events being analysed, so a partial
+    sync is refused whole rather than written.
+    """
+    if not isinstance(events, list):
+        raise ValueError(
+            "enrichment refresh refused: events.json is not a list")
+    if not isinstance(enrichment, dict):
+        raise ValueError(
+            "enrichment refresh refused: enrichment_v2.json is "
+            "not a mapping keyed by eventId")
+    event_ids = []
+    for event in events:
+        event_id = event.get("eventId") if isinstance(
+            event, dict) else None
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError(
+                "enrichment refresh refused: event without an "
+                "eventId cannot sync to the reader packet")
+        event_ids.append(event_id)
+    duplicates = sorted({event_id for event_id in event_ids
+                         if event_ids.count(event_id) > 1})
+    if duplicates:
+        raise ValueError(
+            "enrichment refresh refused: duplicate eventId "
+            "values %s" % ", ".join(duplicates))
+    missing = sorted(set(event_ids) - set(enrichment))
+    extra = sorted(set(enrichment) - set(event_ids))
+    if missing or extra:
+        raise ValueError(
+            "enrichment refresh refused: enrichment_v2.json "
+            "does not cover exactly events.json (missing %s; "
+            "extra %s)" % (", ".join(missing) or "none",
+                           ", ".join(extra) or "none"))
+    for event in events:
+        entry = enrichment[event["eventId"]]
+        if not isinstance(entry, dict):
+            raise ValueError(
+                "enrichment refresh refused: enrichment entry "
+                "for %s is not a mapping" % event["eventId"])
+        entry["restored_endpoint_context"] = copy.deepcopy(
+            event.get("restored_endpoint_context") or {
+                "status": "missing",
+                "reason": ("acquisition restored endpoint stage "
+                           "did not run")})
+        entry["restored_decision_signal"] = copy.deepcopy(
+            event.get("restored_decision_signal") or {
+                "score": 0.0, "contributions": [],
+                "affects_selections": False})
+    return {"path": "enrichment_v2.json",
+            "fixtures_synced": len(event_ids),
+            "fields": ["restored_endpoint_context",
+                       "restored_decision_signal"]}
+
+
 def _atomic_write(path, payload):
-    """Write JSON through a temp file in the same folder."""
+    """Write JSON through a temp file in the same folder.
+
+    The temp file is flushed and synced before the rename, so
+    a crash cannot leave a renamed but empty packet behind.
+    """
     temp_path = path + ".tmp"
     with open(temp_path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temp_path, path)
 
 
 def run_stage(work_dir, run_date=None, retrieved_at=None):
     """Run the stage over one run folder and write results back.
 
-    Reads events.json, collects producer records, re-attaches,
-    writes events.json and restored_endpoint_coverage.json back
-    atomically. Returns the summary. A missing events.json is a
-    hard error, because re-attaching nothing would read as a
-    quiet zero.
+    Reads events.json and enrichment_v2.json, collects producer
+    records, re-attaches, refreshes the reader packet from the
+    re-attached events, then writes enrichment_v2.json,
+    events.json and restored_endpoint_coverage.json back, each
+    through an atomic rename, coverage last so its stamp only
+    stands once both reader inputs are written. Returns the
+    summary. A missing events.json or enrichment_v2.json is a
+    hard error, because re-attaching nothing, or leaving the
+    reader on a stale packet, would read as a quiet zero. A
+    failure between renames exits nonzero and the stage is
+    idempotent, so the rerun reconciles both files before any
+    driver may start.
     """
     retrieved_at = retrieved_at or datetime.now(
         timezone.utc).isoformat()
     events_path = os.path.join(work_dir, "events.json")
     with open(events_path, encoding="utf-8") as handle:
         events = json.load(handle)
+    enrichment_path = os.path.join(work_dir, "enrichment_v2.json")
+    with open(enrichment_path, encoding="utf-8") as handle:
+        enrichment = json.load(handle)
     records, faults, refused = collect_records(
         work_dir, events, retrieved_at, run_date=run_date)
     summary = reattach(events, records, retrieved_at=retrieved_at)
     summary["reattach"]["producer_faults"] = faults
     summary["reattach"]["refused_family_names"] = sorted(
         set(summary["reattach"]["refused_family_names"]) | set(refused))
+    summary["reattach"]["enrichment_refresh"] = \
+        sync_enrichment_packet(events, enrichment)
+    _atomic_write(enrichment_path, enrichment)
     _atomic_write(events_path, events)
     _atomic_write(os.path.join(
         work_dir, "restored_endpoint_coverage.json"), summary)

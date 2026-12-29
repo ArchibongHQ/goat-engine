@@ -31,8 +31,10 @@ only when kind, time, timezone, interval and anchor all match.
 The nested schedule block is read whole, past blank and comment
 lines and at any indent, so no stated time is truncated away.
 The main pipeline body must carry
-every required step in order (endpoint re-attach, batch split,
-merge, Arbiter producer, endpoint census, validation gate,
+every required step in order (endpoint re-attach, enrichment
+refresh, story slim, preflight-story, batch split, merge,
+Arbiter producer, endpoint census, engine self-check,
+validation gate,
 suite gate, booking, Telegram and WhatsApp delivery, Feeling
 Lucky guard); a repo body that drops
 a step the saved body carries is refused, never synced over it.
@@ -549,6 +551,15 @@ REQUIRED_MAIN_STEPS = (
     # so late producer records reach the bucket the reader marks.
     ("endpoint_reattach",
      ("ENDPOINT RE-ATTACH STEP", "endpoint_reattach.py")),
+    # The refresh is part of the same stage: drivers read the
+    # restored fields from enrichment_v2.json, so a body that
+    # re-attaches events without refreshing the packet leaves
+    # the reader marking stale context.
+    ("enrichment_refresh",
+     ("ENRICHMENT REFRESH", "enrichment_v2.json",
+      "restored_endpoint_context", "restored_decision_signal")),
+    ("story_slim", ("slim_events.py", "events_story.json")),
+    ("preflight_story", ("preflight-story",)),
     ("batch_split", ("BATCH SPLIT STEP", "main_split_batches.py")),
     ("merge_main", ("merge_main.py",)),
     ("arbiter_producer",
@@ -558,6 +569,8 @@ REQUIRED_MAIN_STEPS = (
     ("endpoint_census",
      ("ENDPOINT CENSUS STEP", "endpoint_census_caller.py",
       "--generation-id")),
+    ("engine_selfcheck",
+     ("ENGINE SELF-CHECK", "engine_selfcheck.py")),
     ("validation_gate", ("VALIDATION GATE", "validate_board.py")),
     ("suite_gate", ("suite_gate.py", "--suite-gate")),
     ("booking", ("book_slips_api.py", "--book")),
@@ -565,9 +578,10 @@ REQUIRED_MAIN_STEPS = (
     ("whatsapp_delivery", ("WhatsApp",)),
     ("feeling_lucky_guard", ("Feeling Lucky", "WhatsApp-only")),
 )
-REQUIRED_STEP_ORDER = ("ENDPOINT RE-ATTACH STEP", "BATCH SPLIT STEP",
+REQUIRED_STEP_ORDER = ("ENDPOINT RE-ATTACH STEP",
+                       "ENRICHMENT REFRESH", "BATCH SPLIT STEP",
                        "ARBITER PRODUCER STEP", "ENDPOINT CENSUS STEP",
-                       "VALIDATION GATE")
+                       "ENGINE SELF-CHECK", "VALIDATION GATE")
 
 
 def missing_required_steps(name, body):

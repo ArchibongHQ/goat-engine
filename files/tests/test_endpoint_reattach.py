@@ -5,6 +5,9 @@ Every payload here is synthetic and labelled as such. No network
 call is made. The defect under test: producer records written
 after the first attach inside acquire.py never reached the
 bucket, so all thirteen families read present zero silently.
+The reader defect beside it: drivers read the restored fields
+from enrichment_v2.json, so the stage must refresh that packet
+in the same run or the reader marks stale context.
 """
 import copy
 import json
@@ -118,38 +121,96 @@ class TestReattach(unittest.TestCase):
         self.assertEqual(refused, set())
 
 
+def write_json(work, name, payload):
+    with open(os.path.join(work, name), "w",
+              encoding="utf-8") as handle:
+        json.dump(payload, handle)
+
+
+def read_json(work, name):
+    with open(os.path.join(work, name), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def stale_packet():
+    return {"sr:match:12345678": {
+        "keep_me": {"note": "other packet fields survive"},
+        "restored_endpoint_context": {"status": "missing"},
+        "restored_decision_signal": {"score": 0.0}}}
+
+
 class TestRunStage(unittest.TestCase):
-    def test_stage_writes_events_and_coverage_back(self):
+    def test_stage_refreshes_reader_packet(self):
         with tempfile.TemporaryDirectory() as work:
-            with open(os.path.join(work, "events.json"), "w",
-                      encoding="utf-8") as handle:
-                json.dump([event()], handle)
+            write_json(work, "events.json", [event()])
+            write_json(work, "enrichment_v2.json", stale_packet())
             records = {"espn_fixture_discovery": [row()]}
-            with open(os.path.join(
-                    work, "restored_endpoint_records.json"), "w",
-                    encoding="utf-8") as handle:
-                json.dump(records, handle)
+            write_json(work, "restored_endpoint_records.json", records)
             summary = stage.run_stage(work, retrieved_at=NOW)
             self.assertEqual(
                 summary["reattach"]["present_after"]
                 ["espn_fixture_discovery"], 1)
-            with open(os.path.join(work, "events.json"),
-                      encoding="utf-8") as handle:
-                written = json.load(handle)
+            refresh = summary["reattach"]["enrichment_refresh"]
+            self.assertEqual(refresh["fixtures_synced"], 1)
+            written = read_json(work, "events.json")
             self.assertEqual(
                 written[0]["restored_endpoint_context"]
                 ["espn_fixture_discovery"]["status"], "present")
-            with open(os.path.join(
-                    work, "restored_endpoint_coverage.json"),
-                    encoding="utf-8") as handle:
-                coverage = json.load(handle)
+            packet = read_json(work, "enrichment_v2.json")
+            entry = packet["sr:match:12345678"]
+            self.assertEqual(
+                entry["restored_endpoint_context"]
+                ["espn_fixture_discovery"]["status"], "present")
+            self.assertEqual(
+                entry["restored_endpoint_context"],
+                written[0]["restored_endpoint_context"])
+            self.assertEqual(
+                entry["restored_decision_signal"],
+                written[0]["restored_decision_signal"])
+            self.assertEqual(
+                entry["keep_me"],
+                {"note": "other packet fields survive"})
+            coverage = read_json(
+                work, "restored_endpoint_coverage.json")
             self.assertIn("reattach", coverage)
             self.assertEqual(len(coverage["coverage"]), 13)
+            self.assertEqual(
+                coverage["reattach"]["enrichment_refresh"]
+                ["fixtures_synced"], 1)
 
     def test_missing_events_file_is_a_hard_error(self):
         with tempfile.TemporaryDirectory() as work:
             with self.assertRaises(OSError):
                 stage.run_stage(work, retrieved_at=NOW)
+
+    def test_missing_packet_is_a_hard_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            write_json(work, "events.json", [event()])
+            with self.assertRaises(OSError):
+                stage.run_stage(work, retrieved_at=NOW)
+
+    def test_packet_mismatch_refuses_and_writes_nothing(self):
+        for packet in ({}, dict(stale_packet(),
+                                **{"sr:match:99999999": {}})):
+            with tempfile.TemporaryDirectory() as work:
+                write_json(work, "events.json", [event()])
+                write_json(work, "enrichment_v2.json", packet)
+                with self.assertRaises(ValueError) as caught:
+                    stage.run_stage(work, retrieved_at=NOW)
+                self.assertIn("enrichment refresh refused",
+                              str(caught.exception))
+                self.assertEqual(
+                    read_json(work, "events.json"), [event()])
+                self.assertEqual(
+                    read_json(work, "enrichment_v2.json"), packet)
+                self.assertFalse(os.path.exists(os.path.join(
+                    work, "restored_endpoint_coverage.json")))
+
+    def test_duplicate_event_id_refuses_refresh(self):
+        events = [event(), event()]
+        with self.assertRaises(ValueError) as caught:
+            stage.sync_enrichment_packet(events, stale_packet())
+        self.assertIn("duplicate eventId", str(caught.exception))
 
 
 if __name__ == "__main__":
