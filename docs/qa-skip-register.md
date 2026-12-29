@@ -58,9 +58,9 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_goat_scoring_v4.py:438 | model_core not importable from this layout | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_goat_verifier.py:906 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_golden_master_e7.py:161 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:305 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:307 | golden events packet is an unmaterialised LFS pointer locally | UNKNOWN | UNKNOWN | The golden events packet is materialised from LFS, so the byte for byte check runs instead of skipping |
-| files/tests/test_golden_master_e7.py:330 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:312 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:314 | golden events packet is an unmaterialised LFS pointer locally | UNKNOWN | UNKNOWN | The golden events packet is materialised from LFS, so the byte for byte check runs instead of skipping |
+| files/tests/test_golden_master_e7.py:337 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:88 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:185 | missing register: {REGISTER} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item4_v6.py:41 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
