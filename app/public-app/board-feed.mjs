@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -363,8 +363,12 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     generationId: generationId ? String(generationId) : null,
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
-    featured12: cleanFeatured12(field(codes, 'featured12')
-      ?? field(verdictsDoc, 'featured12') ?? featuredRaw),
+    // Same canonical precedence as the signed allowlist: top
+    // level, then codes, then verdicts, empty never shadowing
+    // a booked copy.
+    featured12: canonicalFeatured12(featuredRaw,
+      field(codes, 'featured12'),
+      field(verdictsDoc, 'featured12')),
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.

@@ -136,6 +136,7 @@ export function observeDashboardSource(options = {}) {
     return {
       source: {
         tier_fence: { enforced: false },
+        featured12: { tier_fence_enforced: false },
         feeling_lucky_channel: null,
         history_rows: [],
         settings: { persisted: false },
@@ -180,6 +181,7 @@ export function observeDashboardSource(options = {}) {
 
   const source = {
     tier_fence: { enforced: checks.tier_fence },
+    featured12: { tier_fence_enforced: checks.featured12_tier_fence },
     feeling_lucky_channel: checks.feeling_lucky_whatsapp_only
       ? 'whatsapp' : null,
     history_rows: checks.history_mechanism

@@ -747,6 +747,19 @@ export function cleanFeatured12(raw) {
   return { status: booked ? 'published' : 'empty', slips,
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
 }
+// One canonical featured copy for every surface. Inputs may
+// carry featured 12 at the payload top level, inside the codes
+// document or inside the verdicts document; precedence is that
+// order, and an empty container never shadows a booked copy in a
+// later place. The sanitised payload keeps only the top level
+// copy, so no two surfaces can serve different featured codes
+// from the same payload.
+export function canonicalFeatured12(...raws) {
+  const cleaned = raws.filter((r) => r !== undefined)
+    .map((r) => cleanFeatured12(r));
+  return cleaned.find((x) => x.slips.some((s) => s.code))
+    ?? cleaned[0] ?? cleanFeatured12(null);
+}
 export const emptyFeatured12 = (reason) => ({
   status: 'empty', reason,
   slips: cleanFeatured12(null).slips.map((x) => ({
@@ -860,9 +873,8 @@ function cleanCodesDoc(doc) {
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
   if (readField(doc, 'synthetic') === true) out.synthetic = true;
-  if (hasField(doc, 'featured12')) {
-    out.featured12 = cleanFeatured12(readField(doc, 'featured12'));
-  }
+  // Featured 12 is canonicalised once at the payload top level
+  // by sanitizeBoardPayload; nested copies never ride along.
   return out;
 }
 function cleanVerdictsDoc(doc) {
@@ -896,9 +908,6 @@ function cleanVerdictsDoc(doc) {
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
-  if (hasField(doc, 'featured12')) {
-    out.featured12 = cleanFeatured12(readField(doc, 'featured12'));
-  }
   return out;
 }
 
@@ -939,12 +948,24 @@ export function sanitizeBoardPayload(payload) {
   if (hasField(payload, 'verdicts')) {
     out.verdicts = cleanVerdictsDoc(readField(payload, 'verdicts'));
   }
-  // Featured 12 rides in the signed envelope contract, rebuilt
-  // through the same allowlist as the served surface. A derived
-  // or hostile featured container has no field to ride in beyond
-  // the twelve named rows, and Feeling Lucky stays codeless.
-  if (hasField(payload, 'featured12')) {
-    out.featured12 = cleanFeatured12(readField(payload, 'featured12'));
+  // Featured 12 rides in the signed envelope contract at the
+  // top level only, rebuilt through the same allowlist as the
+  // served surface. Copies inside the codes or verdicts
+  // documents are folded into that one canonical copy by the
+  // shared precedence, never kept beside it, so surfaces cannot
+  // disagree. Feeling Lucky stays codeless.
+  const featuredRaws = [
+    hasField(payload, 'featured12')
+      ? readField(payload, 'featured12') : undefined,
+    hasField(readField(payload, 'codes'), 'featured12')
+      ? readField(readField(payload, 'codes'), 'featured12')
+      : undefined,
+    hasField(readField(payload, 'verdicts'), 'featured12')
+      ? readField(readField(payload, 'verdicts'), 'featured12')
+      : undefined,
+  ];
+  if (featuredRaws.some((r) => r !== undefined)) {
+    out.featured12 = canonicalFeatured12(...featuredRaws);
   }
   const seen = new Set();
   const categories = [];
@@ -1308,8 +1329,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
     ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
-    featured12: clean.featured12 ?? clean.codes?.featured12
-      ?? clean.verdicts?.featured12 ?? cleanFeatured12(null),
+    featured12: clean.featured12 ?? cleanFeatured12(null),
     board51: dashboard51Surface(clean, { tier }),
     slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,
@@ -1345,6 +1365,7 @@ export function dashboardView(board, tier, { now, history = [], freeTrialSlip = 
   const rm = tierReadModel(board, tier, { now, freeTrialSlip, freeTrialRevealState });
   return {
     today: { date: rm.date, freshness: rm.freshness, pick: rm.pick ?? null, categories: rm.categories ?? [] },
+    featured12: rm.featured12,
     board51: rm.board51 ?? [],
     slips: rm.slips,
     feelingLucky: rm.feelingLucky ?? null,
