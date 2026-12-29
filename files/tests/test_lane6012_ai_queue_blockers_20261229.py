@@ -222,3 +222,51 @@ class UnknownRefereeAndInjuriesQueue(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GoalsEstimateClosureGuards(unittest.TestCase):
+    """Lane 6058: closure never beats team or stated figures."""
+
+    def _boundary(self, **over):
+        return google_ai_mode.validated_xg_record(
+            _xg_answer(**over), "Hull City", kickoff="2026-12-29",
+            expected_competition="Championship",
+            expected_season="2026-2027")
+
+    def test_wrong_team_never_closes_unavailable(self):
+        payload, why = self._boundary(team="Leeds United")
+        self.assertIsNone(payload)
+        self.assertIn("wrong_team", why)
+        self.assertFalse(any("unavailable" in r for r in why), why)
+
+    def test_plain_unavailable_wrong_team_never_closes(self):
+        payload, why = self._boundary(
+            team="Leeds United", metric_kind="unavailable")
+        self.assertIsNone(payload)
+        self.assertIn("wrong_team", why)
+        self.assertFalse(any("unavailable" in r for r in why), why)
+
+    def test_string_rate_never_closes_unavailable(self):
+        payload, why = self._boundary(xg_for_per_match="1.4")
+        self.assertIsNone(payload)
+        self.assertIn("xg_for_not_numeric", why)
+        self.assertFalse(any("unavailable" in r for r in why), why)
+
+    def test_alias_total_never_closes_unavailable(self):
+        payload, why = self._boundary(xgf_total=28.0)
+        self.assertIsNone(payload)
+        self.assertFalse(any("unavailable" in r for r in why), why)
+        result = aimode_validation.validate_xg_record(
+            {"team": "Hull City", "competition": "Championship",
+             "season": "2026-2027", "matches": 20,
+             "xg_for": None, "xg_against": None,
+             "xg_for_total": None, "xg_against_total": None,
+             "xgf_total": 28.0, "metric_kind": "goals_estimate",
+             "as_of": "2026-12-28",
+             "source_urls": [
+                 "https://www.soccerway.com/teams/england/hull-city/"]},
+            expected_team="Hull City", competition="Championship",
+            season="2026-2027", kickoff="2026-12-29")
+        self.assertNotEqual(result["status"], "unavailable")
+        self.assertFalse(any(
+            "unavailable" in r for r in result["reasons"]), result)

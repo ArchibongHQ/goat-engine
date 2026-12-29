@@ -2324,13 +2324,19 @@ def validated_xg_record(record, expected_team, kickoff=None,
     mapped, map_reasons, unavailable = canonical_xg_names(rec)
     reasons.extend(map_reasons)
     if unavailable:
+        # Lane 6058: team identity is judged before any
+        # unavailable close. A wrong team answer never closes
+        # the expected team unit, and an unavailable reason
+        # never stands beside a quarantine reason.
+        if rec.get("team") and not val.same_team(
+                expected_team, rec.get("team"), aliases):
+            reasons.append("wrong_team")
+        if reasons:
+            return None, sorted(set(str(r) for r in reasons))
         if mapped.get("metric_kind") == "goals_estimate":
-            if reasons:
-                return None, sorted(set(str(r) for r in reasons))
             return None, [
                 "explicit_unavailable:goals_estimate_no_measured_xg"]
-        return None, sorted(set(
-            str(r) for r in reasons + ["basis_unavailable_named"]))
+        return None, ["basis_unavailable_named"]
     candidate = {
         "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
@@ -2485,7 +2491,15 @@ def validated_xg_record(record, expected_team, kickoff=None,
         competition=expected_competition or competition,
         season=expected_season or season, existing=existing,
         reference=reference, aliases=aliases)
-    reasons.extend(verdict.get("reasons") or [])
+    _verdict_reasons = verdict.get("reasons") or []
+    if reasons:
+        # Lane 6058: a stated string or alias figure judged
+        # above quarantines. The validator closure on the
+        # nulled candidate must not ride beside it.
+        _verdict_reasons = [
+            r for r in _verdict_reasons
+            if not str(r).startswith("explicit_unavailable")]
+    reasons.extend(_verdict_reasons)
     if verdict.get("status") == "not_needed_existing" and not reasons:
         return None, ["not_needed_existing"]
     if reasons or verdict.get("status") != "accepted":
