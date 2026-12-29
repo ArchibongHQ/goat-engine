@@ -41,6 +41,34 @@ def _load_json(path):
         return json.load(f)
 
 
+
+def _write_ready_gate(out_dir):
+    """Zero-fixture named empty-pack provenance gate record."""
+    provenance = {
+        "basis": "empty_pack_provenance_zero_acquired_fixtures",
+        "proven_empty": True, "board_date": "2026-12-02",
+        "generation_id": "gen1", "fixture_count": 0,
+        "total_queries": 0, "task_count": 0}
+    census = {
+        "board_date": "2026-12-02", "generation_id": "gen1",
+        "queried": 0, "consumed": 0, "unavailable": 0,
+        "expired": 0, "pending": 0, "stop_reason": None,
+        "structured_present": [],
+        "acquired_fixture_count": 0,
+        "acquired_fixture_coverage": dict(provenance),
+        "empty_pack_provenance": dict(provenance)}
+    with open(os.path.join(
+            out_dir, "aimode_enrichment_census.json"), "w") as h:
+        json.dump(census, h)
+    with open(os.path.join(out_dir, "aimode_owner_job.json"),
+              "w") as h:
+        json.dump({"board_date": "2026-12-02",
+                   "generation_id": "gen1", "tasks": []}, h)
+    with open(os.path.join(out_dir, "aimode_owner_answers.json"),
+              "w") as h:
+        json.dump({}, h)
+
+
 require_fixture_or_skip("live_files")
 
 ss = _load("story_selector_ne2", os.path.join(PARENT, "story_selector.py"))
@@ -328,6 +356,7 @@ class TestOutcomeMapping(unittest.TestCase):
 
 class TestRunBoard(unittest.TestCase):
     def run_board(self, mode, out):
+        _write_ready_gate(out)
         events, fds, l5s, enrs = three_events()
         return ss.run_board(events, fd_by_id=fds, last5_by_id=l5s,
                             enrichment_by_id=enrs, out_dir=out,
@@ -397,6 +426,7 @@ class TestRunBoard(unittest.TestCase):
         # The old entry point still forces shadow even with a live config.
         events, fds, l5s, enrs = three_events()
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_shadow_board(
                 events, fd_by_id=fds, last5_by_id=l5s,
                 enrichment_by_id=enrs, out_dir=d, run_date="2026-12-02")
@@ -408,6 +438,7 @@ class TestRunBoard(unittest.TestCase):
     def test_bad_explicit_mode_fails_closed(self):
         events, fds, l5s, enrs = three_events()
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_board(events, fd_by_id=fds, last5_by_id=l5s,
                                enrichment_by_id=enrs, out_dir=d,
                                run_date="2026-12-02", mode="bogus",

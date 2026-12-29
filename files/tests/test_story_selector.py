@@ -36,6 +36,34 @@ ss = _load("story_selector", os.path.join(PARENT, "story_selector.py"))
 sv = _load("story_validator", os.path.join(PARENT, "story_validator.py"))
 
 
+
+def _write_ready_gate(out_dir):
+    """Zero-fixture named empty-pack provenance gate record."""
+    provenance = {
+        "basis": "empty_pack_provenance_zero_acquired_fixtures",
+        "proven_empty": True, "board_date": "2026-12-02",
+        "generation_id": "gen1", "fixture_count": 0,
+        "total_queries": 0, "task_count": 0}
+    census = {
+        "board_date": "2026-12-02", "generation_id": "gen1",
+        "queried": 0, "consumed": 0, "unavailable": 0,
+        "expired": 0, "pending": 0, "stop_reason": None,
+        "structured_present": [],
+        "acquired_fixture_count": 0,
+        "acquired_fixture_coverage": dict(provenance),
+        "empty_pack_provenance": dict(provenance)}
+    with open(os.path.join(
+            out_dir, "aimode_enrichment_census.json"), "w") as h:
+        json.dump(census, h)
+    with open(os.path.join(out_dir, "aimode_owner_job.json"),
+              "w") as h:
+        json.dump({"board_date": "2026-12-02",
+                   "generation_id": "gen1", "tasks": []}, h)
+    with open(os.path.join(out_dir, "aimode_owner_answers.json"),
+              "w") as h:
+        json.dump({}, h)
+
+
 def full_enriched_packet(home_goals=1.6, away_goals=1.1, **over):
     """A FULL enriched packet: every field the live pipeline attaches.
 
@@ -1056,6 +1084,7 @@ class TestShadowHarness(unittest.TestCase):
             e2["eventId"] = "sr:match:7000%04d" % i
             events.append(e2)
         with tempfile.TemporaryDirectory() as d:
+            _write_ready_gate(d)
             res = ss.run_shadow_board(
                 events, fd_by_id={e["eventId"]: fd_row for e in events},
                 last5_by_id={e["eventId"]: last5 for e in events},
