@@ -1942,6 +1942,14 @@ def _prefer_signed_row_copies(options, verdict):
             for is_key, value in order]
 
 
+_EXACT_CARD_PROBABILITY_FIELDS = (
+    "raw_prob", "confidence", "c_hat", "confidence_calibrated",
+    "ev_value", "raw_edge", "value_edge", "claimed_raw_edge_pts",
+    "implied_prob", "lb_chance", "lb_ev", "lb_basis", "lb_sd",
+    "lb_shrink_weight", "lb_rank_score", "p_win_pct",
+    "p_push_pct", "p_lose_pct")
+
+
 def _assert_exact_signed_odds(built, verdicts):
     """Builder defence: exact legs carry the signed row odds.
 
@@ -1950,6 +1958,16 @@ def _assert_exact_signed_odds(built, verdicts):
     or a contract refill, emits an exact-identity leg at a
     different price, so the mismatch withholds loudly instead
     of shipping two truths for one selection.
+
+    Lane 5996a, 29 Dec 2026: the same final pass binds the
+    probability fields of an exact leg to the gated verdict
+    card, which is the record validator R19 and the release
+    gate reconcile against. Exact completion had stamped legs
+    from the signed Arbiter probability while the gated card
+    carried the coherence probability, so one selection shipped
+    with two probabilities. A Best 40 engine leg is excluded:
+    its probability record is the persisted engine leg, even
+    when its triple matches the signed final.
     """
     finals = {str(v.get("eventId") or ""): v
               for v in _signed_final_rows(verdicts)}
@@ -1957,6 +1975,11 @@ def _assert_exact_signed_odds(built, verdicts):
         verdict = finals.get(str(leg.get("eventId") or ""))
         if verdict is None or not _is_exact_signed_leg(leg, verdict):
             continue
+        sourced = str(leg.get("sourced_from") or "")
+        if not sourced.startswith("best40:"):
+            for field in _EXACT_CARD_PROBABILITY_FIELDS:
+                if verdict.get(field) is not None:
+                    leg[field] = copy.deepcopy(verdict[field])
         signed = _odds_number(verdict.get("odds"))
         carried = _odds_number(leg.get("odds"))
         if signed is not None and carried != signed:
@@ -9462,6 +9485,13 @@ def _exact_leg_refusals(name, cat, leg, verdict, cfg, regen_time):
             reasons.append(reason)
 
     build = (cat or {}).get("build") or {}
+    if build.get("kind") == "best40":
+        # Lane 5996a, 29 Dec 2026: Best 40 categories build only
+        # from their persisted engine pool. Exact completion
+        # filled Oracle only Best 40 with signed finals, most of
+        # them GOAT picks with no Oracle leg at all, so the
+        # category name and the leg probability record split.
+        add("category_shape:best40_engine_pool_only")
     if name in ("overnight", "singles_basket"):
         # Overnight is the carried early record and Singles Basket
         # books separate one-leg codes. Completion never rebuilds
@@ -9645,12 +9675,16 @@ def _exact_final_leg(verdict):
     if probability is None or not 0 < probability < 1:
         return leg
     probability_pct = probability * 100.0
-    stale = any(
-        key in verdict and verdict.get(key) is not None and (
-            plain(verdict.get(key)) is None
-            or abs(plain(verdict.get(key)) - probability_pct) > 1.0)
-        for key in ("confidence", "c_hat", "raw_prob",
-                    "raw_prob_unshrunk"))
+    # Lane 5996a: raw_prob and raw_prob_unshrunk are the
+    # unshrunk claim basis and lawfully differ from the signed
+    # confidence basis. Judging them against the signed
+    # probability restamped coherent cards and split the leg
+    # from the gated verdict. Only a confidence that disagrees
+    # with the signed final marks the Ramtha stale row, where
+    # every field still described the other engine leg.
+    _confidence = plain(verdict.get("confidence"))
+    stale = (_confidence is None
+             or abs(_confidence - probability_pct) > 1.0)
     if not stale:
         return leg
     for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
@@ -10233,6 +10267,9 @@ def _best40_generic_leg(leg, by_event):
         "outcome": leg["outcome"], "odds": float(leg["odds"]),
         "raw_prob": round(float(leg["probability"]) * 100.0, 4),
         "confidence": round(float(leg["probability"]) * 100.0, 4),
+        "c_hat": round(float(leg["probability"]) * 100.0, 4),
+        "confidence_calibrated": round(
+            float(leg["probability"]) * 100.0, 4),
         "engine_origin": leg["engine"],
         "sourced_from": "best40:%s" % leg["engine"],
         "early_pass_done": False,
@@ -11465,6 +11502,13 @@ LEG_FIELDS = (
     # truthful synthetic leg from a missing-audit defect.
     "goal_verifier", "odds_age_hours", "evaluated_not_selected",
     "confidence_basis", "claimed_raw_edge_pts",
+    # Lane 5996a: a Best 40 leg reconciles against its persisted
+    # engine leg record, so engine origin and the engine
+    # probability stamps must survive projection beside
+    # sourced_from, mirroring build_report._LEG_FIELDS.
+    "engine_origin", "goat_probability", "oracle_probability",
+    "agreement_gap", "agreement_stamped", "agreement_strong",
+    "chosen_engine",
 )
 
 

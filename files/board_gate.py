@@ -2474,15 +2474,26 @@ def gate_board_file(verdicts_path, run_dir=None, report_path=None):
     with open(verdicts_path, encoding="utf-8") as f:
         doc = json.load(f)
     verdicts = doc["verdicts"] if isinstance(doc, dict) else doc
-    before = {v.get("eventId"): (v.get("verdict"), v.get("market"),
-                                 v.get("outcome"))
+    # Lane 5996a, 29 Dec 2026: a probability rewrite is a board
+    # change. Coherence normalise resurrects raw_prob_unshrunk
+    # into raw_prob and confidence on Arbiter locked rows, so
+    # identity stayed put while every probability field moved
+    # and slips built before the gate kept the signed numbers.
+    # The caller rebuilds slips only on changed, so the fields
+    # the validator and release gate reconcile must count here.
+    _changed_fields = (
+        "verdict", "market", "specifier", "outcome", "odds",
+        "raw_prob", "confidence", "c_hat", "confidence_calibrated",
+        "ev_value", "raw_edge", "value_edge", "implied_prob",
+        "lb_chance", "lb_ev", "slip_eligible")
+    before = {v.get("eventId"): tuple(v.get(k)
+                                      for k in _changed_fields)
               for v in verdicts if isinstance(v, dict)}
     report = apply_board_gate(verdicts, _load_candidates(run_dir),
                               _load_events(run_dir))
     report["changed"] = any(
-        before.get(v.get("eventId")) != (v.get("verdict"),
-                                         v.get("market"),
-                                         v.get("outcome"))
+        before.get(v.get("eventId")) != tuple(
+            v.get(k) for k in _changed_fields)
         for v in verdicts if isinstance(v, dict))
     report["remaining_violations"] = remaining_violations(verdicts)
     # Line 42/46: normalise pivot and preview fields at this
