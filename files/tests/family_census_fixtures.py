@@ -40,6 +40,7 @@ def context_verdict(event_id, family, row, market="1X2",
     return {
         "eventId": event_id,
         "restored_endpoint_context": {family: dict(row)},
+        "endpoint_family_reads": [family],
         "selection": {"market": market, "outcome": outcome,
                       "final_p": probability},
     }
