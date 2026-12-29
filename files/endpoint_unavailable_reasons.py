@@ -27,13 +27,20 @@ stage. Outputs: endpoint_unavailable_reasons.json in the census
 caller shape, plus endpoint_unavailable_reasons_report.json
 naming counts, every unproven family and fixture with its
 recorded reason, and the sha256 of the events.json bytes read.
-Failure behaviour: missing, unreadable, empty, malformed or
-duplicate-identity events refuse by name, write nothing, and
-clear stale outputs so an earlier run reasons file can never be
-consumed against a later board. No network, no booking, no
-codes, no cron body change: wiring this producer into the saved
-pipeline body, after re-attach and immediately before the census
-step, is a serial slot step with its own gates.
+Failure behaviour: missing, unreadable, empty, malformed,
+duplicate-identity or whitespace-padded-identity events refuse
+by name, write nothing, and clear stale outputs so an earlier
+run reasons file can never be consumed against a later board.
+A padded identity is refused rather than stripped, because
+stripping would silently rewrite the identity the evidence
+carries and could collide two rows under one clean key. A
+recorded reason copied into the report is capped at 512
+characters so one malformed row cannot bloat the report; the
+cap is on the report copy only and never earns a code. No
+network, no booking, no codes, no cron body change: wiring
+this producer into the saved pipeline body, after re-attach and
+immediately before the census step, is a serial slot step with
+its own gates.
 """
 import argparse
 import hashlib
@@ -77,6 +84,21 @@ def _code_for_reason(wrapper, reason):
     return None
 
 
+def _report_reason(recorded):
+    """Return the bounded report copy of one recorded reason.
+
+    Inputs: the recorded reason value from a missing row.
+    Output: the reason text capped at MAX_REASON_CHARS, or the
+    named placeholder when no usable reason was recorded. The
+    cap bounds report size only; coding already refuses any
+    reason longer than the same bound, so truncation can never
+    turn an unproven row into a coded one.
+    """
+    if type(recorded) is str and recorded.strip():
+        return recorded[:MAX_REASON_CHARS]
+    return "missing row with no recorded reason"
+
+
 def derive_unavailable_reasons(events):
     """Derive lawful unavailable codes from recorded event rows.
 
@@ -85,11 +107,14 @@ def derive_unavailable_reasons(events):
     shape, with every family present even when empty, and a
     report dict counting present, coded and unproven rows per
     family and naming every unproven row with its recorded
-    reason. Failure behaviour: a non-list or empty events value,
-    a non-record event, a missing or duplicate event identity
-    raises ValueError naming the defect, because a reasons file
-    derived over the wrong population would excuse fixtures the
-    census never judged.
+    reason, capped at MAX_REASON_CHARS in the report. Failure
+    behaviour: a non-list or empty events value, a non-record
+    event, a missing, duplicate or whitespace-padded event
+    identity raises ValueError naming the defect, because a
+    reasons file derived over the wrong population would excuse
+    fixtures the census never judged, and a padded identity
+    coded under its raw key would never match the clean census
+    lookup.
     """
     if type(events) is not list or not events:
         raise ValueError(
@@ -106,6 +131,10 @@ def derive_unavailable_reasons(events):
             raise ValueError(
                 "unavailable reasons refused: event identity "
                 "missing, no eventId")
+        if event_id != event_id.strip():
+            raise ValueError(
+                "unavailable reasons refused: event identity "
+                "whitespace padded: " + repr(event_id))
         if event_id in seen:
             raise ValueError(
                 "unavailable reasons refused: event identity "
@@ -150,14 +179,11 @@ def derive_unavailable_reasons(events):
                     reasons[family][event_id] = code
                     counts[family]["coded"] += 1
                     continue
-                recorded = row.get("reason")
                 counts[family]["unproven"] += 1
                 unproven.append({
                     "family": family, "eventId": event_id,
-                    "recorded_reason": (
-                        recorded if type(recorded) is str
-                        and recorded.strip()
-                        else "missing row with no recorded reason")})
+                    "recorded_reason": _report_reason(
+                        row.get("reason"))})
                 continue
             counts[family]["unproven"] += 1
             unproven.append({
