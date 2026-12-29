@@ -31,6 +31,9 @@ def _packet():
 
 
 class JudgeAuthorityRegistryTests(unittest.TestCase):
+    def setUp(self):
+        judge._PROOF_SPIN_ROUTED["rows"] = 0
+
     def test_gemini_proof_authority_filled_others_blank(self):
         self.assertEqual(
             judge.AUTHORITY_FIELDS,
@@ -103,7 +106,7 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
                 "kimi_token_pass.authority_fields." + field,
                 problems)
 
-    def test_enabled_claim_with_filled_fields_passes(self):
+    def test_enabled_claim_with_filled_fields_fails_closed(self):
         registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
         row = registry["kimi_token_pass"]
         row["state"] = "live"
@@ -112,11 +115,12 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
         row["authority_scope"] = "proof_spin_only"
         row["max_routed_rows"] = 100
         row["booking_allowed"] = False
-        self.assertEqual(
-            judge.validate_adapter_registry(registry), ())
-        self.assertEqual(
-            judge.missing_authority_fields(
-                "kimi_token_pass", registry), ())
+        problems = judge.validate_adapter_registry(registry)
+        self.assertIn("kimi_token_pass.state", problems)
+        for field in judge.AUTHORITY_FIELDS:
+            self.assertIn(
+                "kimi_token_pass.authority_fields." + field,
+                problems)
 
     def test_filled_fields_without_proof_scope_fail_closed(self):
         for key, widened in (
@@ -185,6 +189,55 @@ class JudgeAuthorityRegistryTests(unittest.TestCase):
         self.assertIn("100 routed rows", str(caught.exception))
         self.assertEqual(len(calls), 100)
         self.assertIs(checker.booking_allowed, False)
+
+
+
+class JudgeBookingCapEnforcementTests(unittest.TestCase):
+    def setUp(self):
+        judge._PROOF_SPIN_ROUTED["rows"] = 0
+
+    def test_forged_gemini_authority_values_named(self):
+        registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
+        registry["gemini_testing"]["authority_fields"] = {
+            field: "recorded" for field in judge.AUTHORITY_FIELDS}
+        problems = judge.validate_adapter_registry(registry)
+        for field in judge.AUTHORITY_FIELDS:
+            self.assertIn(
+                "gemini_testing.authority_fields." + field,
+                problems)
+
+    def test_cap_shared_across_checker_instances(self):
+        calls = []
+        def fake(packet, feedback=None, route=None):
+            calls.append(1)
+            return {"verdict": "A_stands"}
+        first = judge._proof_spin_checker(fake)
+        for _ in range(60):
+            first(_packet())
+        second = judge._proof_spin_checker(fake)
+        for _ in range(40):
+            second(_packet())
+        with self.assertRaises(judge.JudgeUnavailable):
+            second(_packet())
+        self.assertEqual(len(calls), 100)
+
+    def test_booking_authority_forces_result_off(self):
+        checker = judge._proof_spin_checker(
+            lambda packet, feedback=None, route=None: {})
+        result = {"booking_allowed": True, "withheld": False,
+                  "board_verification": {
+                      "ok": True, "booking_allowed": True,
+                      "withheld": False}}
+        self.assertTrue(
+            judge.enforce_booking_authority(result, checker))
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["withheld"], True)
+        self.assertIs(
+            result["board_verification"]["booking_allowed"],
+            False)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "proof_spin_only")
 
 
 if __name__ == "__main__":
