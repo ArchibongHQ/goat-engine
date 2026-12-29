@@ -179,7 +179,7 @@ class TestSkySportsConsumption(unittest.TestCase):
             mod.census([ev], {ev["eventId"]: verdict}))
         self.assertIn(FAMILY, line)
         self.assertIn("offered 1", line)
-        self.assertIn("considered (present) 1", line)
+        self.assertIn("present (not considered) 1", line)
         self.assertIn("selected (affected)", line)
         self.assertIn("booked 0", line)
         self.assertIn("effect:", line)
