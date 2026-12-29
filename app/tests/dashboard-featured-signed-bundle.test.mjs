@@ -248,3 +248,52 @@ test('dashboard service fences hand-made withheld and free boards', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('dashboard unknown entitlement tier serves empty featured by name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dash-unknown-tier-'));
+  try {
+    const db = createLocalDb({ path: join(dir, 'db.json') });
+    db.data.users.push({ id: 'u1', email: 'local@example.invalid',
+      createdAt: NOW.toISOString(), legalVersion: null, settings: {} });
+    db.save();
+    const published = { status: 'published', date: DATE, slips: [],
+      fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0,
+        bookedSlips: 0 },
+      featured12: { slips: [
+        { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+          sportybet_link: 'https://evil.example/ABC123',
+          legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
+      ] } };
+    // Unknown, empty and non-string tiers never throw and never
+    // unlock: free summary, featured empty named unknown_tier at
+    // top level and in reports, no hostile code or link.
+    for (const tier of ['not-a-real-tier', '', 42, null]) {
+      const seen = [];
+      const dashboard = createDashboard({ db,
+        payments: { entitlementFor: () => ({ tier }) },
+        now: () => NOW.getTime(),
+        boardFor: (providerTier) => { seen.push(providerTier); return published; } });
+      const view = dashboard.get('u1');
+      assert.equal(view.subscription.tier, 'free-trial', String(tier));
+      assert.deepEqual(seen, ['free-trial'], String(tier));
+      assert.equal(view.featured12.reason, 'unknown_tier', String(tier));
+      assert.equal(view.reports.featured12.reason, 'unknown_tier', String(tier));
+      assert.ok(view.featured12.slips.every(
+        (x) => x.code === null && x.legs.length === 0), String(tier));
+      const text = JSON.stringify(view.featured12)
+        + JSON.stringify(view.reports.featured12);
+      assert.equal(text.includes('ABC123'), false, String(tier));
+      assert.equal(text.includes('evil.example'), false, String(tier));
+    }
+    // A recognised paid alias resolves to its canonical tier and
+    // keeps paid featured access through the same fence.
+    const aliasDash = createDashboard({ db,
+      payments: { entitlementFor: () => ({ tier: 'Obong Owo' }) },
+      now: () => NOW.getTime(), boardFor: () => published });
+    const aliasView = aliasDash.get('u1');
+    assert.equal(aliasView.subscription.tier, 'obong-owo');
+    assert.notEqual(aliasView.featured12.reason, 'unknown_tier');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
