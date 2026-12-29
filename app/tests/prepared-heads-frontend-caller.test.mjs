@@ -973,6 +973,147 @@ test('neighbouring scope and overwrite forms refuse', () => {
   }
 });
 
+test('computed, alias and static neighbouring forms refuse', () => {
+  const tabCss = 'section{display:none}section.on{display:block}';
+  const tab = '<main><section id="board">'
+    + '<div id="featured12"></div><div id="boardSlips"></div>'
+    + '</section></main>';
+  const toggle = "document.getElementById('board')"
+    + ".classList.add('on');";
+  // A field named static separated by a newline from the next
+  // method is a field, and that method is an instance method:
+  // a class call runs nothing here. A static method on one
+  // line, and one after a static field, still earn it.
+  for (const js of [
+    `class View { static\n show() { ${toggle} } } View.show();`,
+    `class View { static\n async show() { ${toggle} } }`
+      + ' View.show();',
+    `class View { static\n *show() { ${toggle} } } View.show();`,
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js), [], js);
+  }
+  for (const js of [
+    `class View { static show() { ${toggle} } } View.show();`,
+    `class View { static\n static show() { ${toggle} } }`
+      + ' View.show();',
+  ]) {
+    assert.deepEqual(parseRenderedSections(tab, tabCss, js),
+      ['featured12', 'adopted51'], js);
+  }
+
+  const good = "$('featured12').innerHTML = b.featured12.slips.length"
+    + " ? featuredCards(b.featured12)"
+    + " : 'No featured picks today';";
+  assert.equal(featuredRendererBound(
+    `class View { static\n load() { ${good} } } View.load();`),
+  false);
+  assert.equal(featuredRendererBound(
+    `class View { static load() { ${good} } } View.load();`),
+  true);
+
+  const inner = `const view = { inner: { load() { ${good} } } };`;
+  const call = ' view.inner.load();';
+  // A computed, delete or reflective write through a bare
+  // alias, and any segment path after a computed global base,
+  // may replace the method and refuse.
+  for (const js of [
+    inner + ' const v = view.inner; v[key] = () => {};' + call,
+    inner + ' const v = view.inner; delete v[key];' + call,
+    inner + ' const v = view.inner;'
+      + ' Object.assign(v, { load() {} });' + call,
+    inner + " const v = view.inner; Reflect.set(v, 'load',"
+      + ' () => {});' + call,
+    inner + " globalThis[key].inner.load = () => {};" + call,
+    inner + ' globalThis[key].inner = other;' + call,
+    inner + ' delete globalThis[key].inner.load;' + call,
+    inner + ' Object.assign(globalThis[key].inner,'
+      + ' { load() {} });' + call,
+    inner + " window[key].inner.load = () => {};" + call,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  // Parenthesised, computed-source, ternary, identity-call,
+  // destructuring-default, array-destructured and
+  // callback-parameter aliases overwritten before the call
+  // run the replacement, never the proof body.
+  for (const js of [
+    inner + ' const v = (view.inner); v.load = () => {};' + call,
+    inner + ' const v = ((view)); v.inner.load = () => {};'
+      + call,
+    inner + ' const v = view[key]; v.load = () => {};' + call,
+    inner + " const v = view['inner']; v.load = () => {};"
+      + call,
+    inner + ' const v = view[key].inner; v.load = () => {};'
+      + call,
+    inner + ' const v = x ? view.inner : other;'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = x ? other : view.inner;'
+      + ' v.load = () => {};' + call,
+    inner + ' const id = (x) => x; const v = id(view.inner);'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = ((x) => x)(view.inner);'
+      + ' v.load = () => {};' + call,
+    inner + ' const v = wrap(view.inner); v.load = () => {};'
+      + call,
+    inner + ' const { inner: v = {} } = view;'
+      + ' v.load = () => {};' + call,
+    inner + ' const { inner: v = fallback } = view;'
+      + ' v.load = () => {};' + call,
+    inner + ' const { inner = {} } = view;'
+      + ' inner.load = () => {};' + call,
+    inner + ' const [v] = [view.inner]; v.load = () => {};'
+      + call,
+    inner + ' const [, v] = [other, view.inner];'
+      + ' v.load = () => {};' + call,
+    inner + ' const [v = fallback] = [view.inner];'
+      + ' v.load = () => {};' + call,
+    inner + ' const [{ inner: v }] = [view];'
+      + ' v.load = () => {};' + call,
+    inner + ' [view.inner].forEach((v) => {'
+      + ' v.load = () => {}; });' + call,
+    inner + ' [view].forEach(function (v) {'
+      + ' v.inner.load = () => {}; });' + call,
+    inner + ' function cb(v) { v.load = () => {}; }'
+      + ' cb(view.inner);' + call,
+    inner + ' const cb = (v) => { v.load = () => {}; };'
+      + ' cb(view.inner);' + call,
+    inner + ' ((v) => { v.load = () => {}; })(view.inner);'
+      + call,
+    inner + ' register(view.inner, (v) => {'
+      + ' v.load = () => {}; });' + call,
+    inner + ' Promise.resolve(view.inner).then((v) => {'
+      + ' v.load = () => {}; });' + call,
+    inner + ' for (const v of [view.inner]) {'
+      + ' v.load = () => {}; }' + call,
+  ]) {
+    assert.equal(featuredRendererBound(js), false, js);
+  }
+  // The same aliases merely read or plainly rebound, an
+  // unrelated property write, a computed global read and a
+  // plain call still earn it. A declaration and a plain
+  // rebind of a bare alias refuse nothing.
+  for (const js of [
+    inner + call,
+    inner + ' const v = view.inner;' + call,
+    inner + ' const v = view.inner; v = other;' + call,
+    inner + ' const v = view.inner; v.other = 1;' + call,
+    inner + ' const v = (view.inner);' + call,
+    inner + ' const v = (view.inner); v = other;' + call,
+    inner + ' const v = x ? view.inner : other;' + call,
+    inner + ' const id = (x) => x; const v = id(view.inner);'
+      + call,
+    inner + ' const v = view[key]; v = other;' + call,
+    inner + ' const { inner: v = {} } = view;' + call,
+    inner + ' const [v] = [view.inner];' + call,
+    inner + ' [view.inner].forEach((v) => { v.other = 1; });'
+      + call,
+    inner + ' globalThis[key].inner.load();' + call,
+    inner + " other[key].inner.load = () => {};" + call,
+  ]) {
+    assert.equal(featuredRendererBound(js), true, js);
+  }
+});
+
 test('producer exact categories match the board contract', () => {
   assert.deepEqual([...ADOPTED_51_CATEGORIES],
     BOARD_51_DEFS.map((d) => d.category));
