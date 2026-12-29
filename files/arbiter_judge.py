@@ -154,6 +154,31 @@ _JUDGE_AUTHORITY = (
     "deterministic conductor keeps authority; the judge only "
     "fact-checks candidate A against candidate B and never "
     "invents a third pick, swaps a market or books")
+# Structured authority fields, one set per registry row. The
+# values are owed by Peter and stay blank until he supplies
+# them. Code must never invent a value for any of these fields.
+AUTHORITY_FIELDS = (
+    "authorised_by", "authorised_on", "approval_reference")
+PETER_AUTHORITY_GATE = (
+    "Peter gate: authorised_by, authorised_on and "
+    "approval_reference are owed by Peter for every judge "
+    "route. Blank fields are named, never filled in by code, "
+    "and a route outside the known not enabled states refuses "
+    "until Peter supplies the values.")
+# States that may run, or refuse, with blank authority fields.
+# Any other state is an enabled claim and needs complete
+# authority fields, so an unknown state fails closed.
+_NOT_ENABLED_STATES = frozenset((
+    "testing_until_launch", "not_purchased",
+    "registered_connector_required",
+    "not_purchased_or_not_configured", "disabled"))
+
+
+def _blank_authority_fields():
+    """One blank authority field set. Values are Peter owed."""
+    return {field: None for field in AUTHORITY_FIELDS}
+
+
 # Agnostic adapter registry. One row per lawful judge route. State
 # is honest at code level: a route that needs a purchase or a
 # registered connector the operator has not named fails with an
@@ -166,38 +191,107 @@ ADAPTER_REGISTRY = {
         "state": "testing_until_launch",
         "connector_env": "GOAT_JUDGE_GEMINI_CONNECTOR",
         "model_env": "GOAT_JUDGE_GEMINI_MODEL",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "kimi_token_pass": {
         "provider": "kimi_token_pass", "family": "kimi",
         "state": "not_purchased",
         "connector_env": None, "model_env": None,
         "intended_model": "Kimi K3.1 Pro",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "claude_connector": {
         "provider": "claude_connector", "family": "anthropic",
         "state": "registered_connector_required",
         "connector_env": "GOAT_JUDGE_CLAUDE_CONNECTOR",
         "model_env": "GOAT_JUDGE_CLAUDE_MODEL",
         "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "vercel_gateway": {
         "provider": "vercel_gateway", "family": None,
         "state": "not_purchased_or_not_configured",
         "connector_env": "GOAT_JUDGE_GATEWAY_CONNECTOR",
         "model_env": "GOAT_JUDGE_GATEWAY_MODEL",
         "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "deterministic": {
         "provider": "deterministic", "family": None,
         "state": "disabled",
         "connector_env": None, "model_env": None,
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "no_model": {
         "provider": "deterministic", "family": None,
         "state": "disabled",
         "connector_env": None, "model_env": None,
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
 }
+
+
+def missing_authority_fields(route, registry=None):
+    """Name the blank authority fields for one route.
+
+    An unknown route, a malformed row, or a missing field names
+    every field it cannot prove. Blank means None or a string
+    with no visible characters.
+    """
+    registry = ADAPTER_REGISTRY if registry is None else registry
+    row = registry.get(route) if isinstance(registry, dict) else None
+    fields = row.get("authority_fields") if isinstance(row, dict) \
+        else None
+    if not isinstance(fields, dict):
+        return AUTHORITY_FIELDS
+    return tuple(
+        field for field in AUTHORITY_FIELDS
+        if not isinstance(fields.get(field), str)
+        or not fields[field].strip())
+
+
+def validate_adapter_registry(registry=None):
+    """Return named registry problems. Empty means valid shape.
+
+    Fail closed: a blank authority sentence, a missing or extra
+    authority field, a missing state, or an enabled claim with
+    blank Peter owed fields each names the exact route and
+    field. Current not enabled states may carry blank fields,
+    which missing_authority_fields names as owed.
+    """
+    registry = ADAPTER_REGISTRY if registry is None else registry
+    if not isinstance(registry, dict) or not registry:
+        return ("adapter_registry",)
+    problems = []
+    for route in sorted(registry, key=str):
+        row = registry[route]
+        if not isinstance(row, dict):
+            problems.append(str(route))
+            continue
+        authority = row.get("authority")
+        if not isinstance(authority, str) or not authority.strip():
+            problems.append(str(route) + ".authority")
+        fields = row.get("authority_fields")
+        if not isinstance(fields, dict):
+            problems.append(str(route) + ".authority_fields")
+        else:
+            for field in AUTHORITY_FIELDS:
+                if field not in fields:
+                    problems.append(
+                        str(route) + ".authority_fields." + field)
+            for field in sorted(fields, key=str):
+                if field not in AUTHORITY_FIELDS:
+                    problems.append(
+                        str(route) + ".authority_fields."
+                        + str(field))
+        state = row.get("state")
+        if not isinstance(state, str) or not state.strip():
+            problems.append(str(route) + ".state")
+        elif state not in _NOT_ENABLED_STATES:
+            for field in missing_authority_fields(route, registry):
+                problems.append(
+                    str(route) + ".authority_fields." + field)
+    return tuple(dict.fromkeys(problems))
 
 
 def _is_deepseek_text(value):
@@ -1204,6 +1298,9 @@ def _sender_checker(sender, provider, route_name, intended_model,
     # by arbiter_core from launch configuration, never copied
     # from this attribute.
     checker.intended_judge_model = intended_model
+    # Named authority registry problems, empty when valid.
+    # default_judge_checker overrides this on refusal.
+    checker.authority_problems = ()
     return checker
 
 
@@ -1352,9 +1449,9 @@ def make_judge_checker(transport=None, router=None, sender=None,
     return _trinity_checker(transport=transport, router=router)
 
 
-def _unavailable_sender(kind):
+def _unavailable_sender(kind, message=None):
     def sender(request):
-        raise JudgeUnavailable(kind)
+        raise JudgeUnavailable(kind, message=message)
     return sender
 
 
@@ -1431,6 +1528,18 @@ def default_judge_checker(environ=None):
     environ = os.environ if environ is None else environ
     route = str(environ.get("GOAT_JUDGE_ROUTE")
                 or "gemini_testing").strip()
+    problems = validate_adapter_registry()
+    if problems:
+        checker = _sender_checker(
+            _unavailable_sender(
+                "judge_route_misconfigured",
+                "judge authority registry invalid: "
+                + ", ".join(problems)),
+            "judge_route_misconfigured",
+            "judge_route_misconfigured",
+            None, max_transport_attempts=1)
+        checker.authority_problems = problems
+        return checker
     if route == "kimi_token_pass":
         return _sender_checker(
             _unavailable_sender("token_pass_not_purchased"),
