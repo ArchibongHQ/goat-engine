@@ -200,7 +200,7 @@ def _finite_weight(value):
         and value >= 0.0
 
 
-def _decision_evidence(verdict, family, event_prov):
+def _decision_evidence(verdict, family, event_prov, named_weight=None):
     """Return (state, moved) from decision contribution evidence rows."""
     if type(verdict) is not dict or event_prov is None:
         return ("none", False)
@@ -223,6 +223,8 @@ def _decision_evidence(verdict, family, event_prov):
         if not _lawful_prob(row.get("source_probability")):
             continue
         if not _finite_weight(row.get("weight")):
+            continue
+        if named_weight is not None and row.get("weight") != named_weight:
             continue
         good = True
         for before_key, after_key in (
@@ -446,7 +448,7 @@ def census_family(family, group, role, named_weight, effect,
                     counts["joined"] += 1
                     if decision:
                         state, moved = _decision_evidence(
-                            verdict, family, _provenance(row))
+                            verdict, family, _provenance(row), named_weight)
                         if state == "consumed":
                             consumed = True
                             stage = "consumed"
@@ -506,7 +508,7 @@ def census_family(family, group, role, named_weight, effect,
                     reason = REASON_ABLATION_NOT_RUN
                     note(reason)
 
-        if not consumed and event_id in unavailable_map \
+        if not consumed and stage in ("absent", "arrived_null") and event_id in unavailable_map \
                 and type(unavailable_by_event) is dict:
             raw_code = unavailable_map.get(event_id)
             code = _text(raw_code, 128)
@@ -579,10 +581,10 @@ def census_family(family, group, role, named_weight, effect,
 
 
 def census_line(result):
-    """One plain line naming offered, considered, selected and booked."""
+    """One plain line naming eligible, present, consumed, affected, booked."""
     counts = result.get("counts") or {}
     line = (
-        "Endpoint family census %s: offered %d, considered (present) %d, "
+        "Endpoint family census %s: offered %d, present (not considered) %d, "
         "arrived %d, joined %d, consumed %d, selected (affected) %d, "
         "lawfully unavailable %d, unreconciled %d, booked %d; "
         "effect: %s."
