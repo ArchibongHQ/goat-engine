@@ -11,6 +11,9 @@ request.
 1. Run `scripts/local-ci-gate.sh pr` on a clean tree at the exact
    pull request head commit.
 2. The gate runs weaken-scan against the base branch, writing-scan,
+   the QA-015 skip register truth check
+   (`files/skip_register_truth.py --root .`, step name
+   `skip-register-truth`, fails closed on any register violation),
    the QA gate tests, and the app test, liveproof, lint and
    typecheck suites. One gate runs at a time on the box.
 3. Proof lands in `.qa/local-gate-proof-<short-sha>.json`, bound to
