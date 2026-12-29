@@ -31,6 +31,7 @@ import {
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
+import { adminPreparedHeads } from './prepared-heads-caller.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
@@ -280,6 +281,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/board-runs', minRole: 'viewer', permission: 'board:view' },
   { method: 'GET', path: '/api/home', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/operations/prepared-heads', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
   { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
@@ -2518,6 +2520,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         });
       }
 
+      if (path === '/api/operations/prepared-heads' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
+        // Real caller: admin evidence derives from the audit chain,
+        // board run history, incident queue and step-up window this
+        // server already owns. Other surfaces stay missing by name.
+        return json(res, 200, adminPreparedHeads({
+          auditEntries: state.audit,
+          boardRuns: allBoardRuns(),
+          incidents: allBoardIncidents(),
+          stepUpWindowMs: STEP_UP_WINDOW_MS,
+        }));
+      }
       if (path === '/api/home' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         const audience = url.searchParams.get('audience')
