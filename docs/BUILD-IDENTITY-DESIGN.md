@@ -25,9 +25,17 @@ order, and reports the source by name as `buildSource`:
    binds, because any caller or deploy step can assert it.
 5. `none`: honest `local-unversioned`.
 
-A present but invalid manifest reports
-`artefact-manifest-invalid` and fails closed. It never falls
-through to a weaker source that would mask a stale manifest.
+A present but invalid or unreadable manifest reports
+`artefact-manifest-invalid` and fails closed. Only a manifest
+that is not there at all falls through. It never falls through
+to a weaker source that would mask a stale manifest.
+
+A caller-supplied identity root is a test seam. It reports a
+seam-named source, such as `artefact-manifest-seam` or
+`checkout-clean-seam`, and never binds, because the caller chose
+the folder and could have fabricated its contents. A fabricated
+manifest plus a matching expected commit therefore stays missing
+by name through the backend caller.
 
 Binding needs two independent sides. The server reports the
 artefact identity. The closeout supplies the expected commit from
@@ -65,6 +73,8 @@ with its own manifest, never edit a manifest in place.
 - The producer shape remains assertable in isolation. Only the
   caller path, which observes the real server, is proof.
 - `buildIdentityRoot` is a test seam on each server and on the
-  backend caller. A real closeout must never set it.
+  backend caller. Setting it can no longer earn bound proof, but
+  a real closeout should still never set it, because the seam
+  identity is diagnostic only and api_health stays missing.
 - Clerk production auth and the Windows fsync durability limit
   are unchanged vendor and platform gates.

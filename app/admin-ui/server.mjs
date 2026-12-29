@@ -1118,8 +1118,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       + 'the placeholder first run setup panel is unreachable deployed');
   }
   // Identity comes from the running artefact, never the caller.
-  // buildIdentityRoot is a test seam only; closeout never sets it.
-  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot } : {}) });
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
   const buildId = buildIdentity.buildId;
 
   const json = (res, code, body) => {

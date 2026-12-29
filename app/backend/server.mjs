@@ -23,8 +23,9 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined } =
   // development is unchanged.
   if (env.NODE_ENV === 'production') throw new Error('backend: auth is not wired, refusing to start in production');
   // Identity comes from the running artefact, never the caller.
-  // buildIdentityRoot is a test seam only; closeout never sets it.
-  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot } : {}) });
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
   const buildId = buildIdentity.buildId;
   return createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
