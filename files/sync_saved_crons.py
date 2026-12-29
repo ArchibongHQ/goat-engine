@@ -10,10 +10,13 @@ Repo-only and saved-only bodies are refused (restoring or
 retiring either side needs a fresh decision, see
 crons/RECONCILIATION.md), as are name, id and schedule mismatches
 and unparseable frontmatter. The one exception is an exact,
-unexpired reconciliation allowlist entry with a named owner,
-reason, review date and expected enabled state; repo-only history
-is accepted only while disabled. Expired, unlisted, malformed,
-duplicate or enabled-state-mismatched entries refuse as before.
+unexpired reconciliation allowlist entry bound to the job id,
+canonical schedule and expected enabled state, with a named
+owner, reason and review date; repo-only history is accepted
+only while disabled. Expired, unlisted, malformed, duplicate-key
+or identity-mismatched entries refuse as before, as does any
+frontmatter with a duplicated top-level or schedule key, and any
+repo and saved pair whose enabled states differ.
 Flat and nested schedule frontmatter canonicalise to the same key
 only when kind, time, timezone, interval and anchor all match.
 The main pipeline body must carry
@@ -65,6 +68,38 @@ def _field(frontmatter, name):
         if line.startswith(name + ":"):
             return line.split(":", 1)[1].strip()
     return None
+
+
+def _duplicate_keys(frontmatter):
+    """Duplicated top-level or nested schedule keys, sorted.
+
+    YAML readers disagree on duplicate keys (first wins here,
+    last wins elsewhere), so a duplicated enabled, id or schedule
+    key can hide the state another reader would act on. Any
+    duplicate refuses; nothing is read first-wins or last-wins.
+    """
+    seen = set()
+    duplicates = set()
+    in_schedule = False
+    for line in (frontmatter or "").splitlines():
+        top = re.match(r"^([A-Za-z0-9_-]+):", line)
+        if top:
+            key = top.group(1)
+            if key in seen:
+                duplicates.add(key)
+            seen.add(key)
+            in_schedule = key == "schedule"
+            continue
+        if in_schedule:
+            nested = re.match(r"^\s+([A-Za-z0-9_-]+):", line)
+            if nested:
+                key = "schedule." + nested.group(1)
+                if key in seen:
+                    duplicates.add(key)
+                seen.add(key)
+            elif line.strip():
+                in_schedule = False
+    return sorted(duplicates)
 
 
 def _normalise_time(value):
@@ -150,13 +185,24 @@ ALLOWLIST_START = "<!-- cron-sync-allowlist:start -->"
 ALLOWLIST_END = "<!-- cron-sync-allowlist:end -->"
 
 
+ALLOWLIST_KEYS = ("enabled", "id", "schedule", "owner",
+                  "review", "reason")
+MALFORMED_ALLOWLIST = ("__malformed__", "")
+
+
 def _allowlist(repo_crons):
     """Exact reconciliation allowlist entries, fail closed.
 
     Each entry line is: kind | section/name.md | enabled=true or
-    false | owner=name | review=YYYY-MM-DD | reason=text. A
-    malformed or duplicate entry is stored as None and can never
-    accept drift.
+    false | id=job-id | schedule=canonical;semicolon;joined |
+    owner=name | review=YYYY-MM-DD | reason=text, with exactly
+    those keys once each. The schedule is the canonical schedule
+    key with semicolons standing in for its pipe separators, so
+    an entry binds the job identity and timing, not just the
+    filename. A malformed line, a duplicated key inside an
+    entry, or a duplicated entry voids that entry; a malformed
+    line whose entry cannot be identified voids the whole
+    allowlist. Nothing malformed is silently skipped.
     """
     path = os.path.join(repo_crons, "RECONCILIATION.md")
     try:
@@ -169,36 +215,56 @@ def _allowlist(repo_crons):
     if start < 0 or end <= start:
         return {}
     entries = {}
-    for line in text[start:end].splitlines():
-        line = line.strip()
-        if not line.startswith("- "):
+    for raw in text[start:end].splitlines():
+        line = raw.strip()
+        if not line or line == ALLOWLIST_START:
             continue
-        fields = [part.strip() for part in line[2:].split("|")]
-        if len(fields) < 6:
-            continue
-        kind, rel_path = fields[0], fields[1]
-        key = (kind, rel_path)
+        fields = ([part.strip() for part in line[2:].split("|")]
+                  if line.startswith("- ") else [])
+        key = (tuple(fields[:2]) if len(fields) >= 2
+               and fields[0] in ("saved-only", "repo-only")
+               else MALFORMED_ALLOWLIST)
         values = {}
+        malformed = len(fields) != 2 + len(ALLOWLIST_KEYS)
         for field in fields[2:]:
-            if "=" in field:
-                name, value = field.split("=", 1)
-                values[name.strip()] = value.strip()
+            if "=" not in field:
+                malformed = True
+                continue
+            name, value = field.split("=", 1)
+            name, value = name.strip(), value.strip()
+            if name in values or name not in ALLOWLIST_KEYS \
+                    or not value:
+                malformed = True
+            values[name] = value
+        kind, rel_path = key
         section = rel_path.split("/", 1)[0]
         try:
             review = datetime.date.fromisoformat(values["review"])
         except (KeyError, ValueError):
             review = None
+        schedule = values.get("schedule", "").replace(";", "|")
+        schedule_parts = schedule.split("|") if schedule else []
+        schedule_keys = [part.split("=", 1)[0]
+                         for part in schedule_parts
+                         if "=" in part]
         valid = (
-            kind in ("saved-only", "repo-only")
+            not malformed
+            and kind in ("saved-only", "repo-only")
             and section in SECTIONS
             and rel_path.endswith(".md")
             and values.get("enabled") in ("true", "false")
+            and bool(values.get("id"))
+            and len(schedule_keys) == len(schedule_parts)
+            and len(set(schedule_keys)) == len(schedule_keys)
+            and "kind" in schedule_keys
             and bool(values.get("owner"))
             and bool(values.get("reason"))
             and review is not None)
         entry = None
         if valid:
             entry = {"enabled": values["enabled"],
+                     "id": values["id"],
+                     "schedule": schedule,
                      "owner": values["owner"],
                      "reason": values["reason"],
                      "review": review}
@@ -206,8 +272,12 @@ def _allowlist(repo_crons):
     return entries
 
 
-def _allowlist_accepts(row, kind, enabled, entries, today):
-    """True only for exact, unexpired, enabled-state-safe drift."""
+def _allowlist_accepts(row, kind, enabled, entries, today,
+                       job_id=None, schedule=None):
+    """True only for exact, unexpired, identity-bound drift."""
+    if MALFORMED_ALLOWLIST in entries:
+        row["allowlist_malformed"] = True
+        return False
     entry = entries.get((kind, "%s/%s" % (row["section"],
                                            row["name"])))
     if not entry:
@@ -220,6 +290,12 @@ def _allowlist_accepts(row, kind, enabled, entries, today):
         return False
     if enabled != entry["enabled"]:
         row["allowlist_enabled_mismatch"] = True
+        return False
+    if job_id != entry["id"]:
+        row["allowlist_id_mismatch"] = True
+        return False
+    if schedule != entry["schedule"]:
+        row["allowlist_schedule_mismatch"] = True
         return False
     if kind == "repo-only" and enabled != "false":
         row["allowlist_enabled_mismatch"] = True
@@ -307,19 +383,25 @@ def plan_sync(repo_crons, saved_crons, today=None):
             if repo_body is not None:
                 row["repo_body_sha256"] = _sha(repo_body)
                 row["repo_enabled"] = _field(repo_fm, "enabled")
+                row["repo_id"] = _field(repo_fm, "id")
                 row["repo_schedule"] = _schedule_key(repo_fm)
+                row["repo_duplicate_keys"] = _duplicate_keys(
+                    repo_fm)
                 row["missing_required_steps"] = missing_required_steps(
                     name, repo_body)
                 row["required_step_order_errors"] = \
                     required_step_order_errors(name, repo_body)
             if repo_body is None:
                 row["action"] = "refuse-unparseable-repo"
+            elif row["repo_duplicate_keys"]:
+                row["action"] = "refuse-duplicate-frontmatter-repo"
             elif not os.path.isfile(saved_path):
                 row["action"] = (
                     "accepted-repo-only"
                     if _allowlist_accepts(
                         row, "repo-only", row.get("repo_enabled"),
-                        entries, today)
+                        entries, today, row.get("repo_id"),
+                        row.get("repo_schedule"))
                     else "refuse-repo-only")
             else:
                 with open(saved_path, encoding="utf-8") as fh:
@@ -327,15 +409,29 @@ def plan_sync(repo_crons, saved_crons, today=None):
                 if saved_body is not None:
                     row["saved_body_sha256"] = _sha(saved_body)
                     row["saved_enabled"] = _field(saved_fm, "enabled")
+                    row["saved_id"] = _field(saved_fm, "id")
                     row["saved_schedule"] = _schedule_key(saved_fm)
+                    row["saved_duplicate_keys"] = _duplicate_keys(
+                        saved_fm)
                     row["saved_missing_required_steps"] = \
                         missing_required_steps(name, saved_body)
                 if saved_body is None:
                     row["action"] = "refuse-unparseable-saved"
+                elif row["saved_duplicate_keys"]:
+                    row["action"] = \
+                        "refuse-duplicate-frontmatter-saved"
                 elif _identity_mismatch(repo_fm, saved_fm):
                     row["action"] = "refuse-name-mismatch"
                     row["mismatch_field"] = _identity_mismatch(
                         repo_fm, saved_fm)
+                elif row.get("repo_enabled") != row.get(
+                        "saved_enabled"):
+                    # Body sync preserves live frontmatter, so a
+                    # differing enabled state would otherwise hide
+                    # a live enabled job behind a disabled repo
+                    # record, or the reverse. Refuse until the
+                    # repo record matches the live state.
+                    row["action"] = "refuse-enabled-mismatch"
                 elif _schedule_key(repo_fm) != _schedule_key(saved_fm):
                     row["action"] = "refuse-schedule-mismatch"
                 elif row["missing_required_steps"] or row[
@@ -369,10 +465,16 @@ def plan_sync(repo_crons, saved_crons, today=None):
             if saved_body is not None:
                 row["saved_body_sha256"] = _sha(saved_body)
                 row["saved_enabled"] = _field(saved_fm, "enabled")
+                row["saved_id"] = _field(saved_fm, "id")
                 row["saved_schedule"] = _schedule_key(saved_fm)
-                if _allowlist_accepts(
-                        row, "saved-only",
-                        row.get("saved_enabled"), entries, today):
+                row["saved_duplicate_keys"] = _duplicate_keys(
+                    saved_fm)
+                if not row["saved_duplicate_keys"] and \
+                        _allowlist_accepts(
+                            row, "saved-only",
+                            row.get("saved_enabled"), entries,
+                            today, row.get("saved_id"),
+                            row.get("saved_schedule")):
                     row["action"] = "accepted-saved-only"
             plan.append(row)
     return plan

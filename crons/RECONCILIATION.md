@@ -251,24 +251,28 @@ to confirm it dead or restore it deliberately. Calibration
 dashboard refresh is no longer repo-only in the 29 Dec dry-run.
 
 The machine-read allowlist below is the only accepted drift.
-Each entry names the exact file, expected enabled state, owner,
-review date and reason. An expired entry, an unlisted file, a
-duplicate or malformed entry, or an enabled-state change returns
-to refusal. Repo-only entries accept only while disabled. No
+Each entry names the exact file, expected enabled state, job id,
+canonical schedule (semicolons stand in for the schedule key
+pipe separators), owner, review date and reason, each key once.
+An expired entry, an unlisted file, a duplicate or malformed
+entry or key, or an enabled, id or schedule change returns to
+refusal. Repo-only entries accept only while disabled. A repo
+and saved pair whose enabled states differ also refuses, so a
+live enabled job cannot hide behind a disabled repo record. No
 live job is edited, deleted, enabled, disabled or rescheduled by
 this record; disabled saved-only jobs still need one-by-one
 retire-or-record decisions before their review date.
 
 <!-- cron-sync-allowlist:start -->
-- saved-only | minutely/deepseek-goat-impl-progress-15min__interval@15m.md | enabled=true | owner=coordinator | review=2027-01-12 | reason=chat-bound coordinator progress job, retire when the DeepSeek queue closes
-- saved-only | minutely/goat-daily-ops-closeout-watch__interval@15m.md | enabled=true | owner=coordinator | review=2027-01-12 | reason=chat-bound operations closeout watch, keep live and review with the coordinator queue
-- saved-only | daily/apwin-xg-shadow-daily-coverage__daily@08:00:00.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only shadow job pending retire-or-record decision
-- saved-only | daily/oracle-audit-agent-daily__daily@15:00:00.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only audit job pending retire-or-record decision
-- saved-only | minutely/goat-ai-progress-5min__interval@5m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only progress job pending retire-or-record decision
-- saved-only | minutely/goat-backfill-resume-after-loader__interval@30m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled saved-only backfill job pending retire-or-record decision
-- saved-only | minutely/goat-today-board-2026-12-21__interval@5m.md | enabled=false | owner=coordinator | review=2027-01-12 | reason=disabled date-named saved-only job pending retire-or-record decision
-- repo-only | daily/goat-feeling-lucky__daily@06:30:00.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history superseded by the live 30-minute Feeling Lucky job
-- repo-only | minutely/goat-30min-status-updates__interval@30m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
-- repo-only | minutely/goat-pipeline-watchdog__interval@30m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
-- repo-only | minutely/goat-temp-guard__interval@5m.md | enabled=false | owner=coordinator | review=2027-03-29 | reason=disabled history with no live counterpart pending confirm-dead or restore decision
+- saved-only | minutely/deepseek-goat-impl-progress-15min__interval@15m.md | enabled=true | id=deepseek-goat-impl-progress-15min | schedule=at=2026-12-19T15:51:42;every=15m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=chat-bound coordinator progress job, retire when the DeepSeek queue closes
+- saved-only | minutely/goat-daily-ops-closeout-watch__interval@15m.md | enabled=true | id=goat-daily-ops-closeout-watch | schedule=at=2026-12-22T19:06:42;every=15m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=chat-bound operations closeout watch, keep live and review with the coordinator queue
+- saved-only | daily/apwin-xg-shadow-daily-coverage__daily@08:00:00.md | enabled=false | id=apwin-xg-shadow-daily-coverage | schedule=kind=daily;time=08:00:00;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=disabled saved-only shadow job pending retire-or-record decision
+- saved-only | daily/oracle-audit-agent-daily__daily@15:00:00.md | enabled=false | id=oracle-audit-agent-daily | schedule=kind=daily;time=15:00:00;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=disabled saved-only audit job pending retire-or-record decision
+- saved-only | minutely/goat-ai-progress-5min__interval@5m.md | enabled=false | id=goat-ai-progress-5min | schedule=at=2026-12-12T21:47:40;every=5m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=disabled saved-only progress job pending retire-or-record decision
+- saved-only | minutely/goat-backfill-resume-after-loader__interval@30m.md | enabled=false | id=goat-backfill-resume-after-loader | schedule=at=2026-12-17T09:04:58;every=30m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=disabled saved-only backfill job pending retire-or-record decision
+- saved-only | minutely/goat-today-board-2026-12-21__interval@5m.md | enabled=false | id=goat-today-board-2026-12-21 | schedule=at=2026-12-21T09:37:40;every=5m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-01-12 | reason=disabled date-named saved-only job pending retire-or-record decision
+- repo-only | daily/goat-feeling-lucky__daily@06:30:00.md | enabled=false | id=goat-feeling-lucky | schedule=kind=daily;time=06:30:00;timezone=Africa/Lagos | owner=coordinator | review=2027-03-29 | reason=disabled history superseded by the live 30-minute Feeling Lucky job
+- repo-only | minutely/goat-30min-status-updates__interval@30m.md | enabled=false | id=goat-30min-status-updates | schedule=at=2026-12-05T23:04:58;every=30m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
+- repo-only | minutely/goat-pipeline-watchdog__interval@30m.md | enabled=false | id=goat-pipeline-watchdog | schedule=at=2026-12-06T02:00:00;every=30m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-03-29 | reason=disabled history kept not live
+- repo-only | minutely/goat-temp-guard__interval@5m.md | enabled=false | id=goat-temp-guard | schedule=every=5m;kind=interval;timezone=Africa/Lagos | owner=coordinator | review=2027-03-29 | reason=disabled history with no live counterpart pending confirm-dead or restore decision
 <!-- cron-sync-allowlist:end -->
