@@ -12,7 +12,7 @@
 // artefacts bound to an independently
 // supplied generation; an asserted summary record fails closed.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,6 +95,21 @@ function pipelineSource(artefacts, nowMs) {
   };
 }
 
+// Roots the operator record must live outside. The app artefact
+// tree always counts. Its parent counts too when that parent is
+// a checkout root, marked by a .git entry, because a record
+// committed at the repository root would otherwise let the tree
+// being proved supply its own expectation. When only the app
+// artefact is deployed, the parent is a plain filesystem folder
+// with no .git entry and stays allowed, so a record beside the
+// deployed artefact is not refused for its address alone.
+function expectationForbiddenRoots() {
+  const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const repoRoot = join(appDir, '..');
+  return existsSync(join(repoRoot, '.git'))
+    ? [repoRoot, appDir] : [appDir];
+}
+
 // Resolve the expected commit and its source. Production wiring
 // supplies only an operator record path; the reader has no env,
 // checkout, manifest, or default fallback. A direct expectedBuildId
@@ -121,10 +136,9 @@ function resolveExpectation({
   if (hasRecordPath) {
     const record = readExpectedBuildRecord({
       recordPath: expectedBuildRecordPath,
-      // The record must live outside the running artefact tree.
-      forbiddenRoots: [
-        join(dirname(fileURLToPath(import.meta.url)), '..'),
-      ],
+      // The record must live outside the running artefact tree,
+      // and outside the repository tree when this is a checkout.
+      forbiddenRoots: expectationForbiddenRoots(),
       nowMs,
     });
     return {

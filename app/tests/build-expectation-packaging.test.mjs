@@ -8,7 +8,8 @@ import {
   symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   readExpectedBuildRecord,
 } from '../build-expectation.mjs';
@@ -132,6 +133,38 @@ test('backend caller names record expectation and refuses conflicts',
     assert.equal(direct.evidence.api_health, false);
   });
 
+test('backend caller refuses a record at the repository root',
+  async (t) => {
+    // A record outside app/ but inside the checkout tree must not
+    // supply the expectation: committed there, it would leave the
+    // tree clean and bind the artefact to its own record.
+    const repoRoot = join(
+      dirname(fileURLToPath(import.meta.url)), '..', '..');
+    if (!existsSync(join(repoRoot, '.git'))) {
+      t.skip('not running inside a checkout tree');
+      return;
+    }
+    const recordPath = join(
+      repoRoot, `.expected-build-test-${process.pid}.json`);
+    t.after(() => rmSync(recordPath, { force: true }));
+    writeFileSync(recordPath, JSON.stringify({
+      kind: 'expected-build',
+      expected_commit: OTHER,
+      recorded_at: '2026-12-29T17:00:00Z',
+      recorded_by: 'merge coordinator',
+      source_ref: 'origin/main merge record',
+    }));
+    const result = await backendPreparedHeads({
+      now, expectedBuildRecordPath: recordPath,
+    });
+    assert.equal(result.expected_build_id, null);
+    assert.equal(result.expected_build_source, null);
+    assert.equal(result.expected_build_record_reason,
+      'expected-build-record-inside-artefact');
+    assert.equal(result.build_binding, 'missing');
+    assert.equal(result.evidence.api_health, false);
+  });
+
 test('producer requires operator-record expectation source', () => {
   const source = (expectedBuildSource) => ({
     health: {
@@ -173,10 +206,12 @@ function packagingDirs(t) {
   return { root, appDir, manifest: join(appDir, 'build-identity.json') };
 }
 
-const gitClean = (head = COMMIT, status = '') => (cmd, args) => {
-  assert.equal(cmd, 'git');
-  return args[0] === 'rev-parse' ? `${head}\n` : status;
-};
+const gitClean = (head = COMMIT, status = '', listing = 'H app/server.mjs\0') =>
+  (cmd, args) => {
+    assert.equal(cmd, 'git');
+    if (args[0] === 'rev-parse') return `${head}\n`;
+    return args[0] === 'ls-files' ? listing : status;
+  };
 
 test('packaging writes manifest only for clean recorded commit', (t) => {
   const { root, appDir, manifest } = packagingDirs(t);
@@ -225,6 +260,29 @@ test('packaging refusals leave no usable stale manifest', (t) => {
   });
   assert.equal(invalid.reason, 'expected-build-record-missing');
   assert.equal(existsSync(manifest), false);
+});
+
+test('packaging refuses hidden index flags status cannot see', (t) => {
+  // Status is empty in both shapes: skip-worktree and
+  // assume-unchanged hide the tracked change from status, so the
+  // ls-files listing is the only place the refusal can come from.
+  const recordPath = recordFile(t);
+  for (const [listing, reason] of [
+    ['H app/server.mjs\0S files/golden.json\0',
+      'build-identity-checkout-skip-worktree'],
+    ['h app/server.mjs\0',
+      'build-identity-checkout-assume-unchanged'],
+  ]) {
+    const { root, appDir, manifest } = packagingDirs(t);
+    writeFileSync(manifest, JSON.stringify({ commit: OTHER }));
+    const result = writeBuildIdentityManifest({
+      recordPath, appDir, repoRoot: root, nowMs: NOW,
+      exec: gitClean(COMMIT, '', listing),
+    });
+    assert.equal(result.ok, false, reason);
+    assert.equal(result.reason, reason);
+    assert.equal(existsSync(manifest), false, reason);
+  }
 });
 
 test('packaging unlinks a manifest symlink without following it', (t) => {

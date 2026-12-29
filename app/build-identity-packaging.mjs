@@ -16,6 +16,7 @@ import {
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readExpectedBuildRecord } from './build-expectation.mjs';
+import { hiddenIndexFlag } from './build-identity.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -55,8 +56,10 @@ function clearPreviousManifest(manifestPath) {
 // Verify the source tree being packaged. Inputs: the repository
 // root, the operator-record commit, and a git executor seam for
 // tests. Output: null when the head matches and the tree is clean,
-// otherwise the named refusal. The manifest itself is gitignored,
-// so removing or writing it does not dirty the tree.
+// otherwise the named refusal. Clean means status empty and no
+// hidden index flag, because skip-worktree and assume-unchanged
+// hide tracked changes from status. The manifest itself is
+// gitignored, so removing or writing it does not dirty the tree.
 function verifyCleanCheckout(repoRoot, expectedCommit, exec) {
   let head;
   try {
@@ -78,8 +81,15 @@ function verifyCleanCheckout(repoRoot, expectedCommit, exec) {
   } catch {
     return 'build-identity-checkout-unavailable';
   }
-  return status.trim() === ''
-    ? null : 'build-identity-checkout-dirty';
+  if (status.trim() !== '') return 'build-identity-checkout-dirty';
+  let hidden;
+  try {
+    hidden = hiddenIndexFlag(exec, repoRoot);
+  } catch {
+    return 'build-identity-checkout-unavailable';
+  }
+  return hidden
+    ? `build-identity-checkout-${hidden}` : null;
 }
 
 // Write the manifest atomically in the app directory. The temporary
