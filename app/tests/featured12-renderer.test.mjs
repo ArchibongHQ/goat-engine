@@ -12,7 +12,7 @@ import {
   boardForTier, cleanFeatured12,
 } from '../public-app/board-feed.mjs';
 import { parseFeaturedRenderer } from
-  '../public-app/prepared-heads-frontend-caller.mjs';
+  '../public-app/prepared-heads-featured-caller.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
