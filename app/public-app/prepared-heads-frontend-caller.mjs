@@ -793,6 +793,59 @@ function methodOwner(code, matchIndex) {
   return ownerAtBrace(enclosingBrace(matchIndex), 0);
 }
 
+// Every compound assignment operator, longest first where one
+// spelling prefixes another, so no spelling of reassignment
+// slips past an untie or an overwrite check.
+const COMPOUND_OPS = '(?:\\*\\*=|>>>=|<<=|>>=|\\|\\|=|&&=|\\?\\?='
+  + '|\\+=|-=|\\*=|\\/=|%=|&=|\\|=|\\^=)';
+
+// Whether masked text binds one name by destructuring, at any
+// nesting depth: the name sits inside an object or array
+// pattern whose closing bracket is followed by an assignment
+// or by a loop of or in. A name read inside a block, an object
+// literal or an index expression binds nothing and returns
+// false, because no assignment follows its bracket. A name
+// that is only a field, a default value or an index inside a
+// real pattern still returns true: that reading is wrong in
+// the safe direction, refusing proof rather than earning it.
+function destructuringAssigns(text, name) {
+  const esc = name.replace(/\$/g, '\\$');
+  const stack = [];
+  let scanned = 0;
+  for (const match of String(text).matchAll(
+    new RegExp(`\\b${esc}\\b`, 'g'))) {
+    while (scanned < match.index) {
+      if (text[scanned] === '{' || text[scanned] === '[') {
+        stack.push({ open: text[scanned], at: scanned });
+      } else if (text[scanned] === '}' || text[scanned] === ']') {
+        const want = text[scanned] === '}' ? '{' : '[';
+        if (stack.length && stack[stack.length - 1].open === want) {
+          stack.pop();
+        }
+      }
+      scanned += 1;
+    }
+    if (/[\w$.]/.test(text[match.index - 1] || '')) continue;
+    for (const entry of stack) {
+      const close = entry.open === '{' ? '}' : ']';
+      let depth = 0;
+      let end = entry.at;
+      while (end < text.length) {
+        if (text[end] === entry.open) depth += 1;
+        else if (text[end] === close) {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        end += 1;
+      }
+      if (end >= text.length) continue;
+      if (/^\s*\)*\s*(?:=(?![=>])|\b(?:of|in)\b)/
+        .test(text.slice(end + 1))) return true;
+    }
+  }
+  return false;
+}
+
 // Function body ranges in masked code, so assignments can be
 // grouped by the execution scope that contains them. A later
 // assignment in the same scope overwrites an earlier one; an
@@ -800,19 +853,33 @@ function methodOwner(code, matchIndex) {
 // loading skeleton, does not overwrite the board render scope.
 // Each range records how it can be reached: a name it is bound
 // to, whether it is passed inline as a callback, stored on an
-// object, exported, or immediately invoked. Cross-scope
-// execution order among reachable scopes cannot be proven
-// statically and stays a named limit of this proof, but a scope
-// nothing can reach earns no proof at all.
+// object, exported, or immediately invoked. Every spelling of
+// scope records a range, expression-bodied arrows and
+// generator, computed-name, private and string-named methods
+// alike, because a scope with no range would be judged as
+// reachable top-level code and dead code would earn proof. A
+// method whose name is computed, private or a masked string
+// records no name, so nothing can credit it and it fails
+// closed. Cross-scope execution order among reachable scopes
+// cannot be proven statically and stays a named limit of this
+// proof, but a scope nothing can reach earns no proof at all.
 function functionRanges(code) {
   const ranges = [];
+  const params = '\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)';
   const patterns = [
-    /(?:async\s+)?function\s*([A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{/g,
-    /(?:\((?:[^()]|\([^()]*\))*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/g,
     new RegExp(
-      '(?:^|[{,;}])\\s*(?:static\\s+)?(?:async\\s+)?'
-      + '(?:get\\s+|set\\s+)?'
-      + '([A-Za-z_$][\\w$]*)\\s*\\([^()]*\\)\\s*\\{', 'g'),
+      '(?:async\\s+)?function\\s*\\*?\\s*'
+      + `([A-Za-z_$][\\w$]*)?\\s*${params}\\s*\\{`, 'g'),
+    new RegExp(`(?:${params}|[A-Za-z_$][\\w$]*)\\s*=>\\s*\\{`, 'g'),
+    new RegExp(
+      '(?:^|[{,;}])\\s*(?:static\\s+)?'
+      + '(?:(?:async\\s+)?\\*\\s*|async\\s+|(?:get|set)\\s+)?'
+      + '(?:([A-Za-z_$][\\w$]*)|#[A-Za-z_$][\\w$]*'
+      + "|'[^'\\n]*'|\"[^\"\\n]*\"|\\d+(?:\\.\\d+)?"
+      + '|\\[(?:[^\\[\\]]|\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\])*\\])'
+      + `\\s*${params}\\s*\\{`, 'g'),
+    new RegExp(
+      `(?:${params}|[A-Za-z_$][\\w$]*)\\s*=>\\s*(?!\\{)`, 'g'),
   ];
   const keywords = new Set([
     'if', 'for', 'while', 'switch', 'catch', 'with', 'return',
@@ -820,14 +887,42 @@ function functionRanges(code) {
   ]);
   for (const [kind, pattern] of patterns.entries()) {
     for (const match of code.matchAll(pattern)) {
-      if (kind === 2 && keywords.has(match[1])) continue;
+      // A keyword name is a method only inside an object or
+      // class body with a nameable owner. Elsewhere the same
+      // spelling is a control statement, whose block runs with
+      // its containing scope and records no range of its own.
+      const ownerInfo = kind === 2
+        ? methodOwner(code, match.index) : null;
+      if (kind === 2 && keywords.has(match[1]) && !ownerInfo) {
+        continue;
+      }
       const bodyStart = match.index + match[0].length;
-      let depth = 1;
       let end = bodyStart;
-      while (end < code.length && depth > 0) {
-        if (code[end] === '{') depth += 1;
-        else if (code[end] === '}') depth -= 1;
-        end += 1;
+      if (kind === 3) {
+        // An expression body ends at the first top-level
+        // semicolon or comma, or at a closer that belongs to
+        // the enclosing expression. Delimiters inside the
+        // body balance, so a call, an object or a nested
+        // arrow inside it stays inside the range.
+        let depth = 0;
+        while (end < code.length) {
+          const ch = code[end];
+          if ('([{'.includes(ch)) depth += 1;
+          else if (')]}'.includes(ch)) {
+            if (depth === 0) break;
+            depth -= 1;
+          } else if (depth === 0 && (ch === ';' || ch === ',')) {
+            break;
+          }
+          end += 1;
+        }
+      } else {
+        let depth = 1;
+        while (end < code.length && depth > 0) {
+          if (code[end] === '{') depth += 1;
+          else if (code[end] === '}') depth -= 1;
+          end += 1;
+        }
       }
       const before = code.slice(Math.max(0, match.index - 90),
         match.index);
@@ -840,21 +935,47 @@ function functionRanges(code) {
         '[A-Za-z_$][\\w$]*\\s*(?:\\?\\.)?\\.'
         + '\\s*[A-Za-z_$][\\w$]*\\s*=\\s*(?:async\\s*)?$')
         .test(before);
-      const ownerInfo = kind === 2
+      // A class field function is bound to the instance, never
+      // to a plain local of the field name, so a same-name call
+      // must not credit it.
+      const fieldInfo = kind !== 2 && assigned
         ? methodOwner(code, match.index) : null;
+      const boundName = fieldInfo && fieldInfo.classBody
+        ? null : (assigned && assigned[1]) || null;
+      // A named function expression binds its name only inside
+      // itself. Only a declaration binds the name outside, and
+      // only a declaration is hoisted over an earlier write.
+      const declared = kind === 0 && Boolean(match[1])
+        && /(?:^|[;{}])\s*(?:export\s+)?(?:default\s+)?(?:async\s*)?$/
+          .test(before);
       ranges.push({
         start: match.index,
         end,
-        name: match[1] || (assigned && assigned[1]) || null,
+        name: kind === 2
+          ? match[1] || null
+          : declared ? match[1] : boundName,
         method: kind === 2,
         owner: ownerInfo ? ownerInfo.owner : null,
         classBody: Boolean(ownerInfo && ownerInfo.classBody),
+        // A generator body does not run when the generator is
+        // called, only when the iterator is advanced, which
+        // this proof never sees, so it earns nothing.
+        generator: (kind === 0
+          && /^(?:async\s+)?function\s*\*/.test(match[0]))
+          || (kind === 2 && new RegExp(
+            '(?:^|[{,;}])\\s*(?:static\\s+)?(?:async\\s+)?\\*\\s*'
+            + "(?:[A-Za-z_$#\\['\"])").test(match[0])),
+        declared,
         staticMethod: kind === 2
-          && /(?:^|[{,;}])\s*static\s+(?:async\s+)?(?:get\s+|set\s+)?[A-Za-z_$]/
-            .test(match[0]),
+          && new RegExp(
+            '(?:^|[{,;}])\\s*static\\s+'
+            + '(?:async\\s+|get\\s+|set\\s+|\\*\\s*)?'
+            + "(?:[A-Za-z_$#\\['\"])").test(match[0])
+          && !/(?:^|[{,;}])\s*static\s*\(/.test(match[0]),
         accessor: kind === 2
-          && /(?:^|[{,;}])\s*(?:static\s+)?(?:get|set)\s+[A-Za-z_$]/
-            .test(match[0]),
+          && new RegExp(
+            '(?:^|[{,;}])\\s*(?:static\\s+)?(?:get|set)\\s+'
+            + "(?:[A-Za-z_$#\\['\"])").test(match[0]),
         inline: kind !== 2 && /[(,?]\s*(?:async\s*)?$/.test(before),
         stored,
         exported: /(?:^|[;{}])\s*export\s+(?:default\s+)?(?:async\s*)?$/
@@ -886,9 +1007,15 @@ function functionRanges(code) {
 // object it was defined on, or passes that bound path as a
 // callback; a call on an unrelated object with the same method
 // name, and a method whose owner cannot be named, earn
-// nothing. A never-called function is dead: a good assignment
-// inside it earns nothing beside a live scope whose final
-// assignment clears the container.
+// nothing. A reference before the definition in the same
+// scope earns nothing, and neither does a reference after the
+// owner path or the name was reassigned, because that call
+// runs the replacement, not the body carrying the proof. A
+// generator body never earns reachability here, because
+// calling a generator does not run its body. A never-called
+// function is dead: a good assignment inside it earns nothing
+// beside a live scope whose final assignment clears the
+// container.
 function reachableRanges(code, ranges) {
   const containing = (range) => {
     let best = null;
@@ -903,7 +1030,7 @@ function reachableRanges(code, ranges) {
   };
   const reachable = new Set();
   const referenced = (range) => {
-    if (!range.name) return false;
+    if (!range.name || range.generator) return false;
     if (range.method && (!range.owner
       || (range.classBody && !range.staticMethod))) return false;
     const parent = containing(range);
@@ -940,16 +1067,94 @@ function reachableRanges(code, ranges) {
       (!scope || (index >= scope.start && index < scope.end))
       && (size < ownSize
         || (size === ownSize && candidate.start > range.start)));
+    const innermostAt = (index) => {
+      let best = null;
+      for (const other of ranges) {
+        if (index >= other.start && index < other.end
+          && (!best
+            || other.end - other.start < best.end - best.start)) {
+          best = other;
+        }
+      }
+      return best;
+    };
+    // A reference in the very scope that defines the range,
+    // placed before the definition, cannot run this body: the
+    // object or binding does not hold it yet. A reference
+    // inside a nested scope is judged by reachability alone,
+    // because that scope may only run after the definition.
+    const beforeDefinition = (index) => index < range.start
+      && innermostAt(index) === parent;
+    // Whether the owner path or the name was reassigned after
+    // the definition and before this reference, by plain or
+    // compound assignment, increment, delete, destructuring,
+    // a loop variable, a computed property assignment or a
+    // reflective write on the owner. Such a reference runs
+    // the replacement. The search is textual, so a rewrite
+    // inside a scope that never runs also refuses: wrong in
+    // the safe direction. A hoisted declaration is searched
+    // from the start, because an assignment before its text
+    // still overwrites it; every other definition wins over
+    // writes placed before it, so its search starts at its
+    // end.
+    const overwritten = (index) => {
+      const from = range.declared ? 0 : range.end;
+      if (index <= from) return false;
+      const segment = text.slice(from, index);
+      const ownerParts = range.method ? range.owner.split('.') : [];
+      const targets = range.method
+        ? [...ownerParts.map((part, at) =>
+          ownerParts.slice(0, at + 1).join('.')),
+        `${range.owner}.${range.name}`]
+        : [range.name];
+      const outsideRange = (at) => from + at < range.start
+        || from + at >= range.end;
+      for (const target of targets) {
+        const path = target.split('.').map(esc)
+          .join('\\s*\\.\\s*');
+        const writes = [
+          new RegExp(
+            `(?:^|[^\\w$.])${path}\\s*`
+            + `(?:${COMPOUND_OPS}|=(?![=>])|\\+\\+|--)`, 'g'),
+          new RegExp(`(?:\\+\\+|--)\\s*${path}\\b`, 'g'),
+          new RegExp(`\\bdelete\\s+${path}\\b`, 'g'),
+        ];
+        if (range.method && target !== targets[targets.length - 1]) {
+          writes.push(new RegExp(
+            `(?:^|[^\\w$.])${path}\\s*\\[[^\\]]*\\]\\s*`
+            + `(?:${COMPOUND_OPS}|=(?![=>]))`, 'g'));
+          writes.push(new RegExp(
+            '\\b(?:Object\\s*\\.\\s*(?:assign|defineProperty'
+            + '|defineProperties)|Reflect\\s*\\.\\s*(?:set'
+            + `|defineProperty|deleteProperty))\\s*\\(\\s*${path}\\b`,
+          'g'));
+        }
+        for (const write of writes) {
+          for (const match of segment.matchAll(write)) {
+            if (outsideRange(match.index)) return true;
+          }
+        }
+      }
+      const root = targets[0].split('.')[0];
+      if (destructuringAssigns(segment, root)) return true;
+      return new RegExp(
+        `\\bfor\\s*\\(\\s*(?:const|let|var)?\\s*${esc(root)}`
+        + '\\s+(?:of|in)\\b').test(segment);
+    };
     if (range.method) {
       const owner = range.owner.split('.').map(esc).join('\\s*\\.\\s*');
       const pattern = new RegExp(
         `${owner}\\s*\\.\\s*${esc(range.name)}\\b`, 'g');
       for (const match of text.matchAll(pattern)) {
         if (!inScope(match.index) || !liveAt(match.index)
-          || shadowed(match.index)) continue;
+          || shadowed(match.index)
+          || beforeDefinition(match.index)
+          || overwritten(match.index)) continue;
         const before = text.slice(Math.max(0, match.index - 24),
           match.index);
-        if (/[\w$.]$/.test(before)) continue;
+        if (/[\w$.]$/.test(before)
+          || /(?:\+\+|--)\s*$/.test(before)
+          || /\bdelete\s*$/.test(before)) continue;
         const after = text.slice(match.index + match[0].length,
           match.index + match[0].length + 8);
         if (/^\s*\(/.test(after)) return true;
@@ -964,16 +1169,22 @@ function reachableRanges(code, ranges) {
     const pattern = new RegExp(`\\b${esc(range.name)}\\b`, 'g');
     for (const match of text.matchAll(pattern)) {
       if (!inScope(match.index) || !liveAt(match.index)
-        || shadowed(match.index)) continue;
+        || shadowed(match.index)
+        || beforeDefinition(match.index)
+        || overwritten(match.index)) continue;
       const before = text.slice(Math.max(0, match.index - 24),
         match.index);
       const after = text.slice(match.index + range.name.length,
         match.index + range.name.length + 8);
       if (/\.\s*$/.test(before)
+        || /(?:\+\+|--)\s*$/.test(before)
+        || /\bdelete\s*$/.test(before)
         || /function\s*$/.test(before)
         || /(?:const|let|var)\s*$/.test(before)
         || /^\s*:(?!:)/.test(after)
-        || /^\s*=(?![=>])/.test(after)) continue;
+        || new RegExp(
+          `^\\s*(?:${COMPOUND_OPS}|=(?![=>])|\\+\\+|--)`)
+          .test(after)) continue;
       return true;
     }
     return false;
@@ -982,7 +1193,7 @@ function reachableRanges(code, ranges) {
   while (grew) {
     grew = false;
     for (const range of ranges) {
-      if (reachable.has(range)) continue;
+      if (reachable.has(range) || range.generator) continue;
       const parent = containing(range);
       const parentRuns = !parent || reachable.has(parent);
       if (range.exported
@@ -1316,7 +1527,7 @@ function learnAlias(stmt, tied) {
   const reassigned = declared ? null
     : new RegExp(
       '^([A-Za-z_$][\\w$]*)\\s*'
-      + '(\\+=|-=|\\*=|\\/=|%=|\\|\\|=|&&=|\\?\\?=|=(?![=>]))'
+      + `(${COMPOUND_OPS}|=(?![=>]))`
       + '\\s*([\\s\\S]+?);?$').exec(stmt);
   const alias = declared
     ? { local: declared[1], expr: declared[2], plain: true }
@@ -1341,9 +1552,10 @@ function learnAlias(stmt, tied) {
 // statement, unties that local. A plain alias statement is
 // judged by learnAlias above, but a reassignment behind a
 // condition, inside a bare block or loop, behind a
-// short-circuit operator, by destructuring, by increment, as a
-// loop variable, or into a property of the tied rows can all
-// replace or mutate the rows before the guard and the map
+// short-circuit operator, by destructuring at any nesting
+// depth, by any compound assignment operator, by increment,
+// as a loop variable, or into a property of the tied rows can
+// all replace or mutate the rows before the guard and the map
 // read them, so guarding and mapping the name afterwards earns
 // nothing. Comparisons, object keys and property reads of the
 // same name assign nothing and leave the tie standing.
@@ -1351,21 +1563,20 @@ function untieAssigned(stmt, tied) {
   const roots = [...new Set(
     [...tied].map((path) => path.split('.')[0]))];
   for (const root of roots) {
+    if (destructuringAssigns(String(stmt), root)) {
+      untieLocal(tied, root);
+      continue;
+    }
     const esc = root.replace(/\$/g, '\\$');
     const patterns = [
       new RegExp(
         `\\b${esc}\\b(?:\\s*\\.\\s*[A-Za-z_$][\\w$]*`
         + '|\\s*\\[[^\\]]*\\])*\\s*'
-        + '(?:\\+=|-=|\\*=|\\/=|%=|\\|\\|=|&&=|\\?\\?='
-        + '|=(?![=>]))'),
+        + `(?:${COMPOUND_OPS}|=(?![=>]))`),
       new RegExp(`\\b${esc}\\s*(?:\\+\\+|--)`),
       new RegExp(`(?:\\+\\+|--)\\s*${esc}\\b`),
       new RegExp(
         `\\bfor\\s*\\(\\s*(?:const|let|var)?\\s*${esc}\\s+(?:of|in)\\b`),
-      new RegExp(
-        `\\{[^{}]*\\b${esc}\\b[^{}]*\\}\\s*=(?![=>])`),
-      new RegExp(
-        `\\[[^\\]]*\\b${esc}\\b[^\\]]*\\]\\s*=(?![=>])`),
     ];
     for (const pattern of patterns) {
       for (const match of String(stmt).matchAll(
