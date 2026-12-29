@@ -66,6 +66,85 @@ const feelingLuckyOk = (view) => {
     && fl.code === null && Array.isArray(fl.legs) && fl.legs.length === 0;
 };
 
+const featuredSlips = (featured) => (Array.isArray(obj(featured).slips)
+  ? featured.slips : []);
+const featuredEmpty = (featured) => {
+  const slips = featuredSlips(featured);
+  return slips.length === 12 && slips.every((x) => x.code === null
+    && x.loadUrl === null && Array.isArray(x.legs)
+    && x.legs.length === 0);
+};
+const sameFeatured = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Direct createDashboard service probe. The provider deliberately
+// returns the raw board, bypassing boardForTier, with a hostile
+// Feeling Lucky row appended. Caller evidence therefore fails if
+// the dashboard service fence regresses even when boardForTier
+// still fences correctly. Paid output must match the paid
+// boardForTier featured copy; free, withheld and absent boards
+// must serve the empty named surface at top level and in reports.
+function serviceFenceProbe(board, paidFeatured, nowMs) {
+  const dir = mkdtempSync(join(tmpdir(), 'prepared-heads-service-'));
+  const path = join(dir, 'db.json');
+  const userId = 'local-prepared-heads-service-user';
+  const now = () => nowMs;
+  try {
+    const db = createLocalDb({ path });
+    db.data.users.push({
+      id: userId, email: 'local@example.invalid',
+      createdAt: new Date(nowMs).toISOString(),
+      legalVersion: null, settings: {},
+    });
+    db.save();
+    const hostileFeatured = {
+      ...obj(board.featured12),
+      slips: [...featuredSlips(board.featured12), {
+        key: 'feeling_lucky_whatsapp', status: 'BOOKED',
+        booking_code: 'LUCKY1',
+        sportybet_link: 'https://evil.example/LUCKY1',
+        legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }],
+      }],
+    };
+    const rawBoard = { ...board, featured12: hostileFeatured };
+    const viewFor = (tier, providerBoard) => createDashboard({
+      db,
+      payments: {
+        entitlementFor: () => (tier === 'free-trial' ? null : { tier }),
+      },
+      now,
+      boardFor: () => providerBoard,
+    }).get(userId);
+    const noHostile = (view) => {
+      const text = JSON.stringify(view.featured12)
+        + JSON.stringify(view.reports.featured12);
+      return !text.includes('LUCKY1') && !text.includes('evil.example')
+        && sameFeatured(view.featured12, view.reports.featured12);
+    };
+    const free = viewFor('free-trial', rawBoard);
+    const paid = viewFor('jjc', rawBoard);
+    const withheld = { ...rawBoard, status: 'withheld' };
+    const withheldFree = viewFor('free-trial', withheld);
+    const withheldPaid = viewFor('jjc', withheld);
+    const absentPaid = viewFor('jjc', null);
+    return free.featured12.reason === 'free_trial_summary'
+      && featuredEmpty(free.featured12) && noHostile(free)
+      && sameFeatured(paid.featured12, paidFeatured)
+      && featuredSlips(paid.featured12).length === 12
+      && featuredSlips(paid.featured12).at(-1)?.key
+        === 'feeling_lucky_whatsapp'
+      && featuredSlips(paid.featured12).at(-1)?.code === null
+      && noHostile(paid)
+      && featuredEmpty(withheldFree.featured12) && noHostile(withheldFree)
+      && featuredEmpty(withheldPaid.featured12) && noHostile(withheldPaid)
+      && absentPaid.featured12.reason === 'no_board_published'
+      && featuredEmpty(absentPaid.featured12) && noHostile(absentPaid);
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // Isolated store probes: one synthetic local user, real dashboard
 // record and settings paths, then a fresh database instance over
 // the same file reads history and settings back. The temporary
@@ -131,12 +210,16 @@ export function observeDashboardSource(options = {}) {
     history_mechanism: false,
     settings_reload: false,
     featured12_tier_fence: false,
+    featured12_service_fence: false,
   };
   if (!binding.bound) {
     return {
       source: {
         tier_fence: { enforced: false },
-        featured12: { tier_fence_enforced: false },
+        featured12: {
+          tier_fence_enforced: false,
+          service_fence_enforced: false,
+        },
         feeling_lucky_channel: null,
         history_rows: [],
         settings: { persisted: false },
@@ -172,6 +255,10 @@ export function observeDashboardSource(options = {}) {
       && Array.isArray(x.legs) && x.legs.length === 0)
     && paidFeatured.at(-1)?.key === 'feeling_lucky_whatsapp'
     && paidFeatured.at(-1)?.code === null;
+  // Board-view fencing alone is not dashboard evidence: probe
+  // createDashboard itself with a raw provider board.
+  checks.featured12_service_fence = serviceFenceProbe(
+    options.board, paid.featured12, nowMs);
   const probes = isolatedProbes(nowMs);
   checks.feeling_lucky_whatsapp_only = feelingLuckyOk(free)
     && feelingLuckyOk(paid) && probes.dashboard_feeling_lucky;
@@ -181,7 +268,10 @@ export function observeDashboardSource(options = {}) {
 
   const source = {
     tier_fence: { enforced: checks.tier_fence },
-    featured12: { tier_fence_enforced: checks.featured12_tier_fence },
+    featured12: {
+      tier_fence_enforced: checks.featured12_tier_fence,
+      service_fence_enforced: checks.featured12_service_fence,
+    },
     feeling_lucky_channel: checks.feeling_lucky_whatsapp_only
       ? 'whatsapp' : null,
     history_rows: checks.history_mechanism
