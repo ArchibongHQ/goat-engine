@@ -160,20 +160,54 @@ def _price_entry(value):
 
 
 def _check_derived_inputs(row, supplied_implied):
-    """Refuse when a derived claim cannot move with the price."""
-    if _num(row.get("ev_value")) is not None \
-            and _num(row.get("c_hat")) is None \
-            and _num(row.get("raw_prob")) is None:
+    """Refuse when a derived claim cannot move with the price.
+
+    Every claim the restamp must move names the inputs it needs,
+    because each restamp path silently does nothing without them:
+    coherence normalisation returns early without ``raw_prob``
+    or an implied probability, the explicit expected value
+    restamp runs only on ``c_hat``, and the recorded implied
+    probability scales only from usable built odds. A claim
+    whose inputs are missing would ship stale beside the new
+    price, so the whole board refuses by name instead. A row
+    carrying no derived claim needs none of these inputs.
+    """
+    identity = _identity(row)
+    built_odds = _num(row.get("odds"))
+    # The implied probability can describe the new price only
+    # when the producer supplied one for it, or the recorded
+    # one can scale from the built odds it was recorded at.
+    implied_can_move = supplied_implied is not None or (
+        _num(row.get("implied_prob")) is not None
+        and built_odds is not None and built_odds > 1.0)
+    if _num(row.get("implied_prob")) is not None \
+            and not implied_can_move:
         raise SnapshotRepriceError(
-            "snapshot_derived_inputs_missing: ev_value without "
-            "c_hat or raw_prob for %r" % (_identity(row),))
-    if (_num(row.get("value_edge")) is not None
-            or _num(row.get("raw_edge")) is not None) \
-            and supplied_implied is None \
-            and _num(row.get("implied_prob")) is None:
+            "snapshot_derived_inputs_missing: implied_prob "
+            "without built odds or a supplied implied_prob "
+            "for %r" % (identity,))
+    edge_claims = [field for field in (
+        "value_edge", "raw_edge", "claimed_raw_edge_pts")
+        if _num(row.get(field)) is not None]
+    if edge_claims and _num(row.get("raw_prob")) is None:
         raise SnapshotRepriceError(
-            "snapshot_derived_inputs_missing: edge without "
-            "implied_prob for %r" % (_identity(row),))
+            "snapshot_derived_inputs_missing: %s without "
+            "raw_prob for %r"
+            % (",".join(edge_claims), identity))
+    if edge_claims and not implied_can_move:
+        raise SnapshotRepriceError(
+            "snapshot_derived_inputs_missing: %s without "
+            "implied_prob for %r"
+            % (",".join(edge_claims), identity))
+    ev_claims = [field for field in ("ev_value", "ev_printed_pts")
+                 if _num(row.get(field)) is not None]
+    if ev_claims and _num(row.get("c_hat")) is None and not (
+            _num(row.get("raw_prob")) is not None
+            and implied_can_move):
+        raise SnapshotRepriceError(
+            "snapshot_derived_inputs_missing: %s without "
+            "c_hat or raw_prob with implied_prob for %r"
+            % (",".join(ev_claims), identity))
 
 
 def _restamp_derived(row, odds, supplied_implied, devig_method):
@@ -190,7 +224,12 @@ def _restamp_derived(row, odds, supplied_implied, devig_method):
         built_implied = round(built_implied * 100.0, 4)
     if supplied_implied is not None:
         row["implied_prob"] = supplied_implied
-    elif built_implied is not None and row.get("_built_odds"):
+    elif built_implied is not None \
+            and (_num(row.get("_built_odds")) or 0.0) > 1.0:
+        # The guard refuses an implied claim that cannot scale,
+        # so this branch only runs from usable built odds; the
+        # bound repeats here so no caller path scales from a
+        # price that was never a price.
         row["implied_prob"] = round(
             min(99.9, built_implied * row["_built_odds"] / odds), 4)
     try:
