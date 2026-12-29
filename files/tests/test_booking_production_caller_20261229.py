@@ -81,7 +81,8 @@ class ProductionCallerCheckTest(unittest.TestCase):
                    {"slips": [goat_entry()]})
         if with_verdicts:
             write_json(os.path.join(td.name, "verdicts.json"), {
-                "board_date": DATE,
+                "date": DATE, "run": "main",
+                "generated_at_utc": "2026-12-29T00:00:00Z",
                 "generation_id": GEN,
                 "fixture_universe_event_ids": [
                     "sr:match:1", "sr:match:2"],
@@ -200,7 +201,9 @@ class ProductionCallerCheckTest(unittest.TestCase):
     def test_signed_final_erased_from_entries_refuses(self):
         run_dir = self.run_dir()
         write_json(os.path.join(run_dir, "verdicts.json"), {
-            "board_date": DATE, "generation_id": GEN,
+            "date": DATE, "run": "main",
+            "generated_at_utc": "2026-12-29T00:00:00Z",
+            "generation_id": GEN,
             "fixture_universe_event_ids": ["sr:match:1"],
             "verdicts": [{
                 "eventId": "sr:match:1",
@@ -227,6 +230,112 @@ class ProductionCallerCheckTest(unittest.TestCase):
         self.assertIn("both entries and categories",
                       str(caught.exception))
 
+
+    def real_envelope(self, **overrides):
+        """The merge_main verdicts.json shape, exactly."""
+        doc = {
+            "date": DATE, "run": "main",
+            "generated_at_utc": "2026-12-29T00:00:00Z",
+            "generation_id": GEN,
+            "fixture_universe_event_ids": [
+                "sr:match:1", "sr:match:2"],
+            "verdicts": [{
+                "eventId": "sr:match:1",
+                "market": "Draw No Bet", "specifier": "",
+                "outcome": "Home", "arbiter_final": True}],
+            "longshot_watch": [], "quarantined": []}
+        doc.update(overrides)
+        return doc
+
+    def refused_plan(self, run_dir, **kwargs):
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN,
+            **kwargs)
+        self.assertTrue(plan["refused"], plan)
+        self.assertEqual(plan["minted"], 0)
+        self.assertFalse(any("mint seam" in reason
+                             for reason in plan["reasons"]),
+                         plan["reasons"])
+        self.assertFalse(os.path.exists(plan["journal_path"]))
+        return plan
+
+    def test_real_envelope_binds_date_and_generation(self):
+        run_dir = self.run_dir()
+        write_json(os.path.join(run_dir, "verdicts.json"),
+                   self.real_envelope())
+        plan = prod.check_production_booking(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("mint seam" in reason
+                            for reason in plan["reasons"]),
+                        plan["reasons"])
+
+    def test_stale_or_missing_envelope_date_refuses(self):
+        for doc in (self.real_envelope(date="2026-12-28"),
+                    {k: v for k, v in
+                     self.real_envelope().items()
+                     if k != "date"}):
+            run_dir = self.run_dir()
+            write_json(os.path.join(run_dir, "verdicts.json"),
+                       doc)
+            plan = self.refused_plan(run_dir)
+            self.assertTrue(any("date" in reason
+                                for reason in plan["reasons"]),
+                            plan["reasons"])
+            self.assertEqual(self.cli(run_dir), 2)
+
+    def test_unproven_or_mismatched_generation_refuses(self):
+        docs = (
+            {k: v for k, v in self.real_envelope().items()
+             if k != "generation_id"},
+            self.real_envelope(
+                generation_id="2026-12-29-main-000002-efgh5678"))
+        for doc in docs:
+            run_dir = self.run_dir()
+            write_json(os.path.join(run_dir, "verdicts.json"),
+                       doc)
+            plan = self.refused_plan(run_dir)
+            self.assertTrue(any("generation" in reason
+                                for reason in plan["reasons"]),
+                            plan["reasons"])
+            self.assertEqual(self.cli(run_dir), 2)
+
+    def test_bare_list_verdicts_refuse_unbound_on_cli(self):
+        run_dir = self.run_dir()
+        write_json(os.path.join(run_dir, "verdicts.json"),
+                   self.real_envelope()["verdicts"])
+        plan = self.refused_plan(run_dir)
+        self.assertTrue(any("bare" in reason
+                            for reason in plan["reasons"]),
+                        plan["reasons"])
+        self.assertEqual(self.cli(run_dir), 2)
+
+    def test_absent_empty_malformed_universe_refuses(self):
+        universes = (None, [], "sr:match:1", [1], [""],
+                     [" sr:match:1"],
+                     ["sr:match:1", "sr:match:1"])
+        for universe in universes:
+            doc = self.real_envelope()
+            if universe is None:
+                del doc["fixture_universe_event_ids"]
+            else:
+                doc["fixture_universe_event_ids"] = universe
+            run_dir = self.run_dir()
+            write_json(os.path.join(run_dir, "verdicts.json"),
+                       doc)
+            plan = self.refused_plan(run_dir)
+            self.assertTrue(any(
+                "fixture_universe_event_ids" in reason
+                for reason in plan["reasons"]), plan["reasons"])
+
+    def test_explicitly_empty_signed_finals_refuse(self):
+        for supplied in ([], [{"eventId": "sr:match:1"}]):
+            run_dir = self.run_dir()
+            plan = self.refused_plan(
+                run_dir, signed_finals=supplied,
+                acquired_event_ids=["sr:match:1"])
+            self.assertTrue(any(
+                "signed_finals" in reason
+                for reason in plan["reasons"]), plan["reasons"])
 
     def test_manifest_carries_production_caller_recounted(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),
