@@ -52,6 +52,7 @@ test('dashboard surface proves from bound board and isolated store', () => {
     feeling_lucky_whatsapp_only: true,
     history_rows: true,
     settings: true,
+    featured12_tier_fence: true,
   });
   // Other surfaces stay missing by name and spend stays blocked.
   assert.equal(result.ready, false);
@@ -99,6 +100,6 @@ test('unbound board earns no dashboard proof at all', () => {
   assert.equal(result.user_dashboard.ready, false);
   assert.deepEqual(result.user_dashboard.missing, [
     'tier_fence', 'feeling_lucky_whatsapp_only',
-    'history_rows', 'settings',
+    'history_rows', 'settings', 'featured12_tier_fence',
   ]);
 });
