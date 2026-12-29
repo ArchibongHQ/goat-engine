@@ -373,19 +373,22 @@ class TestRetrySummary(RetryCase):
 
 
 class TestRetryCron(unittest.TestCase):
-    def test_cron_file_enabled_and_offset(self):
+    def test_cron_file_disabled_record_and_offset(self):
         path = os.path.join(
             REPO_DIR, "crons", "minutely",
             "goat-closing-retry-t10__interval@5m.md")
         with open(path) as f:
             text = f.read()
         frontmatter = text.split("---", 2)[1]
-        # Enabled in the repo (23 Dec 2026): all three closing jobs
-        # sat disabled in the saved schedules while the board
-        # pipeline was restored, so closing coverage was zero and
-        # learning health failed. The repo copy must say enabled so
-        # reconciliation restores it instead of leaving it off.
-        self.assertIn("\nenabled: true\n", frontmatter)
+        # Test-change-reason: enabled in the repo on 23 Dec 2026
+        # after closing coverage was zero, then all three closing
+        # jobs were disabled live on 25 Dec 2026 after that date
+        # closing summary was final. They restore only for a
+        # later authorised board date closing window, then
+        # disable again. The repo record reconciled to live
+        # state on 29 Dec 2026 must say disabled, so cron sync
+        # refuses drift instead of hiding it.
+        self.assertIn("\nenabled: false\n", frontmatter)
         self.assertIn("id: goat-closing-retry-t10", frontmatter)
         # Offset from T-20 (xx:x2:40) and T-30 (xx:x0:10 / xx:x5:10).
         self.assertIn("at: 2026-12-17T12:03:55", frontmatter)
