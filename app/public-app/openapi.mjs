@@ -21,6 +21,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/app.css', 'public', 'App style, same origin so CSP needs no unsafe-inline (Q56)'],
   ['GET', '/api/openapi.json', 'user', 'This OpenAPI document, auth required (Q109)'],
   ['GET', '/api/onboarding', 'public', 'First ten minutes steps, progress and billing trust copy (Q84)'],
+  ['GET', '/api/flags', 'public', 'Evaluated feature flag booleans for the caller, no rollout detail'],
   ['GET', '/api/help', 'public', 'Help articles and support tags (Q31)'],
   ['POST', '/api/support/report-problem', 'user', 'Report a problem, opens a support thread with a reference (Q31, CP-18)'],
   ['GET', '/api/support/threads', 'user', 'Own support threads with references and messages (CP-18)'],

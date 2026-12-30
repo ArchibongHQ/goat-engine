@@ -159,12 +159,12 @@ test('code hub moderation reject and support draft approve are real state change
 
 test('feature flag toggle needs admin plus step-up and audits', async () => {
   const token = await steppedUpAdmin();
-  const r = await call('/api/feature-flags/conversion', { method: 'POST', token, body: { enabled: true, reason: 'local rehearsal only' } });
+  const r = await call('/api/feature-flags/conversion', { method: 'POST', token, body: { enabled: true, owner: 'ops-owner', expiresAt: '2027-06-01T00:00:00.000Z', reason: 'local rehearsal only' } });
   assert.equal(r.status, 200);
   assert.equal(r.body.flag.enabled, true);
   const flags = await call('/api/feature-flags', { token });
   assert.equal(flags.body.flags.find((f) => f.name === 'conversion').enabled, true);
-  await call('/api/feature-flags/conversion', { method: 'POST', token, body: { enabled: false, reason: 'restore default off' } });
+  await call('/api/feature-flags/conversion', { method: 'POST', token, body: { enabled: false, reason: 'restore off' } });
 });
 
 test('vendor status is placeholder only and carries no secret values', async () => {

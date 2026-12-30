@@ -22,7 +22,7 @@ BANNED = ("correct score","exact score","multiscore","scorecast","wincast","red 
 TRUSTED_XG = {"opta","statsbomb","understat","fbref","fotmob"}
 # key,name,type,min,target,max,leglo,leghi,comb_lo,comb_hi,min_ev,min_prob,extra
 CATS = [
- ("single_pick","Single Pick (Anchor)","single",1,1,1,1.65,2.15,1.65,2.15,.05,.58,dict(tier=1,signed=True,league=1,family=1.0,rank=("ev","prob"))),
+ ("single_pick","Single Pick (Anchor)","single",1,1,1,1.25,2.05,1.25,2.05,0.0,.52,dict(tier=1,signed=True,league=1,family=1.0,literal_tier=True,rank=("ev","prob"))),
  ("singles_basket","Singles Basket","individual_codes",3,6,8,1.60,2.25,None,None,.035,.55,dict(tier=1,league=2,family=.35,rank=("ev","prob"))),
  ("3_odds","3 Odds (Priority)","accumulator",3,3,3,1.38,1.56,2.85,3.65,.02,.68,dict(tier=1,league=1,family=.67,joint=.31,rank=("prob","ev"),families=("totals over 1.5","double chance","draw no bet","team totals over 0.5"))),
  ("double_pick","Double Pick","accumulator",2,2,2,1.45,1.75,2.10,2.95,.03,.65,dict(tier=1,league=1,family=.50,rank=("prob","ev"),families=("1x2","double chance","draw no bet","totals over","btts yes"))),
@@ -87,13 +87,25 @@ def ev(prob,odds):
     p,o=_f(prob),_f(odds)
     return None if p is None or o is None else p*o-1
 
+def literal_tier(prob,odds):
+    """Peter literal framework 30 Dec 2026, Featured single pick only.
+
+    Option A balanced value: probability 52 to 60 percent, odds 1.67 to
+    2.05, positive expected value. Option B high-confidence anchor:
+    probability 65 to 80 percent, odds 1.25 to 1.54, positive expected
+    value. Returns "A", "B" or None. Adopted 51 never uses this gate.
+    """
+    p,o=_f(prob),_f(odds); e=ev(p,o)
+    if p is None or o is None or e is None or e<=0: return None
+    if .52<=p<=.60 and 1.67<=o<=2.05: return "A"
+    if .65<=p<=.80 and 1.25<=o<=1.54: return "B"
+    return None
+
 def goat_tier_preference(prob,odds):
-    """Ranking bonus only, never deletion (Item9). PRD aligned tiers."""
+    """Ranking bonus for literal tiers; hard gate is single_pick only."""
     p,o=_f(prob),_f(odds); e=ev(p,o)
     if p is None or o is None or e is None: return 0.0
-    bonus=0.0
-    if .52<=p<=.60 and 1.65<=o<=2.05 and e>=.03: bonus+=10
-    if .65<=p<=.80 and 1.25<=o<=1.56 and e>=.02: bonus+=10
+    bonus=10.0 if literal_tier(p,o) else 0.0
     if e<=0: bonus-=10
     return bonus
 
@@ -265,11 +277,29 @@ def normalize(raw):
     leg["fair_odds"]=(1/prob if prob else None)
     leg["coherence_gap"]=(abs(prob-p) if prob is not None and p is not None else None)
     leg["goat_tier_preference"]=goat_tier_preference(prob,leg["bookie_odds"])
+    leg["literal_tier"]=literal_tier(prob,leg["bookie_odds"])
+    mot=leg.get("motivation_signal") or leg.get("motivation")
+    leg["motivation_signal"]=str(mot) if mot else "Not publicly available"
+    rep=None
+    for k in ("historical_repetition_frequency","repetition_frequency","repetition_rate"):
+        rep=_prob(leg.get(k))
+        if rep is not None: break
+    leg["historical_repetition_frequency"]=rep
+    leg["streak_priced_in"]=bool(_b(leg.get("streak_priced_in"))
+        or _b(leg.get("public_bias_streak_priced_in"))
+        or _b(leg.get("priced_in_streak")))
     leg["probability_label"]="judgement, calibration proof pending"
     narr=leg.get("narrative_summary")
     if not narr:
         gv=leg.get("goal_verifier") if isinstance(leg.get("goal_verifier"),dict) else {}
         narr=leg.get("reason") or gv.get("reason") or ""
+    if not narr:
+        bits=[]
+        if leg.get("combined_xg") is not None: bits.append("combined expected goals %s"%leg["combined_xg"])
+        if leg.get("xg_source"): bits.append("expected goals source %s"%leg["xg_source"])
+        if rep is not None: bits.append("historical repetition %.0f%%"%(rep*100))
+        bits.append("motivation %s"%leg["motivation_signal"])
+        narr="; ".join(bits)
     leg["narrative_summary"]=str(narr)
     return leg
 
@@ -289,6 +319,7 @@ def _global_reject(leg,now,buffer=30):
     if not leg["devig_valid"]: return "DEVIG_INVALID"
     if leg["calibrated_ev"] is None or leg["calibrated_ev"]<=0: return "NEGATIVE_EV"
     if leg["coherence_gap"] is None or leg["coherence_gap"]>.12: return "COHERENCE_QUARANTINE"
+    if leg.get("streak_priced_in"): return "STREAK_PRICED_IN"
     return None
 
 def _cat_reject(leg,spec,usage):
@@ -299,6 +330,8 @@ def _cat_reject(leg,spec,usage):
     if leg["model_prob"] is None or leg["model_prob"]<min_prob: return "MIN_PROB"
     if "tier" in x and leg["data_tier"]>x["tier"]: return "DATA_TIER"
     if x.get("signed") and not leg["is_signed_arbiter"]: return "SIGNED_ARBITER_REQUIRED"
+    if x.get("literal_tier") and not leg.get("literal_tier"):
+        return "LITERAL_TIER_A_B_REQUIRED"
     fams=x.get("families")
     if fams:
         text=" ".join((leg["family"],leg["market"].lower(),str(leg.get("outcome") or "").lower()))
