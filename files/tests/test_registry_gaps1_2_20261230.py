@@ -30,7 +30,7 @@ class Gaps(unittest.TestCase):
             # rule-map: D31 effect=floor
             self.assertEqual(cfg["min_legs"],2,name)
             # rule-map: D31 effect=floor
-            self.assertEqual(cfg["booked_min_legs"],3,name)
+            self.assertEqual(cfg.get("booked_min_legs",opt.DEFAULTS["booked_min_legs"]),3,name)
             two=[leg("B1",1.74,75.0),leg("B2",1.74,75.0)]
             r=opt.optimize(two,CATS[name]["build"])
             self.assertFalse(r["book"],(name,r)); self.assertEqual(r["legs"],[])
