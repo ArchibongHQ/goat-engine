@@ -1949,21 +1949,54 @@ def stamp_booking_integrity(entry, display_name=None):
 
 
 def _valid_confidence_pct(value):
+    """Recorded confidence percent, or None when scale is unclear.
+
+    Values at or below 1 are ambiguous fractions in house records,
+    so they are never printed as a percent. Invalid raw values do
+    not ride into codes.json beside a null confidencePct.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if 0 < value <= 100 else None
+    return float(value) if 1 < value <= 100 else None
+
+
+def _bound_detail_text(value, limit=200):
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def _valid_booked_at_utc(value):
+    """Strict mint stamp with an explicit zone, or None."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    if not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"
+            r"(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})",
+            value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    offset = parsed.utcoffset()
+    if offset is None or not timedelta(hours=-12) <= offset <= timedelta(hours=14):
+        return None
+    return value
 
 
 def codes_leg_detail(booked_legs):
     """Booked leg detail for codes.json, from booked legs only.
 
     Exact identity per leg: eventId plus the bound market name,
-    specifier and outcome. Confidence is the leg's own recorded
-    c_hat, then its recorded confidence, then a recorded
-    confidencePct. A leg with none of those, or an invalid value,
-    carries confidencePct None. Nothing is guessed from odds."""
+    specifier and outcome. Analysed identity never stands in for
+    bound identity. Confidence is the leg's own recorded c_hat,
+    then recorded confidence, then recorded confidencePct, only
+    on the percent scale. Nothing is guessed from odds. At most
+    50 legs ride, matching the slip cap.
+    """
     detail = []
-    for leg in booked_legs or []:
+    for leg in (booked_legs or [])[:50]:
         if not isinstance(leg, dict):
             continue
         confidence_pct = None
@@ -1971,29 +2004,42 @@ def codes_leg_detail(booked_legs):
             confidence_pct = _valid_confidence_pct(leg.get(key))
             if confidence_pct is not None:
                 break
-        outcome = leg.get("bound_outcome") or leg.get("outcome")
+        outcome = _bound_detail_text(leg.get("bound_outcome"))
+        bound_odds = leg.get("bound_odds")
+        analysed_odds = leg.get("analysed_odds")
         detail.append({
-            "eventId": leg.get("eventId"),
-            "game": leg.get("match") or leg.get("game"),
-            "home": leg.get("home"),
-            "away": leg.get("away"),
-            "market": leg.get("bound_market") or leg.get("market"),
-            "specifier": (leg.get("bound_specifier")
-                          if leg.get("bound_specifier") is not None
-                          else leg.get("specifier")),
+            "eventId": _bound_detail_text(leg.get("eventId"), 128),
+            "game": _bound_detail_text(leg.get("match") or leg.get("game")),
+            "home": _bound_detail_text(leg.get("home")),
+            "away": _bound_detail_text(leg.get("away")),
+            "market": _bound_detail_text(leg.get("bound_market")),
+            "specifier": _bound_detail_text(
+                leg.get("bound_specifier"), 60)
+                if isinstance(leg.get("bound_specifier"), str)
+                else leg.get("bound_specifier")
+                if isinstance(leg.get("bound_specifier"), (int, float))
+                and not isinstance(leg.get("bound_specifier"), bool)
+                else None,
             "outcome": outcome,
             "selection": outcome,
-            "odds": (leg.get("bound_odds")
-                     if leg.get("bound_odds") is not None
-                     else leg.get("odds")),
-            "analysed_odds": leg.get("analysed_odds"),
-            "bound_market_id": leg.get("bound_market_id"),
-            "bound_outcome_id": leg.get("bound_outcome_id"),
-            "c_hat": leg.get("c_hat"),
-            "confidence": leg.get("confidence"),
+            "odds": float(bound_odds)
+                if isinstance(bound_odds, (int, float))
+                and not isinstance(bound_odds, bool)
+                and 1 < bound_odds <= 1000000 else None,
+            "analysed_odds": float(analysed_odds)
+                if isinstance(analysed_odds, (int, float))
+                and not isinstance(analysed_odds, bool)
+                and 1 < analysed_odds <= 1000000 else None,
+            "bound_market_id": _bound_detail_text(
+                str(leg["bound_market_id"])
+                if leg.get("bound_market_id") is not None else None, 64),
+            "bound_outcome_id": _bound_detail_text(
+                str(leg["bound_outcome_id"])
+                if leg.get("bound_outcome_id") is not None else None, 64),
+            "c_hat": confidence_pct,
+            "confidence": confidence_pct,
             "confidencePct": confidence_pct})
     return detail
-
 
 def codes_slip_entry(entry, internal, disp):
     """One codes.json slips[] entry from a booking entry.
@@ -2067,8 +2113,9 @@ def codes_slip_entry(entry, internal, disp):
     # codeIssuedAt origin: carry the per-slip mint stamp verbatim.
     # Legacy entries without it stay without it; the document
     # generated_at_utc never stands in for a slip stamp.
-    if entry.get("booked_at_utc"):
-        out["booked_at_utc"] = entry["booked_at_utc"]
+    stamp = _valid_booked_at_utc(entry.get("booked_at_utc"))
+    if stamp:
+        out["booked_at_utc"] = stamp
     return out
 
 
@@ -5208,10 +5255,8 @@ def main():
                     for _l, _sel in _meta["final"]:
                         _total *= float(_sel["odds"])
                     _total = round(_total, 2)
-                _stamp = (
-                    _journal_stamps.get(_meta["category"])
-                    or _journal_stamps.get(_name)
-                    or _stamp_by_code.get(_row.get("code")))
+                _stamp = (_stamp_by_code.get(_row.get("code"))
+                          if _booked and _row.get("code") else None)
                 log["slips"][_name] = {
                     "code": _row.get("code") if _booked else None,
                     "loadUrl": _row.get("loadUrl")
@@ -5278,10 +5323,7 @@ def main():
                 if not _nrow.get("code"):
                     continue
                 _nname = _nrow.get("name") or _nrow.get("category")
-                _nstamp = (
-                    _journal_stamps.get(_nrow.get("category"))
-                    or _journal_stamps.get(_nname)
-                    or _stamp_by_code.get(_nrow.get("code")))
+                _nstamp = _stamp_by_code.get(_nrow.get("code"))
                 log["slips"][_nname] = {
                     "code": _nrow["code"],
                     "loadUrl": _nrow.get("loadUrl"),

@@ -54,6 +54,13 @@ class CodesSlipEntryStamp(unittest.TestCase):
             log_entry(), "steady_2", "Steady 2")
         self.assertNotIn("booked_at_utc", out)
 
+    def test_hostile_stamp_stays_absent(self):
+        for stamp in ("2026-02-31T04:00:00Z", "2026-12-19T04:00:00",
+                      {"x": 1}, "x" * 200):
+            out = BSA.codes_slip_entry(
+                log_entry(booked_at_utc=stamp), "steady_2", "Steady 2")
+            self.assertNotIn("booked_at_utc", out)
+
 
 class MergeCodesDocStamp(unittest.TestCase):
     def _merge(self, log, existing_slips):
@@ -77,6 +84,18 @@ class MergeCodesDocStamp(unittest.TestCase):
     def test_legacy_entry_stays_absent(self):
         slips = self._merge({"slips": {"steady_2": log_entry()}}, [])
         self.assertNotIn("booked_at_utc", slips["steady_2"])
+
+    def test_merge_writer_emits_leg_detail(self):
+        entry = log_entry(booked_at_utc=STAMP, booked_legs=[{
+            "eventId": "sr:match:1", "match": "H v A", "home": "H",
+            "away": "A", "bound_market": "Over/Under",
+            "bound_specifier": "total=1.5", "bound_outcome": "Over 1.5",
+            "bound_odds": 1.4, "analysed_odds": 1.35, "c_hat": 80.0}])
+        slips = self._merge({"slips": {"steady_2": entry}}, [])
+        self.assertEqual(slips["steady_2"]["leg_count"], 1)
+        self.assertEqual(slips["steady_2"]["legs"][0]["confidencePct"], 80.0)
+        self.assertEqual(slips["steady_2"]["leg_detail"],
+                         slips["steady_2"]["legs"])
 
     def test_never_rebook_keeps_original_stamp(self):
         existing = [{"category": "overnight",

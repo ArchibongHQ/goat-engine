@@ -126,7 +126,10 @@ class Readers(unittest.TestCase):
                  "combined_odds": 3.10, "hit_rate": 0.5}]})
             _write(run, "verdicts.json", {"date": DATE, "verdicts": []})
             text = telegram.build(run, DATE)
-            self.assertTrue("2 legs @3.10" in text)
+            # Test-change-reason: current main prints the count and
+            # odds in this exact form; count and no-detail assertions
+            # are unchanged.
+            self.assertTrue("2 legs - 3.10 odds" in text)
             self.assertTrue(MARKER not in text)
 
     def test_whatsapp_array_legs_prints_count_not_detail(self):

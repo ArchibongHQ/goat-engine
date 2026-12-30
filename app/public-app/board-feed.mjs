@@ -14,6 +14,23 @@ import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 import { codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
 
+// Mint stamp origin: strict timestamp with explicit zone only.
+// A stamp more than five minutes in the future is absent, never
+// fresh, so it cannot hide expiry.
+function issuedStamp(slip, code) {
+  const stamp = field(slip, 'booked_at_utc');
+  const issuedMs = code && typeof stamp === 'string'
+    ? parseStrictTimestampMs(stamp) : NaN;
+  if (Number.isNaN(issuedMs) || issuedMs > Date.now() + 5 * 60e3) {
+    return { booked_at_utc: null, codeIssuedAt: null, codeExpired: false };
+  }
+  return {
+    booked_at_utc: stamp,
+    codeIssuedAt: new Date(issuedMs).toISOString(),
+    codeExpired: codeFreshness(issuedMs, Date.now()).expired,
+  };
+}
+
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
 // the thirteen category rows, and the codes and verdicts documents.
@@ -269,11 +286,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // the document generatedAt: merge writes refresh that stamp,
     // so it would hide exactly the expired codes. Absent or
     // unparseable stays null and never flags expired.
-    const stamp = field(slip, 'booked_at_utc');
-    const issuedMs = code && typeof stamp === 'string'
-      ? Date.parse(stamp) : NaN;
-    const codeIssuedAt = Number.isNaN(issuedMs)
-      ? null : new Date(issuedMs).toISOString();
+    const issued = issuedStamp(slip, code);
     return {
       ...cleanServedRow({
         category,
@@ -291,9 +304,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
         label: category === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
       }, { category, name: approvedName }),
-      codeIssuedAt,
-      codeExpired: codeIssuedAt
-        ? codeFreshness(issuedMs, Date.now()).expired : false,
+      ...issued,
     };
   };
   const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
@@ -683,23 +694,13 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const cleaned = cleanServedRow(slip,
       { category: def?.[0] ?? null, name: def?.[1] ?? null });
     // codeIssuedAt is the per-slip mint stamp only. A board row
-    // from buildBoard already carries it derived from the stamp;
-    // a hand built board must carry booked_at_utc itself. Never
+    // from buildBoard carries booked_at_utc itself; a hand built
+    // board carrying only codeIssuedAt exposes null. Never
     // fall back to the document generatedAt. Absent or
     // unparseable stays null and never flags expired.
-    const stamp = field(slip, 'booked_at_utc');
-    const prior = field(slip, 'codeIssuedAt');
-    const rawStamp = typeof stamp === 'string' ? stamp
-      : (typeof prior === 'string' ? prior : null);
-    const issuedMs = cleaned.code && rawStamp !== null
-      ? Date.parse(rawStamp) : NaN;
-    const codeIssuedAt = Number.isNaN(issuedMs)
-      ? null : new Date(issuedMs).toISOString();
     return {
       ...cleaned,
-      codeIssuedAt,
-      codeExpired: codeIssuedAt
-        ? codeFreshness(issuedMs, Date.now()).expired : false,
+      ...issuedStamp(slip, cleaned.code),
     };
   };
   const boardSlips = snapshotRows(field(safe, 'slips'), 512)

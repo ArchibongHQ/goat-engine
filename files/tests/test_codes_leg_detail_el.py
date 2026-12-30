@@ -123,9 +123,23 @@ class CodesLegDetail(unittest.TestCase):
         self.assertEqual(detail[0]["confidencePct"], 80.0)
         self.assertIsNone(detail[1]["confidencePct"])
         self.assertIsNone(detail[1]["c_hat"])
-        # Invalid recorded value is preserved raw, never used.
-        self.assertEqual(detail[2]["c_hat"], 150.0)
+        # Test-change-reason: fresh security review, invalid raw
+        # confidence must not ride beside a null confidencePct.
+        self.assertIsNone(detail[2]["c_hat"])
         self.assertIsNone(detail[2]["confidencePct"])
+
+    def test_fraction_scale_and_analysed_identity_stay_null(self):
+        leg = booked_leg(0, c_hat=0.82)
+        leg["confidence"] = 1
+        leg["confidencePct"] = None
+        leg["bound_market"] = None
+        leg["bound_outcome"] = None
+        leg["bound_odds"] = None
+        detail = BSA.codes_leg_detail([leg])
+        self.assertIsNone(detail[0]["confidencePct"])
+        self.assertIsNone(detail[0]["market"])
+        self.assertIsNone(detail[0]["outcome"])
+        self.assertIsNone(detail[0]["odds"])
 
     def test_confidence_falls_back_to_recorded_confidence(self):
         leg = booked_leg(0, c_hat=None)

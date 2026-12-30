@@ -61,7 +61,7 @@ test('dailyReport carries it for paid tiers, preview leaks none', () => {
     .find((c) => c.category === 'steady_2');
   assert.equal(cat.codeIssuedAt, fresh);
   const preview = boardForTier(b, 'free-trial');
-  assert.ok(!JSON.stringify(preview.dailyReport).includes(fresh));
+  assert.ok(!JSON.stringify(preview).includes(fresh));
 });
 
 test('dashboard card renders the expiry copy when flagged', () => {
@@ -105,4 +105,24 @@ test('signed bundle keeps the slip stamp through the allowlist', () => {
   assert.equal(b.source, 'signed-bundle');
   assert.equal(row(b).codeIssuedAt, fresh);
   assert.equal(row(b).codeExpired, false);
+});
+
+test('future, impossible and zoneless stamps expose null', () => {
+  for (const stamp of [new Date(Date.now() + 3600e3).toISOString(),
+    '2026-02-31T04:00:00Z', '2026-12-19T04:00:00']) {
+    const b = boardWith([slip({ booked_at_utc: stamp })],
+      new Date().toISOString());
+    assert.equal(row(b).codeIssuedAt, null);
+    assert.equal(row(b).codeExpired, false);
+  }
+});
+
+test('hand built codeIssuedAt alone exposes null', () => {
+  const fresh = new Date(Date.now() - 60e3).toISOString();
+  const b = boardWith([slip({})], new Date().toISOString());
+  b.slips = b.slips.map((x) => x.category === 'steady_2'
+    ? { ...x, codeIssuedAt: fresh } : x);
+  const paid = boardForTier(b, 'jjc');
+  const cat = paid.slips.find((x) => x.category === 'steady_2');
+  assert.equal(cat.codeIssuedAt, null);
 });
