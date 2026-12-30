@@ -46,6 +46,7 @@ export const EARN_RULES = Object.freeze({
   chat_analyse: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
   chat_convert: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
   chat_book: Object.freeze({ basePoints: 10, dailyLimit: 5 }),
+  referral: Object.freeze({ basePoints: 200, dailyLimit: 3 }),
   on_time_renewal: Object.freeze({ basePoints: 150, dailyLimit: 1 }),
   set_responsible_limits: Object.freeze({ basePoints: 100, dailyLimit: 1, once: true }),
 });
