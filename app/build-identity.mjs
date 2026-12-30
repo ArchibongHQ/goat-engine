@@ -5,7 +5,9 @@
 // Precedence: artefact manifest written at packaging, then a clean
 // git checkout head, then environment values for display only, then
 // honest local-unversioned. Only the first two sources are bound
-// eligible. An environment string, a dirty checkout and an invalid
+// eligible. Git cleanliness checks carry a short timeout so a
+// slow tree cannot delay server boot; a timeout fails closed to
+// checkout-dirty, never clean. An environment string, a dirty checkout and an invalid
 // manifest report their source by name and never bind, because any
 // caller or deploy step could assert them without running the code
 // they name. A caller-supplied identity root is a test seam: it
@@ -117,7 +119,7 @@ export function gitHeadFromFiles(rootDir = APP_DIR, read = readFileSync) {
 export function hiddenIndexFlag(exec, cwd) {
   const listing = exec('git',
     ['ls-files', '-v', '-z', '--cached', '--', ':/'],
-    { cwd, encoding: 'utf8', timeout: 10000 });
+    { cwd, encoding: 'utf8', timeout: 3000 });
   for (const record of String(listing).split('\0')) {
     if (record.length < 3 || record[1] !== ' ') continue;
     const tag = record[0];
@@ -147,7 +149,7 @@ function fromCheckout(rootDir, read, exec) {
   if (!COMMIT.test(head)) return null;
   try {
     const status = exec('git', ['status', '--porcelain=v1'], {
-      cwd: rootDir, encoding: 'utf8', timeout: 10000,
+      cwd: rootDir, encoding: 'utf8', timeout: 3000,
     });
     if (status.trim() !== '') return unbound(head, 'checkout-dirty');
     return hiddenIndexFlag(exec, rootDir)
