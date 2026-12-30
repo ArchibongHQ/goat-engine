@@ -124,7 +124,7 @@ def _checklist_record(run_dir, fingerprint):
     }
 
 
-def write_passing_gate_composition(run_dir):
+def write_passing_gate_composition(run_dir, booking_artefacts=True):
     """Write every governing record passing on this board.
 
     The board files are stamped with the fixture generation and
@@ -147,8 +147,78 @@ def write_passing_gate_composition(run_dir):
         verdicts_doc = _verdicts_from_slips(slips_doc)
     verdicts_doc["generation_id"] = GENERATION_ID
     slips_doc["generation_id"] = GENERATION_ID
+    # One production caller artefacts (30 Dec 2026 serial slot):
+    # a real run folder holds the verdicts envelope bound by
+    # date with the acquired fixture universe and Arbiter signed
+    # finals, the Oracle native population artefact, and the
+    # bound enrichment census. Write the same records here so
+    # the real caller gates judge them; nothing is bypassed.
+    if not booking_artefacts:
+        # Regen booker fixtures rebuild slips from verdicts.json;
+        # production caller artefacts would change that rebuild.
+        verdicts_doc["generation_id"] = GENERATION_ID
+        slips_doc["generation_id"] = GENERATION_ID
+        _write(run_dir, "verdicts.json", verdicts_doc)
+        _write(run_dir, "slips.json", slips_doc)
+        return _finish_gate_composition(
+            run_dir, verdicts_doc, slips_doc)
+    base_name = os.path.basename(os.path.abspath(run_dir))
+    board_date = base_name if _DATE_RE.match(base_name) else (
+        verdicts_doc.get("date") or "2026-12-25")
+    verdicts_doc.setdefault("date", board_date)
+    slip_event_ids = {
+        leg.get("eventId")
+        for slip in slips_doc.get("slips") or []
+        for leg in (slip or {}).get("legs") or []
+        if isinstance(leg, dict)}
+    event_ids = []
+    for row in verdicts_doc.get("verdicts") or []:
+        if isinstance(row, dict) and row.get("eventId"):
+            if row["eventId"] in slip_event_ids:
+                row.setdefault("arbiter_final", True)
+            if row["eventId"] not in event_ids:
+                event_ids.append(row["eventId"])
+    if not event_ids:
+        for slip in slips_doc.get("slips") or []:
+            for leg in (slip or {}).get("legs") or []:
+                if isinstance(leg, dict) and leg.get("eventId") \
+                        and leg["eventId"] not in event_ids:
+                    event_ids.append(leg["eventId"])
+    verdicts_doc.setdefault("fixture_universe_event_ids", event_ids)
+    if not os.path.isfile(os.path.join(
+            run_dir, "oracle_native_categories.json")):
+        first_leg = None
+        for slip in slips_doc.get("slips") or []:
+            legs = (slip or {}).get("legs") or []
+            if legs:
+                first_leg = legs[0]
+                break
+        _write(run_dir, "oracle_native_categories.json", {
+            "generation_id": GENERATION_ID,
+            "entries": [{
+                "category": "NONSENIOR", "name": "Nonsenior",
+                "legs": [first_leg] if first_leg else []}]})
+    if not os.path.isfile(os.path.join(
+            run_dir, "aimode_enrichment_census.json")):
+        _write(run_dir, "aimode_enrichment_census.json", {
+            "board_date": board_date,
+            "generation_id": GENERATION_ID,
+            "fixture_event_ids": event_ids,
+            "enrichment_run_completed": True,
+            "gaps_named": True, "named_gap_count": 0,
+            "bound_shape": "booking-census-v1",
+            "queried": 1, "bundle_universe_fields": 1,
+            "answered": 1, "accepted": 1, "joined": 1,
+            "consumed": 0, "reader_stamped": 0,
+            "reader_consumed": 0, "quarantined": 0,
+            "rejected": 0, "pending": 0, "pending_incomplete": 0,
+            "unavailable": 0, "expired": 0})
     _write(run_dir, "verdicts.json", verdicts_doc)
     _write(run_dir, "slips.json", slips_doc)
+    return _finish_gate_composition(run_dir, verdicts_doc, slips_doc)
+
+
+def _finish_gate_composition(run_dir, verdicts_doc, slips_doc):
     fingerprint = board_generation.board_content_fingerprint(
         verdicts_doc, slips_doc)
     if fingerprint is None:

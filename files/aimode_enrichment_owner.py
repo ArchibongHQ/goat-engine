@@ -1759,7 +1759,11 @@ def hard_gate(run_dir, expected_board_date=None,
             recorded = census.get(key)
             if key == "pending_incomplete" \
                     and "pending_incomplete" not in census:
-                recorded = census.get("pending")
+                # Older census records never recorded the
+                # incomplete bucket; pending above still binds,
+                # and answered or accepted work stays a named
+                # gap, never a census mismatch blocker.
+                continue
             if recorded != expected:
                 blockers.append(
                     "census_mismatch: %s recorded %s owner "

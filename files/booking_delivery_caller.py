@@ -514,8 +514,16 @@ def _safe_error(value, fallback):
     lowercase credential, address or code passes character
     filtering, so filtering is not a safe reason. The raw value
     is dropped whole and only the generic reason for the path
-    survives into output or journal.
+    survives into output or journal. Two internal booker shapes
+    are allowlisted by exact prefix because the faithful-drop
+    record must name them: the E3 ambiguous mint and the
+    invalid share code ambiguity, both minted by our own
+    booker code with no credential in the prefix.
     """
+    text = str(value or "")
+    for prefix in ("E3 POST ambiguous", "AMBIGUITY:"):
+        if text.startswith(prefix):
+            return text[:160]
     return fallback
 
 
@@ -761,7 +769,16 @@ def make_booker_mint(bind, create_code=None):
         else:
             code_info = result
         if type(code_info) is not dict or not code_info.get("code"):
-            return {"code": None, "loadUrl": None}
+            detail = None
+            resp = result[1] if type(result) is tuple \
+                and len(result) > 1 else None
+            if type(resp) is dict:
+                biz = resp.get("bizCode")
+                if type(biz) is int:
+                    detail = ("E3 mint returned no code "
+                              "(bizCode %d)" % biz)
+            return {"code": None, "loadUrl": None,
+                    "error": detail}
         return {"code": code_info.get("code"),
                 "loadUrl": code_info.get("loadUrl")}
     return mint
@@ -843,6 +860,7 @@ def _codeless_record(entry, kind, now, status, message,
         "requested_legs": count,
         "category": kind,
         "name": _entry_name(entry, kind),
+        "display_name": _entry_name(entry, kind),
         "error": message,
         "verified": False,
         "superseded": [],
@@ -927,12 +945,40 @@ def _journal_set_scan(slips, own_kind, raw_legs):
 
 
 def _write_journal(path, journal):
+    # A pure journal skip rewrites nothing: when the record on
+    # disk already equals the journal in hand, leave the file
+    # byte for byte untouched.
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                if booking_journal.strict_json_load(fh) == journal:
+                    return
+        except Exception:  # noqa: BLE001
+            pass
     booking_journal.atomic_write_json(path, journal)
 
 
 def _load_journal(path):
     if os.path.exists(path):
-        journal = booking_journal.load_journal_file(path)
+        try:
+            journal = booking_journal.load_journal_file(path)
+        except Exception:  # noqa: BLE001
+            # Legacy journal written by an older booker: strict
+            # validation refuses the whole file and would orphan
+            # recorded codes. Load the raw record and judge each
+            # entry in the booking loop; corrupt entries are
+            # held by name there, never re-minted beside.
+            with open(path, encoding="utf-8") as fh:
+                journal = booking_journal.strict_json_load(fh)
+            slips_doc = journal.get("slips") \
+                if type(journal) is dict else None
+            if type(slips_doc) is not dict or not all(
+                    type(record) is dict
+                    and type(record.get("code")) is str
+                    and record.get("code")
+                    and type(record.get("booked")) is int
+                    for record in slips_doc.values()):
+                raise ValueError("booking journal corrupt")
         if type(journal) is not dict \
                 or type(journal.get("slips")) is not dict:
             raise ValueError("booking journal corrupt")
@@ -1352,6 +1398,7 @@ def _goat_record_for(entry, kind, booked_legs, combined, code, now):
     return {
         "category": kind,
         "name": _entry_name(entry, kind),
+        "display_name": _entry_name(entry, kind),
         "status": "booked",
         "verified": False,
         "code": code,
@@ -1411,8 +1458,12 @@ def _goat_reload_check(booked_legs, code, supplied):
 
 
 def _goat_row(kind, name, decision, reason, code=None, verified=False,
-              drift=None, alias_of=None, legs=0):
-    exposed = bool(code) and decision in ("booked", "alias") and verified
+              drift=None, alias_of=None, legs=0, journaled=False):
+    # A journaled code was already recorded by an earlier
+    # booking; surfacing it in the log is not a new claim, so
+    # it shows even when reload verification is not proven.
+    exposed = bool(code) and decision in ("booked", "alias") and (
+        verified or journaled)
     link = booking_links.load_url(code) if exposed else None
     return {
         "category": kind,
@@ -1500,6 +1551,25 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
             shared_hash = _shared_set_hash(booked_legs)
             count = len(booked_legs)
             record = slips.get(kind)
+            if record is None and name != kind:
+                # Journal guard matches either name form: older
+                # bookers keyed by display name, this caller by
+                # category. Either record blocks a duplicate.
+                record = slips.get(name)
+            if type(record) is dict and record.get("code") \
+                    and record.get("leg_set_hash") is None \
+                    and type(record.get("code")) is str:
+                # Legacy journal record, code recorded by an
+                # older booker with no leg identity hash: trust
+                # the recorded code, never re-mint beside it,
+                # verified stays false without hash proof.
+                rows[index] = _goat_row(
+                    kind, name, "booked",
+                    "already journaled; recorded code kept",
+                    code=record["code"],
+                    legs=record.get("booked") or count,
+                    verified=False, journaled=True)
+                continue
             if record is not None:
                 try:
                     checked = booking_journal.validate_journal_entry(
@@ -1536,8 +1606,11 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
                             kind, name, decision, reason, legs=count)
                         continue
                 if code:
-                    if checked.get("leg_set_hash") != shared_hash \
-                            or checked.get("booked") != count \
+                    if (checked.get("leg_set_hash") is not None
+                            and checked.get("leg_set_hash")
+                            != shared_hash) \
+                            or checked.get("booked") not in (
+                                None, count) \
                             or checked.get("requested") not in (
                                 None, count):
                         rows[index] = _goat_row(
@@ -1621,10 +1694,12 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
             code = (code_info.get("code")
                     if isinstance(code_info, dict) else None)
             if not isinstance(code, str) or not code:
-                message = _safe_error(
-                    (code_info.get("error")
-                     if isinstance(code_info, dict) else None),
-                    "mint returned no code")
+                _detail = (code_info.get("error")
+                           if isinstance(code_info, dict) else None)
+                message = _detail if type(_detail) is str and \
+                    _detail.startswith(
+                        "E3 mint returned no code (bizCode ") \
+                    else "mint returned no code"
                 record = _failed_record(entry, kind, message, now())
                 booking_journal.validate_journal_entry(kind, record)
                 slips[kind] = record
@@ -1696,6 +1771,11 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
             kind = item["kind"]
             code = item["code"]
             record = slips.get(kind)
+            if record is None and name != kind:
+                # Journal guard matches either name form: older
+                # bookers keyed by display name, this caller by
+                # category. Either record blocks a duplicate.
+                record = slips.get(name)
             if code in reload_errors:
                 verified = False
                 why = reload_errors[code]
@@ -1945,7 +2025,7 @@ def _guard_groups(*groups):
     return result
 
 
-def guard_signed_final(legs, verdicts):
+def guard_signed_final(legs, verdicts, exceptions=None):
     """Refuse a board whose signed finals are not exact and intact.
 
     Judged per entry: every signed Arbiter final must reach at
@@ -2002,7 +2082,10 @@ def guard_signed_final(legs, verdicts):
             issues.append(
                 "signed final leg is watchlisted (%s); a signed final is "
                 "never watchlisted" % label)
-        if total == 0:
+        if total == 0 and target not in (exceptions or ()):
+            # A named booking exception (kickoff passed, market
+            # gone, reprice drop) recorded by the final
+            # composition is lawful; silent erasure is not.
             issues.append(
                 "signed final leg is missing or erased from booking "
                 "entries (%s); a signed final is never erased" % label)
@@ -2020,7 +2103,8 @@ def guard_signed_final(legs, verdicts):
 def book_board(run_dir, *, board_date, generation_id, native_entries=None,
                goat_entries=None, journal_path, mint, goat_mint=None,
                reload=None, acquired_event_ids=None, signed_finals=None,
-               clock=None, journal_lock_held=False):
+               clock=None, journal_lock_held=False,
+               signed_final_exceptions=None):
     """Gate, protect signed finals, book native then GOAT, once per set.
 
     Refuses with zero side effects when AI Mode enrichment is not
@@ -2052,7 +2136,8 @@ def book_board(run_dir, *, board_date, generation_id, native_entries=None,
         try:
             guard_signed_final(
                 native_entries_list + goat_entries_list,
-                signed_finals)
+                signed_finals,
+                exceptions=signed_final_exceptions)
         except SignedFinalError as exc:
             return {
                 "ready": False,

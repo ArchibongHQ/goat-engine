@@ -337,9 +337,19 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(scored_notes)
         self.assertIn("56 core plus 367 import closure equals 423",
                       scored_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("endpoint_unavailable_reasons.py", note)
+        endpoint_notes = [note for note in manifest["notes"]
+                          if note.startswith(
+                              "Endpoint unavailable-reasons")]
+        self.assertTrue(endpoint_notes)
+        self.assertIn("endpoint_unavailable_reasons.py",
+                      endpoint_notes[-1])
         self.assertIn("60 core plus 383 import closure equals 443",
+                      endpoint_notes[-1])
+        # Test-change-reason: booking production caller note is
+        # the last manifest note after the serial slot landing.
+        note = manifest["notes"][-1]
+        self.assertIn("booking_production_caller.py", note)
+        self.assertIn("61 core plus 383 import closure equals 444",
                       note)
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])

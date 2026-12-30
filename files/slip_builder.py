@@ -1151,6 +1151,7 @@ def canonicalise_identical_code_claims(entries, leg_key=None):
                 "alias_category": row["category"],
                 "alias_name": row["name"],
                 "alias_display_name": entry.get("display_name"),
+                "canonical_display_name": canonical_name,
             })
         canonical_entry["canonical_category"] = canonical["category"]
         canonical_entry["code_claim"] = True
@@ -1192,7 +1193,9 @@ def validate_product_identity(products, leg_key=None):
         code = product.get("code") or ""
         if isinstance(code, str):
             code = code.strip()
-        if name and category:
+        if name and category and product.get("code_claim") is not False:
+            # A disclosed alias shares the canonical display
+            # name and code; it is not a second product claim.
             if name in by_name and by_name[name] != category:
                 problems.append(
                     "display name %r serves two products: %s and %s"

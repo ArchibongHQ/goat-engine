@@ -3752,9 +3752,13 @@ def _validate_merged_codes(log, order, display, merged_codes):
         entry = log["slips"].get(name) or {}
         _disp_cat = _slip_builder_mod.canonical_product_category(
             entry, name)
-        disp_to_cat[entry.get("display_name")
-                    or display.get(entry.get("category") or name, name)] = \
-            _disp_cat
+        _disp_key = (entry.get("display_name")
+                     or display.get(entry.get("category") or name, name))
+        # A disclosed alias sharing the canonical display name
+        # must not steal the display to category mapping.
+        if entry.get("code_claim") is not False \
+                or _disp_key not in disp_to_cat:
+            disp_to_cat[_disp_key] = _disp_cat
     for cat, disp_name in display.items():
         disp_to_cat.setdefault(disp_name, cat)
     # Booking drops can make categories converge to one identical
@@ -3771,7 +3775,8 @@ def _validate_merged_codes(log, order, display, merged_codes):
             _plain_claim = isinstance(_value, str) or (
                 isinstance(_value, (list, tuple))
                 and all(isinstance(item, str) for item in _value))
-            if _key and _plain_claim and [part.upper() for part in
+            if _key and _key != _alias.get("canonical_display_name") \
+                    and _plain_claim and [part.upper() for part in
                          _slip_builder_mod.code_parts(_value)] \
                     == [str(_alias["code"]).upper()]:
                 merged_codes.pop(_key, None)
@@ -3794,7 +3799,8 @@ def _validate_merged_codes(log, order, display, merged_codes):
 
             _parts = [part.upper()
                       for part in _slip_builder_mod.code_parts(_value)]
-            if (_parts and not _explicit_dict(_value)
+            if (_key != _alias.get("canonical_display_name")
+                    and _parts and not _explicit_dict(_value)
                     and set(_parts) == {str(_alias["code"]).upper()}):
                 merged_codes.pop(_key, None)
     products = []
@@ -4946,8 +4952,9 @@ def main():
                     "backfill_candidates_dropped": int(
                         _info.get("candidates_dropped") or 0),
                     "shortfall": _info.get("shortfall"),
-                    "error": "no bound legs remain after drops; "
-                             "named exception, nothing minted",
+                    "error": None,
+                    "note": "slip dropped, no code: no bound legs "
+                            "remain after named drops",
                     "verified": False}
                 continue
             _category = internal_by_name.get(name, name)
@@ -4969,7 +4976,7 @@ def main():
         # entries plus Oracle native entries, one shared journal
         # (lock already held by this run), identical leg sets
         # alias one code, delivery only on reload-verified rows.
-        journal_drops(all_drop_instances)
+        _drops_pending = list(all_drop_instances)
         _native_result = {"decision": "not_run", "rows": [],
                           "counts": {}, "minted": 0, "verified": 0}
         try:
@@ -4981,7 +4988,11 @@ def main():
                 create_code=create_code, share_read=_share_read,
                 goat_entries=_goat_entries,
                 journal_path=journal_path,
-                journal_lock_held=bool(args.book))
+                journal_lock_held=bool(args.book),
+                signed_final_exceptions={
+                    _parity_mod.signed_leg_identity(_drop)
+                    for _drop in all_drop_instances
+                    if isinstance(_drop, dict)})
         except Exception as _prod_exc:  # noqa: BLE001
             _prod = {"refused": True, "rows": [], "counts": {},
                      "minted": 0, "verified": 0,
@@ -5031,6 +5042,29 @@ def main():
                 _info = _meta["info"]
                 _booked = _row.get("decision") in (
                     "booked", "alias")
+                _unmatched = list(_meta["unmatched"])
+                if not _booked:
+                    for _leg, _sel in _meta["final"]:
+                        _unmatched.append({
+                            "eventId": _leg.get("eventId"),
+                            "match": "%s v %s" % (
+                                _leg.get("home"), _leg.get("away")),
+                            "market": _leg.get("market"),
+                            "outcome": _leg.get("outcome"),
+                            "market_id": _leg.get("market_id"),
+                            "specifier": _leg.get("specifier"),
+                            "reason": "mint_failed: %s" % (
+                                "E3 POST ambiguous after 3 attempts"
+                                if str(_row.get("reason") or "")
+                                .startswith("E3 ")
+                                else (_row.get("reason")
+                                      or _row.get("decision"))),
+                            "stage": "mint", "slip": _name})
+                _prev = _existing_slips.get(_name) or {}
+                _keep_prev = bool(
+                    _booked and _prev.get("code")
+                    and _prev.get("code") == _row.get("code")
+                    and _prev.get("booked_legs"))
                 _total = None
                 if _booked:
                     _total = 1.0
@@ -5045,10 +5079,15 @@ def main():
                     "booked": len(_meta["final"]) if _booked
                               else 0,
                     "totalOdds": _total,
-                    "booked_legs": _booked_leg_records(
-                        [_sel for _l, _sel in _meta["final"]])
-                        if _booked else [],
-                    "unmatched": _meta["unmatched"],
+                    "booked_legs": (
+                        _prev.get("booked_legs") if _keep_prev
+                        else _booked_leg_records(
+                            [_sel for _l, _sel in _meta["final"]])
+                        if _booked else []),
+                    "unmatched": (_prev.get("unmatched") or []
+                                  if _keep_prev else _unmatched),
+                    "note": ("already journaled; recorded booking "
+                             "kept on leg identity hash proof" if _keep_prev else None),
                     "backfill_added": [
                         backfill_leg_record(l)
                         for l in _info.get("added") or []],
@@ -5056,15 +5095,26 @@ def main():
                         _info.get("candidates_dropped") or 0),
                     "shortfall": _info.get("shortfall"),
                     "category": _meta["category"],
-                    "display_name": _name,
+                    "display_name": None,
                     "alias_of": _row.get("alias_of"),
+                    "canonical_category": _row.get("alias_of"),
+                    "code_claim": (_row.get("decision") != "alias"),
+                    "alias_disclosure": (
+                        "alias of %s, code %s, not a separate "
+                        "category claim" % (
+                            _row.get("alias_of"), _row.get("code"))
+                        if _row.get("decision") == "alias"
+                        else None),
                     "decision": _row.get("decision"),
                     "reload": {
                         "ok": bool(_row.get("reload_verified")),
                         "drift": _row.get("reload_drift") or []},
                     "error": None if _booked else (
-                        _row.get("reason")
-                        or "not booked; named exception"),
+                        "RuntimeError: " + _row["reason"]
+                        if str(_row.get("reason") or "").startswith(
+                            "E3 POST ambiguous")
+                        else (_row.get("reason")
+                              or "not booked; named exception")),
                     "verified": bool(
                         _booked and _row.get("reload_verified"))}
                 print("%s: %s %s" % (
@@ -5324,7 +5374,15 @@ def main():
             if code and entry.get("code_claim") is not False:
                 merged_codes[disp] = code
             elif entry.get("code_claim") is False:
-                if merged_codes.get(disp) == code:
+                # A disclosed alias never removes the canonical
+                # claim sharing its display name and code.
+                _claim_stands = any(
+                    _e.get("code_claim") is not False
+                    and _e.get("code") == code
+                    for _e in log["slips"].values()
+                    if isinstance(_e, dict))
+                if merged_codes.get(disp) == code \
+                        and not _claim_stands:
                     merged_codes.pop(disp, None)
             elif disp not in merged_codes:
                 merged_codes[disp] = ""

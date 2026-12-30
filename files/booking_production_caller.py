@@ -636,7 +636,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                            live=False, delivery=None,
                            goat_entries=None, native_entries=None,
                            journal_path=None,
-                           journal_lock_held=False):
+                           journal_lock_held=False,
+                           signed_final_exceptions=None):
     """One caller replacing the --book loop and native daily.
 
     GOAT and Oracle native entries book through book_board with
@@ -700,7 +701,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         native_entries=native_entries, goat_entries=goat_entries,
         journal_path=journal_path, mint=mint, reload=reload_seam,
         acquired_event_ids=acquired, signed_finals=signed_finals,
-        journal_lock_held=journal_lock_held)
+        journal_lock_held=journal_lock_held,
+        signed_final_exceptions=signed_final_exceptions)
     out = {"mode": "book", "refused": bool(result.get("refused")),
            "reasons": list(result.get("reasons") or []),
            "minted": result.get("minted", 0),
