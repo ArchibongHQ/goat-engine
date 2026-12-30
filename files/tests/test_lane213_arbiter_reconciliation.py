@@ -102,9 +102,14 @@ class TestBookingAndGateNeverEraseFinal(unittest.TestCase):
                              "lottery_ticket", leg))
 
     def test_release_gate_labels_signed_final_not_hard_block(self):
+        # No bound fresh audit rides final_row, so the exact
+        # signed final carries both printed labels, stale
+        # included, and is never hard blocked (30 Dec 2026
+        # board blockers).
         disp = release_gates.audit_disposition(final_row())
         self.assertEqual(disp["status"], "ok")
-        self.assertEqual(disp["reasons"], ["audit_not_supported"])
+        self.assertEqual(disp["reasons"],
+                         ["audit_not_supported", "audit_stale"])
 
     def test_release_gate_still_hard_blocks_unsigned(self):
         disp = release_gates.audit_disposition(
@@ -1330,9 +1335,17 @@ class TestLane447SignedProvenanceRepair(unittest.TestCase):
         signed = self.synthetic(verdict)
         leg_parity.stamp_parity(signed, verdict)
         signed["arbiter_final"] = True
+        # Cross-market synthetic leg, not the exact signed
+        # final, with no bound fresh audit of its own leg:
+        # stale audit keeps the hard block (30 Dec 2026 board
+        # blockers; only the exact final is label-only).
         disp = release_gates.audit_disposition(signed)
-        self.assertEqual(disp["status"], "ok", disp)
+        self.assertEqual(disp["status"], "hard_block", disp)
         self.assertEqual(disp["reasons"], ["audit_not_supported"])
+        # The exact signed final itself stays label-only.
+        disp = release_gates.audit_disposition(verdict)
+        self.assertEqual(disp["status"], "ok", disp)
+        self.assertIn("audit_not_supported", disp["reasons"])
 
     def test_verifier_lottery_merge_row_provenance_wins(self):
         import arbiter_board_verifier
