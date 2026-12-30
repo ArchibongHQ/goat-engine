@@ -66,15 +66,16 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result["would_be"]), 3)
 
     def test_agreement_ranking_breaks_tie(self):
-        # Two identical pairs reach the band; agreement picks its pair
-        # into the search head and the chosen slip carries the badge.
-        pool = [leg("x1", 1.74, 62.0), leg("x2", 1.74, 62.0),
-                leg("y1", 1.74, 62.0), leg("y2", 1.74, 62.0)]
+        # Test-change-reason: booked minimum 3, Option A.
+        # Two identical triples reach the band; agreement picks
+        # its triple and the chosen slip carries the badge.
+        pool = [leg("x%d" % i, 1.45, 62.0) for i in range(3)]
+        pool += [leg("y%d" % i, 1.45, 62.0) for i in range(3)]
         result = opt.optimize(pool, BUILD,
-                              agreement_ids={"y1", "y2"})
+                              agreement_ids={"y0", "y1", "y2"})
         self.assertTrue(result["book"], result)
         ids = {row["eventId"] for row in result["legs"]}
-        self.assertEqual(ids, {"y1", "y2"})
+        self.assertEqual(ids, {"y0", "y1", "y2"})
         self.assertTrue(all(row["optimizer_agreement"]
                             for row in result["legs"]))
 
@@ -109,15 +110,16 @@ class OptimizerTests(unittest.TestCase):
                          {row["eventId"] for row in result["legs"]})
 
     def test_goal_rich_priority_inside_clean_pool(self):
-        pool = [leg("low1", 1.74, 62.0), leg("low2", 1.74, 62.0),
-                leg("rich1", 1.74, 62.0), leg("rich2", 1.74, 62.0),
+        # Test-change-reason: booked minimum 3, Option A.
+        pool = [leg("low%d" % i, 1.45, 62.0) for i in range(3)]
+        pool += [leg("rich%d" % i, 1.45, 62.0) for i in range(3)]
                 leg("thinrich", 1.74, 99.0, thin_data=True)]
         priority = lambda row: (0, "tier_a", "") if row[
             "eventId"].startswith("rich") else (4, "low", "")
         result = opt.optimize(pool, BUILD, priority_fn=priority)
         self.assertTrue(result["book"], result)
         self.assertEqual({row["eventId"] for row in result["legs"]},
-                         {"rich1", "rich2"})
+                         {"rich0", "rich1", "rich2"})
 
     def test_dropped_leg_no_replacement(self):
         legs = [leg("d1", 1.45, 72.0), leg("d2", 1.45, 72.0),

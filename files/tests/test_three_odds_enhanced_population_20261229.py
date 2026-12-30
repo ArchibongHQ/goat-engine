@@ -1,8 +1,10 @@
 """Three Odds and Enhanced population proof, 29 Dec 2026.
 
 Failing-first coverage for the empty-population defects:
-- the optimizer must search the whole admitted clean pool, not a
-  truncated search_pool prefix;
+- the optimizer must search the exact ranked search_pool 24
+  prefix, never the whole admitted clean pool beyond it;
+  Test-change-reason: Peter Option A directive confirmed
+  30 Dec 2026, search pool 24, booked minimum 3;
 - a second priced option for one fixture stays searchable but may
   never be combined with itself;
 - an in-band combination above the joint floor must beat a
@@ -79,27 +81,22 @@ def band_config(category):
 
 
 class PopulationSearchTests(unittest.TestCase):
-    def test_full_pool_searched_beyond_search_pool_for_both(self):
-        # The top 24 ranked legs are all short 1.20 and cannot reach
-        # 3.00 within five legs. Two lawful 1.50 legs sit outside
-        # search_pool=24 and complete the band.
+    def test_exact_search_pool_prefix_not_whole_pool_for_both(self):
+        # Test-change-reason: Option A search pool 24 prefix.
+        # Top 24 ranked legs cannot reach band; lawful legs
+        # outside prefix must not be searched or booked.
         pool = [leg("short%d" % i, 1.20, 95.0) for i in range(24)]
-        pool += [leg("long1", 1.50, 72.0), leg("long2", 1.50, 72.0)]
+        pool += [leg("long%d" % i, 1.50, 72.0) for i in range(3)]
         for name in BAND_CATEGORIES:
             build = CATS[name]["build"]
             self.assertEqual(build["optimizer"]["search_pool"], 24, name)
+            self.assertEqual(build["optimizer"]["booked_min_legs"], 3, name)
             result = opt.optimize(pool, build)
-            self.assertTrue(result["book"], (name, result))
-            ids = {row["eventId"] for row in result["legs"]}
-            self.assertTrue(ids & {"long1", "long2"}, (name, ids))
-            self.assertGreaterEqual(result["product"], 3.0, name)
-            self.assertLess(result["product"], 4.0, name)
-            self.assertEqual(result["leg_count"], len(result["legs"]), name)
-            expected = 1.0
-            for row in result["legs"]:
-                expected *= row["ft_over15_odds"]
-            self.assertAlmostEqual(result["product"], expected, places=6,
-                                   msg=name)
+            self.assertFalse(result["book"], (name, result))
+            self.assertEqual(result["legs"], [], name)
+            self.assertFalse(
+                {row["eventId"] for row in result["would_be"]} &
+                {"long0", "long1", "long2"}, name)
 
     def test_duplicate_fixture_is_alternative_not_dropped(self):
         # X at 1.30 cannot reach the band with Y and Z; X at 1.60
@@ -130,19 +127,20 @@ class PopulationSearchTests(unittest.TestCase):
         # whole day being skipped.
         pool = [leg("A%d" % i, 1.45, 90.0, p_model=50.0)
                 for i in range(3)]
-        pool += [leg("B1", 1.74, 70.0, p_model=75.0),
-                 leg("B2", 1.74, 70.0, p_model=75.0)]
+        # Booked minimum is 3; B is a lawful three-leg combo.
+        pool += [leg("B%d" % i, 1.45, 70.0, p_model=75.0)
+                 for i in range(3)]
         for name in BAND_CATEGORIES:
             result = opt.optimize(pool, CATS[name]["build"])
             self.assertTrue(result["book"], (name, result))
             self.assertEqual(
                 {row["eventId"] for row in result["legs"]},
-                {"B1", "B2"}, name)
-            self.assertAlmostEqual(result["product"], 1.74 * 1.74,
+                {"B0", "B1", "B2"}, name)
+            self.assertAlmostEqual(result["product"], 1.45 ** 3,
                                    places=6, msg=name)
-            self.assertAlmostEqual(result["joint"], 0.5625,
+            self.assertAlmostEqual(result["joint"], 0.75 ** 3,
                                    places=4, msg=name)
-            self.assertAlmostEqual(result["joint_c_hat"], 0.49,
+            self.assertAlmostEqual(result["joint_c_hat"], 0.70 ** 3,
                                    places=4, msg=name)
 
     def test_unreachable_empty_named_and_thin_never_padded(self):
