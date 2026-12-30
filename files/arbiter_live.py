@@ -320,6 +320,10 @@ def _persisted_engine_leg(clean, core, fixture):
         "implied_prob": (core or {}).get("fair_probability")
         or _fair_probability(fixture, leg),
         "kickoff": fixture.get("kickoff"),
+        "lower_bound_ev": (core or {}).get("lower_bound_ev"),
+        "lb_ev": (core or {}).get("lower_bound_ev"),
+        "lb_basis": (core or {}).get("lb_basis"),
+        "p_push": (core or {}).get("p_push"),
     }
     if clean.get("engine") == "oracle":
         core = core or {}
