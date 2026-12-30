@@ -329,7 +329,7 @@ test('support operating system: articles, macros, routes, rota and report intake
     assert.ok(r.body.macros.length >= 5);
     assert.deepEqual(r.body.tags.sort(), ['account', 'board', 'conversion', 'payment']);
     assert.ok(r.body.routes.some((x) => x.tier === 'odogwu' && x.window === 'instantly'));
-    assert.ok(r.body.routes.some((x) => x.tier === 'jjc' && x.window === 'within 24 hours'));
+    assert.ok(r.body.routes.some((x) => x.tier === 'jjc' && x.window === 'no support')); // website benefits govern
     assert.ok(r.body.rota.length >= 3);
     assert.ok(r.body.rota.every((x) => x.staffedBy === null), 'rota staff unassigned until beta, never invented');
     assert.ok(r.body.satisfactionQuestion.length > 0);
