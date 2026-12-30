@@ -8,7 +8,7 @@ import { createApp, hashLocalPassword } from '../server.mjs';
 // First-run setup: no env hash and no hash file means setup-only mode.
 // Peter sets the password twice in the browser panel; only the scrypt
 // hash is stored, in the state dir, mode 0600. Throwaway passwords only.
-const PASSWORD = 'test-only-setup-passphrase';
+const PASSWORD = 'placeholder-test-only-setup-passphrase';
 
 async function withServer(env, fn) {
   const server = createApp({ env });
@@ -62,12 +62,17 @@ test('setup stores only the hash at mode 0600, locks forever, login then works',
     const res = await post(base, '/api/auth/setup', { password: PASSWORD, confirm: PASSWORD });
     assert.equal(res.status, 201);
     const file = join(dir, 'admin-password-hash');
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    // Windows does not map POSIX 0600 onto chmod; assert the mode
+    // where the platform enforces it (Linux CI) and keep the hash
+    // and no-plaintext assertions on every platform.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
     const stored = readFileSync(file, 'utf8');
     assert.match(stored.trim(), /^scrypt\$/);
     assert.doesNotMatch(stored, new RegExp(PASSWORD));
     // Locked forever: a second setup attempt is refused.
-    const again = await post(base, '/api/auth/setup', { password: 'another-long-passphrase', confirm: 'another-long-passphrase' });
+    const again = await post(base, '/api/auth/setup', { password: 'placeholder-another-long-passphrase', confirm: 'placeholder-another-long-passphrase' });
     assert.equal(again.status, 409);
     // Login with the set password works in the same process.
     const login = await post(base, '/api/auth/login', { username: 'owner', password: PASSWORD });
@@ -88,7 +93,7 @@ test('restart loads the hash file when the env hash is unset', async () => {
     // No setup panel once a hash exists.
     const html = await (await fetch(`${base}/`)).text();
     assert.doesNotMatch(html, /Set the admin password/);
-    const setup = await post(base, '/api/auth/setup', { password: 'another-long-passphrase', confirm: 'another-long-passphrase' });
+    const setup = await post(base, '/api/auth/setup', { password: 'placeholder-another-long-passphrase', confirm: 'placeholder-another-long-passphrase' });
     assert.equal(setup.status, 409);
     const login = await post(base, '/api/auth/login', { username: 'owner', password: PASSWORD });
     assert.equal(login.status, 200);
@@ -99,7 +104,7 @@ test('setup is disabled when the env hash exists', async () => {
   const dir = stateDir();
   const env = { GOAT_ADMIN_STATE_DIR: dir, ADMIN_UI_LOCAL_PASSWORD_HASH: hashLocalPassword(PASSWORD) };
   await withServer(env, async (base) => {
-    const setup = await post(base, '/api/auth/setup', { password: 'another-long-passphrase', confirm: 'another-long-passphrase' });
+    const setup = await post(base, '/api/auth/setup', { password: 'placeholder-another-long-passphrase', confirm: 'placeholder-another-long-passphrase' });
     assert.equal(setup.status, 409);
     assert.equal(existsSync(join(dir, 'admin-password-hash')), false);
   });

@@ -45,10 +45,12 @@ function envelope({ date = TODAY, categoryVersion = BOARD_CATEGORY_VERSION,
       date, categoryVersion,
       categories: CATEGORY_DEFS.map((c) => ({ category: c.category,
         name: c.name, status: c.category === 'steady_5' ? 'booked' : 'empty',
-        code: c.category === 'steady_5' ? code : null, legs: 5 })),
+        code: c.category === 'steady_5' ? code : null,
+        legs: c.category === 'steady_5' ? 5 : 0 })),
       codes: { date, codes: { steady_5: code },
         slips: [{ category: 'steady_5', code, legs: 5, combined_odds: 5.1 }] },
       verdicts: { date, verdicts: [] },
+      selections: [],
     },
   });
 }

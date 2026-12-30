@@ -282,8 +282,21 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     } finally { closeSync(fd); }
     renameSync(tmp, path);
     if (onRenamed) onRenamed();
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    // Directory fsync is best effort: Windows returns EPERM or EINVAL
+    // for a directory handle. The file data was already fsynced and
+    // the rename landed, so only unsupported-platform errors are
+    // ignored; every other error still surfaces.
+    let dirFd;
+    try {
+      dirFd = openSync(dirname(path), 'r');
+      fsyncSync(dirFd);
+    } catch (error) {
+      const unsupported = process.platform === 'win32'
+        && ['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code);
+      if (!unsupported) throw error;
+    } finally {
+      if (dirFd !== undefined) closeSync(dirFd);
+    }
     return true;
   };
   const save = () => { saveInternal(); };

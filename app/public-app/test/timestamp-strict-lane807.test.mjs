@@ -40,6 +40,7 @@ function signedDir({ date, issuedAt, expiresAt }) {
         name: c.name, status: 'empty', code: null, legs: 0 })),
       codes: { date, codes: {}, slips: [] },
       verdicts: { date, verdicts: [] },
+      selections: [],
     },
   });
   writeFileSync(join(dir, 'signed-bundle.json'), JSON.stringify(signed));
