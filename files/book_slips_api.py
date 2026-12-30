@@ -429,6 +429,35 @@ def _reprice_reason(category, leg, bound_odds):
     return out["dropped"][0]["reason"] if out["dropped"] else None
 
 
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
 def _canonical_slip_key_by_display(name):
     """A slip name resolved to its normalized (config) key, so DISPLAY
     and NORMALIZED spellings of the same slip compare equal. Unknown
@@ -4314,7 +4343,7 @@ def main():
             # pre-D-21 entries that carry no display_name.
             name = ((entry or {}).get("display_name")
                     or (entry or {}).get("category") or "?")
-            want_legs = (entry or {}).get("legs")
+            want_legs = codes_leg_count(entry)
             want_total = (entry or {}).get("combined_odds")
             if not code:
                 print(f"  {name}: no code recorded — skipped")
@@ -4999,8 +5028,8 @@ def main():
                         "code": e["code"],
                         "loadUrl": booking_links.load_url(
                             e["code"], e.get("loadUrl")),
-                        "requested": e.get("legs") or len(legs),
-                        "booked": e.get("legs") or len(legs),
+                        "requested": codes_leg_count(e) or len(legs),
+                        "booked": codes_leg_count(e) or len(legs),
                         "totalOdds": e.get("combined_odds"),
                         "booked_legs": [], "unmatched": [],
                         "error": "already booked by early pass — not re-booked"}
