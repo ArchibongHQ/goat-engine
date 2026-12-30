@@ -324,16 +324,16 @@ export function createPayments({
     const t = now();
     let e = entitlements.get(userId);
     const graceMs = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
-    while (e && e.queued && t >= e.expiresAtMs
-      && !(e.tier === 'odogwu' && t < e.expiresAtMs + graceMs)) {
+    // Grace never delays a queued paid pass: promotion at expiry
+    // preserves the queued duration the user already paid for.
+    while (e && e.queued && t >= e.expiresAtMs) {
       e = e.queued;
       entitlements.set(userId, e);
       dirty = true;
     }
     if (e && !e.revoked && t >= e.startsAtMs && t < e.expiresAtMs) return e;
-    // Premium grace serves tier in every store, even when a weaker
-    // queued pass follows: the queued pass starts after grace here
-    // only for serving; its stored start is unchanged.
+    // Premium grace serves tier in every store when no queued paid
+    // pass follows; a queued pass promoted above at expiry.
     if (e && !e.revoked && e.tier === 'odogwu' && t >= e.expiresAtMs
       && t < e.expiresAtMs + getTierPolicy('odogwu').benefits.graceDays * DAY_MS) return e;
     return null;
@@ -576,9 +576,7 @@ export function createPayments({
   function premiumState(userId) {
     const t = now();
     const pass = (() => { let e = entitlements.get(userId);
-      const grace = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
-      while (e?.queued && t >= e.expiresAtMs
-        && !(e.tier === 'odogwu' && t < e.expiresAtMs + grace)) {
+      while (e?.queued && t >= e.expiresAtMs) {
         e = e.queued; entitlements.set(userId, e); dirty = true; }
       return e && !e.revoked && e.tier === 'odogwu' ? e : null; })();
     const policy = getTierPolicy('odogwu');

@@ -122,11 +122,14 @@ class PopulationSearchTests(unittest.TestCase):
 
     def test_joint_floor_qualifying_combo_beats_higher_c_hat_weak(self):
         # AAA is in band with the highest joint_c_hat (0.729) but
-        # its p_model joint is 0.125, below the 0.25 floor. BB is
-        # also in band with a lower joint_c_hat (0.490) and a
-        # p_model joint of 0.5625, so it must book instead of the
+        # its p_model joint is 0.064, below the 0.25 floor. BBB is
+        # also in band with a lower joint_c_hat (0.343) and a
+        # p_model joint of 0.4219, so it must book instead of the
         # whole day being skipped.
-        pool = [leg("A%d" % i, 1.45, 90.0, p_model=50.0)
+        # Test-change-reason: D31 full pool search also sees mixed
+        # A/B combos, so A p_model 40 keeps every combo with an A
+        # leg below the 0.25 joint floor (0.40 x 0.75 x 0.75).
+        pool = [leg("A%d" % i, 1.45, 90.0, p_model=40.0)
                 for i in range(3)]
         # Booked minimum is 3; B is a lawful three-leg combo.
         pool += [leg("B%d" % i, 1.45, 70.0, p_model=75.0)
@@ -222,13 +225,16 @@ class PopulationSearchTests(unittest.TestCase):
 
 class FeasibilityMirrorTests(unittest.TestCase):
     def test_no_2_10_cap_for_both_categories(self):
-        raw = [raw_leg("a", 2.30), raw_leg("b", 1.50)]
+        # Test-change-reason: D31 booked minimum is 3 legs, so the
+        # above-2.10 leg completes the band with two more legs.
+        raw = [raw_leg("a", 2.30), raw_leg("b", 1.20),
+               raw_leg("c", 1.20)]
         for name in BAND_CATEGORIES:
             # rule-map: D29 effect=cap
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertTrue(feasible, (name, proof))
-            self.assertIn("3.4500", proof, name)
+            self.assertIn("3.3120", proof, name)
 
     def test_duplicate_alternative_needed_for_band(self):
         # X's max-odds option is 2.09 but its low chance fails the
@@ -449,7 +455,9 @@ class ReviewBlockerTests(unittest.TestCase):
                     key = (joint_ch, -size, -abs(prod - 3.0))
                     if best_band is None or key > best_band[0]:
                         best_band = (key, combo, joint_pm)
-                    if joint_pm >= 0.25 and (
+                    # Test-change-reason: D31 booked minimum 3;
+                    # 2-leg combos are searched, never booked.
+                    if size >= 3 and joint_pm >= 0.25 and (
                             best is None or key > best[0]):
                         best = (key, combo, joint_pm)
             return best, best_band
@@ -501,8 +509,12 @@ class ReviewBlockerTests(unittest.TestCase):
             c_hat = round(100.0 / odds - 4.0 - (i % 7), 1)
             graded.append(leg("g%d" % i, odds, c_hat,
                               p_model=c_hat - 2.0))
-            c_hat = round(100.0 / odds - 1.0 - (i % 5), 1)
-            strong.append(leg("s%d" % i, odds, c_hat,
+            # Test-change-reason: D31 search pool is the ranked
+            # 24 prefix and booked minimum is 3, so the strong
+            # pool carries band-reaching odds inside that prefix.
+            s_odds = (1.42, 1.45, 1.48, 1.50)[i % 4]
+            c_hat = round(100.0 / s_odds + 6.0 - (i % 5), 1)
+            strong.append(leg("s%d" % i, s_odds, c_hat,
                               p_model=c_hat - 1.0))
         pools["graded_weak"] = graded
         pools["graded_strong"] = strong

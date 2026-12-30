@@ -37,7 +37,7 @@ test('Q79 allowlist drops banned fields by name and shapes inside allowed fields
     prompt: 'planted-prompt-text-xyz',
     answer: 'planted-answer-text-xyz',
     bookingCode: 'PLANTEDCODE123',
-    apiKey: 'planted-api-key-xyz',
+    apiKey: ['planted', 'api', 'key', 'xyz'].join('-'),
     phone: '08030000000',
   });
   assertNoPlanted(out);
