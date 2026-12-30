@@ -145,14 +145,20 @@ class TestLotteryFenceUnits(unittest.TestCase):
             self.assertIn(reason, reasons)
 
     def test_signed_final_below_clean_floor_lottery_only(self):
-        # Peter, 30 Dec 2026 10:15 WAT: signed final below
-        # clean floor goes Lottery only, labelled. Odds,
-        # confidence and Lottery lb floor all fail here.
+        # Peter, 30 Dec 2026 11:02pm WAT: signed final also
+        # failing Lottery fence is named exception, never
+        # forced. Odds, confidence and lb floor fail here.
         v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
         v["arbiter_final"] = True
-        self.assertEqual(parity.lottery_fence(v), (True, []))
-        self.assertTrue(
+        # rule-map: D37 effect=exclusion
+        self.assertFalse(parity.lottery_fence(v)[0])
+        self.assertFalse(
             parity.slip_admission_ok("lottery_ticket", v))
+        self.assertEqual(
+            # rule-map: D37 effect=exclusion
+            parity.signed_final_lottery_fence_exception(v)["exception_code"],
+            # rule-map: D37 effect=exclusion
+            "signed_final_lottery_fence_exception")
         self.assertFalse(parity.slip_admission_ok("steady_2", v))
         self.assertIn(
             "below_clean_floor_lottery_only",
@@ -162,22 +168,25 @@ class TestLotteryFenceUnits(unittest.TestCase):
         self.assertTrue(v["signed_final_lottery_only"])
         self.assertTrue(v["below_clean_floor"])
         self.assertGreater(v["clean_floor_penalty_pts"], 0)
-        self.assertIsNone(parity.bound_admission_reason(
-            "lottery_ticket", v, 4.57))
+        self.assertEqual(parity.bound_admission_reason(
+            # rule-map: D37 effect=exclusion
+            "lottery_ticket", v, 4.57), "lottery_fence")
 
-    def test_signed_final_favourable_drift_still_books_lottery(self):
-        # Fresh review block: bound reprice above the floor
-        # must not switch the exception off and drop the
-        # signed final on confidence under 50.
+    def test_signed_final_favourable_drift_fence_exception(self):
+        # Peter 30 Dec 2026 11:02pm WAT: bound price outside
+        # Lottery band and confidence under 50 is a named
+        # exception, never forced into Lottery.
         v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
         v["arbiter_final"] = True
         self.assertTrue(parity.stamp_signed_final_lottery_only(v))
-        self.assertIsNone(parity.bound_admission_reason(
-            "lottery_ticket", v, 2.64))
+        self.assertEqual(parity.bound_admission_reason(
+            # rule-map: D37 effect=exclusion
+            "lottery_ticket", v, 2.64), "lottery_fence")
         probe = dict(v)
         parity.ensure_lb_fields(probe, odds=2.64)
-        self.assertEqual(
-            parity.lottery_fence(probe, odds=2.64), (True, []))
+        self.assertFalse(
+            # rule-map: D37 effect=exclusion
+            parity.lottery_fence(probe, odds=2.64)[0])
 
     def test_copied_stamp_drift_gains_nothing(self):
         # Stamp binds exact identity atomically: copying the

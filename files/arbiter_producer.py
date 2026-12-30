@@ -210,6 +210,26 @@ def _census_identity_record(row):
     }
 
 
+# rule-map: D37 effect=exclusion lines=3
+_LOTTERY_FENCE_REASONS = frozenset({
+    "lottery_odds_out_of_band", "lottery_confidence_below_50",
+    "lottery_lb_ev_below_floor", "lottery_thin_data"})
+
+
+# rule-map: D37 effect=exclusion lines=9
+def _valid_named_exception_row(row):
+    """Peter D37: only a real named exception row counts."""
+    reasons = row.get("reasons") if isinstance(row, dict) else None
+    ident = row.get("exact_identity") if isinstance(row, dict) else None
+    return bool(isinstance(row, dict) and row.get("event_id")
+                and row.get("exception_code") ==
+                "signed_final_lottery_fence_exception"
+                and reasons and set(reasons) <= _LOTTERY_FENCE_REASONS
+                and isinstance(ident, dict)
+                and str(ident.get("event_id") or "")
+                == str(row["event_id"]))
+
+
 def category_population_census(categories, final_event_ids,
                                uncovered_reasons=None,
                                builder_status=None,
@@ -402,16 +422,26 @@ def category_population_census(categories, final_event_ids,
         if event_id in fixture_covered_set
         and event_id not in exact_covered_set]
     builder_refusals = {}
+    builder_exceptions = {}
     if isinstance(exact_coverage, dict):
         for row in exact_coverage.get("exact_uncovered") or []:
             if isinstance(row, dict) and row.get("event_id"):
                 builder_refusals[str(row["event_id"])] = row
+        for row in exact_coverage.get(
+                "exact_named_exceptions") or []:
+            if _valid_named_exception_row(row):
+                builder_exceptions[str(row["event_id"])] = row
     identity_by_event = {
         str(row.get("eventId") or row.get("event_id")): row
         for row in identity_rows}
     exact_uncovered = []
+    exact_named_exceptions = []
     for event_id in finals:
         if event_id in exact_covered_set:
+            continue
+        if event_id in builder_exceptions:
+            exact_named_exceptions.append(
+                builder_exceptions[event_id])
             continue
         builder_row = builder_refusals.get(event_id) or {}
         exact_uncovered.append({
@@ -484,6 +514,9 @@ def category_population_census(categories, final_event_ids,
         "exact_uncovered": exact_uncovered,
         "exact_uncovered_event_ids": [
             row["event_id"] for row in exact_uncovered],
+        "exact_named_exceptions": exact_named_exceptions,
+        "exact_named_exception_event_ids": [
+            row["event_id"] for row in exact_named_exceptions],
         "exact_coverage_record": exact_coverage,
         "oracle_native_categories_live_proven": False,
         "plain": (

@@ -67,13 +67,10 @@ def ramtha_row():
 
 class RamthaExactFinal(unittest.TestCase):
     def test_exact_completion_places_signed_final_as_itself(self):
-        # Test-change-reason: Peter 30 Dec 2026 10:15 WAT,
-        # "Signed final below clean floor goes Lottery only,
-        # labelled". This final reprices below minus 21.8
-        # percent and fails the ordinary Lottery fence on
-        # confidence and odds. It must still reach the
-        # Lottery ticket as itself, labelled below the clean
-        # floor, never on a clean slip and never dropped.
+        # Test-change-reason: Peter 30 Dec 2026 11:02pm WAT
+        # approved named exception never force. This final
+        # fails Lottery fence, so it is not placed anywhere,
+        # exact coverage names the exception, faults empty.
         leg = slip_builder._exact_final_leg(ramtha_row())
         self.assertAlmostEqual(leg["confidence"], 17.4, places=1)
         self.assertNotIn("raw_prob_unshrunk", leg)
@@ -84,20 +81,17 @@ class RamthaExactFinal(unittest.TestCase):
         record = slip_builder._complete_exact_final_coverage(
             built, [ramtha_row()], cfg,
             regen_time="2026-12-25T13:50:00+01:00")
-        self.assertEqual(record["exact_covered"], 1, record)
+        self.assertEqual(record["exact_covered"], 0, record)
         self.assertEqual(record["exact_uncovered_event_ids"], [])
+        self.assertEqual(record["faults"], [])
+        self.assertEqual(
+            record["exact_named_exceptions"][0]["exception_code"],
+            # rule-map: D37 effect=exclusion
+            "signed_final_lottery_fence_exception")
         placed = [(name, leg) for name, info in built.items()
                   for leg in info.get("legs") or []
                   if leg.get("market") == "Multiscores"]
-        self.assertEqual([name for name, _leg in placed],
-                         ["lottery_ticket"], placed)
-        leg = placed[0][1]
-        self.assertAlmostEqual(leg["confidence"], 17.4, places=1)
-        self.assertTrue(leg.get("below_clean_floor"), leg)
-        self.assertGreater(
-            leg.get("clean_floor_penalty_pts") or 0, 0, leg)
-        self.assertTrue(
-            leg.get("signed_final_lottery_only"), leg)
+        self.assertEqual(placed, [])
 
     def test_huge_final_probability_refuses_restamp(self):
         row = ramtha_row()

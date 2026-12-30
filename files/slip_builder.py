@@ -9656,9 +9656,24 @@ def _exact_coverage_record(built, finals, actions,
         _exact_coverage_state(built, finals)
     signed_ids = [str(v.get("eventId") or "") for v in finals]
     uncovered = []
+    named_exceptions = []
     for verdict in finals:
         event_id = str(verdict.get("eventId") or "")
         if event_id in exact_covered:
+            continue
+        # Peter 30 Dec 2026 11:02pm WAT: signed final also
+        # failing the Lottery fence is a named exception,
+        # never forced, board ships if other gates pass.
+        _exc = None
+        if _parity is not None:
+            try:
+                # rule-map: D37 effect=exclusion
+                _exc = _parity.signed_final_lottery_fence_exception(
+                    _exact_final_leg(verdict), verdict)
+            except Exception:  # noqa: BLE001 - fault stands
+                _exc = None
+        if _exc is not None:
+            named_exceptions.append(_exc)
             continue
         refusals = refusals_by_event.get(event_id) or {}
         uncovered.append({
@@ -9690,6 +9705,9 @@ def _exact_coverage_record(built, finals, actions,
         "exact_uncovered_event_ids": [
             row["event_id"] for row in uncovered],
         "exact_uncovered": uncovered,
+        "exact_named_exceptions": named_exceptions,
+        "exact_named_exception_event_ids": [
+            row["event_id"] for row in named_exceptions],
         "faults": uncovered,
         "actions": list(actions or []),
     }

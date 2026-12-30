@@ -141,7 +141,8 @@ class TestExactCompletionAfterFences(unittest.TestCase):
                 for i in range(40)]
         a = exact_row(
             "sr:match:a", evidence_audit_stale=True,
-            lb_ev=-0.40, lower_bound_ev=-0.40)
+            # rule-map: D37 effect=exclusion
+            lb_ev=-0.30, lower_bound_ev=-0.30)
         built = {
             "lottery_ticket": built_info(legs),
             "steady_5": built_info([]),

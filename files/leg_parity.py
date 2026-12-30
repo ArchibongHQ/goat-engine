@@ -1298,11 +1298,12 @@ def clean_floor_penalty_pts(leg):
 def signed_final_lottery_only(leg, verdict=None):
     """True for an exact Arbiter signed final below the clean
     floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below
-    clean floor goes Lottery only, labelled". Such a final
-    reaches the Lottery ticket as itself even when it fails
-    the ordinary Lottery fence on odds band, confidence,
-    Lottery lower-bound floor or thin data. It never sits on
-    a clean slip and is never dropped for those fence values.
+    clean floor goes Lottery only, labelled". Peter, 30 Dec
+    2026 11:02pm WAT, approved the recommendation for the
+    edge case: a signed final also failing the Lottery fence
+    is a named exception, never forced into Lottery. Such a
+    final reaches the Lottery ticket as itself only when it
+    passes the Lottery fence. It never sits on a clean slip.
     Identity is the exact signed leg definition, so a copied
     stamp on a different market, outcome or line gains
     nothing. Banned direction, kickoff, market gone,
@@ -1455,12 +1456,10 @@ def lottery_fence(leg, odds=None, verdict=None):
     bound price is judged, with lb_ev already repriced at that
     price by the caller. Missing odds, confidence, story or
     lb_ev fails closed: the fence admits only proven legs.
-    One exception, Peter 30 Dec 2026: an exact Arbiter signed
-    final below the clean floor goes Lottery only, labelled,
-    so this fence never drops it for odds band, confidence,
-    Lottery lower-bound floor or thin data."""
-    if signed_final_lottery_only(leg, verdict):
-        return True, []
+    Peter 30 Dec 2026 11:02pm WAT: an exact Arbiter signed
+    final below the clean floor that also fails this fence is
+    a named exception, never forced into Lottery; see
+    signed_final_lottery_fence_exception."""
     reasons = []
     price = _num(odds) if odds is not None else _num(
         (leg or {}).get("odds"))
@@ -1480,9 +1479,47 @@ def lottery_fence(leg, odds=None, verdict=None):
     # Thin data excluded like every clean category (17 Dec 2026:
     # Lottery build lacked exclude_thin_data, so thin legs entered
     # by rank while better thin legs were cut elsewhere).
-    if (leg or {}).get("thin_data") is not False:
+    if (leg or {}).get("thin_data") is not False \
+            and not signed_final_lottery_only(leg, verdict):
         reasons.append("lottery_thin_data")
     return (not reasons), reasons
+
+
+# rule-map: D37 effect=exclusion
+def signed_final_lottery_fence_exception(leg, verdict=None,
+                                         odds=None):
+    """Named exception record, or None.
+
+    Peter, 30 Dec 2026 11:02pm WAT, approved the
+    recommendation: a signed final below the clean floor
+    that also fails the Lottery fence is recorded as a
+    named exception, never forced into Lottery and never
+    placed clean, the Arbiter record is preserved, and the
+    board ships if every other gate passes. Returns the
+    exception record with the fence reasons that fired."""
+    if not signed_final_lottery_only(leg, verdict):
+        return None
+    # rule-map: D37 effect=exclusion
+    ok, reasons = lottery_fence(leg, odds=odds, verdict=verdict)
+    if ok:
+        return None
+    return {
+        # rule-map: D37 effect=exclusion
+        "exception_code": "signed_final_lottery_fence_exception",
+        "event_id": str((leg or {}).get("eventId")
+                        or (leg or {}).get("event_id") or ""),
+        "exact_identity": {
+            "event_id": str((leg or {}).get("eventId")
+                            or (leg or {}).get("event_id") or ""),
+            "market": (leg or {}).get("market"),
+            "specifier": (leg or {}).get("specifier") or "",
+            "outcome": (leg or {}).get("outcome"),
+        },
+        "reasons": list(reasons),
+        "arbiter_record_preserved": True,
+        # rule-map: D37 effect=exclusion
+        "board_ships_if_other_gates_pass": True,
+    }
 
 
 def coherence_gap_pts(leg):
