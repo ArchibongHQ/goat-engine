@@ -73,3 +73,19 @@ test('pages refuse in place when unconfigured and hand off to Clerk only when co
   assert.match(signUp, /<SignUp routing="path" path="\/sign-up" signInUrl="\/sign-in" \/>/);
   assert.doesNotMatch(signUp, /createStubVerifier|localStorage|password|<input|<form/);
 });
+
+test('root layout and proxy render unconfigured without Clerk', () => {
+  const layout = read('../app/layout.jsx');
+  // Provider and header controls exist only behind the key check,
+  // and the unconfigured branch returns children before it.
+  assert.match(layout, /const publishableKey = process\.env\.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY\?\.trim\(\);/);
+  assert.match(layout, /if \(!publishableKey\) \{\s*return \(<html lang="en"><body>\{children\}<\/body><\/html>\);/);
+  assert.ok(layout.indexOf('if (!publishableKey)') < layout.indexOf('<ClerkProvider'),
+    'unconfigured branch must precede ClerkProvider');
+  assert.match(layout, /<ClerkProvider\s+publishableKey=\{publishableKey\} signInUrl="\/sign-in" signUpUrl="\/sign-up">/);
+  assert.doesNotMatch(layout, /CLERK_SECRET/);
+  const proxy = read('../proxy.js');
+  assert.match(proxy, /process\.env\.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY\?\.trim\(\)/);
+  assert.match(proxy, /process\.env\.CLERK_SECRET_KEY\?\.trim\(\)/);
+  assert.match(proxy, /export default configured \? clerkMiddleware\(\) : \(\) => NextResponse\.next\(\);/);
+});
