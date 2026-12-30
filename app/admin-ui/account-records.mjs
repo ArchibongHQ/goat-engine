@@ -49,7 +49,7 @@ function pairs(data, key) {
   return value.map(([, record]) => record);
 }
 
-function localEntitlementView(entry, nowMs) {
+function localEntitlementView(entry, nowMs, source = 'public_app_store') {
   if (!isRecord(entry) || !text(entry.userId) || !text(entry.tier)) {
     throw new AccountStoreCorrupt('public app entitlement record shape is wrong');
   }
@@ -73,13 +73,13 @@ function localEntitlementView(entry, nowMs) {
     startsAt: iso(entry.startsAt ?? entry.grantedAt),
     expiresAt: iso(entry.expiresAt),
     graceEndsAt: status === 'grace' ? iso(graceEndsAtMs) : null,
-    source: 'public_app_store',
+    source,
     entitlementSource: text(entry.source),
     readOnly: true,
   };
 }
 
-function billingEntitlementViews(entry, nowMs, views = []) {
+function billingEntitlementViews(entry, nowMs, views = [], source = 'billing_store') {
   if (!isRecord(entry) || !text(entry.userId) || !text(entry.tier) || !text(entry.reference)) {
     throw new AccountStoreCorrupt('billing entitlement record shape is wrong');
   }
@@ -103,13 +103,13 @@ function billingEntitlementViews(entry, nowMs, views = []) {
     startsAt: iso(entry.startsAtMs),
     expiresAt: iso(entry.expiresAtMs),
     graceEndsAt: null,
-    source: 'billing_store',
+    source,
     entitlementSource: text(entry.source),
     readOnly: true,
   });
   if (entry.queued !== undefined) {
     if (!isRecord(entry.queued)) throw new AccountStoreCorrupt('billing queued entitlement shape is wrong');
-    billingEntitlementViews(entry.queued, nowMs, views);
+    billingEntitlementViews(entry.queued, nowMs, views, source);
   }
   return views;
 }
@@ -148,11 +148,18 @@ function paymentView(entry, source, mismatchReasons) {
   };
 }
 
-export function loadAccountRecords({ localDbPath = null, paymentsStorePath = null, nowMs = Date.now() } = {}) {
-  const joined = Boolean(localDbPath);
-  const billingJoined = Boolean(paymentsStorePath);
-  const local = readJson(localDbPath, 'public app store') || {};
-  const billing = readJson(paymentsStorePath, 'billing store');
+export function loadAccountRecordsFromState({
+  localDb = null, paymentsState = null, nowMs = Date.now(),
+  localSource = 'public_app_store', paymentsSource = 'billing_store',
+  joined = localDb !== null, billingJoined = paymentsState !== null,
+  noteOverride = null,
+} = {}) {
+  const local = localDb || {};
+  const billing = paymentsState;
+  if (!isRecord(local)) throw new AccountStoreCorrupt('public app store shape is not an object');
+  if (billing !== null && !isRecord(billing)) {
+    throw new AccountStoreCorrupt('billing store shape is not an object');
+  }
 
   const localUsers = collection(local, 'users', 'public app store');
   const localCheckouts = collection(local, 'checkouts', 'public app store');
@@ -167,14 +174,14 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
     if (billing.version !== 1) throw new AccountStoreCorrupt('billing store version is not supported');
     billingCheckouts = pairs(billing, 'checkouts');
     billingEntitlements = pairs(billing, 'entitlements')
-      .flatMap((entry) => billingEntitlementViews(entry, nowMs));
+      .flatMap((entry) => billingEntitlementViews(entry, nowMs, [], paymentsSource));
     mismatchQueue = collection(billing, 'mismatches', 'billing store').map((entry) => {
       if (!isRecord(entry)) throw new AccountStoreCorrupt('billing mismatch record shape is wrong');
       return {
         reference: text(entry.reference),
         reason: text(entry.reason) || 'unknown',
         at: iso(entry.atMs ?? entry.at),
-        source: 'billing_store',
+        source: paymentsSource,
         readOnly: true,
       };
     });
@@ -182,7 +189,7 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
 
   const entitlements = [
     ...billingEntitlements,
-    ...localEntitlements.map((entry) => localEntitlementView(entry, nowMs)),
+    ...localEntitlements.map((entry) => localEntitlementView(entry, nowMs, localSource)),
   ].sort((a, b) => String(b.grantedAt || '').localeCompare(String(a.grantedAt || '')));
 
   const activeTierByUser = new Map();
@@ -235,7 +242,7 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
       legalVersion: text(entry.legalVersion),
       legalAcceptedAt: iso(entry.legalAcceptedAt),
       createdAt: iso(entry.createdAt),
-      source: 'public_app_store',
+      source: localSource,
       readOnly: true,
     };
   }).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -249,7 +256,7 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
       legalAccept: true,
       oneTickBox: true,
       at: user.legalAcceptedAt,
-      source: 'public_app_store',
+      source: localSource,
       readOnly: true,
     }));
 
@@ -261,17 +268,17 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
     mismatchReasons.set(mismatch.reference, reasons);
   }
   const payments = [
-    ...billingCheckouts.map((entry) => paymentView(entry, 'billing_store', mismatchReasons)),
-    ...localCheckouts.map((entry) => paymentView(entry, 'public_app_store', mismatchReasons)),
+    ...billingCheckouts.map((entry) => paymentView(entry, paymentsSource, mismatchReasons)),
+    ...localCheckouts.map((entry) => paymentView(entry, localSource, mismatchReasons)),
   ].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
-  const note = joined && billingJoined
+  const note = noteOverride || (joined && billingJoined
     ? 'Real account records from the public app store and the billing store, plus any local placeholder items. Real records are read only until write-through proof exists.'
     : joined
       ? 'Real account records from the public app store, plus any local placeholder items. The billing store is not joined, so billing checkouts and billing entitlements are not in this view. Real records are read only until write-through proof exists.'
       : billingJoined
         ? 'Billing records are joined, but the public app store is not joined, so real users are not in this view. Real records are read only until write-through proof exists.'
-        : 'Not joined: GOAT_LOCAL_DB and GOAT_PAYMENTS_STORE_PATH are not set for admin, so real account records are not in this view.';
+        : 'Not joined: GOAT_LOCAL_DB and GOAT_PAYMENTS_STORE_PATH are not set for admin, so real account records are not in this view.');
 
   return {
     joined,
@@ -284,4 +291,15 @@ export function loadAccountRecords({ localDbPath = null, paymentsStorePath = nul
     mismatchQueue,
     betaCohort: { target: 50, founding: foundingByUser.size },
   };
+}
+
+
+export function loadAccountRecords({ localDbPath = null, paymentsStorePath = null, nowMs = Date.now() } = {}) {
+  return loadAccountRecordsFromState({
+    localDb: readJson(localDbPath, 'public app store') || {},
+    paymentsState: readJson(paymentsStorePath, 'billing store'),
+    nowMs,
+    joined: Boolean(localDbPath),
+    billingJoined: Boolean(paymentsStorePath),
+  });
 }

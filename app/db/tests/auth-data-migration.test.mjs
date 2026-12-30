@@ -17,9 +17,11 @@ test('migration order numbered, expand phase, transactional', () => {
   // then referral slice 1 adds 0005 (subscriber records, renumbered
   // from 0004 on restack because 0004 was taken on main); the
   // inventory assertion grows with them, nothing is weakened.
+  // Referral slice 2 adds 0006 identity map, renumbered from 0005
+  // on restack because 0005 is subscriber records.
   assert.deepEqual(files, ['0001_schema_v1.sql', '0002_auth_data_expand.sql',
     '0003_durable_collections.sql', '0004_clerk_email_nullable.sql',
-    '0005_subscriber_records.sql']);
+    '0005_subscriber_records.sql', '0006_identity_map.sql']);
   assert.match(m2, /-- phase: expand/);
   assert.match(m2, /^BEGIN;/m); assert.match(m2, /COMMIT;/);
   assert.doesNotMatch(m2, /\b(drop table|drop column|truncate)\b/i);

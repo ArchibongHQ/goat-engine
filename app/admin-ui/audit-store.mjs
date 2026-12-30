@@ -8,11 +8,12 @@
 // one chain instead of forking it. A corrupt or tampered file fails closed:
 // opening, reading, verifying or appending throws AuditStoreCorruptError
 // rather than silently starting a fresh chain over the evidence.
-// Neon is the deploy seam only. It takes an injected query(sql, params)
-// (the Neon serverless driver shape) and fails closed until the deploy
-// slice wires it: one transaction that reads the tail hash FOR UPDATE and
-// inserts with a unique prev_hash constraint, so two writers cannot fork.
-// No connection string or key is read here.
+// The subscriber storage snapshot store carries the same hash chain in
+// the adminAudit collection. The composition root loads it before boot
+// and the administrator response gate commits it with the named joins.
+// A version conflict fails closed, so a second writer cannot fork the
+// chain or overwrite the first writer. No connection string or key is
+// read here.
 import {
   closeSync, existsSync, fsyncSync, mkdirSync, openSync,
   readFileSync, unlinkSync, writeSync,
@@ -162,13 +163,48 @@ export function createFileAuditStore(path, { lockTimeoutMs = 5000 } = {}) {
   };
 }
 
+export function createSnapshotAuditStore(initialEntries = [], {
+  kind = 'neon', onAppend = null,
+} = {}) {
+  if (!Array.isArray(initialEntries)) {
+    throw new AuditStoreCorruptError('audit snapshot is not a list');
+  }
+  const log = initialEntries.map((entry) => {
+    if (!entry || typeof entry.id !== 'string' || typeof entry.hash !== 'string'
+      || typeof entry.prevHash !== 'string') {
+      throw new AuditStoreCorruptError('audit snapshot entry is missing chain fields');
+    }
+    return freezeEntry(structuredClone(entry));
+  });
+  const check = verifyAuditChain(log);
+  if (!check.ok) {
+    throw new AuditStoreCorruptError(`audit snapshot corrupt: ${check.why} at ${check.brokenAt}`);
+  }
+  return {
+    kind,
+    append(fields) {
+      const tail = log[log.length - 1];
+      const seq = tail ? Number(tail.id.replace('audit-', '')) + 1 : 1;
+      if (!Number.isInteger(seq) || seq < 1) {
+        throw new AuditStoreCorruptError(`audit snapshot corrupt: bad tail id ${tail?.id}`);
+      }
+      const entry = buildEntry(fields, seq, tail ? tail.hash : 'genesis');
+      log.push(entry);
+      if (onAppend) onAppend(entry);
+      return entry;
+    },
+    entries() { return [...log]; },
+    verify() { return verifyAuditChain(log); },
+  };
+}
+
 export function createNeonAuditStore({ query } = {}) {
   if (typeof query !== 'function') {
     throw new Error('Neon audit store needs an injected query(sql, params) function');
   }
   const notWired = () => {
-    throw new Error('Neon audit store not wired yet: deploy slice adds the '
-      + 'transactional insert (tail hash FOR UPDATE, unique prev_hash). '
+    throw new Error('Direct Neon audit store is not used. Administrator audit '
+      + 'runs through the subscriber storage snapshot seam. '
       + 'Refusing to fall back to memory.');
   };
   return { kind: 'neon', append: notWired, entries: notWired, verify: notWired };
