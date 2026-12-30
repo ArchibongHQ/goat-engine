@@ -599,6 +599,226 @@ def ensure_lb_fields(leg, odds=None):
     return leg
 
 
+def _real_number(value):
+    """A real recorded number, never a boolean or numeric text."""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def signed_final_pick(row):
+    """The signed final pick bound to this exact row, or None.
+
+    The Arbiter stamp final pick counts only when its event,
+    canonical market, specifier and outcome match the row
+    itself. A copied stamp naming another leg, another line
+    or another fixture proves nothing and returns None.
+    """
+    if not isinstance(row, dict):
+        return None
+    arbiter = row.get("arbiter") \
+        if isinstance(row.get("arbiter"), dict) else {}
+    final = arbiter.get("final_pick") \
+        if isinstance(arbiter.get("final_pick"), dict) else None
+    if final is None:
+        return None
+    bound = dict(final)
+    if not bound.get("event_id") and not bound.get("eventId"):
+        bound["event_id"] = row.get("eventId") \
+            or row.get("event_id")
+    return final if _identity_matches(row, bound) else None
+
+
+def restamp_signed_final_claims(leg, final,
+                                fair_probability=None):
+    """Restamp one exact signed leg from the signed final odds.
+
+    One definition for the producer row, slip legs, parity
+    and the repository projection, so the surfaces cannot
+    split again. The St Johnstone against Hearts Lottery leg
+    carried odds 2.88 from another priced line beside the
+    signed final odds 2.94 on 30 December 2026, and the board
+    verifier withheld the board for the mismatch. When the
+    leg identity is the exact signed identity and its odds
+    differ from the signed final odds, the odds and every
+    odds-derived claim field move together: implied chance,
+    value and raw edges, expected value, printed expected
+    value and the lower-bound triple, all priced at the
+    signed odds from the leg probability claim. A missing
+    probability claim is filled from the signed final
+    probability. No priced line, best line or evaluated
+    family record is ever read here. A suppressed edge claim
+    stays suppressed and an unknown push split stays
+    unknown, so no claim is revived by a price move.
+
+    The de-vigged implied chance scales with the odds move,
+    preserving the margin share the exact leg already
+    carried, unless a fair probability bound to the signed
+    final is supplied and sits in the lawful band beside
+    the raw implied chance. Outside that band the plain
+    implied chance prices the leg, never an invented margin.
+
+    Idempotent: a leg already at the signed odds is returned
+    unchanged, gated probability claim and all, so applying
+    the restamp again changes nothing. Returns True only
+    when the leg was restamped.
+    """
+    if not isinstance(leg, dict) \
+            or not isinstance(final, dict):
+        return False
+    bound = dict(final)
+    if not bound.get("event_id") and not bound.get("eventId"):
+        bound["event_id"] = leg.get("eventId") \
+            or leg.get("event_id")
+    if not _identity_matches(leg, bound):
+        return False
+    odds = _real_number(final.get("odds"))
+    if odds is None or odds <= 1.0:
+        return False
+    old_odds = _real_number(leg.get("odds"))
+    if old_odds is not None and old_odds == odds:
+        return False
+    signed_probability = _real_number(final.get("probability"))
+    if signed_probability is not None and not (
+            0.0 < signed_probability < 1.0):
+        signed_probability = None
+    chance = _pct(leg.get("c_hat"))
+    if chance is None:
+        chance = _pct(leg.get("confidence"))
+    if chance is None:
+        chance = signed_probability
+    if chance is None or not 0.0 < chance < 1.0:
+        return False
+    probability_pct = round(chance * 100.0, 4)
+    raw = _pct(leg.get("raw_prob"))
+    raw_pct = round(raw * 100.0, 4) if raw is not None \
+        else probability_pct
+    raw_implied = 100.0 / odds
+    fair = _pct(fair_probability)
+    if fair is not None and 0.5 * raw_implied \
+            <= fair * 100.0 <= 1.02 * raw_implied:
+        implied = fair * 100.0
+    else:
+        old_implied = _pct(leg.get("implied_prob"))
+        old_implied_pct = old_implied * 100.0 \
+            if old_implied is not None else None
+        if old_odds is not None and old_odds > 1.0 \
+                and old_implied_pct is not None \
+                and 0.5 * (100.0 / old_odds) <= old_implied_pct \
+                <= 1.02 * (100.0 / old_odds):
+            implied = old_implied_pct * old_odds / odds
+        else:
+            implied = raw_implied
+    implied = round(min(99.9, implied), 4)
+    push_known = leg.get("push_split_known") is not False
+    push_pct = _push_pct(leg) if push_known else None
+    suppressed = bool(leg.get("edge_suppressed")) \
+        or not push_known
+    if not push_known:
+        leg["edge_suppressed"] = True
+        if not leg.get("edge_suppressed_reason"):
+            leg["edge_suppressed_reason"] = \
+                "push_split_unknown"
+    leg["odds"] = odds
+    leg["implied_prob"] = implied
+    leg["p_fair_live"] = round(implied / 100.0, 6)
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    if leg.get("p_model_pct") is not None:
+        leg["p_model_pct"] = probability_pct
+    leg["p_win_pct"] = probability_pct
+    if push_known:
+        leg["p_push_pct"] = round(push_pct, 4)
+        leg["p_lose_pct"] = round(
+            100.0 - probability_pct - push_pct, 4)
+    else:
+        leg["p_push_pct"] = None
+        leg["p_lose_pct"] = None
+    if suppressed:
+        if leg.get("lb_ev") is not None:
+            leg.setdefault("lb_ev_presuppression", leg["lb_ev"])
+        for field in ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value",
+                      "ev_printed_pts"):
+            leg[field] = None
+        leg["negative_ev"] = None
+    else:
+        ev = probability_pct * odds + push_pct - 100.0
+        leg["ev_value"] = round(ev, 4)
+        leg["ev_printed_pts"] = round(ev, 1)
+        leg["negative_ev"] = bool(ev < 0)
+        leg["value_edge"] = round(
+            probability_pct + 0.5 * push_pct - implied, 4)
+        leg["raw_edge"] = round(raw_pct - implied, 4)
+        leg["claimed_raw_edge_pts"] = leg["raw_edge"]
+        leg["edge_live_pts"] = leg["raw_edge"]
+    scored = compute_lb(leg, odds=odds)
+    if scored:
+        for key, value in scored.items():
+            leg[key] = value
+        leg["live_rank_score"] = scored.get("lb_rank_score")
+    else:
+        for key in ("lb_chance", "lb_sd", "lb_shrink_weight",
+                    "lb_basis", "lb_rank_score",
+                    "live_rank_score"):
+            leg[key] = None
+    if suppressed:
+        leg["lb_ev"] = None
+        leg["lower_bound_ev"] = None
+    else:
+        leg["lower_bound_ev"] = leg.get("lb_ev")
+    if leg.get("dc_basis") is not None:
+        # The printed basis carries an expected value claim,
+        # so it moves with the signed price or it describes
+        # a superseded price.
+        if suppressed:
+            leg["dc_basis"] = (
+                "edge suppressed (%s): no EV or edge claim "
+                "is printed for this pick"
+                % (leg.get("edge_suppressed_reason")
+                   or "edge_suppressed"))
+        else:
+            leg["dc_basis"] = (
+                "unconditional EV: P(win)=%.1f%% "
+                "P(push)=%.1f%% P(lose)=%.1f%% "
+                "confidence=%.1f%% EV=%+.1f pts"
+                % (probability_pct, push_pct,
+                   leg["p_lose_pct"], probability_pct,
+                   leg["ev_value"]))
+    for field in ("odds_age_hours", "odds_retrieved_at",
+                  "odds_snapshot_id", "odds_source"):
+        if final.get(field) is not None:
+            leg[field] = final[field]
+    for nested_key in ("slip_leg", "board_pick"):
+        nested = leg.get(nested_key)
+        if isinstance(nested, dict) \
+                and _identity_matches(
+                    dict(nested,
+                         event_id=leg.get("eventId")
+                         or leg.get("event_id")), bound):
+            nested["odds"] = odds
+    if isinstance(leg.get("odds_binding"), dict):
+        leg["odds_binding"] = {
+            "source": "arbiter_signed_final",
+            "odds": odds,
+            "implied_prob": implied,
+            "odds_age_hours": leg.get("odds_age_hours"),
+            "odds_retrieved_at": leg.get("odds_retrieved_at"),
+            "odds_snapshot_id": leg.get("odds_snapshot_id"),
+            "audited_odds": leg.get("audited_odds"),
+        }
+    leg["signed_final_odds_restamped"] = {
+        "source": "arbiter_signed_final",
+        "previous_odds": old_odds,
+        "odds": odds,
+        "probability": signed_probability,
+    }
+    return True
+
+
 def evidence_verdict_of(leg, verdict=None):
     # B3 closeout 18 Dec 2026: read every label location, direct
     # stamp, engine_selfcheck and goal_verifier, on leg and
@@ -724,7 +944,32 @@ def stamp_parity(leg, verdict, bound_odds=None):
     # and reviewer limits below do not weaken.
     exact_signed = exact_signed_leg(leg, verdict)
     signed_odds = _num(verdict.get("odds")) if exact_signed else None
-    if signed_odds is not None:
+    restamped_from_final = False
+    if exact_signed:
+        # The signed final odds bind the exact leg itself,
+        # beside the verdict row. A row priced from another
+        # line at 2.88 never covers the signed final at 2.94
+        # (St Johnstone against Hearts, 30 December 2026):
+        # restamp the leg claim fields from the signed final
+        # and never copy the stale row claim fields over it.
+        final = signed_final_pick(verdict)
+        final_odds = _real_number(final.get("odds")) \
+            if final else None
+        if final_odds is not None and final_odds > 1.0 \
+                and final_odds != signed_odds:
+            restamp_signed_final_claims(leg, final)
+            # The final binds beside the row whether this
+            # call moved the leg or it already stood at the
+            # signed price: stale row claim fields never
+            # copy over an exact leg at the signed odds.
+            restamped_from_final = True
+            signed_odds = final_odds
+            analysed_odds = signed_odds
+            price = signed_odds
+            c_hat = _num(leg.get("c_hat"))
+            if c_hat is None:
+                c_hat = _num(leg.get("confidence"))
+    if signed_odds is not None and not restamped_from_final:
         analysed_odds = signed_odds
         price = signed_odds
         leg["odds"] = signed_odds
@@ -734,6 +979,9 @@ def stamp_parity(leg, verdict, bound_odds=None):
                        "odds_snapshot_id"):
             if verdict.get(_field) is not None:
                 leg[_field] = verdict[_field]
+    elif signed_odds is not None:
+        analysed_odds = signed_odds
+        price = signed_odds
     if c_hat is not None and price:
         _ev=_num(leg.get("ev_value"))
         _conf_pct=c_hat*100 if c_hat<=1 else c_hat
