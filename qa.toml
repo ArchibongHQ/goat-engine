@@ -292,5 +292,8 @@ paths = [
   # patterns at landing, join the scan per the expansion rule.
   "docs/DIRECTIVE-REGISTRY.md",
   "docs/LANE-BRIEF-TEMPLATE.md",
+  # Evaluators fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/EVALUATORS-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []

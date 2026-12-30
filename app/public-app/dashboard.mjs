@@ -91,7 +91,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const telegram = link
         ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
-      const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
+      // queryRefunds credits a refund that landed after Lagos
+      // midnight onto the new day; display use never goes below 0.
+      const meter = (used, limit) => ({ used: Math.max(0, used), limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier, userId) : null;
       return {
         profile: {
@@ -106,7 +108,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           tier, displayName: policy.displayName, entitlement,
           chat: policy.chat, support: policy.support,
           meters: {
-            queries: meter(usage.queries, policy.quotas.queriesPerDay),
+            queries: meter(usage.queries - (usage.queryRefunds || 0), policy.quotas.queriesPerDay),
             conversions: meter(usage.conversions, policy.quotas.conversionsPerDay),
           },
           researchBalance: strategyBuilder.balance(userId),

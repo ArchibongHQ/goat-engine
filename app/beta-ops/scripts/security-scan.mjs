@@ -32,7 +32,7 @@ const FIXTURE_ALLOWLIST = new Map(Object.entries({
   // marker does not dominate, pinned 30 Dec 2026 so the gates job
   // can run. Any edit re-triggers scanning.
   'public-app/test/generation-runner-lane1154.test.mjs': 'e51ca5ffb1f0b6c6e2c07acd4b20ea9cce3a4cbaed66ae9505433ea30e9c12be',
-  'public-app/test/producer-identity-lane841.test.mjs': '43d50409ee0c9e496b76553d5614518aea63d54828ad566c14c7ca990d44305f',
+  'public-app/test/producer-identity-lane841.test.mjs': '54461653e64d08ae661da117cc83413b1c1e1523365410b28497ab58b63349b6',
 }).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));
 const SOURCE = /^Dockerfile$|\.(mjs|cjs|js|ts|mts|tsx|jsx|json|md|yml|yaml|html|css|svg|sql|sh|py|env|example|toml)$/;
 const CODE = /\.(mjs|js|ts|tsx|jsx)$/;
