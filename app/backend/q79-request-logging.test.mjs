@@ -149,3 +149,25 @@ test('Q79 a throwing log sink never breaks a backend request', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Q79 root route label survives the allowlist and the request path', async () => {
+  const direct = allowlistLog({ route: '/', status: 200 });
+  assert.equal(direct.route, '/');
+  assert.deepEqual(direct.droppedFields, []);
+  const records = [];
+  const server = createApp({ env: {}, log: (record) => records.push(record) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(res.status, 200);
+    await res.text();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(records.length, 1);
+  assert.equal(records[0].route, '/');
+  assert.equal(records[0].status, 200);
+  assert.ok(!records[0].droppedFields.includes('route'));
+});
