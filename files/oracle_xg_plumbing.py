@@ -31,12 +31,20 @@ def run_oracle_chain(run_dir, runner=subprocess.run):
     env = dict(os.environ, ORACLE_XG_FALLBACK_MAX_TEAMS=str(CAP))
     cmds = [
         [sys.executable, str(TOOLS / "fetch_xg.py")],
-        [sys.executable, str(TOOLS / "fetch_fotmob_xg.py"), "--teams-file", str(teams)],
+        [sys.executable, str(TOOLS / "fetch_fotmob_xg.py"), "--teams-file", str(teams),
+         "--out", str(run_dir / ".tmp" / "xg" / "fotmob_xg.json")],
         [sys.executable, str(TOOLS / "build_xg_table.py")],
         [sys.executable, str(TOOLS / "fetch_xg_fallback.py"), "--teams-file", str(teams),
-         "--residual-from", str(run_dir / ".tmp" / "xg" / "team_xg_table.json")],
+         "--residual-from", str(run_dir / ".tmp" / "xg" / "team_xg_table.json"),
+         "--out", str(run_dir / ".tmp" / "xg" / "ai_mode_xg.json")],
         [sys.executable, str(TOOLS / "build_xg_table.py")],
     ]
+    # Cap 25 enforced in plumbing: fallback teams file sliced.
+    all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
+    capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
+    capped.parent.mkdir(parents=True, exist_ok=True)
+    capped.write_text("\n".join(all_teams[:CAP]) + "\n", encoding="utf-8")
+    cmds[3][cmds[3].index("--teams-file") + 1] = str(capped)
     results = []
     for cmd in cmds:
         r = runner(cmd, cwd=str(run_dir), env=env, capture_output=True, text=True)
