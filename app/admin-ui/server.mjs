@@ -30,6 +30,10 @@ import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
+import {
+  announcementsPath, readAnnouncements, createAnnouncement,
+  expireAnnouncement, validateAudience, announcementState,
+} from '../support/src/announcements.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
@@ -359,6 +363,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator', permission: 'harm:operate' },
   { method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', stepUp: true, permission: 'harm:administer' },
   { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true, permission: 'announcements:administer' },
+  { method: 'POST', path: '/api/announcements/:id/expire', minRole: 'admin', stepUp: true, permission: 'announcements:administer' },
   { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true, permission: 'costs:administer' },
   { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
   { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
@@ -481,6 +486,23 @@ const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
+  // Announcements persist in the shared store the public app reads
+  // fresh, so a publish or expire reaches subscribers on the next
+  // request and survives a restart. No path configured means the
+  // old in-memory rehearsal, named here rather than hidden. Seed
+  // records stay labelled seededLocal; real publishes never are.
+  const annPath = announcementsPath(env);
+  const annView = (r) => ({
+    ...r,
+    text: r.text ?? r.body,
+    body: r.body ?? r.text,
+    publishedBy: r.publishedBy ?? r.createdBy ?? null,
+    readOnly: true, repliesEnabled: false,
+    state: announcementState(r, now().getTime()),
+  });
+  const annRecords = () => (annPath
+    ? readAnnouncements(annPath)
+    : { announcements: state.announcements });
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
   // run setup panel are local rehearsal only and stay unreachable
@@ -2018,7 +2040,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     } catch { return null; } })(),
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
     auditEntries: auditLog.entries().length,
-    announcements: state.announcements.length,
+    announcements: (() => { const s = annRecords();
+      return s.corrupt ? null : s.announcements.length; })(),
     milestones: state.milestones.length,
     consentRecords: records ? mergedConsentRecords(records).length : null,
     selfExclusionsActive: records
@@ -2596,7 +2619,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
                   entitlements: records?.entitlements?.length ?? null,
                   supportOpen: state.supportQueue.length,
                   moderationOpen: state.challengeQueue.length + state.codeHubQueue.length,
-                  announcements: state.announcements.length }; })(),
+                  announcements: (() => { const s = annRecords();
+                    return s.corrupt ? null : s.announcements.length; })() }; })(),
               accountsAggregate: (() => { const records = safeAccountRecords();
                 const groups = {};
                 for (const user of records?.users || []) {
@@ -3710,8 +3734,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/announcements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        const store = annRecords();
+        if (store.corrupt) {
+          return json(res, 200, {
+            ok: true, recordsStore: recordsStatus, announcements: [], fallbackActive: false,
+            alert: 'store_corrupt',
+            note: 'The announcements store is corrupt. Subscribers see no announcements. The file is left untouched for repair.',
+          });
+        }
         return json(res, 200, {
-          ok: true, recordsStore: recordsStatus, announcements: [...state.announcements].reverse(),
+          ok: true, recordsStore: recordsStatus,
+          announcements: [...store.announcements].reverse().map(annView),
+          fallbackActive: store.announcements.length === 0,
           note: 'Community announcements are read-only. Replies are disabled by design.',
         });
       }
@@ -4475,16 +4509,70 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             return fail(res, 403, 'external_sharing_disabled');
           }
           if (!String(body.title ?? '').trim() || !String(body.text ?? '').trim()) return fail(res, 422, 'title_and_text_required');
-          const announcement = {
-            id: `ann-${++state.seq}`, title: String(body.title).trim().slice(0, 200),
-            text: String(body.text).trim().slice(0, 2000),
-            readOnly: true, repliesEnabled: false,
-            publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
-          };
-          state.announcements.push(announcement);
-          if (!commitRecords(res, () => { state.announcements.pop(); state.seq -= 1; })) return;
-          const entry = audit(session, 'announcement.publish', announcement.id, reason, { readOnly: true });
-          return json(res, 201, { ok: true, announcement, auditId: entry.id });
+          const audience = validateAudience(body.audience,
+            TIERS.map((t) => t.code).filter((c) => c !== 'free-trial'));
+          if (!audience.ok) return fail(res, 422, audience.error);
+          let expiresAt = null;
+          if (body.expiresAt !== undefined && body.expiresAt !== null) {
+            const at = new Date(body.expiresAt);
+            if (Number.isNaN(at.getTime()) || at.getTime() <= now().getTime()) {
+              return fail(res, 422, 'expires_at_must_be_future');
+            }
+            expiresAt = at.toISOString();
+          }
+          const title = String(body.title).trim().slice(0, 200);
+          const text = String(body.text).trim().slice(0, 2000);
+          let record;
+          if (annPath) {
+            // File first, audit after: a failed write answers 503
+            // with state and audit untouched, so the screen never
+            // claims a publish that did not persist.
+            try {
+              record = createAnnouncement(annPath, {
+                title, body: text, audience: audience.audience, expiresAt,
+                createdBy: session.account.id, now,
+              });
+            } catch { return fail(res, 503, 'announcement_write_failed'); }
+          } else {
+            // No shared file configured: keep the durable records
+            // file path main already uses beside in-memory rehearsal.
+            record = {
+              id: `ann-${++state.seq}`, title, text,
+              readOnly: true, repliesEnabled: false,
+              audience: audience.audience, expiresAt,
+              publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
+            };
+            state.announcements.push(record);
+            if (!commitRecords(res, () => { state.announcements.pop(); state.seq -= 1; })) return;
+          }
+          const entry = audit(session, 'announcement.publish', record.id, reason,
+            { readOnly: true, audience: record.audience, expiresAt: record.expiresAt });
+          return json(res, 201, { ok: true, announcement: annView(record), auditId: entry.id });
+        }
+        if (seg[1] === 'announcements' && seg[2] && seg[3] === 'expire' && !seg[4]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'announcements:administer' }); if (!session) return;
+          let result;
+          if (annPath) {
+            try { result = expireAnnouncement(annPath, seg[2], { now }); }
+            catch { return fail(res, 503, 'announcement_write_failed'); }
+          } else {
+            const record = state.announcements.find((r) => r.id === seg[2]);
+            if (!record) result = null;
+            else if (record.expiredAt) result = { record, changed: false };
+            else {
+              record.expiredAt = now().toISOString();
+              if (!commitRecords(res, () => { delete record.expiredAt; })) return;
+              result = { record, changed: true };
+            }
+          }
+          if (!result) return fail(res, 404, 'announcement_not_found');
+          const entry = result.changed
+            ? audit(session, 'announcement.expire', result.record.id, reason, { readOnly: true })
+            : null;
+          return json(res, 200, {
+            ok: true, announcement: annView(result.record),
+            changed: result.changed, auditId: entry ? entry.id : null,
+          });
         }
       }
 

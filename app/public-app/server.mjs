@@ -22,6 +22,7 @@ import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
+import { announcementsPath, readAnnouncements, visibleAnnouncements } from '../support/src/announcements.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
@@ -260,6 +261,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
+  // Announcements: the shared store admin writes, read fresh on each
+  // request so a publish or expire lands on the next load. Missing
+  // or empty store serves the frozen service-fact list; the first
+  // real record replaces it whole. A corrupt store fails safe to
+  // empty, never the frozen list and never a 500. Tier comes from
+  // the live entitlement and founding from a pure read, never from
+  // the request; an invalid token reads as guest.
+  const annPath = announcementsPath(env)
+    || (dbPath ? `${dbPath}.announcements.json` : null);
+  const currentAnnouncements = (req) => {
+    const store = readAnnouncements(annPath);
+    if (store.corrupt) return [];
+    if (!store.announcements.length) return ANNOUNCEMENTS;
+    const user = auth.verify(bearer(req));
+    return visibleAnnouncements(store.announcements, {
+      nowMs: now().getTime(),
+      founding: user ? product.isFounding(user.id) : false,
+      tier: user ? payments.entitlementFor(user.id)?.tier ?? null : null,
+    });
+  };
   const ticketTools = createTicketTools({ boardFor: loadCurrentBoard });
   // Q84/Q86 first-run wiring: onboarding map and push shape.
   // In-memory until Neon
@@ -413,11 +434,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
-      if (path === '/community' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(communityPage()); }
+      if (path === '/community' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(communityPage(currentAnnouncements(req))); }
       if (path === '/never' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(neverPage()); }
       if (path === '/api/community/announcements') {
         if (req.method !== 'GET') return json(res, 405, { error: 'read_only', note: 'Announcements are read only. No posting here yet.' });
-        return json(res, 200, { announcements: ANNOUNCEMENTS, readOnly: true });
+        return json(res, 200, { announcements: currentAnnouncements(req), readOnly: true });
       }
       if (path === '/api/never-list' && req.method === 'GET') return json(res, 200, NEVER_LIST);
       // Q109: OpenAPI contract for this app, behind auth, generated
