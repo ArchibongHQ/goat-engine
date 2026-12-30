@@ -202,6 +202,8 @@ class TestConsumer(unittest.TestCase):
             "hit_rate_ci95_pct": [50.0, 70.0],
             "clv_coverage_pct": 90.0,
             "clv_close_source": "SportyBet close"}
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 60.0, "denominator": 20}
         data["metrics"]["claimed_confidence_pct"] = {
             "status": "available", "value": 55.0, "denominator": 15}
         data["metrics"]["mean_clv_pct"] = {
@@ -237,6 +239,8 @@ class TestConsumer(unittest.TestCase):
     def test_render_section_refuses_unvalidated_inconsistent_bundle(self):
         data = fixture()
         data["wins"] = 13
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 60.0, "denominator": 20}
         with self.assertRaises(Refused):
             render_section(data)
         data = fixture()
