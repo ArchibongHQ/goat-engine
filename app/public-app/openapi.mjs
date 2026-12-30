@@ -186,7 +186,7 @@ function boardIdentityOperation() {
       + 'from the secure vault through the environment at deploy '
       + 'and is never documented, logged, or returned. Deployed '
       + 'mode with the secret unset refuses every call.',
-    schema: { type: 'string' },
+    schema: { type: 'string', minLength: 1 },
   }],
   requestBody: {
     required: true,
@@ -196,7 +196,9 @@ function boardIdentityOperation() {
         'codeHash', 'legIdentityHash', 'legIdentityHashLimit',
         'legCount', 'combinedOdds'],
       properties: {
-        boardDate: { type: 'string', format: 'date' },
+        boardDate: { type: 'string', format: 'date',
+          pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+          minLength: 10, maxLength: 10 },
         status: { type: 'string',
           enum: ['coded', 'withheld', 'empty', 'unknown',
             'identity_unbound'] },
@@ -277,11 +279,37 @@ function boardIdentityOperation() {
   responses: {
     200: { description: 'Identity recorded, or exact republication '
       + 'with recorded false. Body carries ok, recorded, status, '
-      + 'reason, boardDate, and mismatch false. No code is returned.' },
+      + 'reason, boardDate, and mismatch false. No code is returned.',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'recorded', 'status', 'reason',
+          'boardDate', 'mismatch'],
+        properties: {
+          ok: { const: true },
+          recorded: { type: 'boolean' },
+          status: { type: 'string', enum: ['coded', 'withheld',
+            'empty', 'unknown', 'identity_unbound'] },
+          reason: { type: ['string', 'null'], enum: [null,
+            'board_withheld', 'three_odds_empty',
+            'board_unavailable', 'board_identity_unbound'] },
+          boardDate: { type: 'string', format: 'date',
+            pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+            minLength: 10, maxLength: 10 },
+          mismatch: { const: false },
+        } } } } },
     400: { description: 'invalid_json: body is not valid JSON, or '
-      + 'body is over 65536 characters' },
+      + 'body is over 65536 characters',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['error'],
+        properties: { error: { const: 'invalid_json' } } } } } },
     401: { description: 'board_identity_auth_required: secret '
-      + 'header missing or wrong, or secret unset in deployed mode' },
+      + 'header missing or wrong, or secret unset in deployed mode',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'error'],
+        properties: { ok: { const: false },
+          error: { const: 'board_identity_auth_required' } } } } } },
     422: { description: 'Refused and nothing recorded, plain '
       + 'reason named. An empty body parses as an empty object '
       + 'and reaches this refusal as board_identity_malformed. '
@@ -290,7 +318,31 @@ function boardIdentityOperation() {
       + 'board_malformed, board_unavailable, '
       + 'board_publication_future_date, '
       + 'board_publication_out_of_order, b8_store_corrupt, '
-      + 'board_record_failed' },
+      + 'board_record_failed',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'recorded', 'status', 'reason',
+          'boardDate', 'mismatch'],
+        properties: {
+          ok: { const: false },
+          recorded: { const: false },
+          status: { type: ['string', 'null'], enum: [null, 'coded',
+            'withheld', 'empty', 'unknown', 'identity_unbound',
+            'identity_mismatch', 'malformed'] },
+          reason: { type: 'string', enum: [
+            'board_identity_code_forbidden',
+            'board_identity_malformed', 'board_identity_mismatch',
+            'board_malformed', 'board_unavailable',
+            'board_publication_future_date',
+            'board_publication_out_of_order', 'b8_store_corrupt',
+            'board_record_failed'] },
+          boardDate: { anyOf: [
+            { type: 'string', format: 'date',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+              minLength: 10, maxLength: 10 },
+            { type: 'null' } ] },
+          mismatch: { type: 'boolean' },
+        } } } } },
   },
   };
 }
