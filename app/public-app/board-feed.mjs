@@ -653,6 +653,8 @@ function cleanFixture(f) {
       missing: snapshotRows(field(explanation, 'missing'), 20)
         .map((v) => boundFeedText(v, 60)).filter(Boolean),
       note: boundFeedText(field(explanation, 'note')),
+      // Promise 25: bounded coverage label from bundle presence only.
+      coverageLabel: boundFeedText(field(explanation, 'coverageLabel'), 240),
     } : null,
   };
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createProduct } from '../product.mjs';
-import { explainPick, loadBoard, researchCoverage } from '../board-feed.mjs';
+import { boardForTier, explainPick, loadBoard, researchCoverage } from '../board-feed.mjs';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
 const productWith = (canaryRecords) => createProduct({
@@ -82,6 +82,12 @@ test('Promise 25: explanation and board fixtures carry the label', () => {
   assert.match(board.fixtures[0].explanation.coverageLabel, /injuries not publicly available/);
   // Raw research text is not shipped, only presence.
   assert.ok(!JSON.stringify(board.fixtures[0]).includes('last meeting'));
+  // Current main serves fixtures only through the boardForTier
+  // allowlist; the coverage label must survive that fence.
+  const served = boardForTier(board, 'odogwu');
+  assert.match(served.fixtures[0].explanation.coverageLabel, /form present/);
+  assert.match(served.fixtures[0].explanation.coverageLabel, /injuries not publicly available/);
+  assert.ok(!JSON.stringify(served.fixtures[0]).includes('last meeting'));
 });
 
 test('Promise 25: pick card renders the coverage label escaped', () => {
