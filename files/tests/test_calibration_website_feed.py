@@ -70,6 +70,49 @@ class CalibrationWebsiteFeedTest(unittest.TestCase):
             self.assertIsNone(feed["per_bin_min_resolved"])
             self.assertIsNone(feed["hit_rate_ci"])
 
+    def test_per_day_series_counts_reconcile_no_rates(self):
+        with tempfile.TemporaryDirectory() as d:
+            _day(d, [
+                {"confidence": 70.0, "in_slip": True,
+                 "grade": {"outcome": "W"}},
+                {"confidence": 50.0, "in_slip": True,
+                 "grade": {"outcome": "L"}},
+                {"confidence": 10.0, "in_slip": True,
+                 "grade": {"outcome": "P"}},
+                {"confidence": 10.0, "in_slip": False,
+                 "grade": {"outcome": "W"}},
+            ])
+            # Summary only day: counts come from the summary.
+            os.makedirs(os.path.join(d, "2026-12-17"))
+            json.dump({"date": "2026-12-17",
+                       "summary": {"overall": {"n_graded": 5, "n_win": 3,
+                                                "n_loss": 1, "n_push": 1},
+                                   "clv": {"n_picks": 5}},
+                       "picks": []},
+                      open(os.path.join(d, "2026-12-17",
+                                        "scores.json"), "w"))
+            feed = f.build(d)
+            series = feed["per_day"]
+            self.assertEqual([row["date"] for row in series],
+                             ["2026-12-16", "2026-12-17"])
+            self.assertEqual(series[0], {
+                "date": "2026-12-16", "wins": 1, "losses": 1,
+                "pushes": 1, "decisive_picks": 2, "headline_picks": 3,
+                "summary_fallback": False})
+            self.assertEqual(series[1], {
+                "date": "2026-12-17", "wins": 3, "losses": 1,
+                "pushes": 1, "decisive_picks": 4, "headline_picks": 5,
+                "summary_fallback": True})
+            # Series sums to the aggregate, same headline population.
+            self.assertEqual(sum(r["wins"] for r in series), feed["wins"])
+            self.assertEqual(sum(r["losses"] for r in series),
+                             feed["losses"])
+            self.assertEqual(len(series), feed["scored_days"])
+            # Counts only: no rate prints below the publishing bars.
+            for row in series:
+                self.assertNotIn("hit_rate_pct", row)
+                self.assertNotIn("claimed_confidence_pct", row)
+
     def test_no_pick_records_claims_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             _day(d, [])
