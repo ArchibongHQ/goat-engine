@@ -3,6 +3,10 @@
 // Every vendor call goes through an injected fetch; the default fetch throws,
 // so an accidental live call fails loudly instead of spending money.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import {
+  securityHeaders as canonicalSecurityHeaders,
+  validateHeaders as canonicalValidateHeaders,
+} from "../../beta-ops/src/security-headers.mjs";
 
 const sha256 = (s) => createHash("sha256").update(String(s)).digest("hex");
 
@@ -149,25 +153,17 @@ export function simulateWebhookReplay({ secret = "local-sim-secret", now = 1_700
 }
 
 // ---------- Q56 security headers CI check plus bundle scan ----------
+// Headers delegate to the one source of truth, beta-ops
+// security-headers.mjs. The copy that lived here lacked object-src
+// and X-Frame-Options and its check was presence-only, so delegating
+// strengthens both. Positional nonce and the gate field stay, so
+// existing callers keep their shape.
 export function securityHeaders(nonce = "CI_NONCE") {
-  return {
-    "Content-Security-Policy": `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
-    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-  };
+  return canonicalSecurityHeaders({ nonce });
 }
 export function checkHeadersCi(headers) {
-  const lower = Object.fromEntries(Object.entries(headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
-  const problems = Object.keys(securityHeaders()).filter((k) => !lower[k.toLowerCase()]).map((k) => `missing ${k}`);
-  const csp = lower["content-security-policy"] ?? "";
-  if (csp.includes("unsafe-inline")) problems.push("CSP allows unsafe-inline");
-  if (/(^|[\s;])\*([\s;]|$)/.test(csp)) problems.push("CSP wildcard source");
-  if (csp && !csp.includes("frame-ancestors 'none'")) problems.push("CSP frame-ancestors not none");
-  return { ok: problems.length === 0, problems, gate: "run in CI against staging response headers, source maps uploaded to error tracker only" };
+  const { ok, problems } = canonicalValidateHeaders(headers);
+  return { ok, problems, gate: "run in CI against staging response headers, source maps uploaded to error tracker only" };
 }
 const SECRET_PATTERNS = [
   [/sk_(live|test)_[A-Za-z0-9]{8,}/, "stripe-style key"],
