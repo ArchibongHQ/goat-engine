@@ -1,10 +1,14 @@
 # Local CI gate
 
-GitHub Actions minutes are exhausted on this private repository.
-Hosted jobs instant-fail in seconds with zero steps run. The owner
-chose a local-only gate on 16 Dec 2026. Hosted workflows stay in
-the repo as manual-only tools and burn no minutes on push or pull
-request.
+GitHub Actions minutes were exhausted while this repository was
+private, and hosted jobs instant-failed with zero steps run. The
+owner chose a local-only gate on 16 Dec 2026. On 30 Dec 2026 the
+owner accepted temporary public visibility to restore hosted runs,
+and the exact suite now runs as four parallel matrix shards on
+standard hosted runners for every pull request to main, the merge
+queue and manual dispatch. The other hosted workflows stay
+manual-only tools. The local gate below remains the merge road
+proof beside the hosted shards.
 
 ## Merge road
 
@@ -32,10 +36,11 @@ workflow is manual-only and is not the nightly of record.
 
 ## Burn cuts
 
-- Hosted workflows trigger on manual dispatch only. No push, pull
-  request or schedule triggers remain.
-- If hosted runs ever return, keep Linux runners only, path
-  filters on, and cancel-in-progress concurrency, so one push
-  cannot queue duplicate full suites.
+- Only ci.yml triggers on pull requests, as four exact-suite
+  shards on standard Linux runners. No push or schedule triggers
+  remain, and no self-hosted runner is ever attached while the
+  repository is public.
+- Cancel-in-progress concurrency stays on, so one push cannot
+  queue duplicate full suites on the same ref.
 - Local proof files and logs are git-ignored. They are evidence in
   the pull request, not source.

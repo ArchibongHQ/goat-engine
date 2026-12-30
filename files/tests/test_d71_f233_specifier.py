@@ -38,6 +38,9 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+
+from ci_skip import has_path, materialize_archived_run  # noqa: E402
 RUN10 = "/home/hatch/workspace/daily-runs/2026-12-10"
 STUB_FIXTURE = "sr:match:77531726"  # AL Mosul v Ghaz Al-Shamal, 10 Dec
 
@@ -54,17 +57,19 @@ def _run_batch5_stub():
     """Run the worktree build_batch5.py in a stub dir; return
     (verdicts_by_id, candidates_by_id). Raises SkipTest when the
     10 Dec run folder is absent."""
-    if not os.path.exists(os.path.join(RUN10, "events.json")):
+    if not has_path(os.path.join(RUN10, "events.json")):
         raise unittest.SkipTest("10 Dec run folder absent: %s" % RUN10)
     batch5 = os.path.join(RUN10, "analysis_batches", "batch_5.json")
-    if not os.path.exists(batch5):
+    if not has_path(batch5):
         raise unittest.SkipTest("10 Dec batch_5.json absent")
     with tempfile.TemporaryDirectory(prefix="d71-batch5-") as stub:
-        for name in ("events.json", "enrichment_v2.json",
-                     "football_data.json", "msport_comparison.json",
-                     "coverage.json", "story_verdicts.json"):
-            os.symlink(os.path.join(RUN10, name),
-                       os.path.join(stub, name))
+        # Driver opens plain names; archived .json.gz siblings are
+        # decompressed into the stub, source untouched.
+        materialize_archived_run(
+            RUN10, stub,
+            names=("events.json", "enrichment_v2.json",
+                   "football_data.json", "msport_comparison.json",
+                   "coverage.json", "story_verdicts.json"))
         os.makedirs(os.path.join(stub, "analysis_batches"))
         os.symlink(batch5,
                    os.path.join(stub, "analysis_batches", "batch_5.json"))

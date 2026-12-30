@@ -118,6 +118,13 @@ class TestStageRunChainD70(unittest.TestCase):
         os.makedirs(oracle)
         with open(os.path.join(oracle, "MANIFEST.json"), "wb") as fh:
             fh.write(b'{"fake": true}\n')
+        # Test-change-reason: staging also requires the verbatim
+        # oracle_xg and oracle_full trees and fails closed without
+        # them; fake one-file trees keep flat-file assertions exact.
+        for tree in ("oracle_xg", "oracle_full"):
+            os.makedirs(os.path.join(src, tree))
+            with open(os.path.join(src, tree, "HASH_MANIFEST.json"), "wb") as fh:
+                fh.write(b'{"fake": true}\n')
         return src
 
     def test_stages_all_four_files_byte_identical(self):
@@ -129,7 +136,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["staged"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
             self.assertEqual(result["already"], [])
             self.assertEqual(result["replaced"], [])
@@ -153,7 +160,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["already"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
             self.assertEqual(result["staged"], [])
             self.assertEqual(result["replaced"], [])
@@ -199,9 +206,9 @@ class TestStageRunChainD70(unittest.TestCase):
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertFalse(ok)
             # One problem per flat file plus one for the single
-            # file in the fake imported Oracle tree.
+            # file in each fake Oracle tree (imported, xg, full).
             self.assertEqual(len(problems),
-                             len(stage_run_chain.STAGE_FILES) + 1)
+                             len(stage_run_chain.STAGE_FILES) + 3)
             stage_run_chain.stage_chain(run_dir, src)
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok)
@@ -319,7 +326,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["staged"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
 
             after = _import_in_dir(

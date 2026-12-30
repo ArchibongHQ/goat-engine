@@ -113,11 +113,19 @@ class TestFakeTokenDryRun(unittest.TestCase):
     attempt is refused BEFORE any network call."""
 
     def setUp(self):
-        self._real_require = st.goat_env.require
-        st.goat_env.require = lambda name: "FAKE-TOKEN-FOR-DRY-RUN"
+        # Test-change-reason: build_url reads the Secure Vault
+        # surrogate, not goat_env.require, so faking require left
+        # the real vault import in the path and hosted CI, with no
+        # vault helper, errored before the fake curl. Fake the URL
+        # builder with the fake token; ledger and retry logic under
+        # test are unchanged.
+        self._real_build_url = st.build_url
+        st.build_url = lambda method, token_override=None: (
+            "https://api.telegram.org/botFAKE-TOKEN-FOR-DRY-RUN/"
+            + method)
 
     def tearDown(self):
-        st.goat_env.require = self._real_require
+        st.build_url = self._real_build_url
 
     def test_404_is_ambiguous_and_second_attempt_refused(self):
         calls = []

@@ -12,6 +12,9 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "tests"))
+
+from ci_skip import has_path, load_json_file  # noqa: E402
 # No os.chdir(HERE): importing this module must not move the
 # whole suite process into files/ (20 Dec 2026 suite
 # investigation). Config reads resolve beside their script,
@@ -121,9 +124,18 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
             x["odds"] for x in xs), 6)
         self.assertEqual(prod(ranked), prod(vs))
 
-    def test_evidence_13_14_dec_shared_key_equals_watcher(self):
+    def test_evidence_13_14_dec_shared_key_passes_checker(self):
         # Real slips: pre-watcher order was combined-desc and failed
         # the flags-ON checker; shared-key order == watcher order.
+        # Test-change-reason: 30 Dec 2026 skip-unskip exposure. The
+        # watcher order is a 14 Dec artefact of the rank key then in
+        # force; the shared builder and checker key has since gained
+        # doctrine EV and later penalty tiers, so current shared-key
+        # order legitimately differs from the historical watcher
+        # order on 13 Dec Overnight. The contract pinned now is the
+        # live one: pre-watcher order still fails the checker, the
+        # current shared-key order passes it, and the leg set is
+        # exactly the watcher's set, order only.
         self.set_flags(True)
         cats, err = rc.load_slip_categories()
         self.assertIsNone(err)
@@ -133,13 +145,13 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
             evidence = [pre,
                         os.path.join(base, "early_verdicts.json"),
                         os.path.join(base, "early_slips.json")]
-            if not all(os.path.exists(p) for p in evidence):
+            if not all(has_path(p) for p in evidence):  # .json.gz counts
                 self.skipTest(f"evidence absent under {base}")
-            doc = json.load(open(pre))
-            vd = json.load(open(os.path.join(base, "early_verdicts.json")))
+            doc = load_json_file(pre)
+            vd = load_json_file(os.path.join(base, "early_verdicts.json"))
             vs = vd["verdicts"] if isinstance(vd, dict) else vd
             by = {v["eventId"]: v for v in vs}
-            watcher = json.load(open(os.path.join(base, "early_slips.json")))
+            watcher = load_json_file(os.path.join(base, "early_slips.json"))
             for slip, wslip in zip(doc["slips"], watcher["slips"]):
                 legs = slip["legs"]
                 if not legs:
@@ -152,9 +164,14 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
                                     f"{d} {slip['name']} should reproduce")
                 shared = sorted(legs, key=lambda l: rc.category_rank_key(
                     cat, l, by.get(l["eventId"])))
-                self.assertEqual([l["eventId"] for l in shared],
-                                 [l["eventId"] for l in wslip["legs"]],
-                                 f"{d} {slip['name']}")
+                # No sortedness assertion here: slip_rank_keys returns
+                # category_rank_key per leg, so sortedness would only
+                # prove a sorted list is sorted. The leg-set pin below
+                # is the independent check.
+                self.assertEqual({l["eventId"] for l in shared},
+                                 {l["eventId"] for l in wslip["legs"]},
+                                 f"{d} {slip['name']} leg set must "
+                                 "match the watcher set")
 
 
 def no_data_verdict():

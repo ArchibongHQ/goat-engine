@@ -32,6 +32,7 @@ import gzip
 import inspect
 import json
 import os
+import shutil
 import unittest
 
 # The VM fixtures live under ~/workspace on the dev VM. Tests use both
@@ -235,6 +236,39 @@ def load_json_file(path):
         "fixture absent in both plain and archived form: %s[.gz]" % path)
 
 
+def copy_json_fixture(source, dest):
+    """Copy a JSON fixture to ``dest``, decompressing ``source + ".gz"``
+    when only the archived sibling remains.
+
+    Plain-path consumers (a validator subprocess, a driver reading a
+    stub run folder) cannot open the archived name. The copy lands in
+    the caller's temp folder; the archived source folder is never
+    given its plain file back. Missing in both forms refuses by name.
+    """
+    source = os.path.expanduser(source)
+    if os.path.isfile(source):
+        shutil.copyfile(source, dest)
+        return dest
+    if os.path.isfile(source + ".gz"):
+        with gzip.open(source + ".gz", "rb") as fin, \
+                open(dest, "wb") as fout:
+            shutil.copyfileobj(fin, fout)
+        return dest
+    raise FileNotFoundError(
+        "fixture absent in both plain and archived form: %s[.gz]" % source)
+
+
+def materialize_json_file(path, dest_dir):
+    """Return a plain copy of ``path`` inside ``dest_dir``.
+
+    Same archived-sibling rule as copy_json_fixture, for callers that
+    need a path to hand to plain-path code rather than loaded data.
+    """
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, os.path.basename(os.path.expanduser(path)))
+    return copy_json_fixture(path, dest)
+
+
 def materialize_archived_run(source, dest, names=None):
     """Make an archived run folder readable by plain-path code.
 
@@ -244,8 +278,6 @@ def materialize_archived_run(source, dest, names=None):
     decompress each archived entry whose plain name is absent. The
     source folder is never changed.
     """
-    import shutil
-
     source = os.path.expanduser(source)
     os.makedirs(dest, exist_ok=True)
     for name in (names if names is not None else os.listdir(source)):
