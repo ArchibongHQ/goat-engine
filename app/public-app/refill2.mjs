@@ -2,6 +2,7 @@
 // localhost app (8788). Localhost proof only, stays BUILT under the
 // strict DONE rule: refs 76, 77, 97, 124, 134, 163, 184.
 // No spend, no secrets, no vendor call, no invented proof.
+import { renderSafeMarkdown } from '../qqueue/ai-security/src/render.mjs';
 
 // Q56 ref 134. No unsafe-inline: the page script and style live in
 // same-origin /app.js and /app.css, buttons use data-action with one
@@ -184,9 +185,14 @@ export function openApi() {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Q46: announcement bodies are operator text, so they render
+// through the one safe markdown rule. External images and links
+// lose their target, own domain and own site links stay live,
+// raw HTML is escaped. Title and date stay plain escaped text.
+const OWN_HOSTS = ['usedefter.app'];
 export function communityPage(list = ANNOUNCEMENTS) {
   const items = list.length ? list.map((a) =>
-    `<article><h2>${esc(a.title)}</h2><p><small>${esc(a.date)}</small></p><p>${esc(a.body)}</p></article>`).join('')
+    `<article><h2>${esc(a.title)}</h2><p><small>${esc(a.date)}</small></p>${renderSafeMarkdown(a.body, { allowedHosts: OWN_HOSTS })}</article>`).join('')
     : '<p>No announcements right now.</p>';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Community announcements</title></head><body><main><h1>Announcements</h1><p>Read only. There is no posting here yet, by design: announcements first, discussion later if it earns its place.</p>${items}<p><a href="/">Back to the app</a></p></main></body></html>`;
 }

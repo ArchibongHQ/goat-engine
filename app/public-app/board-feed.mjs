@@ -620,6 +620,11 @@ const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
   && !scriptScheme(value) ? value : null;
+// Exact shape researchCoverage generates: three named fields, each
+// present or not publicly available, fixed closing sentence.
+const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
+const coverageLabelShape = (value) => typeof value === 'string'
+  && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !scriptScheme(value) ? value : null;
@@ -653,6 +658,10 @@ function cleanFixture(f) {
       missing: snapshotRows(field(explanation, 'missing'), 20)
         .map((v) => boundFeedText(v, 60)).filter(Boolean),
       note: boundFeedText(field(explanation, 'note')),
+      // Promise 25: only the exact generated coverage label shape
+      // survives the fence. Arbitrary text planted in that field
+      // is refused, so raw research can never ride in as a label.
+      coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
 }
