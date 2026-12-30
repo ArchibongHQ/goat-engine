@@ -149,6 +149,36 @@ class HistorySecretScanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("findings=1", result.stdout)
 
+    def test_same_line_second_secret_is_its_own_finding(self):
+        # A baselined value must not hide a second, unclassified
+        # value of the same rule on the same line, and a
+        # placeholder assignment must not excuse a key shape
+        # beside it on that line.
+        name = "pass" + "word"
+        first = "fixture-" + "a" * 20
+        second = "fixture-" + "b" * 20
+        body = f"{name} = '{first}'; {name} = '{second}'\n"
+        repo = self.make_repo({"a.txt": body})
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        digest = hashlib.sha256(first.encode()).hexdigest()[:12]
+        baseline = os.path.join(repo, "baseline.txt")
+        with open(baseline, "w", encoding="utf-8") as fh:
+            fh.write(f"{head[:12]} a.txt generic-assignment {digest}\n")
+        result = scan(repo, "--all", "--baseline", baseline)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("findings=1", result.stdout)
+        self.assertIn("baselined=1", result.stdout)
+        aws = "AKIA" + "IOSFODNN7EXAMPLE"
+        with open(os.path.join(repo, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write(f"{name} = 'test-placeholder-one'; key = '{aws}'\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "two")
+        result = scan(repo, "--all", "--baseline", baseline)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("rule=aws-access-key", result.stdout)
+        self.assertNotIn(aws, result.stdout + result.stderr)
+
     def test_bad_ref_fails_closed(self):
         repo = self.make_repo({"a.txt": "hello\n"})
         result = scan(repo, "--range", "no-such-ref..HEAD")

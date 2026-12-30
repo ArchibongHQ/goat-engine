@@ -13,9 +13,7 @@ import { pathToFileURL } from 'node:url';
 // and digits, which keeps queue ids and dates out.
 const CODE = /(?<![A-Z0-9])(?=[A-Z0-9]{6}(?![A-Z0-9]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
 const SPLIT = /(?<![A-Z0-9_])([A-Z0-9]{3})[-. _]([A-Z0-9]{3})(?![A-Z0-9_])/g;
-// OVER15 and OVER25 are ladder category identifiers
-// (LADDER_OVER15, LADDER_OVER25), never booking codes.
-const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512|OVER15|OVER25)$/;
+const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512)$/;
 const mixed = (s) => /[A-Z]/.test(s) && /[0-9]/.test(s);
 
 // Undo the cheap encodings before scanning: zero-width joiners and
@@ -28,7 +26,10 @@ const normalize = (line) => line
 export function findBookingCodes(text) {
   const hits = [];
   text.split('\n').forEach((line, i) => {
-    const clean = normalize(line);
+    // LADDER_OVER15 and LADDER_OVER25 are category identifiers,
+    // never booking codes; only the prefixed forms are exempt, a
+    // standalone OVER15 or OVER25 still reads as a real code.
+    const clean = normalize(line).replace(/LADDER_OVER(?:15|25)/g, 'LADDER');
     for (const m of clean.matchAll(CODE)) {
       if (!ALLOWED.test(m[0])) hits.push({ line: i + 1 });
     }
