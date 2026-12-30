@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 
 import arbiter_booking
 import claimed_probability
+import leg_parity
 import arbiter_card
 import arbiter_core
 import arbiter_slips
@@ -48,6 +49,8 @@ CORE_FIELDS = (
     "story_alignment", "coherence", "honesty_prior", "pick_stable",
     "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
     "probability_source", "p_push", "lb_basis", "oracle_imported_revision", "oracle_status",
+    "lb_ev", "p_push_pct", "lb_chance", "lb_sd", "lb_shrink_weight",
+    "lb_rank_score", "lb_proof_fault",
     "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
     "oracle_stats_src", "oracle_fixture_class",
     "oracle_data_tier", "oracle_story_family", "oracle_story_strength",
@@ -283,6 +286,33 @@ def _is_number(value):
             and value == value and abs(float(value)) != float("inf"))
 
 
+def _stamp_leg_proof(out, core):
+    """Atomic lower bound proof on one persisted leg.
+
+    Producer proof stamp, 30 Dec 2026: the persisted engine
+    leg and the Arbiter final are where Best 40 reads proof,
+    and both carried a bare core lower_bound_ev that Oracle
+    chosen legs never had, so the categories emptied as
+    lb_proof_missing. Stamp from this exact leg identity,
+    probability and odds only, never the other engine leg.
+    The card core syncs to the same stamp, so the record,
+    the final pick and the engine leg cannot disagree. A
+    missing probability or odds fails closed on the leg
+    with lb_proof_fault named and no partial triple.
+    """
+    fault = leg_parity.stamp_lb_proof(out)
+    if isinstance(core, dict):
+        for key in ("lower_bound_ev", "lb_ev", "lb_basis",
+                    "p_push", "p_push_pct", "lb_chance", "lb_sd",
+                    "lb_shrink_weight", "lb_rank_score"):
+            core[key] = out.get(key)
+        if fault:
+            core["lb_proof_fault"] = fault
+        else:
+            core.pop("lb_proof_fault", None)
+    return out
+
+
 def _persisted_engine_leg(clean, core, fixture):
     """One full engine leg for the board record, or None.
 
@@ -351,7 +381,7 @@ def _persisted_engine_leg(clean, core, fixture):
         out["unrankable_reason"] = (
             None if not missing else
             "oracle_rank_fields_missing: " + ", ".join(missing))
-    return out
+    return _stamp_leg_proof(out, core)
 
 
 def engine_legs(goat_clean, goat_core, oracle_clean, oracle_core,
@@ -455,7 +485,7 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
             claimed_status, claimed_reason = (
                 claimed_probability.validate_claimed_probability(
                     claimed, _identity, clean.get("engine")))
-    return dict({
+    out = dict({
         "source": "arbiter_final",
         "event_id": clean["event_id"],
         "market": leg["market_name"],
@@ -494,6 +524,13 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
         "claimed_probability_status": claimed_status,
         "claimed_probability_reason": claimed_reason,
     }, **provenance)
+    # The signed final carries the same atomic proof stamp
+    # as its engine leg, computed from the chosen leg alone.
+    # Tags judge the stamped value, never the bare core copy
+    # an Oracle chosen leg arrived without.
+    _stamp_leg_proof(out, core)
+    out["tags"] = _tags(clean, core, record)
+    return out
 
 
 def _arm(clean, core, fixture):
