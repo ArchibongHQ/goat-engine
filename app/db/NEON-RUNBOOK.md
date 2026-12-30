@@ -123,6 +123,8 @@ No step is skipped because a migration looks small.
    with the shipped app build pointed at it, and run one real app
    route read and write through the app role with a cross-user
    refusal in the same run. Record the run before main is touched.
+   Peter approval comes before this live staging write too, per
+   write, not as a blanket yes.
 5. Main: fresh branch snapshot of main as the rollback, then apply
    with the direct string only after Peter approves that exact
    write. Seed nothing on main. Verify RLS flags, policy count and
@@ -135,7 +137,10 @@ Compensating order for a full teardown is reverse apply order:
 `compensating/0004_clerk_email_nullable.down.sql`, then
 `compensating/0003_durable_collections.down.sql`, then
 `compensating/0002_auth_data_expand.down.sql`, then
-`compensating/0001_schema_v1.down.sql`. Clear any NULL Clerk emails
-before 0004 runs, because its guard refuses to invent an email. The
-0001 script drops every 0001 table and both enum types, so it runs
+`compensating/0001_schema_v1.down.sql`. Before 0004 runs, resolve
+any NULL Clerk email from the real Clerk record, or remove the fake
+branch rows that carry one. Never invent a placeholder email for a
+real database: the 0004 guard refuses for exactly that reason, and
+if a real email cannot be resolved, stop instead of writing one.
+The 0001 script drops every 0001 table and both enum types, so it runs
 last and only on a branch unless Peter approves the exact main write.

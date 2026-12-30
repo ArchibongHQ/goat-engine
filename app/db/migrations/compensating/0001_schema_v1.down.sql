@@ -1,8 +1,9 @@
 -- phase: contract
 -- Compensating rollback for 0001_schema_v1. This is the last step of
--- a full teardown, never the first: run the 0003 compensating script
--- and the 0002 compensating script before this one, in that order,
--- so no later object still references the 0001 tables. Branch first,
+-- a full teardown, never the first: run the 0004 compensating script,
+-- then the 0003 compensating script, then the 0002 compensating
+-- script before this one, in that order, so no later object still
+-- references the 0001 tables. Branch first,
 -- Peter approval before any live Neon write, branch or main.
 -- rollback note: drops every 0001 table and both enum types. All
 -- rows are lost; export first if any row matters. Extensions

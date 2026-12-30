@@ -403,10 +403,12 @@ check('fixture_lookup works after rollback and re-apply',
   look2.some((x) => x.event_id === 'seed-fixture-1'));
 
 // Full compensating chain in reverse order, then re-apply all.
-// Clear the two Clerk NULL emails so the 0004 guard can restore NOT
-// NULL; its refusal path was proved above. Owner session needs
-// service context cleared first: forced RLS binds the owner, and DDL
-// must not depend on a stale setting.
+// Fill the two fake Clerk NULL emails in this disposable harness
+// only, so the 0004 guard can restore NOT NULL; its refusal path
+// was proved above. Never copy this placeholder fill to a real
+// database: the runbook resolves real emails or stops. Owner
+// session needs service context cleared first: forced RLS binds
+// the owner, and DDL must not depend on a stale setting.
 await asApp(null, 'service', () => q(
   `UPDATE users SET email = clerk_id || '@example.invalid' WHERE email IS NULL`));
 await q(`SELECT set_config('app.role', '', false)`);
