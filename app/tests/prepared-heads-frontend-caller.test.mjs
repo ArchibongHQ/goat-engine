@@ -652,6 +652,23 @@ test('router tie, dead scope and tied rows refuse', () => {
     + ' let other = (() => { return 1; })(), load = () => {}; }'
     + ' boot();'),
   false, 'iife initializer with semicolon');
+  for (const decl of ['let', 'var']) {
+    assert.equal(featuredRendererBound(
+      `function load() { ${good} }`
+      + ` function boot() { load(); ${decl} load ; load = () => {}; }`
+      + ' boot();'),
+    false, `${decl} space before semicolon`);
+    assert.equal(featuredRendererBound(
+      `function load() { ${good} }`
+      + ` function boot() { load(); load = () => {}; ${decl} load }`
+      + ' boot();'),
+    false, `${decl} space before closing brace`);
+  }
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function boot() { load(); let other = 1, load ;'
+    + ' load = () => {}; } boot();'),
+  false, 'second declarator space before semicolon');
   assert.equal(adoptedRendererBound(
     "function dead() { $('boardSlips').innerHTML"
     + ' = slipCards(b.board51); }'
