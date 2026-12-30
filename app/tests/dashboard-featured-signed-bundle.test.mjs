@@ -35,7 +35,7 @@ const featuredRaw = {
       shortfall_reason: 'No strict value today',
       legs: [{ fixture: 'C v D', market: 'BTTS', bookie_odds: 1.8 }] },
     { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
-      booking_code: 'LUCKY1',
+      booking_code: 'TEST01',
       legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }] },
   ],
   rejected_audit_log: [{ detail: 'must not sign' }], // rule-map: D36 effect=gate
@@ -47,11 +47,13 @@ function payload(extra = {}) {
     categories: CATEGORY_DEFS.map((c) => ({ category: c.category,
       name: c.name,
       status: c.category === 'steady_5' ? 'booked' : 'empty',
-      code: c.category === 'steady_5' ? 'REAL12' : null, legs: 5 })),
-    codes: { date: DATE, codes: { steady_5: 'REAL12' },
-      slips: [{ category: 'steady_5', code: 'REAL12', legs: 5,
+      code: c.category === 'steady_5' ? 'TEST02' : null,
+      legs: c.category === 'steady_5' ? 5 : 0 })),
+    codes: { date: DATE, codes: { steady_5: 'TEST02' },
+      slips: [{ category: 'steady_5', code: 'TEST02', legs: 5,
         combined_odds: 5.1 }] },
     verdicts: { date: DATE, verdicts: [] },
+    selections: [],
     ...extra,
   };
 }
@@ -83,7 +85,7 @@ test('signed payload allowlist carries featured 12, hostile stripped', () => {
     const text = JSON.stringify(clean);
     assert.equal(text.includes('evil.example'), false, place);
     assert.equal(text.includes('must not sign'), false, place);
-    assert.equal(text.includes('LUCKY1'), false, place);
+    assert.equal(text.includes('TEST01'), false, place);
   }
 });
 
@@ -177,27 +179,27 @@ const featuredWithCode = (code) => ({ slips: [
 ] });
 
 test('conflicting featured copies resolve to one canonical code', () => {
-  const raw = payload({ featured12: featuredWithCode('CODE33') });
-  raw.codes.featured12 = featuredWithCode('CODE11');
-  raw.verdicts.featured12 = featuredWithCode('CODE22');
+  const raw = payload({ featured12: featuredWithCode('TEST03') });
+  raw.codes.featured12 = featuredWithCode('TEST04');
+  raw.verdicts.featured12 = featuredWithCode('TEST05');
   const clean = sanitizeBoardPayload(raw);
-  assert.equal(clean.featured12.slips[0].code, 'CODE33');
+  assert.equal(clean.featured12.slips[0].code, 'TEST03');
   assert.equal(clean.codes.featured12, undefined);
   assert.equal(clean.verdicts.featured12, undefined);
   const paid = tierReadModel(
     { ...raw, selections: [] }, 'jjc', { now: NOW.toISOString() });
-  assert.equal(paid.featured12.slips[0].code, 'CODE33');
+  assert.equal(paid.featured12.slips[0].code, 'TEST03');
 });
 
 test('empty featured container never shadows a booked copy', () => {
   const raw = payload({ featured12: {} });
-  raw.codes.featured12 = featuredWithCode('CODE11');
+  raw.codes.featured12 = featuredWithCode('TEST04');
   const clean = sanitizeBoardPayload(raw);
-  assert.equal(clean.featured12.slips[0].code, 'CODE11');
+  assert.equal(clean.featured12.slips[0].code, 'TEST04');
   const raw2 = payload({ featured12: { slips: [] } });
-  raw2.verdicts.featured12 = featuredWithCode('CODE22');
+  raw2.verdicts.featured12 = featuredWithCode('TEST05');
   assert.equal(sanitizeBoardPayload(raw2).featured12.slips[0].code,
-    'CODE22');
+    'TEST05');
 });
 
 test('dashboard service fences hand-made withheld and free boards', () => { // rule-map: D36 effect=gate
@@ -212,8 +214,8 @@ test('dashboard service fences hand-made withheld and free boards', () => { // r
         bookedSlips: 0 },
       featured12: { slips: [
         { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
-          booking_code: 'LUCKY1',
-          sportybet_link: 'https://evil.example/LUCKY1',
+          booking_code: 'TEST01',
+          sportybet_link: 'https://evil.example/TEST01',
           legs: [{ fixture: 'E v F', market: 'Over',
             bookie_odds: 2 }] },
         { key: 'single_pick', status: 'BOOKED',
@@ -228,7 +230,7 @@ test('dashboard service fences hand-made withheld and free boards', () => { // r
       const view = dashboard.get('u1');
       const text = JSON.stringify(view.featured12)
         + JSON.stringify(view.reports.featured12);
-      assert.equal(text.includes('LUCKY1'), false, tier);
+      assert.equal(text.includes('TEST01'), false, tier);
       assert.equal(text.includes('ABC123'), false, tier);
       assert.equal(text.includes('evil.example'), false, tier);
       assert.ok(view.featured12.slips.every(
