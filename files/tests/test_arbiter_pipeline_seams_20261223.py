@@ -121,7 +121,7 @@ class EarlyPromotionNames(unittest.TestCase):
                     mock.patch.object(
                         producer.arbiter_judge,
                         "default_judge_checker",
-                        return_value=None):
+                        return_value=producer.arbiter_judge._stamp_production_metadata(lambda packet, feedback=None, route=None: {"verdict": "A_stands", "killed_premises": [], "unsupported_claims": [], "checker_confidence": 0.9, "reason": "packet evidence stands"})):
                 code = producer.main(
                     ["--run-dir", tmp, "--early"])
             self.assertEqual(code, 0)
