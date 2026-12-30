@@ -213,15 +213,16 @@ class TestBackfillCandidateAccounting(unittest.TestCase):
                          + out["candidates_dropped"] - 2, 2)
 
     def test_booker_records_candidate_count_on_every_entry(self):
-        # Source pin: every book_one entry shape (success, faithful
-        # drop, mint-buffer no-code, E3 ambiguous, reload mismatch)
-        # and the codes.json entry carry the count, so no path can
+        # Source pin: every production-caller entry shape
+        # (empty final, refused, booked or held) and the
+        # codes.json entry carry the count, so no path can
         # silently revert to the pre-F-362 identity.
+        # Test-change-reason: old booking loop deleted in the
+        # serial slot; entry shapes now come from caller rows.
         src = open(os.path.join(FILES, "book_slips_api.py")).read()
         self.assertGreaterEqual(
-            src.count('"backfill_candidates_dropped"'), 10)
-        self.assertIn("_candidates_dropped += "
-                      "_result[\"candidates_dropped\"]", src)
+            src.count('"backfill_candidates_dropped"'), 6)
+        self.assertIn("run_production_booking", src)
 
 
 class TestLegFieldsAndGate(unittest.TestCase):

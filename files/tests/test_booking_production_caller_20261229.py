@@ -96,7 +96,8 @@ class ProductionCallerCheckTest(unittest.TestCase):
         if with_native:
             write_json(os.path.join(
                 td.name, "oracle_native_categories.json"),
-                {"entries": [{"category": "STATS_GOALS",
+                {"generation_id": GEN,
+                 "entries": [{"category": "STATS_GOALS",
                               "name": "Stats Goals",
                               "legs": goat_entry()["legs"]}]})
         return td.name
@@ -142,13 +143,29 @@ class ProductionCallerCheckTest(unittest.TestCase):
             prod.load_goat_entries(td.name)
         self.assertIn("slips.json absent", str(caught.exception))
 
-    def test_book_flag_refuses_and_mints_nothing(self):
+    def test_book_flag_listing_failure_mints_nothing(self):
+        # Test-change-reason: --book is wired live in the serial
+        # slot; a listing failure must refuse by name, mint none.
         run_dir = self.run_dir()
-        code = prod.main(["--run-dir", run_dir, "--board-date",
-                          DATE, "--generation-id", GEN, "--book"])
+        fake = types.ModuleType("book_slips_api")
+        fake.fetch_listing = lambda: []
+        fake.fetch_listing_or_error = (
+            lambda fetch, dry_run: (None, "offline"))
+        prior = sys.modules.get("book_slips_api")
+        sys.modules["book_slips_api"] = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = prod.main([
+                    "--run-dir", run_dir, "--board-date", DATE,
+                    "--generation-id", GEN, "--book"])
+        finally:
+            if prior is None:
+                del sys.modules["book_slips_api"]
+            else:
+                sys.modules["book_slips_api"] = prior
         self.assertEqual(code, 2)
         self.assertFalse(os.path.exists(
-            os.path.join(run_dir, prod.JOURNAL_NAME)))
+            prod.journal_path_for(run_dir)))
 
     def cli(self, run_dir):
         with contextlib.redirect_stdout(io.StringIO()):

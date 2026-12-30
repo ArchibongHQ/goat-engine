@@ -1,8 +1,10 @@
-"""Production entrypoint prep for the booking delivery caller.
+"""Production entrypoint for the booking delivery caller.
 
-Purpose: name the one production path that will replace the
-book_slips_api.py booking loop, and prove its inputs assemble and
-refuse safely before any mint seam is wired.
+Purpose: the one production booking path. It replaced the
+book_slips_api.py booking loop and the Oracle native daily
+call in the serial slot (30 December 2026); book_slips_api.py
+keeps gate composition, backfill, journal lock, booking log
+and codes merge, and hands its final composition here.
 
 Today the pipeline book step (PIPELINE_WIRING.md step 1f) runs
 book_slips_api.py --book. That loop books GOAT slips through its
@@ -13,8 +15,9 @@ the same leg sets twice through two journals, so the serial slot
 must replace the loop with this caller in one change, never add
 it beside the loop.
 
-Check mode ships in the CLI; run_production_booking below is
-the one-caller replacement, live seams only on explicit live=True:
+Check mode ships in the CLI beside --book; run_production_booking
+below is the one-caller replacement, live seams only on
+explicit live=True:
 
 - It loads the real run-folder artefacts the slot will book:
   slips.json for GOAT entries, oracle_native_categories.json
@@ -26,11 +29,12 @@ the one-caller replacement, live seams only on explicit live=True:
   empty or malformed population, an absent signed-final
   artefact, and every other refusal exit nonzero from the
   command line; a refused check never reads as success.
-- It never mints a code, sends a message, writes a journal or
-  places a stake. The --book flag refuses by name until the
-  serial slot wires the bind adapter and removes the old loop.
+- Check mode never mints a code, sends a message, writes a
+  journal or places a stake. The --book flag wires the bind
+  adapter over the existing booker seams and books through
+  the same one caller; it never stakes money.
 
-Slot wiring, in order, when Peter's queue reaches it:
+Slot wiring, landed:
 
 1. Build the bind adapter over book_slips_api.bind_leg with the
    same event cache, listing, reprice context and fetcher the
@@ -61,6 +65,7 @@ import os
 import sys
 
 import board_generation
+import run_date
 import booking_delivery_caller as caller
 import delivery_receipts
 
@@ -68,13 +73,13 @@ SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
 VERDICTS_NAME = "verdicts.json"
 PRINT_ONLY_NATIVE = frozenset({"NONSENIOR", "TOP39_PRICE_ONLY"})
-JOURNAL_NAME = "booking_journal.json"
+# One shared journal with the old loop era: the dated journal
+# path run_date resolves, never a second journal beside it.
+JOURNAL_NAME = None
 
-BOOK_REFUSAL = (
-    "booking production caller is check-only in this prep; the "
-    "serial slot must wire the bind adapter and replace the "
-    "book_slips_api.py booking loop in the same change, never "
-    "mint beside it; nothing booked, no code minted")
+def journal_path_for(run_dir):
+    """Shared dated booking journal for a run folder."""
+    return run_date.default_journal_path(run_dir)
 
 
 class ArtefactRefused(ValueError):
@@ -117,7 +122,7 @@ def load_goat_entries(run_dir):
     return slips
 
 
-def load_native_entries(run_dir):
+def load_native_entries(run_dir, generation_id=None):
     """Oracle native entries, or an empty list when absent.
 
     Absence is a named empty population here, matching the
@@ -143,6 +148,20 @@ def load_native_entries(run_dir):
         raise ArtefactRefused(
             "%s carries no entries list; nothing booked"
             % NATIVE_NAME)
+    # Generation stamp, as the old native daily caller required:
+    # a present native population books only under its exact
+    # board generation. A wholly mapped population holds under
+    # decision A7 either way and reaches its held rows.
+    if generation_id is not None and entries and not all(
+            type(entry) is dict and caller.is_mapped_entry(entry)
+            for entry in entries):
+        stamp = doc.get("generation_id") if type(doc) is dict \
+            else None
+        if stamp != generation_id:
+            raise ArtefactRefused(
+                "%s generation stamp does not match the board "
+                "generation; native categories held, nothing "
+                "booked" % NATIVE_NAME)
     return entries, None
 
 
@@ -309,17 +328,17 @@ def check_production_booking(run_dir, *, board_date, generation_id,
     try:
         goat_entries = load_goat_entries(run_dir)
         native_entries, native_blocker = \
-            load_native_entries(run_dir)
+            load_native_entries(run_dir, generation_id)
     except ArtefactRefused as exc:
         return {
             "mode": "check", "board_date": board_date,
             "generation_id": generation_id, "goat_entries": 0,
             "native_entries": 0, "native_blocker": None,
             "signed_finals": 0,
-            "journal_path": os.path.join(run_dir, JOURNAL_NAME),
+            "journal_path": journal_path_for(run_dir),
             "minted": 0, "verified": 0, "refused": True,
             "reasons": [str(exc)], "report": None}
-    journal_path = os.path.join(run_dir, JOURNAL_NAME)
+    journal_path = journal_path_for(run_dir)
     signed_blocker = None
     if signed_finals is None:
         signed_finals, loaded_acquired, signed_blocker = \
@@ -395,20 +414,41 @@ def check_production_booking(run_dir, *, board_date, generation_id,
 
 
 def main(argv=None):
-    """Check-only command line; --book refuses by name, always."""
+    """Check command line; --book books through the one caller."""
     parser = argparse.ArgumentParser(
-        description="Booking production caller check mode. "
-                    "Mints nothing, sends nothing.")
+        description="Booking production caller. Check mode "
+                    "mints nothing; --book mints share codes "
+                    "only, never stakes money.")
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--board-date", required=True)
     parser.add_argument("--generation-id", required=True)
     parser.add_argument("--book", action="store_true",
-                        help="refused in this prep; see module "
-                             "docstring for the serial slot")
+                        help="bind and mint share codes through "
+                             "the one production caller")
     args = parser.parse_args(argv)
     if args.book:
-        print(BOOK_REFUSAL)
-        return 2
+        import book_slips_api as booker
+        listing, listing_error = booker.fetch_listing_or_error(
+            booker.fetch_listing, dry_run=False)
+        if listing is None:
+            print("listing fetch failed: %s; nothing booked"
+                  % listing_error)
+            return 2
+        event_cache = {}
+        result = run_production_booking(
+            args.run_dir, board_date=args.board_date,
+            generation_id=args.generation_id,
+            event_cache=event_cache, listing=listing,
+            reprice_ctx=booker._build_reprice_ctx(
+                args.run_dir, args.board_date),
+            fetcher=booker.EventFetcher(event_cache),
+            live=True)
+        print(json.dumps(
+            {key: result.get(key) for key in (
+                "mode", "refused", "reasons", "minted",
+                "verified", "counts", "native_blocker")},
+            indent=2, sort_keys=True))
+        return 2 if result["refused"] else 0
     try:
         plan = check_production_booking(
             args.run_dir, board_date=args.board_date,
@@ -593,7 +633,10 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                            bind=None, event_cache=None, listing=None,
                            reprice_ctx=None, fetcher=None,
                            create_code=None, share_read=None,
-                           live=False, delivery=None):
+                           live=False, delivery=None,
+                           goat_entries=None, native_entries=None,
+                           journal_path=None,
+                           journal_lock_held=False):
     """One caller replacing the --book loop and native daily.
 
     GOAT and Oracle native entries book through book_board with
@@ -621,10 +664,16 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                 "reasons": ["live seams not authorised and fake "
                             "create_code/share_read not both "
                             "supplied; nothing booked"]}
+    # Caller-supplied entries are the book_slips_api.py final
+    # composition (bound, backfilled, gated); absent overrides
+    # load the run-folder artefacts exactly as check mode does.
+    native_blocker = None
     try:
-        goat_entries = load_goat_entries(run_dir)
-        native_entries, native_blocker = \
-            load_native_entries(run_dir)
+        if goat_entries is None:
+            goat_entries = load_goat_entries(run_dir)
+        if native_entries is None:
+            native_entries, native_blocker = \
+                load_native_entries(run_dir, generation_id)
     except ArtefactRefused as exc:
         return {"mode": "book", "refused": True, "minted": 0,
                 "verified": 0, "rows": [], "reasons": [str(exc)],
@@ -642,7 +691,7 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         return {"mode": "book", "refused": True, "minted": 0,
                 "verified": 0, "rows": [], "reasons": problems,
                 "native_blocker": native_blocker}
-    journal_path = os.path.join(run_dir, JOURNAL_NAME)
+    journal_path = journal_path or journal_path_for(run_dir)
     mint = caller.make_booker_mint(bind, create_code)
     reload_seam = caller.make_booker_reload(share_read)
     result = caller.book_board(
@@ -650,7 +699,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         generation_id=generation_id,
         native_entries=native_entries, goat_entries=goat_entries,
         journal_path=journal_path, mint=mint, reload=reload_seam,
-        acquired_event_ids=acquired, signed_finals=signed_finals)
+        acquired_event_ids=acquired, signed_finals=signed_finals,
+        journal_lock_held=journal_lock_held)
     out = {"mode": "book", "refused": bool(result.get("refused")),
            "reasons": list(result.get("reasons") or []),
            "minted": result.get("minted", 0),

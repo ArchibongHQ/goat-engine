@@ -1,7 +1,10 @@
 # Booking production caller wiring design, 29 December 2026
 
-Status: preparation only. Branch only, check mode only. Nothing
-here books, mints a code, sends a delivery or merges.
+Status: landed in the serial slot, 30 December 2026. The old
+booking loop and Oracle native daily call are deleted;
+book_slips_api.py keeps gate composition, backfill, journal
+lock, booking log and codes merge, and mints only through
+booking_production_caller over the shared dated journal.
 
 ## The problem in plain words
 
@@ -16,7 +19,7 @@ path and Oracle native categories through the native caller.
 Wiring the new caller beside that loop would mint the same leg
 sets twice. That is the one outcome this design forbids.
 
-## The replacement, in one serial slot
+## The replacement, landed in one serial slot
 
 1. The production entrypoint is booking_production_caller.py. In
    this preparation it assembles the real run-folder entries,

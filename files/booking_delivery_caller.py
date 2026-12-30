@@ -1042,7 +1042,8 @@ def _output_row(entry, resolved_row, journal, reload_errors,
 
 
 def book_native_entries(entries, journal_path, mint, reload=None,
-                        generation_id=None, clock=None):
+                        generation_id=None, clock=None,
+                        journal_lock_held=False):
     """Book every eligible Oracle native entry exact, once.
 
     mint(bound_legs, category) returns {"code", "loadUrl"} or
@@ -1078,7 +1079,8 @@ def book_native_entries(entries, journal_path, mint, reload=None,
     minted = 0
     mint_outcomes = {}
     scan_overrides = {}
-    lock_fh = booking_journal.acquire_journal_lock(journal_path)
+    lock_fh = None if journal_lock_held else \
+        booking_journal.acquire_journal_lock(journal_path)
     try:
         journal = _load_journal(journal_path)
         slips = journal.setdefault("slips", {})
@@ -1254,7 +1256,8 @@ def book_native_entries(entries, journal_path, mint, reload=None,
         if changed:
             _write_journal(journal_path, journal)
     finally:
-        lock_fh.close()
+        if lock_fh is not None:
+            lock_fh.close()
     rows = [None] * len(entries)
     for index in range(min(len(normal_entries), max_entries)):
         original = normal_indices[index]
@@ -1436,7 +1439,8 @@ def _goat_row(kind, name, decision, reason, code=None, verified=False,
 
 def _book_goat_entries(entries, journal_path, mint, reload=None,
                        generation_id=None, clock=None,
-                       native_canonical=None):
+                       native_canonical=None,
+                       journal_lock_held=False):
     """Book GOAT entries once per distinct leg set with reload proof.
 
     Seam shapes are checked before the journal is touched. A
@@ -1453,7 +1457,8 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
         entries = [entries] if entries is not None else []
     now = clock or _now_utc
     canonical = dict(native_canonical or {})
-    lock_fh = booking_journal.acquire_journal_lock(journal_path)
+    lock_fh = None if journal_lock_held else \
+        booking_journal.acquire_journal_lock(journal_path)
     rows = [None] * len(entries)
     try:
         journal = _load_journal(journal_path)
@@ -1779,7 +1784,8 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
                     code=None, verified=False, alias_of=alias_of,
                     legs=item["count"])
     finally:
-        lock_fh.close()
+        if lock_fh is not None:
+            lock_fh.close()
     counts = {}
     for row in rows:
         counts[row["decision"]] = counts.get(row["decision"], 0) + 1
@@ -2014,7 +2020,7 @@ def guard_signed_final(legs, verdicts):
 def book_board(run_dir, *, board_date, generation_id, native_entries=None,
                goat_entries=None, journal_path, mint, goat_mint=None,
                reload=None, acquired_event_ids=None, signed_finals=None,
-               clock=None):
+               clock=None, journal_lock_held=False):
     """Gate, protect signed finals, book native then GOAT, once per set.
 
     Refuses with zero side effects when AI Mode enrichment is not
@@ -2108,7 +2114,8 @@ def book_board(run_dir, *, board_date, generation_id, native_entries=None,
     if native_entries_list:
         native_result = book_native_entries(
             native_entries_list, journal_path, mint, reload=reload_fn,
-            generation_id=generation_id, clock=clock)
+            generation_id=generation_id, clock=clock,
+            journal_lock_held=journal_lock_held)
     if goat_entries_list:
         canonical = _native_canonical(
             native_entries_list, native_result, journal_path) \
@@ -2116,7 +2123,8 @@ def book_board(run_dir, *, board_date, generation_id, native_entries=None,
         goat_result = _book_goat_entries(
             goat_entries_list, journal_path, goat_mint_fn,
             reload=reload_fn, generation_id=generation_id, clock=clock,
-            native_canonical=canonical)
+            native_canonical=canonical,
+            journal_lock_held=journal_lock_held)
     rows = []
     if native_result is not None:
         rows.extend(native_result.get("rows") or [])
