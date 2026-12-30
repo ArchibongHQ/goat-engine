@@ -306,6 +306,10 @@ def _persisted_engine_leg(clean, core, fixture):
     market_id, identity_fault = _bound_market_id(fixture, leg)
     out = {
         "engine": clean.get("engine"),
+        # Source is the engine origin, 30 Dec 2026, so every
+        # downstream Best 40 leg prints where it came from
+        # without dressing an engine leg as a signed final.
+        "source": clean.get("engine"),
         "event_id": str(clean.get("event_id")),
         "market": leg.get("market_name"),
         "specifier": leg.get("specifier") or "",
@@ -467,6 +471,8 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
         "implied_prob": core.get("fair_probability")
         or _fair_probability(fixture, leg),
         "lower_bound_ev": core.get("lower_bound_ev"),
+        # Both spellings, one recorded number, 30 Dec 2026.
+        "lb_ev": core.get("lower_bound_ev"),
         "lb_basis": core.get("lb_basis"),
         "p_push": core.get("p_push"),
         "slip_score": score,

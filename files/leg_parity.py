@@ -568,6 +568,15 @@ def ensure_lb_fields(leg, odds=None):
     turned negative (ranking and labels read ev_value)."""
     if odds is None and _num(leg.get("lb_ev")) is not None:
         return leg
+    if odds is None and _num(leg.get("lower_bound_ev")) \
+            is not None:
+        # Engine legs persist the same proof as lower_bound_ev,
+        # 30 Dec 2026. Mirror it to lb_ev and keep the basis
+        # and push snapshot atomic, instead of recomputing from
+        # a chance this leg may not carry and clearing a sound
+        # stamp to missing.
+        leg["lb_ev"] = float(leg["lower_bound_ev"])
+        return leg
     scored = compute_lb(leg, odds=odds)
     if not scored:
         # Failed reprice (no usable chance/price): clear the stale
@@ -1274,6 +1283,31 @@ def admission_reasons(category, leg, odds=None):
         # Named so drop records say where the leg may go instead
         # of silently vanishing from the clean pool.
         reasons.append("below_clean_floor_lottery_only")
+    return reasons
+
+
+def proof_admission_reasons(category, leg, odds=None):
+    """Admission reasons with missing proof named as proof.
+
+    A leg removed because its lower bound value or its
+    de-vigged implied probability never arrived is not a
+    lawful fence removal, 30 Dec 2026: the Best 40 pools
+    emptied that way while the shortfall read as a lawful
+    short slip. The fence verdict is unchanged; only the
+    named reason separates missing proof, a defect, from a
+    truly below floor or truly quarantined leg."""
+    reasons = admission_reasons(category, leg, odds=odds)
+    if push_corrected_lb_ev(leg) is None:
+        reasons = ["lb_proof_missing" if reason ==
+                   "below_clean_floor_lottery_only" else reason
+                   for reason in reasons]
+        if "lb_proof_missing" not in reasons and \
+                _cat(category) not in LOTTERY_CATEGORIES:
+            reasons.append("lb_proof_missing")
+    if coherence_unproven(leg):
+        reasons = ["implied_proof_missing" if reason ==
+                   "coherence_quarantine" else reason
+                   for reason in reasons]
     return reasons
 
 

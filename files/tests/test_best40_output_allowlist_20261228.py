@@ -83,22 +83,22 @@ class AllowlistTest(unittest.TestCase):
         strict(out)
         self.assertEqual(
             set(out["goat_best_40"]["legs"][0]),
-            {"engine", "event_id", "market", "specifier",
-             "outcome", "odds", "probability", "market_id",
-             "kickoff"})
+            {"engine", "source", "event_id", "market",
+             "specifier", "outcome", "odds", "probability",
+             "market_id", "kickoff"})
         self.assertEqual(
             set(out["oracle_best_40"]["legs"][0]),
-            {"engine", "event_id", "market", "specifier",
-             "outcome", "odds", "probability", "market_id",
-             "kickoff", "data_tier", "story_family",
+            {"engine", "source", "event_id", "market",
+             "specifier", "outcome", "odds", "probability",
+             "market_id", "kickoff", "data_tier", "story_family",
              "story_strength", "p_stats", "delta_p",
              "rankable"})
         agreement = out["agreement_best_40"]["legs"][0]
         self.assertEqual(
             set(agreement),
-            {"engine", "event_id", "market", "specifier",
-             "outcome", "odds", "probability", "market_id",
-             "kickoff", "data_tier", "story_family",
+            {"engine", "source", "event_id", "market",
+             "specifier", "outcome", "odds", "probability",
+             "market_id", "kickoff", "data_tier", "story_family",
              "story_strength", "p_stats", "delta_p",
              "rankable", "goat_probability",
              "oracle_probability", "agreement_gap",
@@ -131,7 +131,7 @@ class AllowlistTest(unittest.TestCase):
             {"engine", "event_id", "market", "specifier",
              "outcome", "odds", "probability", "market_id",
              "kickoff", "source", "chosen_engine",
-             "lower_bound_ev"})
+             "lower_bound_ev", "lb_ev"})
         self.assertEqual(item["source"], "arbiter_final")
         self.assertEqual(item["chosen_engine"], "oracle")
         self.assertEqual(item["lower_bound_ev"], -0.05)
