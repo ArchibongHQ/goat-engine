@@ -201,6 +201,10 @@ and GOAT_KILL_SWITCH_PATH (shared kill-switch file the admin writes
 and the public app reads fresh per gated request; health features
 default open, unknown names and a corrupt file read engaged, and a
 payment webhook stays open so a paid grant still lands).
+and GOAT_ANNOUNCEMENTS_PATH (shared announcement store the admin
+writes and the public app reads fresh per request; a missing or
+empty store serves the frozen service-fact list, a corrupt store
+serves empty with a repair note and writes refuse).
 
 Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
 CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,
