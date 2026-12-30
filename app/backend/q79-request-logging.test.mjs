@@ -24,7 +24,7 @@ const assertNoPlanted = (value, plants = PLANTED) => {
   for (const planted of plants) assert.ok(!text.includes(planted), `leaked ${planted}`);
 };
 
-test('Q79 allowlist drops banned fields by name and shapes inside allowed fields', () => {
+test('Q79 allowlist drops banned fields by name and shapes inside allowed fields', () => { // rule-map: D34 effect=cap
   const out = allowlistLog({
     ts: '2026-12-19T15:00:00.000Z',
     level: 'info',
@@ -100,7 +100,7 @@ test('Q79 error objects and non-object entries are refused by name, message neve
 });
 
 test('Q79 retention window is 14 to 30 days', () => {
-  assert.ok(LOG_RETENTION_DAYS >= 14 && LOG_RETENTION_DAYS <= 30);
+  assert.ok(LOG_RETENTION_DAYS >= 14 && LOG_RETENTION_DAYS <= 30); // rule-map: D34 effect=logging
 });
 
 test('Q79 backend request path emits one allowlisted record, query secrets never logged', async () => {

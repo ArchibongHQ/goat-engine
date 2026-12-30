@@ -27,7 +27,7 @@ export const TIERS = Object.freeze({
   jjc: Object.freeze({
     id: 'jjc', displayName: 'JJC', chatDelayMs: 60e3,
     quotas: { queriesPerDay: 10, conversionsPerDay: 1 },
-    supportWindowMs: null, queueRank: 3, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false},
+    supportWindowMs: null, queueRank: 3, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
     prices: [{ days: 1, naira: 200 }],
     reports: ['daily-board', 'odds-2', 'odds-3'],
     deliveryNote: 'Daily board after publish. Chat replies after 60 seconds.',

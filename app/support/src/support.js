@@ -213,7 +213,7 @@ export class SupportQueue {
   // with its reply clock flag so staffing can be measured.
   replyQueue(at = this.#now()) {
     return [...this.#tickets.values()]
-      .filter((t) => t.firstReplyAt === null && (TIER_WINDOWS[t.tier].windowMs !== null || t.ownerOnly))
+      .filter((t) => t.firstReplyAt === null && (TIER_WINDOWS[t.tier].windowMs !== null || t.ownerOnly)) // rule-map: D35 effect=quota
       .sort((a, b) =>
         TIER_WINDOWS[a.tier].priority - TIER_WINDOWS[b.tier].priority ||
         a.createdAt - b.createdAt || a.seq - b.seq)
@@ -226,7 +226,7 @@ export class SupportQueue {
     // list; replyClock keeps whether that reply was inside the window.
     // Owner SLA view: includes legal tickets.
     return [...this.#tickets.values()]
-      .filter((t) => t.firstReplyAt === null && t.dueAt !== null && at > t.dueAt)
+      .filter((t) => t.firstReplyAt === null && t.dueAt !== null && at > t.dueAt) // rule-map: D35 effect=quota
       .sort((a, b) =>
         TIER_WINDOWS[a.tier].priority - TIER_WINDOWS[b.tier].priority ||
         a.createdAt - b.createdAt || a.seq - b.seq)

@@ -11,7 +11,7 @@ const DAY_MS = 24 * 3600e3;
 // Board categories eligible for Team Special: booked clean categories
 // only. Lottery and Feeling Lucky never enter, by name.
 const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category)
-  .filter((c) => c !== 'lottery_ticket'));
+  .filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
   if (!db?.data) throw new TypeError('premium benefits need the billing store');
@@ -90,7 +90,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
         expiresAt: s.entitlement.expiresAt };
     },
     claimMerch({ userId, size = null } = {}) {
-      if (size !== null && (typeof size !== 'string' || size.length > 16))
+      if (size !== null && (typeof size !== 'string' || size.length > 16)) // rule-map: D34 effect=cap
         return { ok: false, reason: 'merch_size_invalid' };
       if (!livePremium(userId, 'freeMerch')) return { ok: false, reason: 'merch_premium_only' };
       const r = record(userId);
@@ -106,7 +106,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       if (!r?.merch) return { ok: false, reason: 'merch_not_claimed' };
       if (r.merch.status === 'fulfilled')
         return { ok: false, reason: 'merch_already_fulfilled', merch: r.merch };
-      if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128)
+      if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128) // rule-map: D34 effect=cap
         return { ok: false, reason: 'tracking_ref_required' };
       r.merch = { ...r.merch, status: 'fulfilled', trackingRef, fulfilledAt: now() };
       db.audit?.('premium.merch_fulfilled', { userId, actorUserId }, now());
@@ -127,7 +127,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       if (!board || board.status !== 'published' || !Array.isArray(board.slips))
         return { ok: true, status: 'empty', reason: 'no_published_board', picks: [] };
       const picks = board.slips
-        .filter((s) => s?.code && s.status === 'booked'
+        .filter((s) => s?.code && s.status === 'booked' // rule-map: D34 effect=filter
           && TEAM_SPECIAL_ALLOW.has(s.category))
         .map((s) => ({ category: s.category, name: s.name, code: s.code,
           legs: s.legs ?? null, combinedOdds: s.combinedOdds ?? null,

@@ -1,6 +1,6 @@
 {
   "schema": "directive-registry-v1",
-  "generated_at_wat": "2026-12-30 15:20 Nigerian time",
+  "generated_at_wat": "2026-12-30 20:45 Nigerian time",
   "authority_rule": "Exact rows quote the whole recorded directive. Partial rows quote an exact fragment and quote_covers names what the fragment does not cover; the rest is recorded substance, never Peter words. Unknown rows carry no wording as Peter words; a brief citing one must copy the recorded substance line from verbatim_note labelled not Peter words. Summaries are non-authoritative and never substitute. Duplicate exact wording across rows is refused.",
   "rows": [
     {
@@ -845,6 +845,56 @@
       "recovery_places_checked": [],
       "date_iso": "2026-12-30",
       "verbatim_source": "original Peter message, recorded in source field"
+    },
+    {
+      "id": "D34",
+      "directive_summary": "Product rules approved: Premium grace, freeze and merch, Clerk fail-closed, Q79 allowlist logging, with their built bounds",
+      "exact_peter_words": "Approve Option A registry rows product rules",
+      "verbatim_sha256": "b4631e43bc5be56b8e4dd40161488f289302f045f5451d609eb6370db437c9ac",
+      "verbatim_status": "exact",
+      "date": "2026-12-30 20:45 Nigerian time",
+      "source": "Peter tapped Approve Option A registry rows product rules 30 Dec 2026 20:45 WAT. Approved recommendation: new registry rows for the product rules covering built quotas, Premium grace, freeze and merch, Clerk fail-closed and Q79 allowlist logging, and accept the one mechanical backtrack warning; annotate all 109 orphan blocks to those rows, update the registry pin in the same commit, rerun the audit to zero blocks, restack, hosted exact suite green, merge in parallel, deploy drift zero, close superseded originals. No invented rules beyond this approval scope, quotas unchanged, processor names checkout only.",
+      "scope": "Premium benefits as built: grace 2 days, freeze up to 30 days total per entitlement epoch, free merch once per entitlement with size at most 16 characters and tracking reference at most 128 characters, ads removed and Team Special booked categories excluding lottery for Premium only. Payment entitlement record bounds as built: references at most 128 characters, keep last 64 references, entitlement span at most 62 days, shadow merge stamp at most 366 days. Clerk fails closed when required environment names are missing: no provider, middleware pass-through, no key value rendered or logged, live keys remain Peter gated. Q79 request logging is allowlist only: banned fields and shapes inside allowed fields are dropped by name, observability field shapes are bounded as built, log retention between 14 and 30 days, query and headers never logged, logging failure never breaks a request. Support due-window filters follow the tier support windows in D35. The mechanical backtrack warning on used_events.remove in the Three Odds search is accepted as not a rule. Rule classes authorised here: cap, limit, filter, gate, logging, eligibility and exclusion for these product surfaces.",
+      "artefact_field": "tier benefits, Premium freeze and merch records, Clerk unconfigured behaviour, Q79 allowlist log records",
+      "status": "approved, implemented on lane B stack, reflection proof owed at landing",
+      "owner": "Lane B PR1230 closeout",
+      "superseded_by": null,
+      "supersedes": [],
+      "summary_authoritative": false,
+      "verbatim_note": "Exact approval words quoted character for character. Approved recommendation substance is recorded in source and scope, not as Peter words.",
+      "scope_source": "Approved recommendation substance. The exact approval quote governs.",
+      "board_reflection_evidence": "Product surface only; no board selection, slip or booking behaviour changes. Landing proof is hosted exact suite, deploy drift zero and served tier, Premium, Clerk and logging behaviour.",
+      "acceptance_test_replay": "Acceptance: orphan audit zero blocks with only the accepted backtrack warning; Premium grace, freeze and merch tests pass; Clerk unconfigured tests pass with no key rendered; Q79 allowlist tests pass dropping banned fields; quotas unchanged and processor names checkout only.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-30",
+      "verbatim_source": "Peter message 30 Dec 2026, recorded in source field"
+    },
+    {
+      "id": "D35",
+      "directive_summary": "Built daily quotas kept: Free 0/0, JJC 10/1, Pro 50/10, Premium 200/50, Lagos midnight reset, no tier unlimited",
+      "exact_peter_words": "Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50",
+      "verbatim_sha256": "5f94ef1ae2a0ed60bab4f8db048933e9aa5509155de14d66c531d9489611acff",
+      "verbatim_status": "exact",
+      "date": "2026-12-30 07:59 Nigerian time",
+      "source": "Peter tapped Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50 on 30 Dec 2026. Reconfirmed inside the Option A product rows approval 30 Dec 2026 20:45 WAT, quotas unchanged.",
+      "scope": "Daily query and conversion quotas exactly Free Trial 0 and 0, JJC 10 and 1, Pro 50 and 10, Premium 200 and 50, resetting at Lagos midnight, no tier unlimited, printed per day wherever quota numbers print, governing table app/backend/chat-tiers/index.js with dashboard duplicate kept equal and the unwired guardrails placeholder fenced in writing and imported by no user path. Tier support windows and benefits beside the quotas follow the adopted website benefits. Processor names appear only on the checkout or payment page, never on the website, and both processor implementations remain. Rule classes authorised here: quota, cap, limit, filter and gate for tier quotas and support windows.",
+      "artefact_field": "tier quotas queriesPerDay and conversionsPerDay, printed quota copy, support windows",
+      "status": "approved, implemented on lane B stack, reflection proof owed at landing",
+      "owner": "Lane B PR1230 closeout",
+      "superseded_by": null,
+      "supersedes": [],
+      "summary_authoritative": false,
+      "verbatim_note": "Exact approval words quoted character for character. Approved recommendation substance is recorded in source and scope, not as Peter words.",
+      "scope_source": "Approved recommendation substance. The exact approval quote governs.",
+      "board_reflection_evidence": "Product surface only; no board selection, slip or booking behaviour changes. Landing proof is hosted exact suite, deploy drift zero and served tier, Premium, Clerk and logging behaviour.",
+      "acceptance_test_replay": "Acceptance: quota conflict tests pass on every printed surface, quota exhausted at the printed number and not before with Lagos midnight reset, website quota tests pass, processor names absent from website and present only at checkout.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-30",
+      "verbatim_source": "Peter message 30 Dec 2026, recorded in source field"
     }
   ]
 }

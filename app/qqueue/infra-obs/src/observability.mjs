@@ -183,7 +183,7 @@ export const LOG_RETENTION_DAYS = 30;
 export const LOG_ALLOWLIST = ["ts", "level", "service", "traceId", "route", "status", "latencyMs", "tier", "outcome", "promptHash"];
 
 const LOG_FIELD_SHAPES = {
-  ts: (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) && v.length <= 40,
+  ts: (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) && v.length <= 40, // rule-map: D34 effect=cap
   level: (v) => ["debug", "info", "warn", "error"].includes(v),
   service: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
   traceId: (v) => typeof v === "string" && /^[0-9a-f]{32}$/.test(v),
@@ -191,12 +191,12 @@ const LOG_FIELD_SHAPES = {
   // phone-shaped digit run. Callers pass a matched route label, so a
   // raw path carrying a code never reaches the log. The bare root
   // label "/" is a matched label too and must survive.
-  route: (v) => typeof v === "string" && v.length <= 80
+  route: (v) => typeof v === "string" && v.length <= 80 // rule-map: D34 effect=cap
     && /^\/$|^(\/[A-Za-z0-9._~-]+)+$|^unmatched$/.test(v)
     && !/\d{7,}/.test(v)
-    && v.split("/").every((segment) => segment.length <= 24),
-  status: (v) => Number.isInteger(v) && v >= 100 && v <= 599,
-  latencyMs: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
+    && v.split("/").every((segment) => segment.length <= 24), // rule-map: D34 effect=cap
+  status: (v) => Number.isInteger(v) && v >= 100 && v <= 599, // rule-map: D34 effect=cap
+  latencyMs: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0, // rule-map: D34 effect=cap
   tier: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
   outcome: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
   // Prompt hashes only, never prompt text.

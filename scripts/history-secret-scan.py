@@ -110,6 +110,7 @@ def main(argv=None):
         with open(baseline_path, encoding="utf-8") as fh:
             for raw in fh:
                 parts = raw.split("#", 1)[0].split()
+                # rule-map: none-not-a-rule effect=log reviewer=lane-b-pr1230 reason=parses three-field baseline rows only
                 if len(parts) == 3:
                     baseline.add(tuple(parts))
     elif args.baseline:

@@ -791,3 +791,47 @@ Artefact field (D33): lottery_ticket leg signed_final_lottery_only, below_clean_
 Status: implemented on board stack PR1195, board reflection proof owed. Owner: Board stack lane.
 
 Superseded by: none. Supersedes: none.
+
+## D34
+
+Summary (non-authoritative): Product rules approved: Premium grace, freeze and merch, Clerk fail-closed, Q79 allowlist logging, with their built bounds
+
+> [D34 exact] "Approve Option A registry rows product rules"
+
+Date: 2026-12-30 20:45 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter tapped Approve Option A registry rows product rules 30 Dec 2026 20:45 WAT. Approved recommendation: new registry rows for the product rules covering built quotas, Premium grace, freeze and merch, Clerk fail-closed and Q79 allowlist logging, and accept the one mechanical backtrack warning; annotate all 109 orphan blocks to those rows, update the registry pin in the same commit, rerun the audit to zero blocks, restack, hosted exact suite green, merge in parallel, deploy drift zero, close superseded originals. No invented rules beyond this approval scope, quotas unchanged, processor names checkout only.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: b4631e43bc5be56b8e4dd40161488f289302f045f5451d609eb6370db437c9ac
+
+Scope (non-authoritative summary): Premium benefits as built: grace 2 days, freeze up to 30 days total per entitlement epoch, free merch once per entitlement with size at most 16 characters and tracking reference at most 128 characters, ads removed and Team Special booked categories excluding lottery for Premium only. Payment entitlement record bounds as built: references at most 128 characters, keep last 64 references, entitlement span at most 62 days, shadow merge stamp at most 366 days. Clerk fails closed when required environment names are missing: no provider, middleware pass-through, no key value rendered or logged, live keys remain Peter gated. Q79 request logging is allowlist only: banned fields and shapes inside allowed fields are dropped by name, observability field shapes are bounded as built, log retention between 14 and 30 days, query and headers never logged, logging failure never breaks a request. Support due-window filters follow the tier support windows in D35. The mechanical backtrack warning on used_events.remove in the Three Odds search is accepted as not a rule. Rule classes authorised here: cap, limit, filter, gate, logging, eligibility and exclusion for these product surfaces.
+
+Artefact field (D34): tier benefits, Premium freeze and merch records, Clerk unconfigured behaviour, Q79 allowlist log records
+
+Status: approved, implemented on lane B stack, reflection proof owed at landing. Owner: Lane B PR1230 closeout.
+
+Superseded by: none. Supersedes: none.
+
+## D35
+
+Summary (non-authoritative): Built daily quotas kept: Free 0/0, JJC 10/1, Pro 50/10, Premium 200/50, Lagos midnight reset, no tier unlimited
+
+> [D35 exact] "Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50"
+
+Date: 2026-12-30 07:59 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter tapped Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50 on 30 Dec 2026. Reconfirmed inside the Option A product rows approval 30 Dec 2026 20:45 WAT, quotas unchanged.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: 5f94ef1ae2a0ed60bab4f8db048933e9aa5509155de14d66c531d9489611acff
+
+Scope (non-authoritative summary): Daily query and conversion quotas exactly Free Trial 0 and 0, JJC 10 and 1, Pro 50 and 10, Premium 200 and 50, resetting at Lagos midnight, no tier unlimited, printed per day wherever quota numbers print, governing table app/backend/chat-tiers/index.js with dashboard duplicate kept equal and the unwired guardrails placeholder fenced in writing and imported by no user path. Tier support windows and benefits beside the quotas follow the adopted website benefits. Processor names appear only on the checkout or payment page, never on the website, and both processor implementations remain. Rule classes authorised here: quota, cap, limit, filter and gate for tier quotas and support windows.
+
+Artefact field (D35): tier quotas queriesPerDay and conversionsPerDay, printed quota copy, support windows
+
+Status: approved, implemented on lane B stack, reflection proof owed at landing. Owner: Lane B PR1230 closeout.
+
+Superseded by: none. Supersedes: none.

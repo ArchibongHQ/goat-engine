@@ -915,7 +915,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/premium/merch/claim' && body.size !== undefined
           && body.size !== null
-          && (typeof body.size !== 'string' || !body.size.trim() || body.size.length > 16)) {
+          && (typeof body.size !== 'string' || !body.size.trim() || body.size.length > 16)) { // rule-map: D34 effect=cap
           return json(res, 422, { ok: false, reason: 'merch_size_invalid' });
         }
         // Decide refusals that need no migration first, so a refused
@@ -959,7 +959,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
             + (billingRecord?.legacyMigrated ? 0 : (legacyRow?.freezeDaysUsed || 0)));
           if (body.days > 30 || used + body.days > 30) {
             return json(res, 422, { ok: false,
-              reason: 'freeze_not_in_tier_or_over_max', maxDays: 30, freezeDaysUsed: used });
+              reason: 'freeze_not_in_tier_or_over_max', maxDays: 30, freezeDaysUsed: used }); // rule-map: D34 effect=cap
           }
         } else if (billing.premiumBenefits.isFrozen(user.id)
           || payments.premiumBenefits.isFrozen(user.id)) {
@@ -995,13 +995,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           ? billing.premiumBenefits.freeze({ userId: user.id, days: body.days,
               shadowExpiresAt: (() => { const l = (db.data.entitlements || [])
                   .find((e) => e.userId === user.id && e.tier === 'odogwu');
-                return l && typeof l.reference === 'string' && l.reference.length <= 128
+                return l && typeof l.reference === 'string' && l.reference.length <= 128 // rule-map: D34 effect=cap
                   && Number.isFinite(l.grantedAt) && Number.isFinite(l.expiresAt)
                   && l.expiresAt > l.grantedAt && l.expiresAt - l.grantedAt <= 62 * 24 * 3600e3
                   && l.grantedAt <= now().getTime() + 24 * 3600e3 ? l.expiresAt : null; })() })
           : billing.premiumBenefits.claimMerch({ userId: user.id, size: body.size ?? null });
         if (result.ok) {
-          db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== user.id);
+          db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== user.id); // rule-map: D34 effect=filter
           db.save();
           return json(res, path === '/api/premium/freeze' ? 200 : 201, result);
         }
@@ -1049,7 +1049,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           userId: body.userId, trackingRef: body.trackingRef,
           actorUserId: user.id });
         if (result.ok) {
-          db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== body.userId);
+          db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== body.userId); // rule-map: D34 effect=filter
           db.save();
           return json(res, 200, result);
         }

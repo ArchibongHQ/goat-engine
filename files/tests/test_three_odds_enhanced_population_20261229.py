@@ -457,7 +457,7 @@ class ReviewBlockerTests(unittest.TestCase):
                         best_band = (key, combo, joint_pm)
                     # Test-change-reason: D31 booked minimum 3;
                     # 2-leg combos are searched, never booked.
-                    if size >= 3 and joint_pm >= 0.25 and (
+                    if size >= 3 and joint_pm >= 0.25 and (  # rule-map: D31 effect=cap
                             best is None or key > best[0]):
                         best = (key, combo, joint_pm)
             return best, best_band

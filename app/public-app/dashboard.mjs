@@ -11,7 +11,7 @@ import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
 import { CATEGORY_DEFS } from '../board-product/src/index.js';
-const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket'));
+const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -72,7 +72,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         const local = (db.data.entitlements || []).find((e) => e.userId === userId);
         billing.premiumBenefits.migrateLegacy({ userId, legacy,
           localEntitlement: local?.tier === 'odogwu' ? local : null });
-        db.data.premiumBenefits = db.data.premiumBenefits.filter((x) => x.userId !== userId);
+        db.data.premiumBenefits = db.data.premiumBenefits.filter((x) => x.userId !== userId); // rule-map: D34 effect=filter
         db.save();
       }
       const state = billing.premiumBenefits.state(userId);
@@ -162,7 +162,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           if (!unifiedPremium(userId))
             return { ok: false, reason: 'team_special_premium_only', picks: [] };
           const slips = board?.access === 'full' ? (board.slips || []) : [];
-          const picks = slips.filter((x) => x?.code && x.status === 'booked'
+          const picks = slips.filter((x) => x?.code && x.status === 'booked' // rule-map: D34 effect=filter
             && TEAM_SPECIAL_ALLOW.has(x.category))
             .map((x) => ({ category: x.category, name: x.name, code: x.code,
               legs: x.legs ?? null, combinedOdds: x.combinedOdds ?? null,
@@ -289,7 +289,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         // SEC-015: billing-store history is part of the export.
         billing: stores.billing?.exportFor ? stores.billing.exportFor(userId) : null,
-        premiumBenefits: (db.data.premiumBenefits || []).filter((x) => x.userId === userId),
+        premiumBenefits: (db.data.premiumBenefits || []).filter((x) => x.userId === userId), // rule-map: D34 effect=filter
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
         historyEvents: ['query', 'conversion', 'import']
           .flatMap((kind) => historyRows(db.data.historyEvents, userId, kind, 1000)),
@@ -379,7 +379,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.users = db.data.users.filter((u) => u.id !== userId);
       db.data.sessions = db.data.sessions.filter((x) => x.userId !== userId);
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
-      db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== userId);
+      db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== userId); // rule-map: D34 effect=filter
       db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
       db.data.historyEvents = (db.data.historyEvents || []).filter((x) => x.userId !== userId);

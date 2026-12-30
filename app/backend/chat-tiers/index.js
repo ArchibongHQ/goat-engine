@@ -36,7 +36,7 @@ export const TIERS = Object.freeze({
     displayName: 'Free Trial',
     chat: { enabled: false, delayMs: null },
     capabilities: { chat: false, analyse: false, convert: false, book: false },
-    support: { acknowledgementMs: null, responseWindowMs: null }, quotas:{queriesPerDay:0,conversionsPerDay:0}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false},
+    support: { acknowledgementMs: null, responseWindowMs: null }, quotas:{queriesPerDay:0,conversionsPerDay:0}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   jjc: freezePolicy({
     id: 'jjc',
@@ -46,21 +46,21 @@ export const TIERS = Object.freeze({
     // Analyse stays available in chat. Change this one line if the ladder
     // is ever re-cut, the queue reads only this table.
     capabilities: { chat: true, analyse: true, convert: true, book: false }, quotas:{queriesPerDay:10,conversionsPerDay:1},
-    support: { acknowledgementMs: null, responseWindowMs: null }, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false},
+    support: { acknowledgementMs: null, responseWindowMs: null }, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   'obong-owo': freezePolicy({
     id: 'obong-owo',
     displayName: 'Ọbọñg Owo',
     chat: { enabled: true, delayMs: 10 * SECOND_MS },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS }, quotas:{queriesPerDay:50,conversionsPerDay:10}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false},
+    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS }, quotas:{queriesPerDay:50,conversionsPerDay:10}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   odogwu: freezePolicy({
     id: 'odogwu',
     displayName: 'Òdógwú',
     chat: { enabled: true, delayMs: 0 },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 0 }, quotas:{queriesPerDay:200,conversionsPerDay:50}, benefits:{graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true},
+    support: { acknowledgementMs: 0, responseWindowMs: 0 }, quotas:{queriesPerDay:200,conversionsPerDay:50}, benefits:{graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true}, // rule-map: D35 effect=quota
   }),
 });
 

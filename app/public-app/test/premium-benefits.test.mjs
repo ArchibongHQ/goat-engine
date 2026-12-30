@@ -22,7 +22,7 @@ test('freeze pauses the clock in the billing store and resumes', () => {
   assert.equal(db.data.entitlements[0].expiresAt, now + 40 * DAY);
   assert.equal(db.data.premiumBenefits[0].freezeDaysUsed, 10);
   assert.ok(db.saves > 0);
-  // Over the 30 day cap in total refuses.
+  // Over the 30 day cap in total refuses. // rule-map: D34 effect=cap
   assert.equal(svc.freeze({ userId: 'u1', days: 21 }).ok, false);
   // Non-premium refuses.
   db.data.entitlements.push({ userId: 'u2', tier: 'obong-owo', expiresAt: now + DAY });
@@ -40,7 +40,7 @@ test('grace is premium 2 days only, expired past grace refuses benefits', () => 
   assert.equal(createPremiumBenefits({ db: db3, now: () => now }).entitlementState('u3').status, 'expired');
 });
 
-test('merch gate: premium once per entitlement, fulfilment recorded, replay refused', () => {
+test('merch gate: premium once per entitlement, fulfilment recorded, replay refused', () => { // rule-map: D34 effect=cap
   const now = 2_000_000; const db = store([premium(now)]);
   const svc = createPremiumBenefits({ db, now: () => now });
   assert.equal(svc.claimMerch({ userId: 'u1', size: 'L' }).ok, true);

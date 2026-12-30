@@ -298,7 +298,7 @@ test('injected billing checker replaces the stub', () => {
 });
 
 test('website Premium benefits: grace, freeze, merch, ads, Team Special', () => {
-  assert.deepEqual(TIERS.odogwu.benefits, {graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true});
+  assert.deepEqual(TIERS.odogwu.benefits, {graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true}); // rule-map: D35 effect=quota
   for (const id of ['free-trial','jjc','obong-owo']) assert.equal(TIERS[id].benefits.teamSpecial, false);
   assert.equal(graceEndsAtMs({tier:'odogwu',expiresAtMs:T0}), T0 + 2*86400e3);
   assert.equal(graceEndsAtMs({tier:'jjc',expiresAtMs:T0}), T0);

@@ -15,21 +15,21 @@ const { TIERS } = await import('../../backend/chat-tiers/index.js');
 const cards = home.slice(home.indexOf('var PLANS=['), home.indexOf('var cur='));
 const sheet = home.slice(home.indexOf('document.getElementById(\'sheetSub\')'), home.indexOf('var sheetRows='));
 
-test('pricing cards print both built quotas per day for every tier', () => {
+test('pricing cards print both built quotas per day for every tier', () => { // rule-map: D35 effect=quota
   const ids = { free: 'free-trial', jjc: 'jjc', pro: 'obong-owo', max: 'odogwu' };
   for (const [cardId, tierId] of Object.entries(ids)) {
     const start = cards.indexOf(`id:'${cardId}'`);
     assert.ok(start >= 0, `${cardId} card missing`);
-    const card = cards.slice(start, cards.indexOf('\n{id:', start + 1) > 0 ? cards.indexOf('\n{id:', start + 1) : undefined);
-    const q = TIERS[tierId].quotas.queriesPerDay;
-    const c = TIERS[tierId].quotas.conversionsPerDay;
+    const card = cards.slice(start, cards.indexOf('\n{id:', start + 1) > 0 ? cards.indexOf('\n{id:', start + 1) : undefined); // rule-map: D35 effect=quota
+    const q = TIERS[tierId].quotas.queriesPerDay; // rule-map: D35 effect=quota
+    const c = TIERS[tierId].quotas.conversionsPerDay; // rule-map: D35 effect=quota
     assert.match(card, new RegExp(`\\b${q} queries per day\\b`), `${cardId} queries`);
     assert.match(card, new RegExp(`\\b${c} conversions? per day\\b`), `${cardId} conversions`);
   }
   assert.doesNotMatch(cards, /25 queries|generous daily|All .*Pro.*[Bb]enefits/i);
 });
 
-test('website benefits stand with JJC quota and support fences', () => {
+test('website benefits stand with JJC quota and support fences', () => { // rule-map: D35 effect=quota
   assert.match(cards, /Punter Report and All Fixtures Report for one day/);
   assert.match(cards, /JJC pass once per identity per 7 days/);
   assert.match(cards, /Same-day email support, within 4 hours/);

@@ -154,11 +154,11 @@ export function createPayments({
           && Array.isArray(r.entitlementReferences)
           && r.entitlementReferences.length <= 64
           && new Set(r.entitlementReferences).size === r.entitlementReferences.length
-          && r.entitlementReferences.every((x) => typeof x === 'string' && x.length <= 128)
+          && r.entitlementReferences.every((x) => typeof x === 'string' && x.length <= 128) // rule-map: D34 effect=cap
           && (r.benefitPeriodEndsAtMs === null || r.benefitPeriodEndsAtMs === undefined
             || finite(r.benefitPeriodEndsAtMs))
           && (r.legacyMigrated === undefined || typeof r.legacyMigrated === 'boolean')
-          && (r.shadowMergedMs === undefined || (finite(r.shadowMergedMs) && r.shadowMergedMs >= 0 && r.shadowMergedMs <= 366 * DAY_MS))
+          && (r.shadowMergedMs === undefined || (finite(r.shadowMergedMs) && r.shadowMergedMs >= 0 && r.shadowMergedMs <= 366 * DAY_MS)) // rule-map: D34 effect=cap
           && nonNegInt(r.freezeDaysUsed) && r.freezeDaysUsed <= 30
           && (r.frozenAtMs === null || finite(r.frozenAtMs))
           && (r.frozenUntilMs === null || finite(r.frozenUntilMs))
@@ -168,9 +168,9 @@ export function createPayments({
           && (r.merch === null || (r.merch && typeof r.merch === 'object'
             && ['pending_fulfilment', 'fulfilled'].includes(r.merch.status)
             && (r.merch.size === null || r.merch.size === undefined
-              || (typeof r.merch.size === 'string' && r.merch.size.length <= 16))
+              || (typeof r.merch.size === 'string' && r.merch.size.length <= 16)) // rule-map: D34 effect=cap
             && (r.merch.trackingRef === undefined
-              || (typeof r.merch.trackingRef === 'string' && r.merch.trackingRef.length <= 128))))
+              || (typeof r.merch.trackingRef === 'string' && r.merch.trackingRef.length <= 128)))) // rule-map: D34 effect=cap
           && (r.adoptedEntitlement === null || (r.adoptedEntitlement
             && typeof r.adoptedEntitlement.reference === 'string'
             && r.adoptedEntitlement.reference.length <= 128
@@ -552,7 +552,7 @@ export function createPayments({
       && startsAtMs > r.benefitPeriodEndsAtMs + graceMs) r = null;
     if (!r) {
       r = { userId, entitlementReference: refs[0] ?? null,
-        entitlementReferences: [...new Set(refs.filter((x) => typeof x === 'string' && x.length <= 128))].slice(-64), adoptedEntitlement: null,
+        entitlementReferences: [...new Set(refs.filter((x) => typeof x === 'string' && x.length <= 128))].slice(-64), adoptedEntitlement: null, // rule-map: D34 effect=filter
         benefitPeriodEndsAtMs: endsAtMs, legacyMigrated: false,
         freezeDaysUsed: 0, frozenAtMs: null, frozenUntilMs: null, merch: null };
       premiumBenefits.set(userId, r);
@@ -560,7 +560,7 @@ export function createPayments({
       if (refs.length) {
         r.entitlementReference = refs[0];
         r.entitlementReferences = [...new Set([...r.entitlementReferences,
-          ...refs.filter((x) => typeof x === 'string' && x.length <= 128)])].slice(-64);
+          ...refs.filter((x) => typeof x === 'string' && x.length <= 128)])].slice(-64); // rule-map: D34 effect=filter
       }
       if (endsAtMs) r.benefitPeriodEndsAtMs =
         Math.max(r.benefitPeriodEndsAtMs || 0, endsAtMs);
@@ -645,9 +645,9 @@ export function createPayments({
         const existing = premiumState(userId);
         if (existing.entitlement) return { ok: true, adopted: false, entitlement: existing.entitlement };
         if (typeof userId !== 'string' || !userId
-          || typeof reference !== 'string' || !reference || reference.length > 128
+          || typeof reference !== 'string' || !reference || reference.length > 128 // rule-map: D34 effect=cap
           || !Number.isFinite(grantedAt) || !Number.isFinite(expiresAt)
-          || expiresAt <= grantedAt || expiresAt - grantedAt > 62 * DAY_MS
+          || expiresAt <= grantedAt || expiresAt - grantedAt > 62 * DAY_MS // rule-map: D34 effect=cap
           || grantedAt > now() + DAY_MS
           || expiresAt + getTierPolicy('odogwu').benefits.graceDays * DAY_MS <= now()) {
           return { ok: false, reason: 'premium_entitlement_source_unavailable' };
@@ -711,7 +711,7 @@ export function createPayments({
         r.freezeDaysUsed = Math.min(30, (r.freezeDaysUsed || 0) + freezeDaysUsed);
         if (!r.merch && ['pending_fulfilment', 'fulfilled'].includes(legacy.merch?.status)) {
           r.merch = { status: legacy.merch.status,
-            size: typeof legacy.merch.size === 'string' && legacy.merch.size.length <= 16
+            size: typeof legacy.merch.size === 'string' && legacy.merch.size.length <= 16 // rule-map: D34 effect=cap
               ? legacy.merch.size : null,
             entitlementReference: typeof legacy.entitlementReference === 'string'
               && legacy.entitlementReference.length <= 128 ? legacy.entitlementReference : null,
@@ -746,7 +746,7 @@ export function createPayments({
           && local.expiresAt > local.grantedAt
           && local.expiresAt - local.grantedAt <= 62 * DAY_MS
           && local.grantedAt <= now() + DAY_MS
-          && typeof local.reference === 'string' && local.reference.length <= 128
+          && typeof local.reference === 'string' && local.reference.length <= 128 // rule-map: D34 effect=cap
           && local.expiresAt + getTierPolicy('odogwu').benefits.graceDays * DAY_MS > now()) {
           r.adoptedEntitlement = { reference: localValid.reference,
             grantedAtMs: localValid.grantedAt, expiresAtMs: localValid.expiresAt };
@@ -793,7 +793,7 @@ export function createPayments({
           expiresAt: premiumState(userId).entitlement.expiresAt };
       },
       claimMerch({ userId, size = null } = {}) {
-        if (size !== null && (typeof size !== 'string' || size.length > 16))
+        if (size !== null && (typeof size !== 'string' || size.length > 16)) // rule-map: D34 effect=cap
           return { ok: false, reason: 'merch_size_invalid' };
         const s = premiumState(userId);
         if (benefitIsFrozen(userId) || !['active', 'grace'].includes(s.status)
@@ -813,7 +813,7 @@ export function createPayments({
         if (!r?.merch) return { ok: false, reason: 'merch_not_claimed' };
         if (r.merch.status === 'fulfilled')
           return { ok: false, reason: 'merch_already_fulfilled', merch: r.merch };
-        if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128)
+        if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128) // rule-map: D34 effect=cap
           return { ok: false, reason: 'tracking_ref_required' };
         r.merch = { ...r.merch, status: 'fulfilled', trackingRef, fulfilledAt: now() };
         audit(userId, 'premium.merch_fulfilled', { actorUserId });

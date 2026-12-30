@@ -16,7 +16,7 @@ export function clerkRouteState(env = process.env, route = 'sign-in') {
       message: 'Unknown auth route.',
     };
   }
-  const missing = REQUIRED.filter(
+  const missing = REQUIRED.filter( // rule-map: D34 effect=filter
     (name) => typeof env?.[name] !== 'string' || env[name].trim() === '');
   if (missing.length) {
     const label = route === 'sign-in' ? 'Sign in' : 'Sign up';
