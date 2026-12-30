@@ -41,3 +41,16 @@ class FootballDataTests(unittest.TestCase):
         counts = o.apply_football_data(events, payload)
         self.assertEqual(counts["matched"], 1)
         self.assertEqual(events[0]["xg"]["home"]["src"], "football-data")
+class T3Malformed(unittest.TestCase):
+    def test_apply_table_unhashable_src(self):
+        ev=[{"eventId":"1","home":"Arsenal","away":"Chelsea"}]
+        c=o.apply_table(ev,{"Arsenal":{"xgf":2.1,"xga":.9,"src":["fotmob"]},
+                            "Chelsea":{"xgf":1.4,"xga":1.2,"src":{"x":1}}})
+        self.assertEqual(c["by_src"],{"unknown":2})
+    def test_apply_fd_malformed_shapes(self):
+        ev=[{"eventId":"1","home":"A","away":"B"},"bad"]
+        c=o.apply_football_data(ev,{"features":{"1":{"fd_home":["bad"],"fd_away":{}}}})
+        self.assertEqual(c["matched"],0)
+        self.assertNotIn("oracle_football_data",ev[0])
+        self.assertEqual(o.apply_football_data(ev,["bad"])["matched"],0)
+        self.assertEqual(o.apply_football_data(ev,{"features":["bad"]})["matched"],0)

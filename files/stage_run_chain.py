@@ -287,8 +287,9 @@ def _tree_manifest_problems(src_root, tree):
     """Verify tree contents against its HASH_MANIFEST, both shapes.
 
     oracle_full manifest: {"files": [{"path", "bytes", "sha256"}]};
-    oracle_xg manifest: {path: sha256}. A fake test manifest
-    {"fake": true} carries no entries and verifies empty.
+    oracle_xg manifest: {path: sha256}. An empty or truncated
+    manifest is refused; the {"fake": true} allowance applies only
+    to a single-file test fixture tree, never a production tree.
     """
     manifest_path = os.path.join(src_root, "HASH_MANIFEST.json")
     try:
@@ -304,6 +305,14 @@ def _tree_manifest_problems(src_root, tree):
         entries = [(path, digest, None) for path, digest in manifest.items()
                    if isinstance(digest, str) and len(digest) == 64]
     problems = []
+    if not entries:
+        on_disk = sum(len(names) for _d, _s, names in os.walk(src_root))
+        if not (isinstance(manifest, dict) and manifest.get("fake") is True
+                and on_disk <= 1):
+            problems.append(
+                "%s/HASH_MANIFEST.json: empty or truncated manifest "
+                "refused (%d files on disk)" % (tree, on_disk))
+        return problems
     for rel, digest, size in entries:
         if not rel or not digest:
             problems.append("%s: manifest entry without path/hash" % tree)

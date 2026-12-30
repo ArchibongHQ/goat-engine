@@ -110,7 +110,8 @@ def apply_table(events, table):
             row = by_key.get(_key(ev.get(side))) or by_key.get(_key(_norm(ev.get(side)) or "")) or {}
             xgf, xga = row.get("xgf"), row.get("xga")
             if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75):
-                src = row.get("src") or "unknown"
+                src = row.get("src")
+                src = src if isinstance(src, str) and src else "unknown"
                 pair[side] = {"xgf": float(xgf), "xga": float(xga),
                               "n": row.get("n"), "src": src,
                               "div": row.get("div"),
@@ -188,25 +189,48 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     return results, payload
 
 def apply_football_data(events, payload):
-    """Merge fd blocks into events, source football-data preserved."""
-    feats = (payload or {}).get("features") or {}
-    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {}}
+    """Merge fd blocks into events, source football-data preserved.
+
+    Malformed payload/features/event/side shapes are rejected by
+    name in counts, never crash; matched counts only a block with
+    at least one validated side.
+    """
+    feats = payload.get("features") if isinstance(payload, dict) else None
+    if not isinstance(feats, dict):
+        feats = {}
+    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
+              "malformed": 0}
     for ev in events or []:
+        if not isinstance(ev, dict):
+            counts["malformed"] += 1; continue
         block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
-        if not isinstance(block, dict): continue
-        ev["oracle_football_data"] = block
-        ev.setdefault("statscoverage", {})["football_data"] = True
-        counts["matched"] += 1; counts["by_src"]["football-data"] = counts["by_src"].get("football-data", 0) + 1
+        if not isinstance(block, dict):
+            if block is not None: counts["malformed"] += 1
+            continue
+        validated = {}
         for side in ("home", "away"):
-            fd_side = block.get("fd_" + side) or {}
+            fd_side = block.get("fd_" + side)
+            if not isinstance(fd_side, dict):
+                if fd_side is not None: counts["malformed"] += 1
+                continue
             xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
-            if not isinstance(ev.get("xg"), dict):
-                ev["xg"] = {}
-            pair = ev["xg"]
-            valid = all(isinstance(v, (int, float)) and not isinstance(v, bool)
-                        and math.isfinite(v) and 0.05 <= v <= 3.75
-                        for v in (xgf, xga))
-            if side not in pair and valid:
-                pair[side] = {"xgf": float(xgf), "xga": float(xga), "src": "football-data",
-                              "confidence": "measured", "elo": fd_side.get("elo")}
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                   and math.isfinite(v) and 0.05 <= v <= 3.75
+                   for v in (xgf, xga)):
+                validated[side] = (float(xgf), float(xga), fd_side.get("elo"))
+        if not validated:
+            continue
+        ev["oracle_football_data"] = block
+        if not isinstance(ev.get("statscoverage"), dict):
+            ev["statscoverage"] = {}
+        ev["statscoverage"]["football_data"] = True
+        counts["matched"] += 1
+        counts["by_src"]["football-data"] = counts["by_src"].get("football-data", 0) + 1
+        if not isinstance(ev.get("xg"), dict):
+            ev["xg"] = {}
+        for side, (xgf, xga, elo) in validated.items():
+            if side not in ev["xg"]:
+                ev["xg"][side] = {"xgf": xgf, "xga": xga,
+                                  "src": "football-data",
+                                  "confidence": "measured", "elo": elo}
     return counts
