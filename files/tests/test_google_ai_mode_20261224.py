@@ -405,10 +405,24 @@ def fake_runner_factory(relay_ok=True, nss_fp=FP, ca_fp=FP):
 
 
 class EgressPlumbingTest(unittest.TestCase):
+    # Test-change-reason: hosted CI has no VM relay script, egress CA
+    # or NSS database, so the fake runner alone still failed the real
+    # path existence checks. Fixture paths prove the same plumbing
+    # anywhere; production defaults stay the VM paths.
+    def _fixture_paths(self, tmp):
+        relay = Path(tmp) / "ensure-relay.sh"
+        relay.write_text("# fixture\n")
+        ca = Path(tmp) / "ca.pem"
+        ca.write_text("fixture\n")
+        return {"relay_script": relay, "ca_path": ca,
+                "nssdb": Path(tmp) / "nssdb"}
+
     def test_preflight_sets_proxy_env_when_relay_and_trust_pass(self):
         env = {"no_proxy": "example.org"}
         runner = fake_runner_factory()
-        record = gam.vm_egress_preflight(env=env, runner=runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            record = gam.vm_egress_preflight(
+                env=env, runner=runner, **self._fixture_paths(tmp))
         self.assertTrue(record["ok"])
         self.assertEqual(record["route"], "env-proxy-relay-nss")
         self.assertEqual(record["ca_trust"]["action"],
@@ -424,8 +438,10 @@ class EgressPlumbingTest(unittest.TestCase):
 
     def test_preflight_never_half_routes_on_relay_failure(self):
         env = {"https_proxy": "http://upstream.invalid:3128"}
-        record = gam.vm_egress_preflight(
-            env=env, runner=fake_runner_factory(relay_ok=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            record = gam.vm_egress_preflight(
+                env=env, runner=fake_runner_factory(relay_ok=False),
+                **self._fixture_paths(tmp))
         self.assertFalse(record["ok"])
         self.assertIsNone(record["proxy_env"])
         self.assertEqual(env["https_proxy"],
@@ -433,7 +449,11 @@ class EgressPlumbingTest(unittest.TestCase):
 
     def test_rotated_ca_replaced_under_named_entry(self):
         runner = fake_runner_factory(nss_fp="11:22:33:44")
-        trust = gam._trust_egress_ca(runner=runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._fixture_paths(tmp)
+            trust = gam._trust_egress_ca(
+                runner=runner, ca_path=paths["ca_path"],
+                nssdb=paths["nssdb"])
         # Fingerprint readback still shows the old fake value, so the
         # record honestly reports not-ok; the write path is proven.
         self.assertEqual(trust["action"], "replaced-rotated-ca")

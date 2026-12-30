@@ -17,7 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import requires_fixture, requires_path
 from unittest import mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +51,12 @@ def ne5_verdicts():
     return data if isinstance(data, list) else data["verdicts"]
 
 
-@requires_fixture("scratch_neural_engine")
+# Guard the exact file setUp reads, not the scratch directory: on a
+# hosted runner another test can create ~/workspace/scratch/
+# neural-engine, which made the directory guard report the fixture
+# present and these tests error instead of skipping when the suite
+# was sharded (30 Dec 2026). The file guard cannot be fooled that way.
+@requires_path(os.path.join(NE5, "swapped_verdicts_2026-12-02.json"))
 class TestRegenDriverWiring(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ne14-regen-")

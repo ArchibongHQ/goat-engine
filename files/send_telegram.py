@@ -155,7 +155,14 @@ def build_url(method, token_override=None):
         return ("https://api.telegram.org/bot"
                 + urllib.parse.quote(token_override, safe="") + "/" + method)
     sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-    from dynamic_credentials import dynamic_credential_entry
+    try:
+        from dynamic_credentials import dynamic_credential_entry
+    except ImportError as exc:
+        # Fail closed by name anywhere the vault helper is absent
+        # (hosted CI, a fresh box), never a bare ModuleNotFound.
+        raise TelegramError(
+            "Telegram vault helper unavailable: %s" % exc,
+            kind="transport")
     entry = dynamic_credential_entry("custom.telegram")
     if entry.get("placement") != {"url_path_segment": "/bot{}"}:
         raise TelegramError("Telegram vault placement mismatch", kind="transport")
