@@ -1,6 +1,6 @@
 # Frontend parser slot design, Task 6, 2026-12-29
 
-Status: design only. No dependency was added and no product code was changed in this task. No tests were run for this design document. Implementation waits for Peter's decision on the dependency.
+Status: design only. No dependency was added and no product code was changed in this task. No tests were run for this design document. Implementation waits for the owner's decision on the dependency.
 
 ## 1. Context and snapshot
 
@@ -36,7 +36,7 @@ Registry facts were read with `npm view` on 2026-12-29. Weekly download figures 
 | Node `vm` | MIT (Node itself) | Built into Node. Repository host runs Node `v24.20.0`; `app/package.json` engines are `>=22 <27`. Zero installed package bytes. | Maintained with Node releases and security releases. | No AST API and no scope information. `new vm.Script(code)` compiles and validates classic script syntax; `runInContext` executes it. `vm.compileFunction` also exposes no AST or bindings. | Rejected for scope analysis. Useful only as a syntax gate, which the featured caller already does. It cannot name aliases, bindings or writes. |
 | `eslint-scope` | BSD-2-Clause | `9.1.3`, 184,998 bytes, plus `estraverse` 5.3.0 (BSD-2-Clause, 37,094 bytes) and `@types/estree` 1.0.11 (MIT, 26,448 bytes). Published 2026-12-11. About 269 million weekly downloads. | Maintained by the ESLint organisation under the OpenJS Foundation. | Scope analyser only. Takes an ESTree AST and returns scopes, variables, definitions and references, including dynamic `with` and direct `eval` flags. Needs a parser beside it. | Recommended companion to acorn. The ESLint/espree pairing is the proven path for ESTree scope analysis. |
 
-## 3. Recommendation, cost and the decision Peter would make
+## 3. Recommendation, cost and the decision the owner would make
 
 Recommendation: add `acorn@8.19.2` as the parser and `eslint-scope@9.1.3` as the scope analyser, both pinned exactly, with a committed lockfile for the `app` workspace. The two direct packages bring two transitive packages, `estraverse@5.3.0` and `@types/estree@1.0.11`.
 
@@ -56,7 +56,7 @@ Downsides, stated plainly:
 - `eslint-scope` is built for ESTree nodes. Any acorn syntax option that produces non-standard nodes must be rejected or tested before adoption.
 - If the parser is removed before the old collector is retired, the parser path fails to import. The slot must fail closed, so renderer proof becomes false and the frontend surface reports featured and adopted proof missing by name. After the old collector is retired there is no text fallback, so removal breaks that proof until a replacement parser is installed.
 
-Exact decision for Peter if he approves this slot:
+Exact decision for the owner if he approves this slot:
 
 > Approve adding `acorn@8.19.2` and `eslint-scope@9.1.3` (with transitive `estraverse@5.3.0` and `@types/estree@1.0.11`) to `app/package.json` with a committed `app/package-lock.json`, and authorise the parser-slot implementation lane behind the old collector fallback until the full frontend caller regression suite passes.
 
@@ -177,12 +177,12 @@ Totals: core suite 15 tests; directly importing the frontend caller module are t
 
 Each step is small and leaves the old collector as the default until the parser path clears the whole suite.
 
-1. Dependency step, only after Peter's approval: add pinned `acorn` and `eslint-scope` to `app/package.json`, commit `app/package-lock.json`, and verify install, licence notices and audit output. No product code switches yet.
+1. Dependency step, only after the owner's approval: add pinned `acorn` and `eslint-scope` to `app/package.json`, commit `app/package-lock.json`, and verify install, licence notices and audit output. No product code switches yet.
 2. New module step: add `prepared-heads-js-scope.mjs` with parse, scope model, target normalisation and renderer verdict. No caller change yet. Add focused test cases for the five newly closed shapes and the fail-closed `eval`, `with`, computed-key and escape rules in a new test file. Keep them listed separately from the existing gate.
 3. Parity step: run the new module against every case in the 15-test core suite and the companion suites through a temporary harness and compare old and new verdicts. Any live-control refusal or dead-shape acceptance blocks the switch. No default behaviour changes in this step.
 4. Switch step: make `featuredRendererBound` and `adoptedRendererBound` call the new module by default, keeping the old collector code and a one-line fallback switch in place. Run all suites listed in section 6. Land only through the exact suite gate. Rollback in this step is one code switch back to the old collector; there is no data migration and no state to undo.
 5. New-shape step: land the new regression tests that prove `Object.assign`/`Reflect.set` storage, getters/setters, spread, callback by reference and wrapper-nested callbacks refuse, and that their live controls pass. Verify no existing live control became stricter than allowed.
-6. Retirement step, after the parser path has stayed green through a review cycle: remove the old JavaScript masker, regex scope finder and alias collector from `prepared-heads-frontend-caller.mjs`, and keep the parser module as the only JavaScript proof path. Rollback for this step is `git revert` of the retirement commit, which restores the old collector from history; the parser dependency remains until Peter decides to remove it.
+6. Retirement step, after the parser path has stayed green through a review cycle: remove the old JavaScript masker, regex scope finder and alias collector from `prepared-heads-frontend-caller.mjs`, and keep the parser module as the only JavaScript proof path. Rollback for this step is `git revert` of the retirement commit, which restores the old collector from history; the parser dependency remains until The owner decides to remove it.
 
 Rollback if the dependency itself causes install, audit or runtime problems: revert the dependency and switch steps together, restore `app/package.json` and the lockfile from the previous commit, and keep the old collector default. No data is written by the proof and no live state is changed, so rollback is a code and lockfile revert.
 
@@ -201,4 +201,4 @@ This is an estimate, not a promise.
 - No tests were run for this document. Counts in section 6 are static counts from the approved stack head `b152dac1`.
 - The design covers the frontend caller proof. It does not change the featured parser caller, backend, admin, dashboard, chat, money, booking or Oracle surfaces.
 - Static scope analysis cannot prove against runtime mutation, external scripts, host getters, proxies, evaluation or computed keys; those shapes fail closed as named above.
-- Implementation and any dependency addition wait for Peter's approval.
+- Implementation and any dependency addition wait for the owner's approval.
