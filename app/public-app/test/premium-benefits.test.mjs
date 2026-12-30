@@ -151,7 +151,8 @@ test('HTTP freeze and merch routes use verified session and admin role only', as
     const selfFulfil = await call('/api/admin/premium/merch/fulfil', { token: reg.token,
       body: { userId: reg.user.id, trackingRef: 'trk-self', role: 'admin' } });
     assert.equal(selfFulfil.status, 403);
-    assert.equal(server.goat.db.data.premiumBenefits[0].merch.status, 'pending_fulfilment');
+    assert.equal(server.goat.billing.premiumBenefits.recordFor(reg.user.id).merch.status, 'pending_fulfilment');
+    assert.equal(server.goat.db.data.premiumBenefits.length, 0);
 
     const admin = server.goat.auth.provisionClerk(
       { id: 'clerk-admin', roles: ['admin'] },
@@ -175,7 +176,9 @@ test('HTTP freeze and merch routes use verified session and admin role only', as
   }
 });
 
-test('HTTP premium routes fail closed when billing store is the entitlement source', async () => {
+// Test-change-reason: billing store is now the unified benefit authority,
+// so billing Premium succeeds atomically instead of refusing by source.
+test('HTTP premium routes serve billing-store Premium from the unified record', async () => {
   const { createApp } = await import('../server.mjs');
   const { LEGAL_VERSION } = await import('../local-services.mjs');
   const now = 10_000_000;
@@ -199,16 +202,13 @@ test('HTTP premium routes fail closed when billing store is the entitlement sour
     assert.equal(granted.ok, true);
     assert.equal(server.goat.payments.entitlementFor(reg.user.id).tier, 'odogwu');
 
-    for (const [path, body] of [
-      ['/api/premium/freeze', { days: 2 }],
-      ['/api/premium/merch/claim', { size: 'M' }],
-    ]) {
-      const r = await call(path, reg.token, body);
-      assert.equal(r.status, 409, path);
-      assert.equal(r.body.reason, 'premium_entitlement_source_unavailable', path);
-    }
+    assert.equal((await call('/api/premium/merch/claim', reg.token, { size: 'M' })).status, 201);
+    const frozen = await call('/api/premium/freeze', reg.token, { days: 2 });
+    assert.equal(frozen.status, 200);
+    assert.equal(frozen.body.expiresAt, now + 32 * DAY);
     assert.equal(server.goat.db.data.premiumBenefits.length, 0);
-    assert.equal(server.goat.billing.entitlementFor(reg.user.id).expiresAt, now + 30 * DAY);
+    assert.equal(server.goat.billing.premiumBenefits.recordFor(reg.user.id).freezeDaysUsed, 2);
+    assert.equal(server.goat.billing.entitlementFor(reg.user.id), null);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -261,16 +261,128 @@ test('freeze cannot un-shadow a weaker billing entitlement', async () => {
     assert.equal(server.goat.billing.adminGrant({ userId: reg.user.id,
       tier: 'odogwu', days: 7, actor: 'test-admin',
       confirmToken: card.token }).ok, true);
-    assert.equal(server.goat.payments.entitlementFor(reg.user.id).reference, 'local-later');
+    assert.notEqual(server.goat.payments.entitlementFor(reg.user.id).reference, 'local-later'); // billing record is authority
 
     const res = await fetch(base + '/api/premium/freeze', { method: 'POST',
       headers: { 'content-type': 'application/json',
         authorization: `Bearer ${reg.token}` },
       body: JSON.stringify({ days: 14 }) });
     assert.equal(res.status, 200);
-    assert.equal(server.goat.billing.entitlementFor(reg.user.id).tier, 'odogwu');
+    // Test-change-reason: one unified freeze pauses both stores and
+    // extends only the billing pass; the local shadow stays unextended.
+    assert.equal(server.goat.billing.entitlementFor(reg.user.id), null);
     assert.equal(server.goat.payments.entitlementFor(reg.user.id), null);
+    assert.equal(server.goat.db.data.entitlements[0].expiresAt, now + 30 * DAY);
+    assert.equal(server.goat.billing.premiumBenefits.recordFor(reg.user.id).freezeDaysUsed, 14);
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('billing Premium freeze and merch use one atomic billing benefit record', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 13_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, token, body) => {
+    const res = await fetch(base + path, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const reg = server.goat.auth.register({ email: 'billing-unified@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    const payload = { action: 'admin.grant', userId: reg.user.id,
+      tier: 'odogwu', days: 30, actor: 'test-admin' };
+    const card = server.goat.billing.issueConfirmCard(payload);
+    assert.equal(server.goat.billing.adminGrant({ userId: reg.user.id,
+      tier: 'odogwu', days: 30, actor: 'test-admin', confirmToken: card.token }).ok, true);
+    // A local Premium shadow must not create a second freeze or merch.
+    server.goat.db.data.entitlements.push({ userId: reg.user.id, tier: 'odogwu',
+      reference: 'local-shadow', grantedAt: now, expiresAt: now + 30 * DAY,
+      source: 'webhook' });
+    assert.equal((await call('/api/premium/merch/claim', reg.token, { size: 'L' })).status, 201);
+    assert.equal((await call('/api/premium/merch/claim', reg.token, { size: 'L' })).status, 409);
+    const frozen = await call('/api/premium/freeze', reg.token, { days: 10 });
+    assert.equal(frozen.status, 200);
+    assert.equal(frozen.body.expiresAt, now + 40 * DAY);
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id), null);
+    assert.equal(server.goat.db.data.entitlements[0].expiresAt, now + 30 * DAY);
+    assert.equal(server.goat.db.data.premiumBenefits.length, 0);
+    assert.equal(server.goat.billing.premiumBenefits.recordFor(reg.user.id).freezeDaysUsed, 10);
+    assert.equal((await call('/api/premium/freeze', reg.token, { days: 1 })).body.reason,
+      'already_frozen');
+  } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('billing benefit record and freeze extension persist in one store save', async () => {
+  const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createPayments } = await import('../../payments/payments.mjs');
+  const { createFileStore } = await import('../../payments/store.mjs');
+  const path = join(mkdtempSync(join(tmpdir(), 'premium-billing-')), 'billing.json');
+  let now = 20_000_000;
+  const billing = createPayments({ now: () => now, store: createFileStore(path) });
+  const payload = { action: 'admin.grant', userId: 'u9', tier: 'odogwu',
+    days: 30, actor: 'test-admin' };
+  const card = billing.issueConfirmCard(payload);
+  assert.equal(billing.adminGrant({ ...payload, confirmToken: card.token }).ok, true);
+  assert.equal(billing.premiumBenefits.claimMerch({ userId: 'u9', size: 'M' }).ok, true);
+  assert.equal(billing.premiumBenefits.freeze({ userId: 'u9', days: 30 }).ok, true);
+  // A second instance reads the same record: cap exhausted, merch taken.
+  const reloaded = createPayments({ now: () => now, store: createFileStore(path) });
+  assert.equal(reloaded.premiumBenefits.recordFor('u9').freezeDaysUsed, 30);
+  assert.equal(reloaded.premiumBenefits.recordFor('u9').merch.status, 'pending_fulfilment');
+  assert.equal(reloaded.entitlementFor('u9'), null);
+  now += 31 * DAY;
+  assert.equal(reloaded.premiumBenefits.freeze({ userId: 'u9', days: 1 }).reason,
+    'freeze_not_in_tier_or_over_max');
+  assert.equal(reloaded.premiumBenefits.claimMerch({ userId: 'u9' }).reason,
+    'merch_already_claimed');
+  // Tampered benefit state fails closed at boot, never grants.
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  saved.premiumBenefits[0][1].freezeDaysUsed = -5;
+  writeFileSync(path, JSON.stringify(saved));
+  assert.throws(() => createPayments({ now: () => now, store: createFileStore(path) }));
+});
+
+test('legacy local freeze and merch migrate once, no second dip', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 30_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, token, body) => {
+    const res = await fetch(base + path, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const reg = server.goat.auth.register({ email: 'legacy-premium@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    server.goat.db.data.entitlements.push({ userId: reg.user.id, tier: 'odogwu',
+      reference: 'legacy-pass', grantedAt: now, expiresAt: now + 40 * DAY, source: 'webhook' });
+    server.goat.db.data.premiumBenefits.push({ userId: reg.user.id,
+      entitlementReference: 'legacy-pass', freezeDaysUsed: 10,
+      frozenAt: now, frozenUntil: now + 10 * DAY,
+      merch: { status: 'pending_fulfilment', size: 'L', claimedAt: now } });
+    const merchAgain = await call('/api/premium/merch/claim', reg.token, { size: 'M' });
+    assert.equal(merchAgain.status, 403);
+    assert.equal(merchAgain.body.reason, 'merch_premium_only');
+    assert.equal((await call('/api/premium/freeze', reg.token, { days: 1 })).body.reason,
+      'already_frozen');
+    assert.equal(server.goat.billing.premiumBenefits.recordFor(reg.user.id), null);
+    server.goat.dashboard.get(reg.user.id); // explicit migration step
+    const record = server.goat.billing.premiumBenefits.recordFor(reg.user.id);
+    assert.equal(record.freezeDaysUsed, 10);
+    assert.equal(record.merch.size, 'L');
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id), null);
+    assert.equal(server.goat.dashboard.get(reg.user.id).ads.serveAds, true);
+  } finally { await new Promise((r) => server.close(r)); }
 });
