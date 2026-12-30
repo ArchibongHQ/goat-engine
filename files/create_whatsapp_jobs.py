@@ -157,6 +157,35 @@ ORIGINATING = ('{"chat_id":"%s","origin_provider":"main","chat_kind":"direct",'
                '"event_kind":"message","require_mention":false}' % MAIN_CHAT_ID)
 
 
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -230,7 +259,8 @@ def slip_lines(run_dir, date_str):
         code = codes.get(name) or (by_category.get(name) or {}).get("code") or ""
         entry = by_category.get(name) or {}
         if code:
-            legs = entry.get("legs", "?")
+            _count = codes_leg_count(entry)
+            legs = _count if _count is not None else "?"
             odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
             # F-351: achieved-odds display name, never the internal
             # category / target name over a sub-band slip.

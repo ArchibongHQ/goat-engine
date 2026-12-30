@@ -674,6 +674,7 @@ def main():
                              "status": r.get("status"),
                              "loadUrl": r.get("loadUrl"),
                              "legs": r.get("booked"),
+                             "leg_count": r.get("booked"),
                              "generation_id": (
                                  r["generation_id"]
                                  if "generation_id" in r

@@ -131,6 +131,35 @@ BOOKING_KEYS = {
 }
 
 
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
 def utf16_len(text):
     return len(text.encode("utf-16-le")) // 2
 
@@ -703,8 +732,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
                     "%s booking file code %s does not match codes.json "
                     "code %s; refusing a stale leg count"
                     % (name, _booked_code.strip(), code))
-        if _entry_early.get("legs") is not None:
-            _sources.append(("codes.json", _entry_early.get("legs")))
+        _codes_count = codes_leg_count(_entry_early)
+        if _codes_count is not None:
+            _sources.append(("codes.json", _codes_count))
         n_legs = n_intended
         if _sources:
             _values = set()
@@ -713,14 +743,15 @@ def build(run_dir, date, old_code_specs=None, now=None):
                         or not isinstance(_val, int) or _val < 0 \
                         or _val > 50 or (code and _val == 0):
                     raise SystemExit(
-                        "%s booked leg count %r from %s is not a "
+                        "%s booked leg count from %s is not a "
                         "valid count for a coded slip (1 to 50 "
-                        "legs); refusing" % (name, _val, _src))
+                        "legs); refusing" % (name, _src))
                 _values.add(_val)
             if len(_values) > 1:
                 raise SystemExit(
                     "%s booked leg count disagrees between sources "
-                    "%s; refusing" % (name, _sources))
+                    "%s; refusing"
+                    % (name, ", ".join(s for s, _v in _sources)))
             # Booked above intended can follow a backfill or a
             # regenerated slip; both sources agreeing makes it a
             # visible anomaly (5/2 legs), not a delivery blocker.
