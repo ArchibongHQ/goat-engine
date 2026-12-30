@@ -794,9 +794,10 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                      "returncode": 2}], {}
         if src.exists() and not (fd / n).exists():
             _fd, _tmp = tempfile.mkstemp(dir=str(fd), prefix=n + ".")
-            os.close(_fd)
             try:
-                shutil.copyfile(src, _tmp); os.replace(_tmp, fd / n)
+                with os.fdopen(_fd, "wb") as _out, open(src, "rb") as _in:
+                    shutil.copyfileobj(_in, _out)
+                os.replace(_tmp, fd / n)
             except BaseException:
                 try: os.unlink(_tmp)
                 except OSError: pass
@@ -813,10 +814,14 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         if fd_needs_fetch(stamp, time.time() * 1000):
             matches = fd / "matches.jsonl.gz"
             before = _fd_match_count(matches) if matches.exists() else -1
-            snapshot = fd / ".matches_snapshot.jsonl.gz"
-            had_snapshot = matches.exists()
-            if had_snapshot and not snapshot.is_symlink() and not matches.is_symlink():
-                shutil.copyfile(matches, snapshot)
+            _sfd, _snap = tempfile.mkstemp(dir=str(fd), prefix=".matches_snapshot.")
+            snapshot = Path(_snap)
+            had_snapshot = matches.exists() and not matches.is_symlink()
+            if had_snapshot:
+                with os.fdopen(_sfd, "wb") as _out, open(matches, "rb") as _in:
+                    shutil.copyfileobj(_in, _out)
+            else:
+                os.close(_sfd)
             fetch_rc = None
             try:
                 r = runner([sys.executable,
@@ -835,9 +840,9 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
             after = _fd_match_count(matches) if matches.exists() else -1
             if had_snapshot and (fetch_rc != 0 or after < before) and not matches.is_symlink() and not snapshot.is_symlink():
                 _fd, _restore_tmp = tempfile.mkstemp(dir=str(fd), prefix=".matches_restore.")
-                os.close(_fd)
                 try:
-                    shutil.copyfile(snapshot, _restore_tmp)
+                    with os.fdopen(_fd, "wb") as _out, open(snapshot, "rb") as _in:
+                        shutil.copyfileobj(_in, _out)
                     os.replace(_restore_tmp, matches)
                 except BaseException:
                     try: os.unlink(_restore_tmp)
