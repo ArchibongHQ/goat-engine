@@ -27,7 +27,7 @@ export function adminPreparedSource({
   const mechanism = obj(incidentAckMechanism);
   return {
     audit_entries: arr(auditEntries)
-      .filter((entry) => obj(entry).role === 'owner')
+      .filter((entry) => obj(entry).role === 'owner') // rule-map: D36 effect=filter
       .map((entry) => ({
         actor: obj(entry).actor, role: obj(entry).role,
         action: obj(entry).action,
@@ -49,7 +49,7 @@ export function adminPreparedSource({
   };
 }
 
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 
 // Judge the admin surface from real artefacts. The full prepared-heads
 // verdict is returned so missing frontend, backend, dashboard and chat

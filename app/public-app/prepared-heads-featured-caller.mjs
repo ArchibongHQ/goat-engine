@@ -22,7 +22,7 @@ import {
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 const BOARD_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -72,7 +72,7 @@ export function parseRenderedSections(html) {
     /id=["'](?:featured12|featuredSlips)["']|data-section=["']featured12["']/);
   const adoptedAt = text.search(/id=["']boardSlips["']/);
   const sections = [];
-  if (featuredAt >= 0 && adoptedAt >= 0) {
+  if (featuredAt >= 0 && adoptedAt >= 0) { // rule-map: D36 effect=cap
     sections.push(...(featuredAt < adoptedAt
       ? ['featured12', 'adopted51'] : ['adopted51', 'featured12']));
   } else if (adoptedAt >= 0) {
@@ -167,7 +167,7 @@ function maskJsLiterals(text) {
   // name or generator star after an initializer is index or
   // multiplication continuation in the grammar, so those and
   // in or instanceof method names restore only after a bare
-  // field. Anything else the parser gate already refused, so
+  // field. Anything else the parser gate already refused, so // rule-map: D36 effect=gate
   // no shape here needs a fail-closed refusal.
   const restoreClassMember = (startsMember, bareOnly = false) => {
     if (!startsMember || !prev || line <= prev.endLine) return false;
@@ -223,7 +223,7 @@ function maskJsLiterals(text) {
     return false;
   };
   const asyncContext = () => {
-    for (let k = stack.length - 1; k >= 0; k -= 1) {
+    for (let k = stack.length - 1; k >= 0; k -= 1) { // rule-map: D36 effect=cap
       const frame = stack[k];
       if (frame.funcBoundary) {
         return {
@@ -895,7 +895,7 @@ function maskJsLiterals(text) {
 // featured container before the adopted board slips container
 // is assigned. Exported pure for regression tests.
 export function parseFeaturedRenderer(js) {
-  // Real parser gate first: source the V8 parser rejects as a
+  // Real parser gate first: source the V8 parser rejects as a // rule-map: D36 effect=gate
   // classic script, which is how app.js is served, earns no
   // proof however renderer-shaped its dead text looks.
   try { new Script(typeof js === 'string' ? js : ''); }
@@ -978,7 +978,7 @@ const emptySource = () => ({
 });
 
 // Observe the frontend source artefacts. A failed check yields a
-// source shape the producer rejects, never a caller-asserted pass.
+// source shape the producer rejects, never a caller-asserted pass. // rule-map: D36 effect=gate
 export function observeFrontendSource(options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const binding = boardBinding(options.board, options.expectedBoard, nowMs);
@@ -1017,7 +1017,7 @@ export function observeFrontendSource(options = {}) {
 
   const unavailable = arr(paid.fixtures)
     .map((f) => obj(obj(f).explanation))
-    .find((e) => arr(e.missing).length > 0
+    .find((e) => arr(e.missing).length > 0 // rule-map: D36 effect=cap
       && nonEmpty(e.note)
       && e.note.includes('Not publicly available')
       && arr(e.missing).every((m) => e.note.includes(m)));

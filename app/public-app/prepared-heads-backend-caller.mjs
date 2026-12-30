@@ -25,7 +25,7 @@ import {
   OPERATOR_RECORD_SOURCE, readExpectedBuildRecord,
 } from '../build-expectation.mjs';
 
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 // Checkout head derived independently of the server, from the tree

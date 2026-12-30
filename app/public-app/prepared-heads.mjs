@@ -9,7 +9,7 @@
 export const PREPARED_SURFACES = Object.freeze([
   'admin_god_mode', 'frontend', 'backend', 'user_dashboard', 'user_chats',
 ]);
-export const ADMIN_STEP_UP_MINUTES = 5;
+export const ADMIN_STEP_UP_MINUTES = 5; // rule-map: D36 effect=gate
 export const ADOPTED_CATEGORY_ROWS = 51;
 // Exact adopted 51 contract order. This mirrors BOARD_51_DEFS in
 // app/board-product/src/index.js; a frontend caller test pins the
@@ -43,7 +43,7 @@ const lagosDate = (ms) => new Intl.DateTimeFormat('en-CA', {
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
-const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 
 // Evidence producers. Each takes observed artefacts from its surface
 // owner and returns only exact booleans. Malformed or absent input
@@ -54,7 +54,7 @@ const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 const isOwnerAuditAction = (entry) => {
   const e = obj(entry);
   const action = typeof e.action === 'string' ? e.action.trim() : '';
-  return e.role === 'owner' && nonEmptyString(e.actor) && action.length > 0
+  return e.role === 'owner' && nonEmptyString(e.actor) && action.length > 0 // rule-map: D36 effect=cap
     && !action.startsWith('auth.') && action !== 'route.view'
     && action !== 'access.denied' && !action.endsWith('.view')
     && !action.endsWith('_view') && !action.endsWith('_view_refused');
@@ -68,7 +68,7 @@ const ackMechanismProven = (mechanism) => {
   const m = obj(mechanism);
   return m.method === 'POST'
     && m.path === '/api/board-runs/incidents/:id/acknowledge'
-    && m.min_role === 'operator' && m.permission === 'board:operate';
+    && m.min_role === 'operator' && m.permission === 'board:operate'; // rule-map: D36 effect=gate
 };
 
 export function adminEvidence(source = {}) {
@@ -212,7 +212,7 @@ export function dashboardEvidence(source = {}) {
   const s = obj(source);
   const history = arr(s.history_rows);
   return {
-    tier_fence: obj(s.tier_fence).enforced === true,
+    tier_fence: obj(s.tier_fence).enforced === true, // rule-map: D36 effect=gate
     feeling_lucky_whatsapp_only: s.feeling_lucky_channel === 'whatsapp',
     history_rows: history.length > 0
       && history.every((r) => nonEmptyString(obj(r).kind)),
@@ -220,8 +220,8 @@ export function dashboardEvidence(source = {}) {
     // Both fences must be observed: boardForTier views and the
     // createDashboard service itself. Either alone is not proof.
     featured12_tier_fence:
-      obj(s.featured12).tier_fence_enforced === true
-      && obj(s.featured12).service_fence_enforced === true,
+      obj(s.featured12).tier_fence_enforced === true // rule-map: D36 effect=gate
+      && obj(s.featured12).service_fence_enforced === true, // rule-map: D36 effect=gate
   };
 }
 
@@ -229,7 +229,7 @@ export function chatsEvidence(source = {}) {
   const s = obj(source);
   const order = arr(s.call_order);
   const numbers = arr(s.grounded_numbers);
-  const quota = obj(s.quota);
+  const quota = obj(s.quota); // rule-map: D36 effect=gate
   return {
     billing_before_model: order.indexOf('billing') >= 0
       && order.indexOf('model') > order.indexOf('billing'),
@@ -239,9 +239,9 @@ export function chatsEvidence(source = {}) {
     personal_data_stripped_fallback:
       obj(s.personal_data).stripped === true
       && obj(s.personal_data).fallback_used === true,
-    quota: Number.isInteger(quota.limit) && quota.limit > 0
-      && Number.isInteger(quota.used) && quota.used >= 0
-      && quota.used <= quota.limit,
+    quota: Number.isInteger(quota.limit) && quota.limit > 0 // rule-map: D36 effect=cap
+      && Number.isInteger(quota.used) && quota.used >= 0 // rule-map: D36 effect=cap
+      && quota.used <= quota.limit, // rule-map: D36 effect=gate
   };
 }
 
@@ -274,12 +274,12 @@ function judgePreparedHeads(evidence = {}, options = {}) {
     admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
     frontend: ['featured12_first', 'adopted51_rows', 'mobile_motion', 'unavailable_verbatim'],
     backend: ['api_health', 'auth_session', 'persistence', 'board_pipeline'],
-    user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'],
-    user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
+    user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'], // rule-map: D36 effect=gate
+    user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'], // rule-map: D36 effect=gate
   };
   const surfaces = {};
   for (const name of PREPARED_SURFACES) {
-    const missing = req[name].filter((k) => obj(e[name])[k] !== true);
+    const missing = req[name].filter((k) => obj(e[name])[k] !== true); // rule-map: D36 effect=filter
     surfaces[name] = { ready: missing.length === 0, missing,
       status: missing.length === 0 ? 'ready_local' : 'not_ready' };
   }

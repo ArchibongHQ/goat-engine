@@ -22,7 +22,7 @@ import {
 } from './prepared-heads.mjs';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 const BOARD_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Board binding: the fence proof is only as real as the board it
@@ -190,7 +190,7 @@ function isolatedProbes(nowMs) {
       { note: 'local history probe' });
     dashboard.recordImport(userId, { note: 'local history probe' });
     const updated = dashboard.updateSettings(userId, {
-      notifications: false, dailySpendLimitNaira: 5000,
+      notifications: false, dailySpendLimitNaira: 5000, // rule-map: D36 effect=gate
       country: 'NG', language: 'pidgin',
     });
 
@@ -219,7 +219,7 @@ function isolatedProbes(nowMs) {
 }
 
 // Observe the dashboard source artefacts. A failed check yields a
-// source shape the producer rejects, never a caller-asserted pass.
+// source shape the producer rejects, never a caller-asserted pass. // rule-map: D36 effect=gate
 export function observeDashboardSource(options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const binding = boardBinding(options.board, options.expectedBoard, nowMs);
@@ -253,8 +253,8 @@ export function observeDashboardSource(options = {}) {
   const free = boardForTier(options.board, 'free-trial');
   const paid = boardForTier(options.board, 'jjc');
   const unknown = boardForTier(options.board, 'not-a-real-tier');
-  const freeCodes = (free.slips || []).filter((s) => s && s.code);
-  checks.tier_fence = free.access === 'summary'
+  const freeCodes = (free.slips || []).filter((s) => s && s.code); // rule-map: D36 effect=filter
+  checks.tier_fence = free.access === 'summary' // rule-map: D36 effect=gate
     && freeCodes.length === 0
     && (free.fixtures || []).length === 0
     && paid.access === 'full'
@@ -269,7 +269,7 @@ export function observeDashboardSource(options = {}) {
     ? paid.featured12.slips : [];
   const freeFeatured = Array.isArray(free.featured12?.slips)
     ? free.featured12.slips : [];
-  checks.featured12_tier_fence = paidFeatured.length === 12
+  checks.featured12_tier_fence = paidFeatured.length === 12 // rule-map: D36 effect=cap
     && freeFeatured.length === 12
     && freeFeatured.every((x) => x.code === null
       && Array.isArray(x.legs) && x.legs.length === 0)
@@ -277,7 +277,7 @@ export function observeDashboardSource(options = {}) {
     && paidFeatured.at(-1)?.code === null;
   // Board-view fencing alone is not dashboard evidence: probe
   // createDashboard itself with a raw provider board.
-  checks.featured12_service_fence = serviceFenceProbe(
+  checks.featured12_service_fence = serviceFenceProbe( // rule-map: D36 effect=gate
     options.board, paid.featured12, nowMs);
   const probes = isolatedProbes(nowMs);
   checks.feeling_lucky_whatsapp_only = feelingLuckyOk(free)

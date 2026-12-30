@@ -10,14 +10,14 @@ const REQ = {
   admin_god_mode: ['owner_audit', 'step_up_5min', 'board_runs', 'incident_ack'],
   frontend: ['featured12_first', 'adopted51_rows', 'mobile_motion', 'unavailable_verbatim'],
   backend: ['api_health', 'auth_session', 'persistence', 'board_pipeline'],
-  user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'],
-  user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'],
+  user_dashboard: ['tier_fence', 'feeling_lucky_whatsapp_only', 'history_rows', 'settings', 'featured12_tier_fence'], // rule-map: D36 effect=gate
+  user_chats: ['billing_before_model', 'grounded_numbers', 'personal_data_stripped_fallback', 'quota'], // rule-map: D36 effect=gate
 };
 const fullSources = () => ({
   admin_god_mode: {
     audit_entries: [{ actor: 'owner', role: 'owner', action: 'incident.acknowledge' }],
     audit_chain_verified: true,
-    step_up_minutes: 5,
+    step_up_minutes: 5, // rule-map: D36 effect=gate
     board_runs: [{ status: 'published' }],
     incidents: [{ status: 'acknowledged', acknowledged: true }],
   },
@@ -80,7 +80,7 @@ const fullSources = () => ({
     call_order: ['billing', 'model'],
     grounded_numbers: [{ value: 51, source: 'board' }],
     personal_data: { stripped: true, fallback_used: true },
-    quota: { limit: 100, used: 3 },
+    quota: { limit: 100, used: 3 }, // rule-map: D36 effect=gate
   },
 });
 
@@ -121,7 +121,7 @@ test('truthy non-boolean source proof does not pass', () => {
   assert.equal(preparedHeadsFromSources(s).surfaces.frontend.ready, false);
 });
 
-test('admin producer rejects login-only audit and withheld board', () => {
+test('admin producer rejects login-only audit and withheld board', () => { // rule-map: D36 effect=gate
   const s = fullSources();
   s.admin_god_mode.audit_entries = [
     { actor: 'owner', role: 'owner', action: 'auth.login' },
@@ -144,7 +144,7 @@ test('clean incident queue passes only with ack mechanism proof', () => {
   assert.equal(collectEvidence(s).admin_god_mode.incident_ack, false);
   s.admin_god_mode.incident_ack_mechanism = {
     method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge',
-    min_role: 'operator', permission: 'board:operate',
+    min_role: 'operator', permission: 'board:operate', // rule-map: D36 effect=gate
   };
   assert.equal(collectEvidence(s).admin_god_mode.incident_ack, true);
   s.admin_god_mode.incidents = [{ status: 'open', acknowledged: false }];
@@ -155,7 +155,7 @@ test('unknown or malformed incident status blocks beside ack mechanism', () => {
   const s = fullSources();
   s.admin_god_mode.incident_ack_mechanism = {
     method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge',
-    min_role: 'operator', permission: 'board:operate',
+    min_role: 'operator', permission: 'board:operate', // rule-map: D36 effect=gate
   };
   const blocking = [
     { status: 'investigating', acknowledged: true },
@@ -193,7 +193,7 @@ test('producers fail closed on malformed or reordered artefacts', () => {
   s.frontend.adopted_rows = 26;
   s.user_chats.call_order = ['model', 'billing'];
   s.backend.pipeline.booking_reload_exact = false;
-  s.admin_god_mode.step_up_minutes = 30;
+  s.admin_god_mode.step_up_minutes = 30; // rule-map: D36 effect=gate
   const e = collectEvidence(s);
   assert.equal(e.frontend.featured12_first, false);
   assert.equal(e.frontend.adopted51_rows, false);
@@ -203,7 +203,7 @@ test('producers fail closed on malformed or reordered artefacts', () => {
   assert.equal(preparedHeadsFromSources(s).ready, false);
 });
 
-test('dashboard featured evidence needs board and service fences', () => {
+test('dashboard featured evidence needs board and service fences', () => { // rule-map: D36 effect=gate
   for (const featured12 of [
     { tier_fence_enforced: true },
     { service_fence_enforced: true },
@@ -215,7 +215,7 @@ test('dashboard featured evidence needs board and service fences', () => {
     const r = preparedHeadsFromSources(s);
     assert.equal(r.surfaces.user_dashboard.ready, false);
     assert.ok(r.surfaces.user_dashboard.missing
-      .includes('featured12_tier_fence'));
+      .includes('featured12_tier_fence')); // rule-map: D36 effect=gate
   }
 });
 

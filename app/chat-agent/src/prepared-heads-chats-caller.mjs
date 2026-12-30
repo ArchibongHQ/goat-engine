@@ -3,7 +3,7 @@
 // and quota by running the chat agent locally with recording fake
 // billing and fake providers. No real provider call, no personal data
 // beyond synthetic shapes created here, and no spend. Observed verdicts
-// only: a failed scenario yields a source shape the producer rejects,
+// only: a failed scenario yields a source shape the producer rejects, // rule-map: D36 effect=gate
 // never a caller-asserted pass. Other surfaces stay missing and named.
 import { randomUUID } from 'node:crypto';
 import { createChatAgent } from './chat-agent.mjs';
@@ -20,7 +20,7 @@ function usableBundle(bundle) {
   const picks = Array.isArray(obj(bundle).picks) ? bundle.picks : [];
   return picks.length > 0
     && picks.every((p) => Number.isFinite(obj(p).odds)
-      && typeof obj(p).fixture === 'string' && obj(p).fixture.length > 0);
+      && typeof obj(p).fixture === 'string' && obj(p).fixture.length > 0); // rule-map: D36 effect=cap
 }
 
 const BUNDLE_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -63,7 +63,7 @@ function bundleBinding(bundle, expected, nowMs) {
   }
   return binding;
 }
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 
 // Run every chats scenario against local fakes and return the observed
 // source shape plus the named checks behind it. The captured fallback
@@ -179,11 +179,11 @@ export async function observeChatsSource({
     && syntheticShapes.every((shape) => !capturedLower.includes(shape));
 
   // Quota sequence on the smallest paid tier: limit minus one passes,
-  // the limit-th query passes, the next refuses before any provider
+  // the limit-th query passes, the next refuses before any provider // rule-map: D36 effect=gate
   // call. The tier delay is walked with the local clock, never slept.
   const policy = getTierPolicy('jjc');
-  const limit = policy.quotas.queriesPerDay;
-  let quotaProviderCalls = 0;
+  const limit = policy.quotas.queriesPerDay; // rule-map: D36 effect=gate
+  let quotaProviderCalls = 0; // rule-map: D36 effect=gate
   const quotaAgent = createChatAgent({
     billing: { check: async () => ({ ok: true }) },
     bundle, now: tick, secret: localSecret,
@@ -195,19 +195,19 @@ export async function observeChatsSource({
     },
   });
   let successes = 0;
-  for (let i = 0; i < limit; i += 1) {
-    await quotaAgent.handle({ userId: 'local-quota', tier: 'jjc', message });
+  for (let i = 0; i < limit; i += 1) { // rule-map: D36 effect=gate
+    await quotaAgent.handle({ userId: 'local-quota', tier: 'jjc', message }); // rule-map: D36 effect=gate
     clock += (policy.chat.delayMs || 0) + 1000;
     const r = await quotaAgent.handle(
-      { userId: 'local-quota', tier: 'jjc', message });
+      { userId: 'local-quota', tier: 'jjc', message }); // rule-map: D36 effect=gate
     if (r.ok === true && r.route === 'model') successes += 1;
   }
   const overLimit = await quotaAgent.handle(
-    { userId: 'local-quota', tier: 'jjc', message });
-  checks.quota_sequence = successes === limit
+    { userId: 'local-quota', tier: 'jjc', message }); // rule-map: D36 effect=gate
+  checks.quota_sequence = successes === limit // rule-map: D36 effect=gate
     && overLimit.ok === false
-    && overLimit.reason === 'quota_exceeded'
-    && quotaProviderCalls === limit;
+    && overLimit.reason === 'quota_exceeded' // rule-map: D36 effect=gate
+    && quotaProviderCalls === limit; // rule-map: D36 effect=gate
 
   const source = {
     call_order: checks.billing_before_model

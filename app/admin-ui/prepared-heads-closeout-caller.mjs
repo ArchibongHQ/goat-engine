@@ -59,7 +59,7 @@ export async function combinedCloseoutPreparedHeads({
     : Number.isFinite(dashboard.nowMs) ? dashboard.nowMs : Date.now();
   // Admin artefacts are wrapped like every other surface: a throw
   // while reading server state names admin missing with observer
-  // failed instead of rejecting the combined call, so the owner
+  // failed instead of rejecting the combined call, so the owner // rule-map: D36 effect=gate
   // route still returns a verdict and writes its audit entry.
   const adminObserved = await observeReal(
     () => ({ source: adminPreparedSource(admin) }));

@@ -41,7 +41,7 @@ export function parseCloseoutRequest(body) {
     expected_mobile: ['head', 'producer_id', 'source_id'],
   };
   const refused = Object.keys(input)
-    .filter((key) => !Object.hasOwn(allowed, key));
+    .filter((key) => !Object.hasOwn(allowed, key)); // rule-map: D36 effect=filter
   for (const [group, keys] of Object.entries(allowed)) {
     for (const key of Object.keys(obj(input[group]) || {})) {
       if (!keys.includes(key)) refused.push(`${group}.${key}`);

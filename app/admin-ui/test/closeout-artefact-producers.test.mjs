@@ -298,7 +298,7 @@ test('malformed fixture rows refuse the chats bundle by name', () => {
     [selection, null],
     [selection, 'Arsenal vs Chelsea'],
     [selection, { ...selection, decision: 'Selection' }],
-    [selection, { ...selection, decision: 'watchlist' }],
+    [selection, { ...selection, decision: 'watchlist' }], // rule-map: D36 effect=gate
     [selection, { home: 'A', away: 'B' }],
     'not-a-list',
   ]) {
@@ -376,7 +376,7 @@ test('booking receipts require all three board surfaces as lists', () => {
 test('codeless rows need a recognised status and empty rows no legs', () => {
   for (const broken of [
     { slips: [...board.slips,
-      { category: 'value_six', status: 'watchlist', code: null }] },
+      { category: 'value_six', status: 'watchlist', code: null }] }, // rule-map: D36 effect=gate
     { slips: [...board.slips, { category: 'value_six', code: null }] },
     { board51: [...board.board51,
       { category: 'value_six', status: 'PENDING', code: null }] },

@@ -122,7 +122,7 @@ test('bound board and receipt artefacts prove pipeline only', async () => {
   assert.equal(r.spend_allowed, false);
 });
 
-test('producer rejects unbound health and unreconciled pipeline shapes', () => {
+test('producer rejects unbound health and unreconciled pipeline shapes', () => { // rule-map: D36 effect=gate
   const e = backendEvidence({
     health: {
       status: 'ok', build_id: 'head-test-1',

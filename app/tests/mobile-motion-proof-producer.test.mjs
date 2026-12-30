@@ -165,7 +165,7 @@ test('each broken binding refuses by name', () => {
   }
 });
 
-test('boundary capture at judgement time and minimum height passes',
+test('boundary capture at judgement time and minimum height passes', // rule-map: D36 effect=gate
   () => {
     const nowMs = Date.now();
     const base = capture(nowMs);

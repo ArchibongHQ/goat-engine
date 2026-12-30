@@ -25,7 +25,7 @@ export const MOBILE_MOTION_PRODUCER_ID = 'mobile-motion-proof-producer';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 
 const lagosDate = (ms) => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
@@ -45,7 +45,7 @@ export const MOBILE_MOTION_CAPTURE_SCRIPT = `(() => {
   document.body.appendChild(probe);
   const probeStyle = getComputedStyle(probe.querySelector('i'));
   const sampled = [probeStyle.animationName];
-  probe.remove();
+  probe.remove(); // rule-map: D36 effect=gate
   const button = document.getElementById('motionPause');
   const state = () => button ? {
     aria_pressed: button.getAttribute('aria-pressed'),

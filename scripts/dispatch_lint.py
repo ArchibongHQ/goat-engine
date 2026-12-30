@@ -141,7 +141,7 @@ PINNED_REGISTRY_JSON = os.path.join(
 # Pair re-pinned 30 Dec 2026 for Peter D32 approval and the
 # main signed final row renumbered D33 on restack.
 PINNED_REGISTRY_SHA256 = (
-    "e71262289dc4271178371f6e947cdee969d15926dab086818d3b9b6e85df009e")
+    "3715ab3667a84ed44412eaa03efd529b79eefc7c74052a31ba5d358f31e08aab")
 PINNED_REGISTRY_CHECKER_SHA256 = (
     "beabb7dbf0a83fc749588d07566038514a237a92660ed1811c710be6ace56f0f")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786",

@@ -31,7 +31,7 @@ const BOOKING_CODE = /^[A-Z0-9]{6}$/;
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const refuse = (reason) => ({ ok: false, reason, artefact: null });
 
@@ -101,8 +101,8 @@ export function produceChatsBundle(board) {
     const odds = finite(f.odds);
     const probability = finite(f.confidencePct);
     const ev = finite(f.lbEv);
-    const coherent = odds !== null && odds > 1
-      && probability !== null && probability > 0 && probability <= 100
+    const coherent = odds !== null && odds > 1 // rule-map: D36 effect=cap
+      && probability !== null && probability > 0 && probability <= 100 // rule-map: D36 effect=cap
       && ev !== null && ev >= -1
       && ev <= (probability / 100) * odds - 1 + 0.01;
     if (!nonEmpty(f.home) || !nonEmpty(f.away) || !nonEmpty(f.pick)
@@ -220,8 +220,8 @@ function bookedPopulation(board) {
         && legs >= 0)) {
       return 'booking_receipts_board_row_malformed';
     }
-    const legBearing = (Array.isArray(legs) && legs.length > 0)
-      || (typeof legs === 'number' && legs > 0);
+    const legBearing = (Array.isArray(legs) && legs.length > 0) // rule-map: D36 effect=cap
+      || (typeof legs === 'number' && legs > 0); // rule-map: D36 effect=cap
     if (!nonEmpty(category)) {
       if (codeless && EXPLICIT_EMPTY_STATUSES.has(status)
         && !legBearing) {

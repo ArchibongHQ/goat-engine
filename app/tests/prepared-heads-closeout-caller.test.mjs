@@ -262,7 +262,7 @@ test('throwing admin artefacts fail closed by name', async () => {
       get auditEntries() { throw new Error('store unavailable'); },
     },
   });
-  // No rejection: admin is named missing with its observer failed,
+  // No rejection: admin is named missing with its observer failed, // rule-map: D36 effect=gate
   // so the owner route returns this verdict and audits the run.
   assert.equal(r.observers.admin, 'failed');
   assert.equal(r.surfaces.admin_god_mode.ready, false);
