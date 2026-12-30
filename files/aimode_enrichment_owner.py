@@ -1230,8 +1230,18 @@ def _expected_identity(run_dir, expected_board_date,
         folder = os.path.basename(os.path.normpath(str(run_dir)))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
             dates.append(("folder", folder))
-        for name in ("board_generation.json",
-                     "early_board_generation.json"):
+        # Main and early passes carry separate generations
+        # in one run folder. The census under judgement is
+        # the main board census, so the main manifest is the
+        # expected identity source. The early manifest only
+        # fills identity when no main manifest exists, and
+        # the two are never unioned (30 Dec 2026: unioning
+        # blocked every main gate beside an early pass).
+        manifest_names = ("board_generation.json",)
+        if not os.path.exists(os.path.join(
+                run_dir, "board_generation.json")):
+            manifest_names = ("early_board_generation.json",)
+        for name in manifest_names:
             path = os.path.join(run_dir, name)
             if not os.path.exists(path):
                 continue
