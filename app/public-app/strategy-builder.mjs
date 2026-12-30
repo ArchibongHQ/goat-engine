@@ -8,6 +8,8 @@
 // cap and which strategies unlock. Entitlement decides the tier,
 // never the request body.
 
+import { slipTrimmer } from './slip-tools.mjs';
+
 export const STRATEGIES = Object.freeze([
   { id: 'story-first', name: 'Story-first market', risk: 'balanced', description: 'Strongest board story first, ranked by lower-bound value then confidence.' },
   { id: 'short-clean', name: 'Short clean slip', risk: 'low', description: 'Positive lower-bound value legs only. Ships short rather than padded.' },
@@ -101,6 +103,7 @@ export function buildSlip({ board, strategy, risk, legs, targetOdds = null }) {
     targetOdds,
     targetMet: targetOdds === null ? null : chosen.length > 0 && combined >= targetOdds,
     shortfall: Math.max(0, legs - chosen.length),
+    trimmer: slipTrimmer(chosen),
     note: chosen.length < legs
       ? 'Built short from today board picks. Empty places are never padded.'
       : 'Built from today board picks only.',

@@ -105,10 +105,14 @@ class WaDeliverCase(ChecklistCase):
         self.assertEqual(blocking_pending, ["rep-deliver", "wa-deliver"])
         self.assertEqual(items["acq-xg-fresh"]["status"], "PASS")
         self.assertEqual(items["an-scored-share"]["status"], "PASS")
-        # Only the exempt all-fixtures FAIL may remain.
+        # Only the exempt all-fixtures and bundle-publish FAILs may
+        # remain: both ship disclosed and non-blocking, never PASS.
         self.assertEqual(
             [i for i, x in items.items()
-             if x["status"] == "FAIL" and i != "rep-fixtures"], [])
+             if x["status"] == "FAIL"
+             and i not in ("rep-fixtures", "bundle-publish")], [])
+        self.assertEqual(items["bundle-publish"]["status"], "FAIL")
+        self.assertFalse(items["bundle-publish"]["blocking"])
         self.assertEqual(code, 0)
 
 

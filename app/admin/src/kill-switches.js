@@ -1,11 +1,9 @@
-// Kill-switch registry (P1-26). Engaged = surface stopped. Foundations defaults:
-// bundle publish/serve live; unbuilt conversion/payments/LLM engaged (fail-closed).
+// Kill-switch registry (P1-26). Engaged = surface stopped. Names and
+// defaults come from the one shared store the public app reads, so
+// the two registries cannot drift again. Built surfaces default open.
+import { KILL_SWITCH_DEFAULTS } from '../../support/src/kill-switches.mjs';
 const NAME_RE = /^(bundle|feature|provider|bookmaker):[a-z0-9][a-z0-9-]{0,40}$/;
-const DEFAULTS = {
-  'bundle:publish': false, 'bundle:serve': false,
-  'feature:conversion': true, 'feature:payments': true, 'feature:llm-chat': true,
-  'provider:gemini': true, 'provider:deepseek': true,
-};
+const DEFAULTS = KILL_SWITCH_DEFAULTS;
 export function createKillSwitchRegistry({ audit = { record() {} } } = {}) {
   const state = new Map(Object.entries(DEFAULTS));
   const check = (name) => { if (!NAME_RE.test(name ?? '')) throw new Error(`invalid switch name: ${name}`); };

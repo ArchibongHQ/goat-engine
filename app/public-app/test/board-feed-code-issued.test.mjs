@@ -83,10 +83,12 @@ test('signed bundle keeps the slip stamp through the allowlist', () => {
     expiresAt: new Date(now.getTime() + 3600e3).toISOString(),
     payload: {
       date: today, categoryVersion: BOARD_CATEGORY_VERSION,
+      selections: [], // bundle gate requires the array at sign time
       categories: CATEGORY_DEFS.map((c) => ({
         category: c.category, name: c.name,
         status: c.category === 'steady_2' ? 'booked' : 'empty',
-        code: c.category === 'steady_2' ? 'TEST32' : null, legs: 2,
+        code: c.category === 'steady_2' ? 'TEST32' : null,
+        legs: c.category === 'steady_2' ? 2 : 0,
       })),
       codes: {
         date: today, codes: { steady_2: 'TEST32' },
@@ -152,10 +154,12 @@ test('signed bundle cleaner drops stamp for mismatched codes', () => {
     expiresAt: new Date(now.getTime() + 3600e3).toISOString(),
     payload: {
       date: today, categoryVersion: BOARD_CATEGORY_VERSION,
+      selections: [], // bundle gate requires the array at sign time
       categories: CATEGORY_DEFS.map((c) => ({
         category: c.category, name: c.name,
         status: c.category === 'steady_2' ? 'booked' : 'empty',
-        code: c.category === 'steady_2' ? 'TEST32' : null, legs: 2,
+        code: c.category === 'steady_2' ? 'TEST32' : null,
+        legs: c.category === 'steady_2' ? 2 : 0,
       })),
       codes: {
         date: today, codes: { steady_2: 'TEST32' },
