@@ -64,7 +64,7 @@ test('team special producer copies board categories only, premium gated', () => 
     { userId: 'u2', tier: 'obong-owo', expiresAt: now + DAY }]);
   const svc = createPremiumBenefits({ db, now: () => now });
   const board = { status: 'published', date: '2026-12-30', slips: [
-    { category: 'featured_12', name: 'Featured 12', code: 'ABC', legs: 3, combinedOdds: 3.2, status: 'booked' },
+    { category: 'steady_2', name: 'Steady 2', code: 'ABC', legs: 3, combinedOdds: 3.2, status: 'booked' },
     { category: 'lottery_ticket', name: 'Lottery', code: 'XYZ', legs: 5, combinedOdds: 50, status: 'booked' },
     { category: 'feeling_lucky', name: 'Feeling Lucky', code: 'FL', legs: 2, status: 'booked' },
   ] };
@@ -86,9 +86,20 @@ test('freeze and merch persist across store reload', async () => {
   const db = createLocalDb({ path });
   db.data.entitlements.push(premium(now)); db.save();
   const payments = createLocalPayments({ db, prices: {}, now: () => now });
-  assert.equal(payments.premiumBenefits.freeze({ userId: 'u1', days: 5 }).ok, true);
   assert.equal(payments.premiumBenefits.claimMerch({ userId: 'u1' }).ok, true);
+  assert.equal(payments.premiumBenefits.freeze({ userId: 'u1', days: 5 }).ok, true);
   const reloaded = createLocalDb({ path });
   assert.equal(reloaded.data.entitlements[0].expiresAt, now + 35 * DAY);
   assert.equal(reloaded.data.premiumBenefits[0].merch.status, 'pending_fulfilment');
+});
+
+test('freeze suspends benefits and cannot resurrect grace', () => {
+  const now = 7_000_000; const db = store([premium(now)]);
+  const svc = createPremiumBenefits({ db, now: () => now });
+  assert.equal(svc.freeze({ userId: 'u1', days: 3 }).ok, true);
+  assert.equal(svc.adsFor('u1').serveAds, true);
+  assert.equal(svc.teamSpecial({ userId: 'u1', board: { status: 'published', slips: [] } }).ok, false);
+  const db2 = store([{ ...premium(now), expiresAt: now - DAY }]);
+  assert.equal(createPremiumBenefits({ db: db2, now: () => now })
+    .freeze({ userId: 'u1', days: 3 }).reason, 'freeze_requires_active_entitlement');
 });

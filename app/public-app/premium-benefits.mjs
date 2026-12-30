@@ -5,11 +5,13 @@
 // for premium users only. No pick, code or benefit is invented here;
 // a withheld or empty board yields an empty Team Special, named.
 import { getTierPolicy, freezeDecision } from '../backend/chat-tiers/index.js';
+import { CATEGORY_DEFS } from '../board-product/src/index.js';
 
 const DAY_MS = 24 * 3600e3;
 // Board categories eligible for Team Special: booked clean categories
 // only. Lottery and Feeling Lucky never enter, by name.
-const TEAM_SPECIAL_EXCLUDE = /lottery|feeling.?lucky/i;
+const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category)
+  .filter((c) => c !== 'lottery_ticket'));
 
 export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
   if (!db?.data) throw new TypeError('premium benefits need the billing store');
@@ -17,10 +19,20 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
   const entitlement = (userId) =>
     (db.data.entitlements || []).find((e) => e.userId === userId) || null;
   const record = (userId) => {
+    const ref = entitlement(userId)?.reference ?? null;
     let r = db.data.premiumBenefits.find((x) => x.userId === userId);
-    if (!r) { r = { userId, freezeDaysUsed: 0, merch: null };
+    if (!r) { r = { userId, entitlementReference: ref, freezeDaysUsed: 0,
+        merch: null, frozenUntil: null };
       db.data.premiumBenefits.push(r); }
+    if (r.entitlementReference !== ref) {
+      r.entitlementReference = ref; r.freezeDaysUsed = 0;
+      r.merch = null; r.frozenUntil = null;
+    }
     return r;
+  };
+  const isFrozen = (userId) => {
+    const r = db.data.premiumBenefits.find((x) => x.userId === userId);
+    return Boolean(r?.frozenUntil && now() < r.frozenUntil);
   };
   function entitlementState(userId) {
     const e = entitlement(userId);
@@ -35,9 +47,10 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       return { status: 'grace', entitlement: e, policy, graceEndsAt };
     return { status: 'expired', entitlement: e, policy };
   }
-  const livePremium = (userId) => {
+  const livePremium = (userId, flag = 'teamSpecial') => {
+    if (isFrozen(userId)) return null;
     const s = entitlementState(userId);
-    return ['active', 'grace'].includes(s.status) && s.policy?.benefits.teamSpecial
+    return ['active', 'grace'].includes(s.status) && s.policy?.benefits[flag]
       ? s : null;
   };
   return {
@@ -47,24 +60,31 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
     // there is no separate timer to drift from the store.
     freeze({ userId, days } = {}) {
       const s = entitlementState(userId);
-      if (!['active', 'grace'].includes(s.status))
-        return { ok: false, reason: 'no_live_entitlement' };
+      if (s.status !== 'active')
+        return { ok: false, reason: 'freeze_requires_active_entitlement' };
+      if (isFrozen(userId)) return { ok: false, reason: 'already_frozen' };
       const r = record(userId);
       const decision = freezeDecision({ tier: s.entitlement.tier,
         requestedDays: (r.freezeDaysUsed || 0) + (Number.isInteger(days) ? days : 0) });
       if (!Number.isInteger(days) || days < 1 || !decision.allowed)
         return { ok: false, reason: 'freeze_not_in_tier_or_over_max',
           maxDays: s.policy.benefits.freezeMaxDays, freezeDaysUsed: r.freezeDaysUsed || 0 };
+      // Pause, not extension: expiry moves by the frozen days and
+      // access is suspended until frozenUntil, so active days bought
+      // stay exactly the days paid for.
       s.entitlement.expiresAt += days * DAY_MS;
       r.freezeDaysUsed = (r.freezeDaysUsed || 0) + days;
       r.frozenAt = now();
+      r.frozenUntil = now() + days * DAY_MS;
       db.audit?.('premium.freeze', { userId, days }, now());
       db.save();
       return { ok: true, days, freezeDaysUsed: r.freezeDaysUsed,
         expiresAt: s.entitlement.expiresAt };
     },
     claimMerch({ userId, size = null } = {}) {
-      if (!livePremium(userId)) return { ok: false, reason: 'merch_premium_only' };
+      if (size !== null && (typeof size !== 'string' || size.length > 16))
+        return { ok: false, reason: 'merch_size_invalid' };
+      if (!livePremium(userId, 'freeMerch')) return { ok: false, reason: 'merch_premium_only' };
       const r = record(userId);
       if (r.merch) return { ok: false, reason: 'merch_already_claimed', merch: r.merch };
       r.merch = { status: 'pending_fulfilment', size,
@@ -78,7 +98,8 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       if (!r?.merch) return { ok: false, reason: 'merch_not_claimed' };
       if (r.merch.status === 'fulfilled')
         return { ok: false, reason: 'merch_already_fulfilled', merch: r.merch };
-      if (!trackingRef) return { ok: false, reason: 'tracking_ref_required' };
+      if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128)
+        return { ok: false, reason: 'tracking_ref_required' };
       r.merch = { ...r.merch, status: 'fulfilled', trackingRef, fulfilledAt: now() };
       db.audit?.('premium.merch_fulfilled', { userId }, now());
       db.save();
@@ -86,8 +107,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
     },
     // Ads consumer: only a live premium entitlement removes ads.
     adsFor(userId) {
-      const s = entitlementState(userId);
-      return ['active', 'grace'].includes(s.status) && s.policy?.benefits.adsRemoved
+      return livePremium(userId, 'adsRemoved')
         ? { serveAds: false, reason: 'premium_ads_removed' }
         : { serveAds: true, reason: 'ads_served' };
     },
@@ -100,7 +120,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
         return { ok: true, status: 'empty', reason: 'no_published_board', picks: [] };
       const picks = board.slips
         .filter((s) => s?.code && s.status === 'booked'
-          && !TEAM_SPECIAL_EXCLUDE.test(`${s.category || ''} ${s.name || ''}`))
+          && TEAM_SPECIAL_ALLOW.has(s.category))
         .map((s) => ({ category: s.category, name: s.name, code: s.code,
           legs: s.legs ?? null, combinedOdds: s.combinedOdds ?? null,
           source: 'board_category' }));
