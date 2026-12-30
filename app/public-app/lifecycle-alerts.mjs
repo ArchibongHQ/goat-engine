@@ -58,8 +58,17 @@ export function createLifecycleAlerts({ now = () => Date.now(), expiryFor, pushC
       try {
         const owner = accounts.get(job.payload.userId);
         if (owner) {
-          if (sendReminder) sendReminder(job.payload);
-          owner.svc.dispatchOne(job.payload, new Date(now()));
+          // Consent fence: a job left queued by unsubscribe names a
+          // reminder that is no longer pending, so it must not reach
+          // the send hook either. Check pending before sending; a
+          // send failure leaves the reminder pending for its retry.
+          const live = owner.svc.pending().some((r) => r.userId === job.payload.userId
+            && r.kind === job.payload.kind && r.channel === job.payload.channel
+            && r.scheduledFor === job.payload.scheduledFor);
+          if (live) {
+            if (sendReminder) sendReminder(job.payload);
+            owner.svc.dispatchOne(job.payload, new Date(now()));
+          }
         }
         queue.complete(job.id);
       } catch (err) {

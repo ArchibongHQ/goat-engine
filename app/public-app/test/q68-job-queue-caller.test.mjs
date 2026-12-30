@@ -138,3 +138,19 @@ test('Q68 caller: failing reminder retries alone, sibling still dispatches', () 
   const s2 = alerts.status('user-c');
   assert.equal(s2.outbox.length, 2, 'failed reminder retries on its own job');
 });
+
+test('Q68 caller: unsubscribed job never reaches the send hook', () => {
+  let clock = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const expiry = clock + 3 * DAY;
+  const sent = [];
+  const alerts = createLifecycleAlerts({
+    now: () => clock, expiryFor: () => expiry,
+    sendReminder: (rem) => sent.push(rem.kind),
+  });
+  alerts.consent('user-d', { channel: 'email', consent: true });
+  alerts.unsubscribe('user-d');
+  clock = expiry + DAY;
+  const s = alerts.status('user-d');
+  assert.equal(s.outbox.length, 0);
+  assert.deepEqual(sent, [], 'cancelled reminder must not be sent');
+});
