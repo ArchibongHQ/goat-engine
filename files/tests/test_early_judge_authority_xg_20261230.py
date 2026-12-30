@@ -1,0 +1,147 @@
+"""Early board judge authority and xG join race regressions.
+
+31 December 2026 early board: three fixtures, judge decided two,
+one verdict unusable, minimum three decided not met, proof spin
+booking off, xG join read a still-running prep as failed data.
+"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+import arbiter_core as core
+import arbiter_judge as judge
+import xg_join
+
+
+def _packet():
+    return {"packet_hash": "h", "prompt_version": "v1",
+            "evidence_ids": ["ev-1"], "candidates": {}}
+
+
+def _verdict(name):
+    return {"verdict": name, "killed_premises": [],
+            "unsupported_claims": [], "checker_confidence": 0.8,
+            "reason": "packet evidence"}
+
+
+class MixedFailureRetryTests(unittest.TestCase):
+    def _run(self, outputs):
+        rows = list(outputs)
+        calls = []
+
+        def checker(packet, feedback=None, route=None):
+            calls.append(feedback)
+            return rows.pop(0)
+
+        result = core.run_factcheck(_packet(), checker)
+        return result, calls
+
+    def test_abstain_then_invalid_then_decided(self):
+        result, calls = self._run([
+            _verdict("abstain"), {"verdict": "maybe"},
+            _verdict("B_stands")])
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["output"]["verdict"], "B_stands")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(result["log"]["attempts"], 3)
+
+    def test_invalid_then_abstain_then_decided(self):
+        result, calls = self._run([
+            {"verdict": "maybe"}, _verdict("abstain"),
+            _verdict("A_stands")])
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(calls), 3)
+
+    def test_same_failure_twice_still_named_twice(self):
+        result, calls = self._run([
+            _verdict("abstain"), _verdict("abstain")])
+        self.assertEqual(result["status"], "abstain_twice")
+        self.assertEqual(len(calls), 2)
+
+
+class ProductionAuthorityTests(unittest.TestCase):
+    def _environ(self, **extra):
+        environ = {
+            "GOAT_JUDGE_ROUTE": "gemini_testing",
+            "GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini",
+            judge.PROOF_SPIN_STATE_ENV: os.path.join(
+                tempfile.mkdtemp(), "proof.json"),
+        }
+        environ.update(extra)
+        return environ
+
+    def test_default_stays_proof_spin_booking_off(self):
+        checker = judge.default_judge_checker(self._environ())
+        self.assertIs(checker.proof_spin_only, True)
+        self.assertIs(checker.booking_allowed, False)
+
+    def test_production_scope_without_fields_refuses_named(self):
+        checker = judge.default_judge_checker(self._environ(
+            GOAT_JUDGE_AUTHORITY_SCOPE="production"))
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(judge.enforce_booking_authority(
+            result, checker))
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIn("authorised_by",
+                      result["judge_booking_authority"]["reason"])
+
+    def test_complete_production_fields_allow_booking(self):
+        checker = judge.default_judge_checker(self._environ(
+            GOAT_JUDGE_AUTHORITY_SCOPE="production",
+            GOAT_JUDGE_AUTHORISED_BY="Peter Archibong",
+            GOAT_JUDGE_AUTHORISED_ON="2026-12-31",
+            GOAT_JUDGE_APPROVAL_REFERENCE="Peter approval test"))
+        self.assertIs(checker.booking_allowed, True)
+        self.assertIs(checker.proof_spin_only, False)
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertFalse(judge.enforce_booking_authority(
+            result, checker))
+        self.assertIs(result["booking_allowed"], True)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "production")
+
+
+class XgJoinWaitTests(unittest.TestCase):
+    def test_join_waits_for_started_prep_to_finish(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            date = "2026-12-31"
+            manifest = {"run_date": date, "status": "started"}
+            with open(os.path.join(
+                    run_dir, "xg_prep_%s.json" % date), "w") as f:
+                json.dump(manifest, f)
+            with open(os.path.join(run_dir, "verdicts.json"),
+                      "w") as f:
+                json.dump([], f)
+
+            def finish():
+                time.sleep(0.3)
+                manifest["status"] = "ok"
+                with open(os.path.join(
+                        run_dir, "xg_prep_%s.json" % date),
+                        "w") as f:
+                    json.dump(manifest, f)
+                with open(os.path.join(
+                        run_dir, "xg_rows_%s.json" % date),
+                        "w") as f:
+                    json.dump({"rows": []}, f)
+
+            threading.Thread(target=finish).start()
+            code, report = xg_join.run(
+                run_dir, date, wait_seconds=5)
+            self.assertEqual(report["freshness"]["manifest_status"],
+                             "ok")
+            self.assertNotIn(
+                "prep status 'started' is not fresh data "
+                "(expected ok/partial)",
+                report["freshness"]["failures"])
+
+
+if __name__ == "__main__":
+    unittest.main()
