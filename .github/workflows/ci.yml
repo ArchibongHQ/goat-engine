@@ -61,6 +61,7 @@ jobs:
           GOAT_EXPECTED_HEAD: ${{ github.sha }}
         run: |
           set +e
+          echo "exact suite shard $GOAT_SUITE_SHARD, $GOAT_SUITE_JOBS workers, head $GOAT_EXPECTED_HEAD"
           python3 files/tests/run_tests.py > /tmp/suite.log 2>&1
           rc=$?
           # Surface EVERY failing test, never a truncated sample: the old
