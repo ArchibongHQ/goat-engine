@@ -7,11 +7,11 @@ const mk = () => new SupportQueue({ now: () => T0 });
 const submit = (q, tier, extra = {}) =>
   q.submit({ tier, channel: 'email', mailbox: 'support', subject: 'Help', body: 'Question', contactRef: 'user-1', ...extra });
 
-test('tier windows: odogwu instant, obong-owo 4h, jjc 24h', () => {
+test('tier windows: odogwu instant, obong-owo 4h, jjc none', () => {
   assert.equal(TIER_WINDOWS['odogwu'].windowMs, 0);
   assert.equal(TIER_WINDOWS['odogwu'].instant, true);
   assert.equal(TIER_WINDOWS['obong-owo'].windowMs, 4 * 3600e3);
-  assert.equal(TIER_WINDOWS['jjc'].windowMs, 24 * 3600e3);
+  assert.equal(TIER_WINDOWS['jjc'].windowMs, null);
 });
 
 test('instant acknowledgement for every tier, truthful window wording', () => {
@@ -22,7 +22,7 @@ test('instant acknowledgement for every tier, truthful window wording', () => {
   }
   assert.match(acknowledgementFor('odogwu').message, /instant/i);
   assert.match(acknowledgementFor('obong-owo').message, /4 hours/);
-  assert.match(acknowledgementFor('jjc').message, /24 hours/);
+  assert.match(acknowledgementFor('jjc').message, /no support/);
   // No promise the stub cannot keep: acknowledgement is not a resolution promise.
   assert.doesNotMatch(acknowledgementFor('jjc').message, /guarantee|resolved within/i);
 });
@@ -34,7 +34,7 @@ test('submit creates ticket with ack, due time from tier window, awaiting draft'
   assert.equal(t.acknowledgement.instant, true);
   assert.equal(t.dueAt, T0 + 4 * 3600e3);
   assert.equal(submit(q, 'odogwu').dueAt, T0);
-  assert.equal(submit(q, 'jjc').dueAt, T0 + 24 * 3600e3);
+  assert.equal(submit(q, 'jjc').dueAt, null); // JJC no support
 });
 
 test('unknown tier and empty/oversize body rejected', () => {
@@ -89,7 +89,7 @@ test('SLA breach listing by tier window', () => {
   const q = mk();
   const a = submit(q, 'obong-owo'); const b = submit(q, 'jjc');
   assert.deepEqual(q.breached(T0 + 5 * 3600e3).map((t) => t.id), [a.id]);
-  assert.deepEqual(q.breached(T0 + 25 * 3600e3).map((t) => t.id), [a.id, b.id]);
+  assert.deepEqual(q.breached(T0 + 25 * 3600e3).map((t) => t.id), [a.id]); // JJC no support window, never breaches
 });
 
 test('ticket body is data, never interpolated into acknowledgement', () => {

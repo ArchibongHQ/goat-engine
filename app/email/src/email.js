@@ -6,8 +6,8 @@
 const WINDOWS = {
   odogwu: 'instant response',
   obong_owo: 'response within 4 hours',
-  jjc: 'response within 24 hours',
-  free_trial: 'response within 24 hours',
+  jjc: 'no support on this tier',
+  free_trial: 'no support on this tier',
 };
 const FOOT = '\n\nDefter. Football analysis for Nigerian punters. No pick is a guaranteed win. 18+. Bet responsibly.';
 const thread = (ref) =>

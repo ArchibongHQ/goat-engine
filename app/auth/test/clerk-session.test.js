@@ -74,6 +74,12 @@ test('authReadiness names slots only, never values, MFA and passkey gated honest
   assert.equal(r.mfa.requiredForAdmin, true);
   assert.match(r.mfa.gated, /Clerk plan/);
   assert.match(r.passkeys.gated, /Clerk plan/);
+  // Publishable key alone satisfies the issuer slot: issuerFrom
+  // decodes the issuer host from it, so readiness must not demand both.
+  const pkOnly = authReadiness({ CLERK_SECRET_KEY: 'x', CLERK_WEBHOOK_SECRET: 'y',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_' + 'test_' + Buffer.from('example.com$').toString('base64') });
+  assert.deepEqual(pkOnly.missing, []);
+  assert.equal(pkOnly.mode, 'configured');
 });
 
 test('telegram link token: single use, 10 minute expiry, hashed at rest, one account', () => {

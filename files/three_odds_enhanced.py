@@ -78,14 +78,21 @@ def enrich_pool(ranked, events_by_id, enrichment=None):
 
 def shadow_score(leg):
     pm, ch = leg.get("p_market_pct"), leg.get("c_hat")
-    if pm is None or ch is None:
+    # rule-map: D28 effect=reject lines=4
+    if not isinstance(pm, (int, float)) or isinstance(pm, bool) \
+            or not isinstance(ch, (int, float)) \
+            or isinstance(ch, bool) \
+            or not 0 < pm <= 100 or not 0 < ch < 100:
         return None
+    # rule-map: D31 effect=rank
     blend = 0.65 * pm + 0.35 * ch
+    # rule-map: D31 effect=rank
     boost = ((BOOST_PTS if (leg.get("btts_implied") or 0) >= 50 else 0.0)
              + (BOOST_PTS if (leg.get("fh_over05_implied") or 0) >= 65
                 else 0.0))
     pmod = leg.get("p_model_pct")
     excess = (pmod - pm) if pmod is not None else 0.0
+    # rule-map: D31 effect=demotion
     demoted = excess > 5.0
     score = blend + boost - (excess - 5.0 if demoted else 0.0)
     return {"blend": round(blend, 2), "boost": boost,
@@ -94,18 +101,32 @@ def shadow_score(leg):
 
 
 def rank_shadow(pool):
+    """Blend-rank the pool without dropping any leg.
+
+    A leg whose blend cannot be computed (market probability or
+    c_hat missing) stays in the pool after the scored legs with
+    blend and shadow_score None, so the Enhanced pool mirrors
+    the plain pool and the optimizer guard, not this ranking,
+    decides whether the leg may enter a slip.
+    """
     scored = []
+    unscored = []
     for leg in pool or []:
         s = shadow_score(leg)
         if s is None:
+            unscored.append(dict(
+                leg, blend=None, boost=0.0, disagree_excess=None,
+                # rule-map: D28 effect=rank
+                demoted=False, shadow_score=None))
             continue
         scored.append(dict(leg, **s))
     scored.sort(key=lambda x: (1 if x["demoted"] else 0,
                                -x["shadow_score"],
                                str(x.get("kickoff_wat") or "")))
-    for i, leg in enumerate(scored):
+    ranked = scored + unscored
+    for i, leg in enumerate(ranked):
         leg["blend_rank"] = i + 1
-    return scored
+    return ranked
 
 
 def accumulate_shadow(ranked, build=None):
@@ -115,6 +136,7 @@ def accumulate_shadow(ranked, build=None):
     ceiling = build.get("ceiling") or 4.0
     target = build.get("target") or 3.0
     fifth_min = build.get("fifth_min") or 70.0
+    # rule-map: D31 effect=cap
     top_half = max(1, len(ranked) // 2)
     legs, prod, i = [], 1.0, 0
     while i < len(ranked) and len(legs) < cap:

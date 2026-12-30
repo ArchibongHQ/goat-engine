@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
@@ -338,7 +339,7 @@ test('support operating system: articles, macros, routes, rota and report intake
     assert.ok(r.body.macros.length >= 5);
     assert.deepEqual(r.body.tags.sort(), ['account', 'board', 'conversion', 'payment']);
     assert.ok(r.body.routes.some((x) => x.tier === 'odogwu' && x.window === 'instantly'));
-    assert.ok(r.body.routes.some((x) => x.tier === 'jjc' && x.window === 'within 24 hours'));
+    assert.ok(r.body.routes.some((x) => x.tier === 'jjc' && x.window === 'no support')); // website benefits govern
     assert.ok(r.body.rota.length >= 3);
     assert.ok(r.body.rota.every((x) => x.staffedBy === null), 'rota staff unassigned until beta, never invented');
     assert.ok(r.body.satisfactionQuestion.length > 0);
@@ -559,7 +560,7 @@ test('board incidents carry fix agent status, unknown when not recorded', async 
 });
 
 test('private admin separation: public app carries no admin surface', () => {
-  const publicDir = new URL('../../public-app/', import.meta.url).pathname;
+  const publicDir = fileURLToPath(new URL('../../public-app/', import.meta.url));
   const files = [];
   // Shipped public-app code only. Test files are not a shipped surface,
   // and the auth review tests legitimately name the admin step-up gate
@@ -574,7 +575,8 @@ test('private admin separation: public app carries no admin surface', () => {
   walk(publicDir);
   assert.ok(files.length > 0);
   for (const shipped of ['server.mjs', 'index.html']) {
-    assert.ok(files.some((f) => f.endsWith(`/${shipped}`)), `scan covers shipped ${shipped}`);
+    assert.ok(files.some((f) => f.endsWith(`/${shipped}`)
+      || f.endsWith(`\\${shipped}`)), `scan covers shipped ${shipped}`);
   }
   for (const f of files) {
     const text = readFileSync(f, 'utf8');

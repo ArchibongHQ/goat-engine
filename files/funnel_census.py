@@ -56,7 +56,7 @@ LAWFUL_EMPTY_MARKERS = (
     "zero candidate", "0 candidate", "no positive-edge",
     "short:", "achieved", "early selection", "no standing",
     "below the", "unreachable", "no code today",
-    "identical leg set", "not booked separately",
+    "weak day skipped:", "identical leg set", "not booked separately",
 )
 
 # Reason text that admits a wiring or fence defect. A category

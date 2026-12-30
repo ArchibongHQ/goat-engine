@@ -248,6 +248,22 @@ class AnnotationBinding(unittest.TestCase):
             "MAX_LEGS_PER_LEAGUE = 2\n")
         self.assertTrue(found)
 
+    def test_annotation_never_spills_across_completed_statement(self):
+        # Regression: a reject map bound to a completed assert must
+        # not spill through a later open call in a new method onto
+        # cap and floor config lines.
+        text = ("class T:\n"
+                "    def test_a(self):\n"
+                "        # rule-map: D05 effect=finality\n"
+                "        assert rejected.get('gate_blocked') == 1\n"
+                "\n"
+                "    def test_b(self):\n"
+                "        proof = build(\n"
+                "            {'product_floor': 3.0, 'cap': 5,\n"
+                "             'optimizer': {'min_legs': 2}})\n")
+        found = full_blocks(text)
+        self.assertEqual([f["line"] for f in found], [8, 9])
+
     def test_named_lines_cover_named_count_only(self):
         text = ("# rule-map: D05 effect=finality lines=2\n"
                 "signed = [r for r in rows if r['watchlist']]\n"
@@ -493,6 +509,18 @@ class CallerShapes(unittest.TestCase):
         self.assertEqual(audit.scan_diff(docs, FULL_REGISTRY), [])
         config = ("+++ b/files/config.json\n@@ -0,0 +1 @@\n"
                   '+{"per_league": 2}\n')
+        self.assertTrue(audit.scan_diff(config, FULL_REGISTRY))
+
+    def test_registry_prose_skipped_other_json_still_judged(self):
+        # The pinned registry is authority input, not shipped code:
+        # scope prose naming a rule class must not block itself.
+        # Any other JSON config carrying a limit still judges.
+        registry = ("+++ b/docs/directive-registry.json\n"
+                    "@@ -1,1 +1,2 @@\n"
+                    '+{"scope": "no odds ceiling cap gate fence"}\n')
+        self.assertEqual(audit.scan_diff(registry, FULL_REGISTRY), [])
+        config = ("+++ b/files/config.json\n@@ -1,1 +1,2 @@\n"
+                  '+{"per_league_cap": 2}\n')
         self.assertTrue(audit.scan_diff(config, FULL_REGISTRY))
 
     def test_trailing_annotation_and_replaced_mapping(self):
