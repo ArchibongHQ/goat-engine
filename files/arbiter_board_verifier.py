@@ -369,7 +369,9 @@ def _claims_for_category(name, info):
 # words recorded before execution, naming scope and expiry.
 _LAWFUL_EXACT_EXCEPTION_CODES = frozenset({
     "market_gone", "no_bet", "kickoff_passed",
-    "kickoff_buffer", "peter_ruling"})
+    "kickoff_buffer", "peter_ruling",
+    # rule-map: D37 effect=exclusion
+    "signed_final_lottery_fence_exception"})
 
 
 def _exception_time(value):
@@ -432,6 +434,49 @@ def _peter_ruling_covers(record, final_key, board_time):
     return recorded <= board_time < expiry
 
 
+# rule-map: D37 effect=exclusion lines=3
+_LOTTERY_FENCE_REASONS = frozenset({
+    "lottery_odds_out_of_band", "lottery_confidence_below_50",
+    "lottery_lb_ev_below_floor", "lottery_thin_data"})
+
+
+def _valid_lottery_fence_exception(record, final, row):
+    """Independently prove Peter D37 exception, never trust
+    a self-authored record: exact identity, real fence
+    reasons, and recomputed below-clean fence failure."""
+    if not isinstance(record, dict):
+        return False
+    reasons = record.get("reasons") or []
+    # rule-map: D37 effect=exclusion
+    if not reasons or not set(reasons) <= _LOTTERY_FENCE_REASONS:
+        return False
+    ident = record.get("exact_identity") or {}
+    final_key = _leg_key(final)
+    rec_key = (str(ident.get("event_id") or ident.get("eventId") or ""),
+               str(ident.get("market") or ""),
+               str(ident.get("specifier") or ""),
+               str(ident.get("outcome") or ""))
+    if rec_key != final_key:
+        return False
+    # Recompute from the signed final row where fields exist.
+    probe = {}
+    for src in (row, final):
+        if isinstance(src, dict):
+            probe.update(src)
+    probe["eventId"] = final_key[0]
+    probe["market"] = final_key[1]
+    probe["specifier"] = final_key[2]
+    probe["outcome"] = final_key[3]
+    probe["arbiter_final"] = True
+    try:
+        import leg_parity as _parity
+        # rule-map: D37 effect=exclusion
+        exc = _parity.signed_final_lottery_fence_exception(probe)
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return bool(exc and set(exc.get("reasons") or []) == set(reasons))
+
+
 def _lawful_exact_exception(final, row, now=None):
     """One recorded lawful exception for a signed final, or None.
 
@@ -449,6 +494,11 @@ def _lawful_exact_exception(final, row, now=None):
         else datetime.now(WAT)
     candidates = []
     for source in (final, row):
+        if isinstance(source, dict):
+            for _row in source.get(
+                    "exact_named_exceptions") or []:
+                if isinstance(_row, dict):
+                    candidates.append(_row)
         if not isinstance(source, dict):
             continue
         for key in ("exact_exception", "lawful_exception",
@@ -458,7 +508,7 @@ def _lawful_exact_exception(final, row, now=None):
                 candidates.append(value)
     final_key = _leg_key(final)
     for record in candidates:
-        code = str(record.get("code") or "").strip().lower()
+        code = str(record.get("code") or record.get("exception_code") or "").strip().lower()
         if code not in _LAWFUL_EXACT_EXCEPTION_CODES:
             continue
         identity = (
@@ -481,6 +531,11 @@ def _lawful_exact_exception(final, row, now=None):
                     "kickoff_buffer") and not (
                 record.get("reason")
                 or record.get("reason_code")):
+            continue
+        # rule-map: D37 effect=exclusion
+        if code == "signed_final_lottery_fence_exception" \
+                and not _valid_lottery_fence_exception(
+                    record, final, row):
             continue
         return record
     if isinstance(row, dict) \
@@ -538,6 +593,41 @@ def _builder_refusal_reasons(slips, record, event_id):
                     and str(entry["reason"]) not in reasons:
                 reasons.append(str(entry["reason"]))
     return reasons
+
+
+def _builder_named_exception(slips, record, event_id, final=None, row=None):
+    """Builder named exception for one final, or None.
+
+    Peter 30 Dec 2026 11:02pm WAT: signed final also
+    failing the Lottery fence is a named exception, never
+    forced, board ships if every other gate passes."""
+    sources = []
+    if isinstance(slips, dict):
+        sources.append(slips.get("exact_final_coverage"))
+        for info in _categories(slips).values():
+            if isinstance(info, dict):
+                sources.append(info.get("exact_final_coverage"))
+    if isinstance(record, dict):
+        sources.append(record.get("exact_final_coverage"))
+        population = ((record.get("reconciliation") or {})
+                      .get("category_population") or {})
+        sources.append(population.get("exact_coverage_record"))
+        sources.append(population)
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for entry in source.get("exact_named_exceptions") or []:
+            # rule-map: D37 effect=exclusion lines=8
+            if isinstance(entry, dict) \
+                    and str(entry.get("event_id") or "") \
+                    == str(event_id) \
+                    and entry.get("exception_code") == \
+                    "signed_final_lottery_fence_exception" \
+                    and _valid_lottery_fence_exception(
+                        entry, final or {"event_id": event_id},
+                        row):
+                return entry
+    return None
 
 
 def _data_score(row):
@@ -829,7 +919,10 @@ def verify_board(rows, arbiter_record=None, slips=None,
             exact_covered_ids.append(final_id)
             continue
         exception = _lawful_exact_exception(
-            final, row_by_event.get(final_id), now=now)
+            final, row_by_event.get(final_id), now=now) \
+            or _builder_named_exception(
+                slips, record, final_id, final,
+                row_by_event.get(final_id))
         if exception is not None:
             exact_exception_ids.append(final_id)
             continue
@@ -1396,7 +1489,8 @@ def verify_board(rows, arbiter_record=None, slips=None,
                        or final.get("eventId") or "")
         reached = fixture_categories.get(final_id) or []
         reasons = _builder_refusal_reasons(
-            slips, record, final_id)
+            slips, record, final_id, final,
+                row_by_event.get(final_id))
         overnight_sentence = ""
         if any(canonical.get(reached_name) == "overnight"
                for reached_name in reached):
