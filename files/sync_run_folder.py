@@ -274,7 +274,11 @@ def copy_guarded(src_root, src_name, dst_root, dst_name=None):
     dst_name = dst_name or src_name
     validate_manifest_names([dst_name])
     inp, st = open_guarded_source(src_root, src_name)
-    parent, base = _open_parent(dst_root, dst_name, create=True)
+    try:
+        parent, base = _open_parent(dst_root, dst_name, create=True)
+    except BaseException:
+        inp.close()
+        raise
     tmp_name = None
     try:
         h = hashlib.sha256()
@@ -300,16 +304,17 @@ def copy_guarded(src_root, src_name, dst_root, dst_name=None):
                     h.update(chunk)
                     out.write(chunk)
             # mkstemp shape: the temp starts mode 0600, so carry
-            # the source permission bits across exactly, never
-            # widened beyond the source mode, before the rename.
+            # the source permission bits across masked to 0o777,
+            # so setuid, setgid and sticky bits never ride the
+            # copy, before the rename.
             if _DIR_FD:
-                os.chmod(tmp_name, st.st_mode & 0o7777,
+                os.chmod(tmp_name, st.st_mode & 0o777,
                          dir_fd=parent)
                 os.replace(tmp_name, base, src_dir_fd=parent,
                            dst_dir_fd=parent)
             else:
                 os.chmod(os.path.join(parent, tmp_name),
-                         st.st_mode & 0o7777)
+                         st.st_mode & 0o777)
                 os.replace(os.path.join(parent, tmp_name),
                            os.path.join(parent, base))
             tmp_name = None

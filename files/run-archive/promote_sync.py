@@ -5,7 +5,7 @@ envelopes. Also copies verifier_result_<date>.json to
 early_verifier_result_<date>.json. Run after goal_verifier.py --promote.
 Then run merge_early.py rebuild + validate_board.py again before booking.
 """
-import json, os, sys, tempfile
+import json, os, stat, sys, tempfile
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-05"
 DATE = "2026-12-05"
@@ -35,7 +35,9 @@ def atomic_write(path, obj):
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         try:
-            mode = os.stat(path).st_mode & 0o777
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
         except OSError:
             mode = 0o644
         os.chmod(tmp, mode)

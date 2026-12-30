@@ -43,6 +43,7 @@ import html
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -65,7 +66,9 @@ def _atomic_write_bytes(path, data):
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         try:
-            mode = os.stat(path).st_mode & 0o777
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
         except OSError:
             mode = 0o644
         os.chmod(tmp, mode)

@@ -233,6 +233,15 @@ class SyncCase(unittest.TestCase):
             got_exec = bool(os.stat(os.path.join(self.run, name)).st_mode
                             & 0o111)
             self.assertEqual(got_exec, want_exec, name)
+        # Setuid, setgid and sticky bits never ride the copy:
+        # the carried mode is masked to 0o777.
+        if os.name != "nt":
+            os.chmod(os.path.join(self.live, "tool.sh"), 0o4755)
+            ok, failures, _ = sync_mod.sync(self.live, self.run, m)
+            self.assertTrue(ok, failures)
+            self.assertEqual(
+                os.stat(os.path.join(self.run, "tool.sh")).st_mode
+                & 0o7777, 0o755)
 
     def test_sync_carries_withheld_six_byte_for_byte(self):
         six = ["goat_verify", "run_verifier_agent.sh",

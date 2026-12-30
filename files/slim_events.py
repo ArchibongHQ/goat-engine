@@ -342,7 +342,9 @@ def main(argv=None):
                 shutil.copyfileobj(body, out, _CHUNK)
             out.write("]}")
         try:
-            mode = stat.S_IMODE(os.stat(dst).st_mode)
+            _st = os.lstat(dst)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
         except OSError:
             mode = 0o644
         os.chmod(tmp, mode)

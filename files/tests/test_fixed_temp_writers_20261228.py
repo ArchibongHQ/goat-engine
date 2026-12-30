@@ -101,6 +101,23 @@ class FixedTempWriterTests(unittest.TestCase):
         mod._atomic_write_bytes(target, b"new")
         self.assertEqual(os.stat(target).st_mode & 0o777, 0o640)
 
+    def test_symlink_target_mode_and_setuid_never_carry(self):
+        # Fresh review 30 Dec 2026: mode must come from lstat of a
+        # regular target only. A symlink to a 0o777 outside file and
+        # a setuid existing target must not widen the written file.
+        for name in ("emit_withheld", "withheld_page",
+                     "sync_saved_crons"):
+            mod = _load(name)
+            os.chmod(self.outside, 0o777)
+            target = os.path.join(self.tmp.name, name + ".out")
+            os.symlink(self.outside, target)
+            mod._atomic_write_bytes(target, b"new")
+            self.assertEqual(os.stat(target).st_mode & 0o7777, 0o644, name)
+            os.chmod(target, 0o4644)
+            mod._atomic_write_bytes(target, b"newer")
+            self.assertEqual(os.stat(target).st_mode & 0o7777, 0o644, name)
+        self.assert_outside_untouched()
+
     def test_no_fixed_tmp_open_in_writers(self):
         for name in ("emit_withheld", "withheld_page",
                      "sync_saved_crons"):

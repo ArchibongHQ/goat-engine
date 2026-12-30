@@ -97,7 +97,9 @@ def _atomic_write_text(path, text):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
         try:
-            mode = stat.S_IMODE(os.stat(path).st_mode)
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
         except OSError:
             mode = 0o644
         os.chmod(tmp_path, mode)

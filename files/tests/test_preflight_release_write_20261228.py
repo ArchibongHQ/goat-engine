@@ -71,6 +71,22 @@ class RecordReleaseWriteTest(unittest.TestCase):
                          ["a.py", "gate_modules_manifest.json",
                           "release_sha.json"])
 
+    def test_mode_preserved_new_0644_and_link_mode_not_lent(self):
+        if os.name == "nt":
+            return
+        path = os.path.join(self.live, "release_sha.json")
+        preflight.record_release(self.repo, self.live)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+        os.chmod(path, 0o640)
+        preflight.record_release(self.repo, self.live)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        os.unlink(path)
+        os.chmod(self.outside, 0o777)
+        os.symlink(self.outside, path)
+        preflight.record_release(self.repo, self.live)
+        self._outside_intact()
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
     def test_no_plain_open_for_write_on_release_path(self):
         src_path = os.path.join(os.path.dirname(__file__), "..",
                                 "preflight.py")
