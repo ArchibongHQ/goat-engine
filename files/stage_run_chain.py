@@ -331,6 +331,24 @@ def stage_chain(run_dir, files_dir=None):
     # Stage the imported Oracle tree byte for byte. Oracle works
     # exactly as imported, so every staged file must hash identical
     # to the imported copy or staging fails before any board runs.
+    for tree in ("oracle_xg",):
+        src_root = os.path.join(files_dir, tree)
+        if not os.path.isfile(os.path.join(src_root, "HASH_MANIFEST.json")):
+            raise FileNotFoundError("oracle_xg tree missing: %s" % src_root)
+        copied = False
+        for dirpath, _d, filenames in os.walk(src_root):
+            for filename in filenames:
+                if filename.endswith(".pyc"):
+                    continue
+                src = os.path.join(dirpath, filename)
+                dst = os.path.join(run_dir, tree, os.path.relpath(src, src_root))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
+                    continue
+                shutil.copyfile(src, dst); copied = True
+                if _sha256(dst) != _sha256(src):
+                    raise ValueError("staged oracle_xg mismatch: %s" % dst)
+        result["staged" if copied else "already"].append(tree + "/")
     oracle_dst = os.path.join(run_dir, "oracle_imported")
     oracle_copied = False
     oracle_existed = os.path.isdir(oracle_dst)
