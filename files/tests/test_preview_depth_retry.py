@@ -74,6 +74,28 @@ class PreviewDepthRetryTests(unittest.TestCase):
         self.assertEqual(out["records"][0]["previews_found"], 1)
         self.assertGreater(len(calls), 1)
 
+    def test_near_gate_and_thin_fixtures_deepened_in_pass(self):
+        # retry_queue owes the 10-source treatment to near-gate and
+        # thin-data selections, not only the top 20. The pass must
+        # deepen the same set it will later queue, or the debt can
+        # never clear: 19 Dec 2026 shipped retry owed on 367 such
+        # fixtures, none depth-exhausted, max 9 sources.
+        fx = fixtures(3)
+        fx[0].update({"verdict": "SELECTION", "raw_edge": 1.0})
+        fx[1].update({"verdict": "SELECTION", "raw_edge": 9.0,
+                      "thin_data": True})
+        fx[2].update({"verdict": "SELECTION", "raw_edge": 9.0})
+        out = ps.run_preview_pass(fx, free_search_fn=five_per_query,
+                                  keyed_top_n=0)
+        by_id = {r["eventId"]: r for r in out["records"]}
+        self.assertGreaterEqual(by_id["sr:match:0"]["previews_found"],
+                                10)
+        self.assertGreaterEqual(by_id["sr:match:1"]["previews_found"],
+                                10)
+        # Neither near-gate nor thin: one search is its treatment.
+        self.assertEqual(by_id["sr:match:2"]["previews_found"], 5)
+        self.assertEqual(out["summary"]["retry_owed"], 0)
+
     def test_run_retry_pass_consumes_checklist_queue(self):
         records = [{"eventId": "sr:match:1", "query": "A vs B preview",
                     "preview_status": "searched", "previews_found": 5,
