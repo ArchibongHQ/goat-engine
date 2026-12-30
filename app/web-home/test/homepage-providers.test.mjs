@@ -27,4 +27,6 @@ test("website names no payment processor, checkout page still does", () => {
   assert.match(terms, /named on the payment page before you pay/);
   const checkout = readFileSync(join(web, "..", "public-app", "index.html"), "utf8");
   assert.match(checkout, /Payment provider/);
+  assert.match(checkout, /Paystack/);
+  assert.match(checkout, /Bachs/);
 });
