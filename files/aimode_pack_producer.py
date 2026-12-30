@@ -125,12 +125,18 @@ def _default_builder(events, board_date, run_dir):
                             "matched": fd_payload.get("matched"),
                             "refusals": fd_payload.get("refusals")})
     chain_results = None
+    chain_status = None
     if os.environ.get("ORACLE_XG_CHAIN") != "0":
         chain_results = oracle_xg_plumbing.run_oracle_chain(
             run_dir, board_date=board_date)
+        chain_status = oracle_xg_plumbing.chain_status(chain_results)
         _write_json_atomic(os.path.join(run_dir, "oracle_xg_chain.json"),
                            chain_results)
-    final_ok = bool(chain_results) and chain_results[-1].get("returncode") == 0
+        _write_json_atomic(
+            os.path.join(run_dir, "oracle_xg_chain_status.json"),
+            chain_status)
+    # Exit 1 is never success: only an all-zero chain is final_ok.
+    final_ok = bool(chain_status and chain_status.get("ok"))
     table = oracle_xg_plumbing.load_table(run_dir) if final_ok else {}
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
     if table or any(e.get("oracle_football_data") for e in events):
@@ -148,7 +154,27 @@ def _default_builder(events, board_date, run_dir):
                 valid.setdefault(e[side], {"xgf": x["xgf"], "xga": x["xga"], "src": "football-data"})
     pack = google_ai_mode.build_cloud_query_pack(
         events, board_date, run_dir, structured_xg=valid or None)
-    # Residual bundle entries retained for uncovered teams.
+    # One AI Mode owner: when the Oracle fallback chain ran, it owns
+    # live xG Google queries and the pack must not issue duplicates.
+    # ORACLE_XG_AI_MODE_OWNER=oddgx_aimode_owner hands them back to
+    # the pack owner instead (the chain then skips its fallback step).
+    if isinstance(pack, dict):
+        oracle_owned = (chain_results is not None
+                        and oracle_xg_plumbing.oracle_chain_owns_xg_ai_mode())
+        if oracle_owned:
+            for tier in pack.get("tiers") or []:
+                if isinstance(tier, dict) and tier.get("tier") == "xg_all_fixtures":
+                    tier["entries"] = []
+                    tier["queries"] = 0
+                    tier["delegated_to"] = oracle_xg_plumbing.ORACLE_AI_MODE_OWNER
+                    tier["note"] = ("xG AI Mode queries owned by the "
+                                    "Oracle fallback chain (single owner); "
+                                    "no duplicate pack queries")
+            pack["xg_ai_mode_owner"] = oracle_xg_plumbing.ORACLE_AI_MODE_OWNER
+        else:
+            pack["xg_ai_mode_owner"] = oracle_xg_plumbing.ODDXG_AI_MODE_OWNER
+    # Residual bundle entries retained for uncovered teams when the
+    # pack owns AI Mode xG, or none when the Oracle chain owns it.
     return pack
 
 
