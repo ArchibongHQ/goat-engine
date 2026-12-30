@@ -680,6 +680,17 @@ test('router tie, dead scope and tied rows refuse', () => {
       + ` function boot() { load(); ${decl} load \nfoo();`
       + ' load = () => {}; } boot();'),
     false, `${decl} space newline ended declaration`);
+    for (const [label, term] of [
+      ['carriage return', '\r'],
+      ['line separator', '\u2028'],
+      ['paragraph separator', '\u2029'],
+    ]) {
+      assert.equal(featuredRendererBound(
+        `function load() { ${good} }`
+        + ` function boot() { load(); ${decl} load${term}foo();`
+        + ' load = () => {}; } boot();'),
+      false, `${decl} ${label} ended declaration`);
+    }
   }
   assert.equal(adoptedRendererBound(
     "function dead() { $('boardSlips').innerHTML"

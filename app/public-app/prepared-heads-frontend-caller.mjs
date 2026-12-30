@@ -1190,7 +1190,7 @@ function reachableRanges(code, ranges) {
         const scopeText = code.slice(scope ? scope.start : 0,
           scope ? scope.end : code.length);
         const nameAfterDecl = new RegExp('\\b' + esc(range.name)
-          + '(?:\\s*(?:=|,|;|}|\\))|\\s+(?:of|in)\\b|\\s*\\n|\\s*$)');
+          + '(?:\\s*(?:=|,|;|}|\\))|\\s+(?:of|in)\\b|\\s*[\\n\\r\\u2028\\u2029]|\\s*$)');
         const lexicalDeclared = candidate.lexical
           || [...scopeText.matchAll(/\b(?:const|let|var)\s+/g)]
             .some((decl) => {
