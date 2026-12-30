@@ -1121,6 +1121,21 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
   });
   const transact = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn());
   const reverseCheckout = (checkout, action, detail = {}) => transact(() => {
+    // Each dispute transition gets a cycle unique event identity.
+    // The verified status route carries no provider event id, so
+    // without the cycle a second dispute reuses the first event
+    // key and referral clawback dedupes instead of clawing back.
+    if (action === 'payment.disputed' && checkout.status !== 'disputed') {
+      checkout.disputeCycle = (checkout.disputeCycle || 0) + 1;
+    }
+    if (!detail.eventId && action === 'payment.disputed') {
+      detail = { ...detail,
+        eventId: `verified:${checkout.reference}:dispute:${checkout.disputeCycle || 1}` };
+    }
+    if (!detail.eventId && action === 'payment.dispute_won') {
+      detail = { ...detail,
+        eventId: `verified:${checkout.reference}:dispute-won:${checkout.disputeCycle || 1}` };
+    }
     if (action === 'payment.dispute_won') {
       if (checkout.status === 'disputed' && checkout.preSuccessReversal) {
         checkout.preSuccessReversal = false;
