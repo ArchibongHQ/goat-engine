@@ -33,6 +33,7 @@ function issuedStamp(slip, code, mapCode = null,
     codeExpired: codeFreshness(issuedMs, Date.now()).expired,
   };
 }
+import { slipTrimmer } from './slip-tools.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
@@ -291,25 +292,42 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // so it would hide exactly the expired codes. Absent or
     // unparseable stays null and never flags expired.
     const issued = issuedStamp(slip, code, mapCode, slipCode);
-    return {
-      ...cleanServedRow({
-        category,
-        name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
-        code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
-        recordedLinks: recorded,
-        linkStatus: field(slip, 'linkStatus'),
-        legs: field(slip, 'legs'),
-        combinedOdds: field(slip, 'combined_odds')
-          ?? field(slip, 'combinedOdds'),
-        shortfall: code ? clean(field(slip, 'shortfall') || null)
-          : ((field(slip, 'code') || codeById.get(category))
-            ? INVALID_CODE_LABEL
-            : 'empty: below floor or no clean legs, never padded'),
-        label: category === 'lottery_ticket'
-          ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
-      }, { category, name: approvedName }),
-      ...issued,
-    };
+    const rawLegs = field(slip, 'legs');
+    const row = cleanServedRow({
+      category,
+      name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
+      code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
+      recordedLinks: recorded,
+      linkStatus: field(slip, 'linkStatus'),
+      legs: rawLegs,
+      combinedOdds: field(slip, 'combined_odds')
+        ?? field(slip, 'combinedOdds'),
+      shortfall: code ? clean(field(slip, 'shortfall') || null)
+        : ((field(slip, 'code') || codeById.get(category))
+          ? INVALID_CODE_LABEL
+          : 'empty: below floor or no clean legs, never padded'),
+      label: category === 'lottery_ticket'
+        ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
+    }, { category, name: approvedName });
+    // BG-02: trimmer only when the run folder carries leg detail
+    // with confidence. Count-only slips stay null, never guessed.
+    // Leg inputs are read once through field and bounded before the
+    // shared maths runs, matching the rest of this served row.
+    const bounded = (v) => typeof v === 'string' ? clean(v.slice(0, 200)) : null;
+    const trimmer = code && Array.isArray(rawLegs) && rawLegs.length <= 200
+      ? slipTrimmer(rawLegs.map((l) => ({
+          game: bounded(field(l, 'game')),
+          home: bounded(field(l, 'home')),
+          away: bounded(field(l, 'away')),
+          market: bounded(field(l, 'market')),
+          pick: bounded(field(l, 'pick')),
+          selection: bounded(field(l, 'selection')),
+          outcome: bounded(field(l, 'outcome')),
+          odds: num(field(l, 'odds')),
+          confidencePct: num(field(l, 'confidencePct') ?? field(l, 'c_hat')),
+        })))
+      : null;
+    return { ...row, ...issued, trimmer };
   };
   const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   // The 3 odds slip is the one Free Trial code, shown one time only
@@ -531,7 +549,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
               : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
             codeIssuedAt: field(x, 'codeIssuedAt') ?? null,
             codeExpired: field(x, 'codeExpired') === true,
-            locked: false })),
+            locked: false, trimmer: x.trimmer ?? null })),
     note: preview
       ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
