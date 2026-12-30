@@ -250,6 +250,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const localEntitlementFor = payments.entitlementFor.bind(payments);
   const TIER_RANK = { 'free-trial': 0, jjc: 1, 'obong-owo': 2, odogwu: 3 };
   payments.entitlementFor = (userId) => {
+    // A freeze pauses the account, not only the local pass. Without
+    // this fence, a weaker billing-store pass hidden behind the
+    // local Premium pass would surface during the freeze and serve
+    // tier and board while the local clock is paused and extended.
+    if (payments.premiumBenefits.isFrozen(userId)) return null;
     const local = localEntitlementFor(userId);
     const billed = billing.entitlementFor(userId);
     if (!local) return billed;
@@ -257,6 +262,36 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     const rank = (e) => TIER_RANK[e.tier] ?? 0;
     if (rank(billed) !== rank(local)) return rank(billed) > rank(local) ? billed : local;
     return (billed.expiresAt || 0) > (local.expiresAt || 0) ? billed : local;
+  };
+  // Premium freeze and merch records live beside the local payments
+  // entitlement. If the stronger entitlement came from the separate
+  // billing store, or the two stores disagree, refuse by name rather
+  // than granting a benefit from stale local state. A frozen local
+  // entitlement is the one null-entitlement case allowed through, so
+  // the service can return already_frozen without moving anything.
+  const premiumBenefitSource = (userId) => {
+    try {
+      // Snapshot reloads the billing store when persistence is wired.
+      // A corrupt or unavailable billing store fails closed here.
+      billing.snapshot(userId);
+    } catch {
+      return { ok: false, reason: 'premium_entitlement_source_unavailable' };
+    }
+    const merged = payments.entitlementFor(userId);
+    const local = localEntitlementFor(userId);
+    const billed = billing.entitlementFor(userId);
+    const sameLocalSource = merged && local
+      && merged.reference === local.reference
+      && merged.tier === local.tier
+      && merged.expiresAt === local.expiresAt;
+    if (sameLocalSource) return { ok: true, entitlement: merged };
+    if (!merged && !billed && payments.premiumBenefits.isFrozen(userId)) {
+      return { ok: true, entitlement: null, frozen: true };
+    }
+    if (merged || billed) {
+      return { ok: false, reason: 'premium_entitlement_source_unavailable' };
+    }
+    return { ok: true, entitlement: null };
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
@@ -847,6 +882,77 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         return json(res, 200, { entitlement: payments.entitlementFor(user.id) });
+      }
+      // Premium freeze and merch claim. Identity and tier come from
+      // the verified session and its entitlement source only. A body
+      // userId, tier, role or entitlement field is an unknown field
+      // and refuses before any benefit record can move.
+      if ((path === '/api/premium/freeze' || path === '/api/premium/merch/claim')
+        && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
+        const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return json(res, 400, { error: 'invalid_json' });
+        }
+        const allowed = path === '/api/premium/freeze' ? ['days'] : ['size'];
+        const extra = unknownFields(body, allowed);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        if (path === '/api/premium/freeze'
+          && (!Number.isInteger(body.days) || body.days < 1 || body.days > 366)) {
+          return json(res, 422, { ok: false, reason: 'freeze_days_invalid' });
+        }
+        if (path === '/api/premium/merch/claim' && body.size !== undefined
+          && body.size !== null
+          && (typeof body.size !== 'string' || !body.size.trim() || body.size.length > 16)) {
+          return json(res, 422, { ok: false, reason: 'merch_size_invalid' });
+        }
+        const source = premiumBenefitSource(user.id);
+        if (!source.ok) return json(res, 409, { ok: false, reason: source.reason });
+        if (source.entitlement && source.entitlement.tier !== 'odogwu') {
+          return json(res, 403, { ok: false,
+            reason: path === '/api/premium/freeze'
+              ? 'freeze_not_in_tier_or_over_max' : 'merch_premium_only' });
+        }
+        const result = path === '/api/premium/freeze'
+          ? payments.premiumBenefits.freeze({ userId: user.id, days: body.days })
+          : payments.premiumBenefits.claimMerch({ userId: user.id, size: body.size ?? null });
+        if (result.ok) return json(res, path === '/api/premium/freeze' ? 200 : 201, result);
+        const status = ['already_frozen', 'merch_already_claimed'].includes(result.reason)
+          ? 409
+          : ['freeze_requires_active_entitlement', 'merch_premium_only'].includes(result.reason)
+            ? 403 : 422;
+        return json(res, status, result);
+      }
+      // Merch fulfilment is an admin operation. The admin role comes
+      // only from the verified session record, which Clerk provisioning
+      // sets from a server-side claim after its second-factor gate.
+      // A role, tier or admin flag in the body grants nothing.
+      if (path === '/api/admin/premium/merch/fulfil' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!Array.isArray(user.roles) || !user.roles.includes('admin')) {
+          return json(res, 403, { error: 'admin_required' });
+        }
+        const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return json(res, 400, { error: 'invalid_json' });
+        }
+        const extra = unknownFields(body, ['userId', 'trackingRef']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        if (typeof body.userId !== 'string' || !body.userId
+          || typeof body.trackingRef !== 'string' || !body.trackingRef.trim()
+          || body.trackingRef.length > 128) {
+          return json(res, 422, { ok: false, reason: 'merch_fulfilment_fields_invalid' });
+        }
+        const result = payments.premiumBenefits.fulfilMerch({
+          userId: body.userId, trackingRef: body.trackingRef,
+          actorUserId: user.id });
+        if (result.ok) return json(res, 200, result);
+        const status = result.reason === 'merch_not_claimed' ? 404
+          : result.reason === 'merch_already_fulfilled' ? 409 : 422;
+        return json(res, status, result);
       }
       if (path === '/api/board' || path === '/api/board/slips' || path === '/api/board/fixtures') {
         const user = auth.verify(bearer(req));

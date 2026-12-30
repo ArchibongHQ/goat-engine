@@ -50,7 +50,9 @@ export function policyFor(method, path) {
   else if (path === '/api/chat' || path === '/api/board-chat') name = 'chat';
   else if (path.startsWith('/api/support/')) name = 'support';
   else if (['/api/payments/checkout', '/api/payments/verify-reference',
-    '/api/billing/checkout', '/api/billing/cancel', '/api/billing/credit-claim'].includes(path)) name = 'money';
+    '/api/billing/checkout', '/api/billing/cancel', '/api/billing/credit-claim',
+    '/api/premium/freeze', '/api/premium/merch/claim',
+    '/api/admin/premium/merch/fulfil'].includes(path)) name = 'money';
   return { name, ...RATE_LIMIT_POLICIES[name] };
 }
 
