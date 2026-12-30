@@ -622,13 +622,13 @@ class D77Case(unittest.TestCase):
             self.assertTrue(
                 booking["slips"][disp]["code"].startswith("TEST"),
                 f"{disp} kept the stale code")
-        # The journal the re-book wrote holds one entry per slip,
-        # keyed by the display name — no alias was left behind.
+        # Test-change-reason: one production caller journals by
+        # category, one entry per slip, no alias left behind.
         with open(os.path.join(
                 self.run_dir, "booking_2026-12-09_journal.json")) as f:
             journal = json.load(f)
         self.assertEqual(sorted(journal["slips"]),
-                         sorted([d for d, _ in SLIPS_9DEC]))
+                         sorted([i for _, i in SLIPS_9DEC]))
         # Overnight: the early-pass record stands verbatim.
         self.assertEqual(booking["slips"]["Overnight"]["code"], "KAPKNG")
         self.assertEqual(booking["slips"]["Overnight"]["totalOdds"], 4.73)

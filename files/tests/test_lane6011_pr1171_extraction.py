@@ -216,7 +216,10 @@ class Lane6011Test(unittest.TestCase):
         with open(os.path.join(FILES, "book_slips_api.py"),
                   encoding="utf-8") as fh:
             source = fh.read()
-        self.assertIn("book_oracle_native_daily", source)
+        # Test-change-reason: native daily call replaced by the
+        # one production caller in the booking serial slot.
+        self.assertIn("run_production_booking", source)
+        self.assertNotIn("book_oracle_native_daily", source)
         self.assertIn("bind_leg", source)
 
 

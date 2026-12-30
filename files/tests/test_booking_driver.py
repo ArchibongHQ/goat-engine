@@ -229,7 +229,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # fixture writes every governing record passing on this
         # board, then the slips pin is recomputed over the
         # generation stamped slips file the booker will read.
-        write_passing_gate_composition(self.tmp)
+        write_passing_gate_composition(self.tmp, booking_artefacts=False)
         with open(os.path.join(self.tmp, "slips.json"), "rb") as f:
             self.slips_md5 = hashlib.md5(f.read()).hexdigest()
 
@@ -575,7 +575,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             slips_md5 = _matching_slips_md5(
                 tmp, {"verdicts": self._verdicts()}, cfg, REGEN_TIME,
                 events=self._events())
-            write_passing_gate_composition(tmp)
+            write_passing_gate_composition(tmp, booking_artefacts=False)
             with open(os.path.join(tmp, "slips.json"), "rb") as f:
                 slips_md5 = hashlib.md5(f.read()).hexdigest()
             journal = os.path.join(tmp, "journal.json")

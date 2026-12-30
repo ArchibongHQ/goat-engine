@@ -133,18 +133,27 @@ class BookSlipsApiCase(unittest.TestCase):
                         return {"bizCode": 10000, "data": ev}
                 return {"bizCode": 10000, "data": {}}
             if "/orders/share/" in url:
+                # Reload echoes the selections actually posted,
+                # as the real share read does.
+                posted = getattr(self, "_posted_selections", None) or [
+                    {"eventId": "sr:match:1", "marketId": "18",
+                     "specifier": "total=1.5", "outcomeId": "o1"},
+                    {"eventId": "sr:match:2", "marketId": "1",
+                     "specifier": "", "outcomeId": "o1"}]
                 return {"bizCode": 10000,
-                        "data": {"ticket": {"selections": [
-                            {"eventId": "sr:match:1", "marketId": "18",
-                             "specifier": "total=1.5", "outcomeId": "o1"},
-                            {"eventId": "sr:match:2", "marketId": "1",
-                             "specifier": "", "outcomeId": "o1"}]},
+                        "data": {"ticket": {"selections": posted},
                                   "outcomes": [dict(EVENTS["sr:match:1"]),
                                                dict(EVENTS["sr:match:2"])]}}
             raise AssertionError(f"unexpected GET {url}")
 
         def post_json(url, payload, timeout=60):
             self.post_calls["n"] += 1
+            self._posted_selections = [
+                {"eventId": sel.get("eventId"),
+                 "marketId": sel.get("marketId"),
+                 "specifier": sel.get("specifier") or "",
+                 "outcomeId": sel.get("outcomeId")}
+                for sel in payload["selections"]]
             n = len(payload["selections"])
             return (200, {"bizCode": 10000,
                           "data": {"shareCode": "TEST01",

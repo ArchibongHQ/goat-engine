@@ -14,9 +14,11 @@ aimode_shard<N>_evidence.json in the run folder are merged by exact
 query when no evidence map is supplied.
 
 Outputs: aimode_enrichment_dispatch.json naming shards, pacing and
-stop reasons; aimode_enrichment_census.json with queried, answered,
-accepted, joined, consumed, rejected, pending and
-unavailable counts. Exit 0 only when the analysis gate is ready,
+stop reasons; aimode_enrichment_census.json in the bound shape
+the booking gate reads: board date, generation, fixture ids,
+enrichment run completion, disjoint partition buckets summing
+to queried, named gaps and reader-stamped proof. Exit 0 only
+when the analysis gate is ready,
 2 while dispatch or ingest is pending with tasks named, 3 when a
 live lease is held by another agent, 4 when an empty pack has no
 producer provenance proving empty, named in the census with no
@@ -559,25 +561,110 @@ def _coverage_record(census, pack=None, tasks=None):
     return 0, None, empty_provenance
 
 
-def _census_view(census, refused, pack=None, tasks=None):
-    """Flatten owner census into the enrichment census states."""
-    funnel = census.get("funnel") or {}
-    by_state = census.get("by_state") or {}
+def _census_view(census, refused, pack=None, tasks=None,
+                 run_completed=False):
+    """Flatten owner census into the bound enrichment census.
+
+    Bound shape for the booking and delivery gate (Peter
+    29 Dec 2026 proceed-with-gaps): board date, generation and
+    every acquired fixture id bind the census, the partition
+    buckets accepted, unavailable, quarantined, pending,
+    expired and rejected are disjoint current states summing
+    to queried, and every gap bucket is named so it prints
+    Not publicly available at weight zero. Funnel milestones
+    ride separately under funnel and never inflate the
+    partition: a task answered but not yet accepted is
+    quarantined, refused unknown queries are named apart
+    because they were never in the queried universe, and
+    reader-stamped counts only consumed tasks carrying
+    accepted and joined milestones. run_completed is true
+    only for a claimed owner pass that reached census write;
+    duplicate, malformed and empty-pack refusals stay false
+    so the booking gate refuses them by name.
+    """
+    funnel = census.get("funnel")
+    if not isinstance(funnel, dict):
+        funnel = {}
+    by_state = census.get("by_state")
+    if not isinstance(by_state, dict):
+        by_state = {}
     fixture_count, coverage, empty_provenance = _coverage_record(
         census, pack=pack, tasks=tasks)
+
+    def state_count(name):
+        value = by_state.get(name, 0)
+        return value if _is_bounded_count(value) else 0
+
+    queried = census.get("total", 0)
+    if not _is_bounded_count(queried):
+        queried = 0
+    # Disjoint current-state partition of the queried universe.
+    accepted = (state_count("accepted") + state_count("joined")
+                + state_count("consumed"))
+    quarantined = state_count("answered")
+    pending = state_count("pending") + state_count("claimed")
+    unavailable = state_count("unavailable_named")
+    expired = state_count("expired")
+    partition = (accepted + unavailable + quarantined + pending
+                 + expired)
+    named_gap_count = queried - accepted
+    gaps_named = bool(run_completed and partition == queried
+                      and named_gap_count >= 0)
+    if not gaps_named:
+        named_gap_count = 0
+    fixture_event_ids = []
+    if isinstance(coverage, dict):
+        ids = coverage.get("event_ids")
+        if isinstance(ids, list):
+            fixture_event_ids = [value for value in ids
+                                 if isinstance(value, str)
+                                 and value.strip()]
+    if not fixture_event_ids and tasks:
+        fixture_event_ids = sorted({
+            str(task.get("event_id")) for task in tasks
+            if isinstance(task, dict) and task.get("event_id")})
+    reader_stamped = 0
+    for task in tasks or []:
+        if not isinstance(task, dict) \
+                or task.get("state") != "consumed":
+            continue
+        milestones = task.get("milestones")
+        seen = {row for row in milestones
+                if isinstance(row, str)} \
+            if isinstance(milestones, (list, tuple)) else set()
+        if {"accepted", "joined"} <= seen:
+            reader_stamped += 1
     return {
         "board_date": census.get("board_date"),
         "generation_id": census.get("generation_id"),
-        "queried": census.get("total", 0),
-        "answered": funnel.get("answered", 0),
-        "accepted": funnel.get("accepted", 0),
-        "joined": funnel.get("joined", 0),
-        "consumed": funnel.get("consumed", 0),
-        "rejected": len(refused or []),
-        "pending": by_state.get("pending", 0)
-        + by_state.get("claimed", 0),
-        "unavailable": by_state.get("unavailable_named", 0),
-        "expired": by_state.get("expired", 0),
+        "fixture_event_ids": fixture_event_ids,
+        "enrichment_run_completed": bool(run_completed),
+        "gaps_named": gaps_named,
+        "named_gap_count": named_gap_count,
+        "bound_shape": "booking-census-v1",
+        "queried": queried,
+        "bundle_universe_fields": queried,
+        # States that required verbatim evidence, derived from
+        # current state; funnel milestones stay under funnel.
+        "answered": (quarantined + accepted + unavailable),
+        "accepted": accepted,
+        "joined": state_count("joined")
+        + state_count("consumed"),
+        "consumed": state_count("consumed"),
+        "reader_stamped": reader_stamped,
+        "reader_consumed": reader_stamped,
+        "quarantined": quarantined,
+        "rejected": 0,
+        "refused_unknown_queries": len(refused or []),
+        "pending": pending,
+        # Hard-gate incomplete definition, kept apart from the
+        # partition pending bucket so neither double counts.
+        "pending_incomplete": pending + quarantined + accepted
+        - state_count("consumed"),
+        "by_state": dict(by_state),
+        "funnel": dict(funnel),
+        "unavailable": unavailable,
+        "expired": expired,
         "by_field": census.get("by_field") or {},
         "owner": census.get("owner"),
         "lease_expires_at": census.get("lease_expires_at"),
@@ -1655,15 +1742,28 @@ def hard_gate(run_dir, expected_board_date=None,
                 if t.get("state") == "unavailable_named"),
             "expired": sum(1 for t in tasks
                            if t.get("state") == "expired"),
-            # Mirror census writer: pending plus claimed
-            # only. Answered, accepted and joined are named
-            # gaps, never census mismatch blockers.
+            # Mirror census writer: pending is pending plus
+            # claimed only; pending_incomplete adds answered,
+            # accepted and joined. Older census records without
+            # pending_incomplete recorded incomplete as pending.
             "pending": sum(
                 1 for t in tasks
                 if t.get("state") in ("pending", "claimed")),
+            "pending_incomplete": sum(
+                1 for t in tasks
+                if t.get("state") in ("pending", "claimed",
+                                      "answered", "accepted",
+                                      "joined")),
         }
         for key, expected in sorted(counts.items()):
             recorded = census.get(key)
+            if key == "pending_incomplete" \
+                    and "pending_incomplete" not in census:
+                # Older census records never recorded the
+                # incomplete bucket; pending above still binds,
+                # and answered or accepted work stays a named
+                # gap, never a census mismatch blocker.
+                continue
             if recorded != expected:
                 blockers.append(
                     "census_mismatch: %s recorded %s owner "
@@ -1828,9 +1928,24 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
     census_input = dict(result["census"])
     census_input["bundle_problems"] = bundle_problems
     census_input["bundle_problems_by_event"] = by_event_problems
-    census = _census_view(census_input,
-                          result.get("refused_unknown_queries"),
-                          pack=pack)
+    # Saved job tasks prove reader-stamped consumption per task;
+    # an unreadable job leaves reader counts at zero, never
+    # inferred from funnel totals.
+    job_tasks = None
+    job_path = os.path.join(run_dir, JOB_NAME)
+    if os.path.exists(job_path):
+        try:
+            with open(job_path, encoding="utf-8") as handle:
+                record = json.load(handle)
+            if isinstance(record, dict) and isinstance(
+                    record.get("tasks"), list):
+                job_tasks = record["tasks"]
+        except (OSError, ValueError):
+            job_tasks = None
+    census = _census_view(
+        census_input, result.get("refused_unknown_queries"),
+        pack=pack, tasks=job_tasks,
+        run_completed=result.get("claimed") is True)
     if result.get("claimed") or result["exit_code"] != 3:
         _write_json(os.path.join(run_dir, CENSUS_NAME), census)
     dispatch_ready = False
