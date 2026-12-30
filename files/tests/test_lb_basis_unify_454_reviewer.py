@@ -40,18 +40,18 @@ class TestReviewerLbEdges(unittest.TestCase):
                                places=4)
 
     def test_exact_floor_boundary_v2_admitted(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. At the exact
-        # floor the leg is admitted with no penalty and no
-        # below-floor stamp. One ten-thousandth below it the
-        # leg is still admitted, now stamped below_clean_floor
-        # with a ranking penalty and a cautious value margin below label.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. At the exact floor the leg is
+        # admitted clean with no penalty. One ten-thousandth
+        # below it the leg routes to Lottery only, stamped
+        # below_clean_floor with a ranking penalty.
         leg = _leg(lb_ev=lp.CLEAN_LB_FLOOR, lb_basis=lp.LB_BASIS)
         self.assertTrue(lp.clean_lb_ok("top_5", leg))
         self.assertFalse(lp.below_clean_floor(leg))
         self.assertEqual(lp.clean_floor_penalty_pts(leg), 0.0)
         leg["lb_ev"] = lp.CLEAN_LB_FLOOR - 0.0001
-        self.assertTrue(lp.clean_lb_ok("top_5", leg))
+        self.assertFalse(lp.clean_lb_ok("top_5", leg))
+        self.assertTrue(lp.clean_lb_ok("lottery_ticket", leg))
         self.assertTrue(lp.below_clean_floor(leg))
         self.assertGreater(lp.clean_floor_penalty_pts(leg), 0)
         self.assertIn("cautious value margin below",

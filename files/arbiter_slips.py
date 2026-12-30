@@ -189,9 +189,11 @@ def _clean_floor_penalty(pick, cfg=None):
         value = cfg.get("clean_floor_lower_bound_ev")
         if isinstance(value, (int, float)):
             floor = float(value)
-    ev = pick.get("lower_bound_ev")
-    if ev is None:
-        ev = pick.get("lb_ev")
+    # Push-corrected lb_ev on its recorded basis, one
+    # definition in leg_parity. Point EV never stands in:
+    # a missing lower bound fails closed at 25 points.
+    import leg_parity
+    ev = leg_parity.push_corrected_lb_ev(pick)
     if ev is None:
         return 25.0
     return min(50.0, max(0.0, (floor - float(ev)) * 100.0))
@@ -208,6 +210,8 @@ def _stamp_clean_floor(leg, cfg=None):
     penalty = _clean_floor_penalty(leg, cfg)
     leg["below_clean_floor"] = penalty > 0
     leg["clean_floor_penalty_pts"] = round(penalty, 4)
+    import leg_parity
+    leg_parity.stamp_signed_final_lottery_only(leg)
     return leg
 
 
@@ -300,6 +304,14 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
                               (int, float)):
                     probe["implied_prob"] = round(
                         float(leg["implied_prob"]) * 100.0, 4)
+                # The probe must carry lower bound ev for the
+                # 29 Dec 2026 clean floor; without it every
+                # clean leg read missing and refused.
+                for _key in ("lb_ev", "lower_bound_ev",
+                             "lb_basis", "p_push", "p_push_pct",
+                             "p_draw"):
+                    if leg.get(_key) is not None:
+                        probe[_key] = leg[_key]
                 return _parity.slip_admission_ok(category, probe)
         best40_rows = best40_builder.build_best40(
             engine_legs, final_picks, admit=admit)

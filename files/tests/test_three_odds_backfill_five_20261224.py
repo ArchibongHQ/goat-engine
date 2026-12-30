@@ -87,7 +87,7 @@ def drifted_four():
     bound = [1.28, 1.35, 1.44, 1.188]
     legs = [leg(f"e{i}", odds, p_model_pct=p)
             for i, (odds, p) in enumerate(
-                zip(analysed, [85.8, 75.9, 76.0, 73.7]))]
+                zip(analysed, [85.8, 75.9, 76.0, 88.0]))]  # e3 chance keeps bound lb_ev above the 29 Dec clean floor
     current = [(row, sel(row, odds))
                for row, odds in zip(legs, bound)]
     return current

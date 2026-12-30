@@ -121,13 +121,17 @@ class TestCategoryAliasesAtGate(unittest.TestCase):
             self.assertEqual(removed[0][1], "lottery_fence", cat)
 
     def test_gate_overnight_alias_matches_admission(self):
-        # Admission exempts the Overnight record under its alias
-        # names; the gate must not then remove the same leg as
-        # quarantined. One definition, both places.
+        # Test-change-reason: Peter 29 Dec 2026. Fresh
+        # Overnight is a clean category; only the already
+        # booked record is exempt. Admission refuses this
+        # below-floor leg under both alias names and the gate
+        # removes it the same way. One definition, both places.
         for cat in ("Overnight", "overnight_part1"):
+            self.assertFalse(parity.slip_admission_ok(cat, CS()))
             kept, removed, _r = slip_gate.enforce_post_backfill(
                 cat, [(CS(), sel(CS()))], 1, CFG)
-            self.assertEqual(len(kept), 1, (cat, removed))
+            self.assertEqual(kept, [], cat)
+            self.assertEqual(removed[0][1], "negative_lb_ev", cat)
 
 
 class TestOvernightScope(unittest.TestCase):
@@ -189,31 +193,23 @@ class TestRefillPaths(unittest.TestCase):
 
 class TestBoundPriceJudgement(unittest.TestCase):
     def test_validate_flags_clean_leg_shortened_past_floor(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. Bound 1.60 on
-        # analysed 2.00 is 20 percent drift, inside the drift
-        # fence, and the repriced lb_ev breaks the former clean
-        # floor. Validate no longer fails the slip for that:
-        # the leg is retained, the gate record labels it with
-        # the literal words cautious value margin below at the bound price,
-        # and enforce stamps below_clean_floor with its ranking
-        # penalty. The Lottery sanity fence is unchanged and
-        # is judged by the neighbouring tests.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Bound 1.60 on analysed 2.00 reprices
+        # lb_ev below the clean floor, so validate flags the
+        # clean slip and enforce removes the leg by the named
+        # floor reason; it routes to Lottery only.
         v = leg(odds=2.00, lb_ev=-0.20)
         record = slip_gate.validate_post_backfill(
             "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
-        self.assertTrue(record["ok"], record)
-        self.assertEqual(record["violations"], [])
-        self.assertIn("cautious value margin below", record["lottery_label"])
+        self.assertFalse(record["ok"], record)
+        self.assertTrue(any("clean gate" in x
+                            for x in record["violations"]),
+                        record["violations"])
         kept, removed, gate = slip_gate.enforce_post_backfill(
             "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
-        self.assertEqual(len(kept), 1)
-        self.assertEqual(removed, [])
-        self.assertTrue(gate["ok"], gate)
-        self.assertIn("cautious value margin below", gate["lottery_label"])
-        shipped = kept[0][0]
-        self.assertTrue(shipped["below_clean_floor"])
-        self.assertGreater(shipped["clean_floor_penalty_pts"], 0)
+        self.assertEqual(kept, [])
+        self.assertEqual([r for _l, r in removed],
+                         ["negative_lb_ev"])
 
     def test_audit_judges_lottery_at_bound_odds(self):
         # Analysed 1.80 passes the fence; bound 2.60 does not.

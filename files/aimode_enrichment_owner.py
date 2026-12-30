@@ -203,6 +203,147 @@ def _write_json(path, payload):
         raise
 
 
+def board_manifest_generation(run_dir):
+    """Provisional board generation from the manifest, or None.
+
+    The board manifest is the one identity enrichment, analysis
+    and booking share. A caller inventing its own generation
+    wedges the gate, because manifest, caller and census must
+    all agree, so the owner entry adopts this value by default
+    and refuses a mismatched caller value before dispatch.
+    """
+    path = os.path.join(run_dir, "board_generation.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    value = doc.get("generation_id")
+    return value if isinstance(value, str) and value.strip() \
+        and value == value.strip() else None
+
+
+def rebind_to_board_generation(run_dir, board_date, now=None):
+    """Align a coherent enrichment set to the board generation.
+
+    Inputs: run folder and board date. The pack producer record,
+    owner job, bundle evidence shards, census and dispatch must
+    all carry one previous generation, the board manifest must
+    still be provisional for this date, no codes or booking may
+    exist, and no live lease may hold the job. Outputs: those
+    records restamped to the manifest generation, each naming
+    the previous generation as provenance, plus a rebind record.
+    Failure: any third generation or guard above raises
+    ValueError before any file is written, so a refusal leaves
+    the folder untouched. This producer replaces hand editing
+    identity fields when an acquisition agent invented its own
+    generation instead of adopting the board manifest identity.
+    """
+    now = time.time() if now is None else now
+    manifest_path = os.path.join(run_dir, "board_generation.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            "board generation manifest unreadable: %s" % error)
+    board_gen = board_manifest_generation(run_dir)
+    if not board_gen or manifest.get("run_date") != board_date:
+        raise ValueError(
+            "board generation manifest does not name board date "
+            "%s" % board_date)
+    if manifest.get("state") != "provisional":
+        raise ValueError(
+            "board generation already %s; refusing to rebind "
+            "enrichment into a promoted board"
+            % manifest.get("state"))
+    for name in ("codes.json", "booking_%s.json" % board_date,
+                 "booking_%s_journal.json" % board_date):
+        if os.path.exists(os.path.join(run_dir, name)):
+            raise ValueError(
+                "%s exists; refusing generation rebind after "
+                "booking" % name)
+    if _live_lease(run_dir, DETERMINISTIC_AGENT, now) is not None:
+        raise ValueError(
+            "live enrichment lease holds the job; refusing "
+            "generation rebind under another owner")
+    # Validate the whole set before writing any record, so a
+    # third generation cannot leave a half-rebound folder.
+    targets = []
+    pack_path = os.path.join(run_dir, "aimode_cloud_query_pack.json")
+    names = [JOB_NAME, CENSUS_NAME, DISPATCH_NAME]
+    names += sorted(
+        os.path.basename(path) for path in glob.glob(
+            os.path.join(run_dir, "aimode_bundle_evidence_shard*.json")))
+    previous = None
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+        if not isinstance(doc, dict):
+            raise ValueError("%s is not a record" % name)
+        gen = doc.get("generation_id")
+        if gen == board_gen:
+            continue
+        if not gen or (previous is not None and gen != previous):
+            raise ValueError(
+                "%s carries generation %r, not the one previous "
+                "generation %r; refusing rebind"
+                % (name, gen, previous))
+        if doc.get("board_date") not in (None, board_date):
+            raise ValueError(
+                "%s board date %r does not match %s"
+                % (name, doc.get("board_date"), board_date))
+        previous = gen
+        targets.append((name, path, doc))
+    if os.path.exists(pack_path):
+        with open(pack_path, encoding="utf-8") as handle:
+            pack = json.load(handle)
+        producer = pack.get("producer") if isinstance(
+            pack, dict) else None
+        gen = producer.get("generation") if isinstance(
+            producer, dict) else None
+        if gen != board_gen:
+            if not gen or (previous is not None
+                           and gen != previous):
+                raise ValueError(
+                    "pack producer generation %r is not the one "
+                    "previous generation %r; refusing rebind"
+                    % (gen, previous))
+            previous = gen
+            targets.append(
+                ("aimode_cloud_query_pack.json", pack_path, pack))
+    if previous is None:
+        return {"generation_id": board_gen,
+                "previous_generation_id": board_gen,
+                "rebound": []}
+    rebound = []
+    for name, path, doc in targets:
+        if name == "aimode_cloud_query_pack.json":
+            doc["producer"]["generation"] = board_gen
+            doc["producer"]["previous_generation_id"] = previous
+        else:
+            doc["generation_id"] = board_gen
+            doc["previous_generation_id"] = previous
+        doc["generation_rebind"] = (
+            "acquisition generation rebound to the provisional "
+            "board generation manifest by producer; evidence "
+            "unchanged")
+        _write_json(path, doc)
+        rebound.append(name)
+    record = {"board_date": board_date,
+              "generation_id": board_gen,
+              "previous_generation_id": previous,
+              "rebound": rebound, "rebound_at": now}
+    _write_json(os.path.join(
+        run_dir, "aimode_generation_rebind.json"), record)
+    return record
+
+
 def build_dispatch(tasks, board_date, generation_id, agent_id,
                    shard_count=4, pace_seconds=DEFAULT_PACE_SECONDS):
     """Build the uncapped cloud shard dispatch manifest.
@@ -2008,6 +2149,12 @@ def main(argv=None):
     parser.add_argument("--now", type=float)
     parser.add_argument("--shards", type=int, default=4)
     parser.add_argument(
+        "--rebind-to-board-generation", action="store_true",
+        help="producer rebind of a coherent enrichment set to "
+             "the provisional board generation manifest, with "
+             "previous generation provenance; no dispatch, "
+             "booking or delivery")
+    parser.add_argument(
         "--gate-only", action="store_true",
         help="hard gate check only: exit 0 ready, exit 2 "
              "blocked with every blocker named, writes nothing")
@@ -2029,6 +2176,36 @@ def main(argv=None):
                   "analysis and board: %s"
                   % "; ".join(gate["blockers"][:20]))
         return gate["exit_code"]
+    if args.rebind_to_board_generation:
+        if not args.date:
+            parser.error("--date is required with "
+                         "--rebind-to-board-generation")
+        try:
+            record = rebind_to_board_generation(
+                args.run_dir, args.date, now=args.now)
+        except ValueError as error:
+            print("generation rebind refused: %s" % error)
+            return 2
+        print("generation rebound previous=%s board=%s files=%d"
+              % (record["previous_generation_id"],
+                 record["generation_id"],
+                 len(record["rebound"])))
+        return 0
+    # The board manifest identity is the default generation.
+    # A caller naming another generation is refused before any
+    # dispatch, because that set can never pass the gate; the
+    # rebind producer above is the named repair for a set an
+    # acquisition agent already stamped with its own value.
+    manifest_gen = board_manifest_generation(args.run_dir)
+    if not args.generation:
+        args.generation = manifest_gen
+    elif manifest_gen and args.generation != manifest_gen:
+        print("enrichment owner exit=2 caller generation %s "
+              "does not match board generation %s; adopt the "
+              "manifest generation or run "
+              "--rebind-to-board-generation"
+              % (args.generation, manifest_gen))
+        return 2
     for flag in ("date", "generation", "pack"):
         if not getattr(args, flag):
             parser.error("--%s is required without --gate-only"

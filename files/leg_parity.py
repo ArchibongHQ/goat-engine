@@ -892,6 +892,12 @@ def push_corrected_lb_ev(leg):
     44 of 125 selections, the push-corrected floor admits 78."""
     lb_ev = _num((leg or {}).get("lb_ev"))
     if lb_ev is None:
+        # Engine legs persist the same value as lower_bound_ev.
+        # Reading only lb_ev made every generic Best 40 leg read
+        # missing and refuse clean admission under the 29 Dec
+        # 2026 floor, however sound its recorded value.
+        lb_ev = _num((leg or {}).get("lower_bound_ev"))
+    if lb_ev is None:
         return None
     if (leg or {}).get("lb_basis") == LB_BASIS:
         return lb_ev  # push already in the stamp (issue 454)
@@ -901,17 +907,20 @@ def push_corrected_lb_ev(leg):
 
 def below_clean_floor(leg):
     """True when push-corrected lb_ev is below minus 21.8 percent
-    or missing. Information for ranking and labelling only."""
+    or missing. Clean categories refuse such a leg; Lottery and
+    the already-booked Overnight record keep it labelled and
+    penalty-ranked (Peter, 29 Dec 2026)."""
     lb_pc = push_corrected_lb_ev(leg)
     return lb_pc is None or lb_pc < CLEAN_LB_FLOOR
 
 
 def clean_floor_penalty_pts(leg):
-    """Ranking penalty points for a leg below the former floor.
+    """Ranking penalty points for a leg below the clean floor.
 
-    Peter authorised discarding the clean floor as a fence on
-    24 Dec 2026. The penalty is one point for each percentage
-    point of lower-bound expected value below minus 21.8
+    The penalty ranks Lottery and already-booked Overnight legs,
+    the only slips that may carry a below-floor leg. It is one
+    point for each percentage point of lower-bound expected
+    value below minus 21.8
     percent, capped at fifty points. A missing lower-bound
     value carries a fixed twenty five points, because the leg
     is unproven on this measure but proof fences elsewhere
@@ -924,15 +933,108 @@ def clean_floor_penalty_pts(leg):
     return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
 
 
-def clean_lb_ok(category, leg):
-    """Always True since Peter discarded the clean floor as a
-    fence on 24 Dec 2026. Below minus 21.8 percent is a ranking
-    penalty and a printed label through below_clean_floor and
-    clean_floor_penalty_pts. The Lottery sanity fence, the
-    NOT_SUPPORTED bar, thin data, coherence and the direction
-    bans are separate fences and still bind in
-    slip_admission_ok."""
+def signed_final_lottery_only(leg, verdict=None):
+    """True for an exact Arbiter signed final below the clean
+    floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below
+    clean floor goes Lottery only, labelled". Such a final
+    reaches the Lottery ticket as itself even when it fails
+    the ordinary Lottery fence on odds band, confidence,
+    Lottery lower-bound floor or thin data. It never sits on
+    a clean slip and is never dropped for those fence values.
+    Identity is the exact signed leg definition, so a copied
+    stamp on a different market, outcome or line gains
+    nothing. Banned direction, kickoff, market gone,
+    coherence, audit and contract fences still refuse by
+    their own names in their own homes."""
+    if not exact_signed_leg(leg, verdict):
+        return False
+    if (leg or {}).get("signed_final_lottery_only") is True:
+        stamped = (leg or {}).get(
+            "signed_final_lottery_only_identity")
+        if not isinstance(stamped, (list, tuple)) or \
+                tuple(stamped) != signed_leg_identity(leg):
+            return False
+    if below_clean_floor(leg):
+        return True
+    # Bound-price reprice must not switch the exception off:
+    # favourable drift raising lb_ev above the floor at
+    # booking still books the signed final on Lottery,
+    # labelled. The stamp binds the analysed lb_ev that was
+    # below the floor; exact identity above stops a copied
+    # stamp on another leg switching it on.
+    analysed = _num((leg or {}).get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    stamped_identity = (leg or {}).get(
+        "signed_final_lottery_only_identity")
+    # The stamp is atomic: analysed push-corrected lb_ev,
+    # its basis and push snapshot, and the exact signed
+    # identity travel together. A copied stamp on another
+    # identity, or a legacy stamp with no identity, fails
+    # closed on the drift path.
+    return bool((leg or {}).get("signed_final_lottery_only")
+                is True and analysed is not None
+                and analysed < CLEAN_LB_FLOOR
+                and isinstance(stamped_identity, (list, tuple))
+                and tuple(stamped_identity)
+                == signed_leg_identity(leg))
+
+
+def stamp_signed_final_lottery_only(leg, verdict=None):
+    """Stamp the Lottery-only label fields on a signed final
+    below the clean floor. Returns True when stamped."""
+    if not isinstance(leg, dict):
+        return False
+    if not signed_final_lottery_only(leg, verdict):
+        # Legacy stamp repair: a pre-identity stamp on an
+        # exact signed final currently below floor may be
+        # rebound to this identity. Drift path stays closed.
+        if not (leg.get("signed_final_lottery_only") is True
+                and exact_signed_leg(leg, verdict)
+                and below_clean_floor(leg)):
+            return False
+    # Point EV is never lb_ev: analysed stays None when the
+    # lower bound is missing, so the drift path fails closed
+    # while the Lottery-only label still prints.
+    identity = list(signed_leg_identity(leg))
+    prior = _num(leg.get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    if leg.get("signed_final_lottery_only") is True and \
+            leg.get("signed_final_lottery_only_identity") == \
+            identity and prior is not None:
+        # Restamp after favourable drift preserves the
+        # analysed snapshot; overwriting it would switch
+        # the Lottery exception off on its own label refresh.
+        leg["below_clean_floor"] = True
+        leg["clean_floor_penalty_pts"] = \
+            clean_floor_penalty_pts(leg)
+        return True
+    analysed = push_corrected_lb_ev(leg)
+    leg["signed_final_lottery_only"] = True
+    leg["signed_final_lottery_only_analysed_lb_ev"] = analysed
+    leg["signed_final_lottery_only_identity"] = identity
+    leg["signed_final_lottery_only_lb_basis"] = leg.get(
+        "lb_basis")
+    leg["signed_final_lottery_only_p_push"] = _push_frac(leg)
+    leg["below_clean_floor"] = True
+    leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
     return True
+
+
+def clean_lb_ok(category, leg):
+    """True when a leg may sit on this category under the clean
+    floor (Peter, 29 Dec 2026): clean slips admit lower-bound
+    expected value down to minus 21.8 percent inclusive; below
+    that, or with the value missing, the leg routes to Lottery
+    only, subject to the Lottery fence. The already-booked
+    Overnight record keeps its label-only exception because it
+    cannot be unbooked. Label and penalty still print through
+    below_clean_floor and clean_floor_penalty_pts wherever a
+    below-floor leg lawfully ships."""
+    if overnight_record_exempt(category, leg):
+        return True
+    if _cat(category) in LOTTERY_CATEGORIES:
+        return True
+    return not below_clean_floor(leg)
 
 
 LOTTERY_ODDS_MIN = 1.10
@@ -984,13 +1086,19 @@ def story_aligned(leg):
             str(sp.get("outcome") or "").strip().lower()
 
 
-def lottery_fence(leg, odds=None):
+def lottery_fence(leg, odds=None, verdict=None):
     """(ok, reasons) for the Lottery sanity fence at one price.
 
     odds defaults to the leg's analysed odds; at booking the
     bound price is judged, with lb_ev already repriced at that
     price by the caller. Missing odds, confidence, story or
-    lb_ev fails closed: the fence admits only proven legs."""
+    lb_ev fails closed: the fence admits only proven legs.
+    One exception, Peter 30 Dec 2026: an exact Arbiter signed
+    final below the clean floor goes Lottery only, labelled,
+    so this fence never drops it for odds band, confidence,
+    Lottery lower-bound floor or thin data."""
+    if signed_final_lottery_only(leg, verdict):
+        return True, []
     reasons = []
     price = _num(odds) if odds is not None else _num(
         (leg or {}).get("odds"))
@@ -1145,10 +1253,10 @@ def slip_admission_ok(category, leg, odds=None):
         return False
     if _cat(category) in LOTTERY_CATEGORIES:
         return lottery_fence(leg, odds=odds)[0]
-    # Peter, 24 Dec 2026: the clean floor is ranking penalty
-    # and label information, never an admission fence, on fresh
-    # Overnight and every other category alike.
-    return True
+    # Peter, 29 Dec 2026: below minus 21.8 percent routes to
+    # Lottery only. Fresh Overnight is a clean category here;
+    # only the already-booked record above is exempt.
+    return clean_lb_ok(category, leg)
 
 
 def admission_reasons(category, leg, odds=None):
@@ -1162,8 +1270,10 @@ def admission_reasons(category, leg, odds=None):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
         reasons.extend(lottery_fence(leg, odds=odds)[1])
-    # Below the former clean floor is labelled and penalty
-    # ranked, never an admission reason (Peter, 24 Dec 2026).
+    elif not clean_lb_ok(category, leg):
+        # Named so drop records say where the leg may go instead
+        # of silently vanishing from the clean pool.
+        reasons.append("below_clean_floor_lottery_only")
     return reasons
 
 
@@ -1241,6 +1351,9 @@ def bound_admission_reason(category, leg, bound_odds):
         return None
     if slip_admission_ok(category, probe, odds=analysed):
         return None
+    if "below_clean_floor_lottery_only" in admission_reasons(
+            category, probe, odds=analysed):
+        return "below_clean_floor_lottery_only"
     return "slip_admission_bound"
 
 
@@ -1447,8 +1560,10 @@ def apply_clean_lb_filter(category, legs):
     the clean floor stay under the face label. The already-booked
     Overnight record is untouched."""
     legs = list(legs or [])
-    if _cat(category) == "overnight":
-        return legs, [], lottery_label(category, legs)
+    # No blanket Overnight pass: slip_admission_ok exempts only
+    # the already-booked record leg by leg, and a fresh Overnight
+    # leg below the floor routes to Lottery only like any clean
+    # category (Peter, 29 Dec 2026).
     kept = [l for l in legs if slip_admission_ok(category, l)]
     removed = [l for l in legs
                if not slip_admission_ok(category, l)]

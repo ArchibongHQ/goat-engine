@@ -70,7 +70,7 @@ Brief contract, one block per cited row:
     (one clearance line per distinct cap stated outside a quote)
 
 Registry validation is strict, lane 803. Exact top level and row
-field sets, the row set D01 to D23 in order, duplicate json keys
+field sets, the row set D01 to D24 in order, duplicate json keys
 refused at load, duplicate identifiers and duplicate quotes named,
 and verbatim_sha256 recomputed from the exact words on exact and
 partial rows. Unknown rows carry null words and a null hash, so a
@@ -152,7 +152,7 @@ DEFAULT_REGISTRY = pathlib.Path(__file__).resolve().parent.parent / "docs" / "di
 UNKNOWN_DECLARATION = "Unknown verbatim. Recorded substance only, not Peter words."
 REGISTRY_SCHEMA = "directive-registry-v1"
 TOP_LEVEL_FIELDS = ("schema", "generated_at_wat", "authority_rule", "rows")
-EXPECTED_ROW_IDS = tuple(f"D{n:02d}" for n in range(1, 24))
+EXPECTED_ROW_IDS = tuple(f"D{n:02d}" for n in range(1, 25))
 # Exact field set, lane 803. A row carrying an invented field, or
 # missing a named one, refuses. verbatim_sha256 binds exact and
 # partial wording to its recomputed hash; unknown rows carry null
@@ -471,7 +471,7 @@ def check_registry(registry: dict) -> list[str]:
         missing = [rid for rid in EXPECTED_ROW_IDS if rid not in ids]
         extra = [rid for rid in ids if rid not in EXPECTED_ROW_IDS]
         failures.append(
-            "registry: row set must read D01 to D23 in order; "
+            "registry: row set must read D01 to D24 in order; "
             f"missing {missing}, extra {extra}")
     known = set(ids)
     by_id = {row.get("id"): row for row in rows}

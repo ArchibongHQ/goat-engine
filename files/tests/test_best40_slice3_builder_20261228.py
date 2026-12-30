@@ -22,7 +22,7 @@ def goat_leg(i, p=0.8, odds=1.5, kickoff="2026-12-28T18:00:00"):
             "outcome": "Over 1.5", "market_id": "m1",
             "booking_identity_fault": None, "odds": odds,
             "probability": p, "implied_prob": max(0.01, p - 0.05),
-            "kickoff": kickoff}
+            "lower_bound_ev": -0.05, "kickoff": kickoff}
 
 
 def oracle_leg(i, p=0.8, odds=1.5, tier=0, family="goals",
@@ -34,7 +34,7 @@ def oracle_leg(i, p=0.8, odds=1.5, tier=0, family="goals",
             "outcome": outcome, "market_id": "m1",
             "booking_identity_fault": None, "odds": odds,
             "probability": p, "implied_prob": max(0.01, p - 0.05),
-            "kickoff": kickoff,
+            "lower_bound_ev": -0.05, "kickoff": kickoff,
             "data_tier": tier, "story_family": family,
             "story_strength": strength, "p_stats": p_stats,
             "delta_p": delta, "rankable": True,
@@ -61,6 +61,7 @@ def final(i, p=0.8, odds=1.5, engine="goat",
             "outcome": "Over 1.5", "odds": odds, "market_id": "m1",
             "booking_identity_fault": None, "probability": p,
             "implied_prob": max(0.01, p - 0.05),
+            "lower_bound_ev": -0.05,
             "kickoff": kickoff, "chosen_engine": engine,
             "slip_score": 50.0, "tags": []}
 

@@ -1163,6 +1163,7 @@
  "statscoverage_missing": [],
  "status": [
   "arbiter_core.py",
+  "board_gate.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",

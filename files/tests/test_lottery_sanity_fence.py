@@ -144,6 +144,94 @@ class TestLotteryFenceUnits(unittest.TestCase):
             self.assertFalse(ok, reason)
             self.assertIn(reason, reasons)
 
+    def test_signed_final_below_clean_floor_lottery_only(self):
+        # Peter, 30 Dec 2026 10:15 WAT: signed final below
+        # clean floor goes Lottery only, labelled. Odds,
+        # confidence and Lottery lb floor all fail here.
+        v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
+        v["arbiter_final"] = True
+        self.assertEqual(parity.lottery_fence(v), (True, []))
+        self.assertTrue(
+            parity.slip_admission_ok("lottery_ticket", v))
+        self.assertFalse(parity.slip_admission_ok("steady_2", v))
+        self.assertIn(
+            "below_clean_floor_lottery_only",
+            parity.admission_reasons("steady_2", v))
+        self.assertTrue(
+            parity.stamp_signed_final_lottery_only(v))
+        self.assertTrue(v["signed_final_lottery_only"])
+        self.assertTrue(v["below_clean_floor"])
+        self.assertGreater(v["clean_floor_penalty_pts"], 0)
+        self.assertIsNone(parity.bound_admission_reason(
+            "lottery_ticket", v, 4.57))
+
+    def test_signed_final_favourable_drift_still_books_lottery(self):
+        # Fresh review block: bound reprice above the floor
+        # must not switch the exception off and drop the
+        # signed final on confidence under 50.
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        self.assertIsNone(parity.bound_admission_reason(
+            "lottery_ticket", v, 2.64))
+        probe = dict(v)
+        parity.ensure_lb_fields(probe, odds=2.64)
+        self.assertEqual(
+            parity.lottery_fence(probe, odds=2.64), (True, []))
+
+    def test_copied_stamp_drift_gains_nothing(self):
+        # Stamp binds exact identity atomically: copying the
+        # whole stamp to another outcome must not switch on
+        # the favourable-drift Lottery exception.
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        copied = dict(v, outcome="Under 2.5")
+        self.assertFalse(
+            parity.signed_final_lottery_only(copied))
+
+    def test_restamp_after_drift_preserves_analysed_lb(self):
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        v["lb_ev"] = -0.10
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        self.assertEqual(
+            v["signed_final_lottery_only_analysed_lb_ev"],
+            -0.2309)
+        self.assertTrue(parity.signed_final_lottery_only(v))
+
+    def test_best40_generic_leg_never_inherits_other_identity_lb(self):
+        engine_leg = {
+            "event_id": "e1", "market": "Over/Under",
+            "specifier": "total=2.5", "outcome": "Under 2.5",
+            "odds": 1.9, "probability": 0.55, "engine": "goat",
+        }
+        verdict = leg(lb_ev=-0.05)
+        out = slip_builder._best40_generic_leg(
+            engine_leg, {"e1": verdict})
+        self.assertNotIn("lb_ev", out)
+        self.assertNotIn("lower_bound_ev", out)
+
+    def test_unsigned_below_clean_floor_keeps_lottery_fence(self):
+        v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
+        ok, reasons = parity.lottery_fence(v)
+        self.assertFalse(ok)
+        self.assertIn("lottery_odds_out_of_band", reasons)
+        self.assertFalse(
+            parity.slip_admission_ok("lottery_ticket", v))
+
+    def test_copied_stamp_other_outcome_gains_nothing(self):
+        verdict = leg(odds=4.57, conf=17.4, implied=16.6,
+                      lb_ev=-0.60)
+        verdict["arbiter_final"] = True
+        copied = dict(verdict, outcome="Under 2.5")
+        ok, _reasons = parity.lottery_fence(
+            copied, verdict=verdict)
+        self.assertFalse(ok)
+        self.assertFalse(parity.signed_final_lottery_only(
+            copied, verdict))
+
     def test_missing_story_is_label_not_fence(self):
         v = leg(aligned=False)
         del v["story_pick"]
@@ -284,9 +372,13 @@ class TestSlipGateEnforce(unittest.TestCase):
                     conf=40.0, implied=30.0, lb_ev=-0.10)
         kept, removed, _r = slip_gate.enforce_post_backfill(
             "steady_2", [(wisla, sel(wisla, odds=1.69))], 1, CFG)
-        # Peter 24 Dec 2026: drifted leg kept, no drift removal.
-        self.assertEqual([l["eventId"] for l, _s in kept], ["wisla"])
-        self.assertNotIn("bind_drift", [r for _l, r in removed])
+        # Peter 29 Dec 2026: drift alone never removes, but the
+        # bound price reprices lb_ev below the clean floor, so
+        # the leg routes to Lottery only and leaves steady_2
+        # by the named floor reason, never bind_drift.
+        self.assertEqual(kept, [])
+        self.assertEqual([r for _l, r in removed],
+                         ["negative_lb_ev"])
 
     def test_gate_validate_flags_fence(self):
         ajax = leg("ajax", "Ajax", "Opponent", odds=65.00,

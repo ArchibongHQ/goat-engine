@@ -11,6 +11,10 @@ import math
 import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+try:
+ import sharp_record as _sharp
+except Exception:  # package-style import fallback
+ from files import sharp_record as _sharp
 
 BANNED = ("correct score","exact score","multiscore","scorecast","wincast","red card",
  "sending off","penalty awarded","exact winning margin","hat trick",
@@ -244,14 +248,19 @@ def normalize(raw):
         agree=(leg["goal_verifier"].get("agreement") or {}).get("agree")
         if agree is False: story_dis=True
     leg["story_disagreement"]=story_dis
-    sharp=leg.get("sharp_market_odds") or leg.get("sharp_odds_list")
-    target=leg.get("sharp_odds") or leg.get("sharp_target_odds")
-    if isinstance(target,(list,tuple)) and not sharp:
-        sharp=list(target); target=leg["bookie_odds"]
-    if isinstance(sharp,(int,float)) and not isinstance(sharp,bool): sharp=[sharp]
-    p,valid,method=devig(target,sharp,leg.get("devig_method"))
+    # Canonical sharp binding only: bare lists / free-text source refuse.
+    _ok,_reason,_norm=_sharp.validate_sharp_record(leg.get("sharp_record"),leg)
+    leg["sharp_reason"]=_reason
+    if _ok:
+        p,valid,method=devig(_norm["target_odds"],_norm["odds_list"],leg.get("devig_method"))
+        leg["sharp_source"]=_norm["source"]
+        leg["sharp_captured_at"]=_norm["captured_at"]
+        leg["sharp_record"]={**leg["sharp_record"],"source":_norm["source"]}
+    else:
+        p,valid,method=None,False,"unavailable"
+        leg["sharp_source"]="Not publicly available"
+        leg["sharp_captured_at"]=None
     leg["devig_prob"]=p; leg["devig_valid"]=valid; leg["devig_method"]=method
-    leg["sharp_source"]=str(leg.get("sharp_source") or "Not publicly available")
     leg["calibrated_ev"]=ev(prob,leg["bookie_odds"])
     leg["fair_odds"]=(1/prob if prob else None)
     leg["coherence_gap"]=(abs(prob-p) if prob is not None and p is not None else None)
@@ -276,7 +285,7 @@ def _global_reject(leg,now,buffer=30):
     if leg["thin_data"]: return "THIN_DATA"
     if leg["audit_status"]=="NOT_SUPPORTED": return "NOT_SUPPORTED"
     if leg["audit_status"] in ("UNVERIFIABLE",""): return "AUDIT_UNVERIFIABLE"
-    if leg.get("sharp_source") in (None,"","Not publicly available"): return "SHARP_SOURCE_MISSING"
+    if leg.get("sharp_source") in (None,"","Not publicly available"): return leg.get("sharp_reason") or "SHARP_SOURCE_MISSING"
     if not leg["devig_valid"]: return "DEVIG_INVALID"
     if leg["calibrated_ev"] is None or leg["calibrated_ev"]<=0: return "NEGATIVE_EV"
     if leg["coherence_gap"] is None or leg["coherence_gap"]>.12: return "COHERENCE_QUARANTINE"
@@ -449,6 +458,8 @@ def rebind_featured(slip,live,now=None):
         if info.get("suspended"): continue
         odds=_f(info.get("odds"))
         if odds is None or odds<=1: continue
+        _ok,_reason=_sharp.revalidate_for_booking(leg.get("sharp_record"),leg)
+        if not _ok: continue
         p=_f(leg.get("model_prob"))
         if p is None or ev(p,odds)<=0: continue
         x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
@@ -489,12 +500,12 @@ def render_featured12_html(board):
         link=str(slip.get("sportybet_link") or "")
         if link.lower().startswith(("http://","https://")):
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
-        out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th></tr></thead><tbody>')
+        out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:
-            out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
+            out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture")),_esc(leg.get("market")),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
-              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev"))))
+              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),_esc(leg.get("sharp_source")),_esc(leg.get("sharp_captured_at"))))
         out.append('</tbody></table></article>')
     rejected=(board or {}).get("rejected_audit_log") or []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))

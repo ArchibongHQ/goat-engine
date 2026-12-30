@@ -33,6 +33,7 @@ the safe shape, and the self-check below is the arbiter.
 import json
 import os
 import re
+import tempfile
 
 BOOKING_CODE_RE = re.compile(r"\b[A-Z0-9]{6}\b")
 # Strings that must never appear in a WITHHELD page (leg data vocabulary).
@@ -116,14 +117,53 @@ def self_check_page(html):
     return problems
 
 
+def validate_withheld_run_dir(run_dir, date):
+    """Return the canonical run folder, or refuse before any write.
+
+    The folder must already exist as a directory. The event file and
+    its temporary sibling must not be symbolic links, so a planted
+    link cannot redirect the write outside the run folder.
+    """
+    if not isinstance(run_dir, (str, os.PathLike)):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    raw = os.fspath(run_dir)
+    if isinstance(raw, bytes) or not raw or "\x00" in raw:
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    resolved = os.path.realpath(raw)
+    if not os.path.isdir(resolved):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    name = "withheld_%s.json" % date
+    for candidate in (os.path.join(resolved, name),
+                      os.path.join(resolved, name + ".tmp")):
+        if os.path.islink(candidate):
+            raise ValueError(
+                "withheld run folder event path must not be a link")
+        if os.path.commonpath([resolved, candidate]) != resolved:
+            raise ValueError(
+                "withheld run folder event path escapes the folder")
+    return resolved
+
+
 def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
                          event_type="WITHHELD"):
     """Write withheld_<date>.json (the watcher's trigger). Atomic write.
     Returns the event path. A WITHHELD without an event is itself a gate
     failure, so the orchestrator calls this before returning exit 1."""
-    from datetime import datetime, timezone
+    from datetime import date as _date, datetime, timezone
+    try:
+        parsed = _date.fromisoformat(str(date))
+    except ValueError:
+        raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
+    if parsed.isoformat() != str(date):
+        raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
+    run_dir = validate_withheld_run_dir(run_dir, date)
     event = {
         "date": date,
+        "run_date": date,
+        "status": "withheld",
         "run_id": run_id,
         "event_type": event_type,
         "failing_checks": list(failing_codes),
@@ -133,10 +173,28 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
         "fix_attempts": [],
     }
     path = os.path.join(run_dir, "withheld_%s.json" % date)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(event, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    # Unique exclusive temp: mkstemp creates a fresh inode with
+    # O_CREAT and O_EXCL, so a planted symlink or hardlink at a
+    # guessed temp name can never be the file written. O_NOFOLLOW
+    # alone stops symlink swap, not hardlink truncation of an
+    # outside inode (lane 4325 finding, 28 December 2026).
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path) or ".",
+        prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        try:
+            os.fchmod(fd, 0o644)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(event, handle, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 

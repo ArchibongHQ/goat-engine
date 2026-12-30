@@ -66,6 +66,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -195,10 +196,28 @@ def sha256_bytes(data):
 
 
 def atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(obj, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    # Unique exclusive temp: mkstemp creates a fresh inode with
+    # O_CREAT and O_EXCL, so a planted symlink or hardlink at a
+    # guessed temp name can never be the file written. O_NOFOLLOW
+    # alone stops symlink swap, not hardlink truncation of an
+    # outside inode (lane 4325 finding, 28 December 2026).
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path) or ".",
+        prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        try:
+            os.fchmod(fd, 0o644)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def new_log(date, run_id, invocation):

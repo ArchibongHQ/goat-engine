@@ -463,6 +463,8 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
         "implied_prob": core.get("fair_probability")
         or _fair_probability(fixture, leg),
         "lower_bound_ev": core.get("lower_bound_ev"),
+        "lb_basis": core.get("lb_basis"),
+        "p_push": core.get("p_push"),
         "slip_score": score,
         "tags": _tags(clean, core, record),
         "kickoff": fixture.get("kickoff"),

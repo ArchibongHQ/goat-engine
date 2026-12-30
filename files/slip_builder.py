@@ -3879,6 +3879,7 @@ def _clean_pool(cat_name, legs, verdicts=None):
             leg["below_clean_floor"] = _parity.below_clean_floor(leg)
             leg["clean_floor_penalty_pts"] = (
                 _parity.clean_floor_penalty_pts(leg))
+            _parity.stamp_signed_final_lottery_only(leg)
             out.append(leg)
     excluded = len(legs) - len(out)
     if excluded:
@@ -9799,8 +9800,25 @@ def _exact_final_leg(verdict):
                 "lb_sd", "lb_shrink_weight", "lb_basis",
                 "lb_rank_score", "claimed_raw_edge_pts",
                 "raw_edge", "value_edge", "ev_value",
-                "ev_printed_pts"):
+                "ev_printed_pts", "p_push", "p_push_pct",
+                "p_draw", "lower_bound_ev"):
         leg.pop(key, None)
+    # The signed final carries its own lower bound ev. Restamp
+    # it instead of leaving the leg missing: under the 29 Dec
+    # 2026 clean floor a missing value refuses every clean
+    # home, so an exact signed final could never ship.
+    _final_lb = plain(final.get("lower_bound_ev"))
+    if _final_lb is None:
+        _final_lb = plain(final.get("lb_ev"))
+    if _final_lb is not None:
+        leg["lb_ev"] = _final_lb
+        leg["lower_bound_ev"] = _final_lb
+        # Basis and push travel atomically with the exact
+        # final value, never from the stale verdict row.
+        for _key in ("lb_basis", "p_push", "p_push_pct",
+                     "p_draw"):
+            if final.get(_key) is not None:
+                leg[_key] = final[_key]
     final_odds = plain(final.get("odds"))
     if final_odds is None or final_odds <= 1.0:
         final_odds = plain(verdict.get("odds"))
@@ -9825,6 +9843,11 @@ def _exact_final_leg(verdict):
             and (leg.get("implied_prob") is None
                  or (leg_implied is not None and leg_implied > 0)):
         _coherence_gate.normalise(leg)
+    # One leg, one lb number: both spellings agree after
+    # any coherence recompute, including a suppressed
+    # claim nulled by normalise. A surviving lower_bound_ev
+    # would resurrect the withdrawn claim downstream.
+    leg["lower_bound_ev"] = leg.get("lb_ev")
     leg["exact_final_probability_restamped"] = {
         "source": "arbiter_final_record",
         "probability_pct": probability_pct,
@@ -9888,6 +9911,10 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                 and _is_exact_signed_leg(leg, verdict))
         exact_leg["exact_final_identity"] = \
             _exact_identity_record(verdict)
+        if _parity is not None:
+            _parity.ensure_lb_fields(exact_leg)
+            _parity.stamp_signed_final_lottery_only(
+                exact_leg, verdict)
         exact_leg["exact_completion"] = {
             "category": name, "action": action}
         info["legs"] = proposed
@@ -10400,6 +10427,41 @@ def _best40_generic_leg(leg, by_event):
             and not isinstance(leg.get("implied_prob"), bool):
         out["implied_prob"] = round(
             float(leg["implied_prob"]) * 100.0, 4)
+    # Lower bound ev carries for the 29 Dec 2026 clean floor:
+    # admission refuses a clean leg whose value is missing, so
+    # dropping it here emptied Best 40 exactly as dropping
+    # implied probability did. Engine legs spell it
+    # lower_bound_ev, verdicts spell it lb_ev; the generic leg
+    # carries both spellings from whichever record holds it.
+    # Atomic lb identity: value, basis and push come from
+    # one source only, and the verdict source counts only
+    # when its exact identity matches this leg. Inheriting
+    # a verdict lb_ev onto a different market or outcome
+    # would judge this leg on another leg's number.
+    _verdict_identity = {
+        "eventId": v.get("eventId", v.get("event_id")),
+        "market": v.get("market", v.get("market_name")),
+        "specifier": v.get("specifier"),
+        "outcome": v.get("outcome", v.get("selection_desc")),
+    }
+    _sources = [leg]
+    if _parity is not None and \
+            _parity.signed_leg_identity(out) == \
+            _parity.signed_leg_identity(_verdict_identity):
+        _sources.append(v)
+    for _src in _sources:
+        _lb = _src.get("lb_ev")
+        if _lb is None:
+            _lb = _src.get("lower_bound_ev")
+        if isinstance(_lb, (int, float)) \
+                and not isinstance(_lb, bool):
+            out["lb_ev"] = float(_lb)
+            out["lower_bound_ev"] = float(_lb)
+            for _key in ("lb_basis", "p_push", "p_push_pct",
+                         "p_draw"):
+                if _src.get(_key) is not None:
+                    out[_key] = _src[_key]
+            break
     if leg.get("market_id"):
         out["market_id"] = str(leg["market_id"])
         out["bookAs"] = {"market_id": str(leg["market_id"]),
@@ -11401,6 +11463,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     _parity.below_clean_floor(_leg))
                 _leg["clean_floor_penalty_pts"] = (
                     _parity.clean_floor_penalty_pts(_leg))
+                _parity.stamp_signed_final_lottery_only(_leg)
             # Bind the label to the reader name the slip face
             # prints, suffix included. Binding the base name
             # failed Halves 10 (6 legs), Singles Basket
@@ -11653,6 +11716,14 @@ LEG_FIELDS = (
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "agreement_strong",
     "chosen_engine",
+    # Signed-final Lottery stamp rides into slips.json or
+    # booking loads the leg without its drift proof.
+    "arbiter_final", "lower_bound_ev",
+    "signed_final_lottery_only",
+    "signed_final_lottery_only_analysed_lb_ev",
+    "signed_final_lottery_only_identity",
+    "signed_final_lottery_only_lb_basis",
+    "signed_final_lottery_only_p_push",
 )
 
 

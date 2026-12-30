@@ -53,7 +53,9 @@ class TestEarlyGating(unittest.TestCase):
         self.assertNotIn("board_gate_early_exempt", v)
 
     def test_main_merge_still_exempts_booked_early_pick(self):
-        v = verdict(confidence=17, odds=6.25)
+        # Booked signal required since 19 Dec 2026: early_pass_done
+        # alone exempted 8 unbooked picks and withheld the board.
+        v = verdict(confidence=17, odds=6.25, early_booked=True)
         rep = bg.apply_board_gate([v])  # default early_exempt=True
         self.assertEqual(v["verdict"], "SELECTION")
         self.assertIn("below_confidence_floor",

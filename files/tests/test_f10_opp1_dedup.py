@@ -636,47 +636,24 @@ class TestReplay(unittest.TestCase):
         self.assertTrue(0 < len(lottery) <= 40)
         self.assertEqual(len({v["eventId"] for v in lottery}),
                          len(lottery))
-        # Test-change-reason: Peter discarded below-half
-        # suppression, the clean floor fence and the overlap
-        # cap on 24 Dec 2026 at 11:22 WAT. Both long slips now
-        # keep their lawful senior legs, book under achieved
-        # leg-count names because each is short of its leg
-        # minimum, and label the legs below the former clean
-        # floor instead of dropping them. Their leg sets
-        # differ, so neither is a duplicate of the other. The
-        # dedup invariant below is pinned on every legged slip
-        # at full strength.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. On this legacy board only twelve
+        # senior legs sit at or above the clean floor, so both
+        # long slips qualify on the same twelve and alias the
+        # earlier identical slips instead of booking twice.
+        # Thin ships short or aliased, never padded.
         long_50 = built["long_50"]
         long_100 = built["long_100"]
-        self.assertEqual(len(long_50["legs"]), 13)
-        self.assertEqual(long_50["display_name"], "Long 50 (13 legs)")
-        self.assertAlmostEqual(long_50["combined_odds"], 78.4944,
-                               places=4)
-        self.assertEqual(len(long_100["legs"]), 17)
-        self.assertEqual(long_100["display_name"],
-                         "Long 100+ (17 legs)")
-        self.assertAlmostEqual(long_100["combined_odds"], 418.2013,
-                               places=4)
-        for slip, below in ((long_50, 9), (long_100, 13)):
-            self.assertIsNone(slip.get("duplicate_of"))
-            self.assertIsNone(slip.get("empty_reason"))
-            self.assertNotIn("suppressed_below_half", slip)
-            self.assertEqual(
-                len({v["eventId"] for v in slip["legs"]}),
-                len(slip["legs"]))
-            self.assertEqual(
-                sum(1 for v in slip["legs"]
-                    if v.get("below_clean_floor")), below)
-            self.assertTrue(any(
-                "%d of %d leg(s) below the former clean floor"
-                % (below, len(slip["legs"])) in note
-                for note in slip["notes"]), slip["notes"])
-            self.assertTrue(any(
-                "no leg was removed for overlap" in note
-                for note in slip["notes"]), slip["notes"])
-        self.assertNotEqual(
-            slip_builder._slip_leg_set(long_50["legs"]),
-            slip_builder._slip_leg_set(long_100["legs"]))
+        self.assertEqual(long_50["legs"], [])
+        self.assertIn(long_50["duplicate_of"],
+                      ("steady_2", "steady_5", "bold_10"))
+        self.assertIn("identical leg set to",
+                      long_50["empty_reason"])
+        self.assertEqual(long_100["legs"], [])
+        self.assertIn(long_100["duplicate_of"],
+                      ("steady_2", "steady_5", "bold_10"))
+        self.assertIn("identical leg set to",
+                      long_100["empty_reason"])
         for name, info in built.items():
             if info.get("legs"):
                 self.assertIsNone(info.get("duplicate_of"), name)

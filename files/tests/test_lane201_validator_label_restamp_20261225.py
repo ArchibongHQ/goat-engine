@@ -282,13 +282,14 @@ class BelowFloorLabelBinding(unittest.TestCase):
                 first["legs"]), first["notes"])
 
     def test_arbiter_and_oracle_shapes_count_unstamped_below(self):
-        # A leg whose lower bound value rides under the other
-        # field name stamps clean in the Arbiter shape, while the
-        # parity recomputation reads the missing field as below
-        # the floor. The label must still print, once.
+        # Test-change-reason: lb_ev identity carry landed
+        # 30 Dec 2026, so lower_bound_ev 0.0 now reads clean
+        # in both shapes. A leg below the floor under the
+        # other field name, unstamped, must still print the
+        # label once in both shapes.
         leg = {"event_id": "sr:match:9", "market": "Over/Under",
                "outcome": "Over 1.5", "odds": 1.50,
-               "lower_bound_ev": 0.0, "below_clean_floor": False}
+               "lower_bound_ev": -0.30, "below_clean_floor": False}
         label = arbiter_slips._below_floor_label(
             "halves_10", [leg], "Halves 10")
         self.assertIsNotNone(label)
