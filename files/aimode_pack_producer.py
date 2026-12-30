@@ -111,9 +111,15 @@ def _default_builder(events, board_date, run_dir):
     module into a gate or test that only checks provenance.
     """
     import google_ai_mode
+    import oracle_xg_plumbing
 
+    # Oracle funnel first: structured table covers teams, bundle
+    # xG only residual. Plumbing only, Oracle tools verbatim.
+    table = oracle_xg_plumbing.load_table(run_dir)
+    if table:
+        oracle_xg_plumbing.apply_table(events, table)
     return google_ai_mode.build_cloud_query_pack(
-        events, board_date, run_dir)
+        events, board_date, run_dir, structured_xg=table or None)
 
 
 def produce_pack(run_dir, board_date, generation, events_path=None,

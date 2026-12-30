@@ -353,6 +353,7 @@
     "aimode_owner_pipeline.py",
     "aimode_owner_caller.py",
     "aimode_pack_producer.py",
+    "oracle_xg_plumbing.py",
     "aimode_evidence_producer.py",
     "aimode_consumed_producer.py",
     "aimode_enrichment_owner.py",

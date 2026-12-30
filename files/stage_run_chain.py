@@ -154,6 +154,7 @@ STAGE_FILES = (
     "aimode_validation.py",
     "aimode_gapfill.py",
     "aimode_xg.py",
+    "oracle_xg_plumbing.py",
     "aimode_consumption_census.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
