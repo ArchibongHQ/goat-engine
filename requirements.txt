@@ -20,5 +20,5 @@
 # - No numpy/pandas/catboost anywhere in the import scan.
 requests==2.34.2
 # Oracle xG funnel (files/oracle_xg) revived 30 Dec 2026
-playwright>=1.40
-pyarrow>=14
+playwright>=1.40,<2
+pyarrow>=14,<25

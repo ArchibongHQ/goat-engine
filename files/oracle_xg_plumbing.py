@@ -5,7 +5,7 @@ build_xg_table, Google AI Mode residual last with Oracle cap parity
 (40 acquire, 60 gapfill), src google_ai low confidence. Bundle xG
 validator path is bypassed for xG only.
 """
-import hashlib, json, math, os, re, subprocess, sys, time, unicodedata
+import hashlib, json, math, os, re, subprocess, sys, tempfile, time, unicodedata
 from pathlib import Path
 TOOLS = Path(__file__).resolve().parent / "oracle_xg"
 ACQUIRE_CAP = 40
@@ -43,7 +43,75 @@ def _env_cap(name, default):
         value = int(str(os.environ.get(name, default)).strip())
     except (TypeError, ValueError):
         return default
-    return value if value >= 0 else default
+    return min(value, default) if value >= 0 else default
+
+
+_ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+              "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "PATHEXT",
+              "COMSPEC", "PLAYWRIGHT_BROWSERS_PATH", "SSL_CERT_FILE",
+              "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+              "https_proxy", "http_proxy", "all_proxy", "HTTPS_PROXY",
+              "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "no_proxy")
+MAX_JSON_BYTES = 64 * 1024 * 1024
+
+
+def _code_staging():
+    """Fresh private dir holding only tools -> verbatim Oracle tree.
+
+    The writable run folder never goes on PYTHONPATH, so planted
+    modules there cannot shadow Oracle imports.
+    """
+    staging = Path(tempfile.mkdtemp(prefix="oracle-xg-code-"))
+    try:
+        (staging / "tools").symlink_to(TOOLS, target_is_directory=True)
+    except OSError:
+        pass
+    return staging
+
+
+def _child_env(staging):
+    """Allowlisted environment for verbatim Oracle subprocesses.
+
+    Unrelated parent secrets never reach network scrapers or
+    Chromium; caps are clamped to Oracle maxima 40 and 60.
+    """
+    env = {k: os.environ[k] for k in _ENV_ALLOW if k in os.environ}
+    env[ACQUIRE_CAP_ENV] = str(_env_cap(ACQUIRE_CAP_ENV, ACQUIRE_CAP))
+    env[GAPFILL_CAP_ENV] = str(_env_cap(GAPFILL_CAP_ENV, GAPFILL_CAP))
+    env[AI_MODE_OWNER_ENV] = xg_ai_mode_owner()
+    env["PYTHONPATH"] = str(staging) + os.pathsep + str(TOOLS)
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
+def _atomic_write_text(path, text):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+
+def _read_json_bounded(path):
+    path = Path(path)
+    if path.stat().st_size > MAX_JSON_BYTES:
+        raise ValueError("json_too_large")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _valid_board_date(board_date):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(board_date or "")):
+        return False
+    try:
+        from datetime import date
+        date.fromisoformat(str(board_date)); return True
+    except ValueError:
+        return False
 
 
 def _chain_lock(run_dir, wait_s=60.0):
@@ -181,8 +249,7 @@ def teams_of(events):
     return out
 def write_teams_file(events, run_dir):
     p = Path(run_dir) / ".tmp" / "xg" / "teams_today.txt"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(teams_of(events)) + "\n", encoding="utf-8")
+    _atomic_write_text(p, "\n".join(teams_of(events)) + "\n")
     return p
 def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                      retries=CHAIN_RETRIES, retry_delay=CHAIN_RETRY_DELAY):
@@ -195,14 +262,12 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
     stderr and exit codes stay truthful (exit 1 is never success).
     """
     run_dir = Path(run_dir); teams = run_dir / ".tmp" / "xg" / "teams_today.txt"
-    link = run_dir / "tools"
-    if not link.exists():
-        try: link.symlink_to(TOOLS, target_is_directory=True)
-        except OSError: pass
-    env = dict(os.environ)
-    env.setdefault(ACQUIRE_CAP_ENV, str(ACQUIRE_CAP))
-    env.setdefault(GAPFILL_CAP_ENV, str(GAPFILL_CAP))
-    env["PYTHONPATH"] = str(run_dir) + os.pathsep + str(TOOLS)
+    if board_date and not _valid_board_date(board_date):
+        return [{"cmd": "run_oracle_chain", "returncode": 2, "exit_code": 2,
+                 "ok": False, "error": "invalid_board_date",
+                 "stderr_tail": "invalid_board_date", "attempts": 0}]
+    staging = _code_staging()
+    env = _child_env(staging)
     acquire_cap = _env_cap(ACQUIRE_CAP_ENV, ACQUIRE_CAP)
     owner = xg_ai_mode_owner()
     cmds = [
@@ -236,8 +301,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                 all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
                 residual = [x for x in all_teams if _key(x) not in covered and _key(_norm(x) or "") not in covered]
                 capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
-                capped.parent.mkdir(parents=True, exist_ok=True)
-                capped.write_text("\n".join(residual[:acquire_cap]) + "\n", encoding="utf-8")
+                _atomic_write_text(capped, "\n".join(residual[:acquire_cap]) + "\n")
                 cmd[cmd.index("--teams-file") + 1] = str(capped)
             name = Path(cmd[1]).name
             attempts = 0
@@ -257,7 +321,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                     results.append({
                         "cmd": name, "returncode": None, "exit_code": None,
                         "ok": False, "error": type(exc).__name__,
-                        "stderr": "%s: %s" % (type(exc).__name__, exc),
+                        "stderr": ("%s: %s" % (type(exc).__name__, exc))[-500:],
                         "stderr_tail": ("%s: %s" % (type(exc).__name__, exc))[-500:],
                         "attempts": attempts})
                     last_result = None
@@ -267,7 +331,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                 stdout = getattr(r, "stdout", "") or ""
                 last_result = {
                     "cmd": name, "returncode": rc, "exit_code": rc,
-                    "ok": rc == 0, "stderr": stderr,
+                    "ok": rc == 0, "stderr": stderr[-500:],
                     "stderr_tail": stderr[-500:],
                     "stdout_tail": stdout[-300:],
                     "attempts": attempts}
@@ -279,11 +343,12 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                 break
             if last_result is None and last_error is not None:
                 pass
+    import shutil as _sh; _sh.rmtree(staging, ignore_errors=True)
     return results
 def load_table(run_dir):
     p = Path(run_dir) / ".tmp" / "xg" / "team_xg_table.json"
     if not p.exists(): return {}
-    try: d = json.loads(p.read_text(encoding="utf-8"))
+    try: d = _read_json_bounded(p)
     except Exception: return {}
     return d if isinstance(d, dict) else {}
 
@@ -297,10 +362,8 @@ def _table_counts(table):
 def _write_table_atomic(path, table):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".guard.tmp")
     data = json.dumps(table, ensure_ascii=False, sort_keys=True)
-    tmp.write_text(data, encoding="utf-8")
-    os.replace(tmp, path)
+    _atomic_write_text(path, data)
 
 
 def guard_cloud_team_xg_table(run_dir, incoming, incoming_path=None):
@@ -323,14 +386,14 @@ def guard_cloud_team_xg_table(run_dir, incoming, incoming_path=None):
     if incoming_path is not None and (isinstance(incoming, (str, os.PathLike))
                                       or incoming is None):
         try:
-            incoming = json.loads(Path(incoming_path).read_text(encoding="utf-8"))
+            incoming = _read_json_bounded(incoming_path)
         except Exception as exc:
             result["reason"] = "refused_unreadable_incoming_table"
             result["detail"] = "%s: %s" % (type(exc).__name__, exc)
             return result
     elif isinstance(incoming, (str, os.PathLike)):
         try:
-            incoming = json.loads(Path(incoming).read_text(encoding="utf-8"))
+            incoming = _read_json_bounded(incoming)
         except Exception as exc:
             result["reason"] = "refused_unreadable_incoming_table"
             result["detail"] = "%s: %s" % (type(exc).__name__, exc)
@@ -371,7 +434,7 @@ def apply_table(events, table):
             row = by_key.get(_key(ev.get(side))) or by_key.get(_key(_norm(ev.get(side)) or "")) or {}
             xgf, xga = row.get("xgf"), row.get("xga")
             if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75):
-                src = row.get("src") or "unknown"
+                src = row.get("src") if isinstance(row.get("src"), str) and row.get("src") else "unknown"
                 cls = xg_provenance.classify_xg(source=src)
                 kind = cls["kind"]
                 measured = bool(cls.get("measured"))
@@ -450,6 +513,9 @@ def fd_needs_fetch(stamp, now_ms):
 def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     """Seed database, stale catch-up fetch, features join. Fail-open named."""
     import shutil, time
+    if not _valid_board_date(board_date):
+        return [{"cmd": "run_football_data", "error": "invalid_board_date",
+                 "returncode": 2}], {}
     run_dir = Path(run_dir); root = run_dir / ".tmp"
     fd = root / "football_data_uk"; fd.mkdir(parents=True, exist_ok=True)
     for n in ("matches.jsonl.gz", "manifest.json", "last_run.json", "team_map.json"):
@@ -464,25 +530,23 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         results.append({"cmd": "fetch_football_data_uk.py", "skipped": "raw_seed_missing_rebuild_would_shrink"})
     elif fd_needs_fetch(stamp, time.time() * 1000):
         try:
+            staging = _code_staging()
             r = runner([sys.executable, str(TOOLS / "fetch_football_data_uk.py"),
                         "--data-root", str(root), "--budget-s", "540"],
-                       cwd=str(run_dir), capture_output=True, text=True, timeout=600)
+                       cwd=str(run_dir), env=_child_env(staging),
+                       capture_output=True, text=True, timeout=600)
             results.append({"cmd": "fetch_football_data_uk.py", "returncode": r.returncode})
         except Exception as exc:
             results.append({"cmd": "fetch_football_data_uk.py", "error": type(exc).__name__})
-    link = run_dir / "tools"
-    if not link.exists():
-        try: link.symlink_to(TOOLS, target_is_directory=True)
-        except OSError: pass
     slate = root / "football_data_slate.json"
     slate_events=[dict(e, leagueId=e.get("leagueId") or e.get("tournament_id")) for e in events]
-    slate.write_text(json.dumps({"events": slate_events}), encoding="utf-8")
+    _atomic_write_text(slate, json.dumps({"events": slate_events}))
     out = fd / f"features_{board_date}.json"
     try:
         r = runner([sys.executable, str(TOOLS / "football_data_features.py"),
                     "--data-root", str(root), "--slate", str(slate),
                     "--as-of", str(board_date), "--out", str(out)],
-                   cwd=str(run_dir), env=dict(os.environ, PYTHONPATH=str(run_dir) + os.pathsep + str(TOOLS)),
+                   cwd=str(run_dir), env=_child_env(_code_staging()),
                    capture_output=True, text=True, timeout=300)
         results.append({"cmd": "football_data_features.py", "returncode": r.returncode,
                         "stdout_tail": (r.stdout or "")[-300:]})
@@ -490,14 +554,15 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         results.append({"cmd": "football_data_features.py", "error": type(exc).__name__})
     payload = {}
     if results and results[-1].get("returncode") == 0:
-        try: payload = json.loads(out.read_text())
+        try: payload = _read_json_bounded(out)
         except Exception: pass
     return results, payload
 
 def apply_football_data(events, payload):
     """Merge fd blocks into events, source football-data preserved."""
     import xg_provenance
-    feats = (payload or {}).get("features") or {}
+    feats = (payload or {}).get("features") if isinstance(payload, dict) else {}
+    if not isinstance(feats, dict): feats = {}
     counts = {"fixtures": len(events or []), "matched": 0, "by_src": {}}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
@@ -507,7 +572,7 @@ def apply_football_data(events, payload):
         ev.setdefault("statscoverage", {})["football_data"] = True
         counts["matched"] += 1; counts["by_src"]["football-data"] = counts["by_src"].get("football-data", 0) + 1
         for side in ("home", "away"):
-            fd_side = block.get("fd_" + side) or {}
+            fd_side = block.get("fd_" + side) if isinstance(block.get("fd_" + side), dict) else {}
             xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
             pair = ev.setdefault("xg", {})
             if side not in pair and isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75:

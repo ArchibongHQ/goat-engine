@@ -362,5 +362,32 @@ class ProvenanceBridgeTests(unittest.TestCase):
         self.assertTrue(feats["xg_measured_pair"])
 
 
+class SecurityPlumbingTests(unittest.TestCase):
+    def test_child_env_allowlist_pythonpath_and_cap_clamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            o.write_teams_file([{"home":"A","away":"B"}], tmp)
+            seen={}
+            old={k:os.environ.get(k) for k in ("SECRET_TEST_TOKEN",o.ACQUIRE_CAP_ENV,o.GAPFILL_CAP_ENV)}
+            os.environ["SECRET_TEST_TOKEN"]="nope"; os.environ[o.ACQUIRE_CAP_ENV]="9999"; os.environ[o.GAPFILL_CAP_ENV]="9999"
+            try:
+                def runner(cmd,**kw):
+                    seen.setdefault("env",dict(kw.get("env") or {})); return FakeProc(0)
+                o.run_oracle_chain(tmp,runner=runner,retries=0,retry_delay=0)
+            finally:
+                for k,v in old.items():
+                    if v is None: os.environ.pop(k,None)
+                    else: os.environ[k]=v
+            self.assertNotIn("SECRET_TEST_TOKEN",seen["env"])
+            self.assertEqual(seen["env"][o.ACQUIRE_CAP_ENV],"40")
+            self.assertEqual(seen["env"][o.GAPFILL_CAP_ENV],"60")
+            self.assertNotIn(str(pathlib.Path(tmp).resolve()),seen["env"]["PYTHONPATH"].split(os.pathsep))
+    def test_board_date_traversal_refused_and_fd_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            results,payload=o.run_football_data([],tmp,"../../evil",runner=lambda *a,**k: FakeProc(0))
+            self.assertEqual(payload,{}); self.assertTrue(any("date" in str(r).lower() for r in results))
+        ev=[{"eventId":"1","home":"A","away":"B"}]
+        c=o.apply_football_data(ev,{"features":{"1":{"fd_home":"bad","fd_away":[]}}})
+        self.assertEqual(c["matched"],1)
+
 if __name__ == "__main__":
     unittest.main()

@@ -344,6 +344,8 @@ def stage_chain(run_dir, files_dir=None):
                     continue
                 src = os.path.join(dirpath, filename)
                 dst = os.path.join(run_dir, tree, os.path.relpath(src, src_root))
+                if os.path.islink(dst):
+                    raise ValueError("staged oracle_xg symlink refused: %s" % dst)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
                     continue
@@ -453,6 +455,22 @@ def check_chain(run_dir, files_dir=None):
                     problems.append("oracle_xg/%s: missing from run folder" % rel)
                 elif _sha256(dst) != _sha256(src):
                     problems.append("oracle_xg/%s: stale copy in run folder" % rel)
+        # Extra or symlinked staged files are refused by name: a planted
+        # module must never shadow verbatim Oracle imports.
+        expected = set()
+        for dirpath, _d, filenames in os.walk(xg_src):
+            for filename in filenames:
+                if not filename.endswith(".pyc"):
+                    expected.add(os.path.relpath(os.path.join(dirpath, filename), xg_src))
+        if os.path.isdir(xg_dst):
+            for dirpath, _d, filenames in os.walk(xg_dst):
+                for filename in filenames:
+                    if filename.endswith(".pyc"): continue
+                    rel = os.path.relpath(os.path.join(dirpath, filename), xg_dst)
+                    if rel not in expected:
+                        problems.append("oracle_xg/%s: unexpected extra file in run folder" % rel)
+                    elif os.path.islink(os.path.join(dirpath, filename)):
+                        problems.append("oracle_xg/%s: symlink refused in run folder" % rel)
     return (not problems, problems)
 
 
