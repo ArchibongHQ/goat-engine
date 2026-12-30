@@ -16,8 +16,10 @@ from datetime import datetime, timedelta, timezone
 MAX_AGE = timedelta(minutes=30)
 APPROVED_BOOKMAKERS = {"pinnacle", "pinnacle sports"}
 APPROVED_PROVIDERS = {"oddspapi", "oddsapi", "the-odds-api", "the odds api"}
-# Complete partitions known today; unknown market needs its partition
-# declared in the record and at least two labelled outcomes.
+# Complete partitions known today; an unknown market is admitted only
+# when the record declares its partition (declared_partition, a list of
+# outcome labels) and that declaration matches the labelled outcomes
+# exactly. No declaration, or a wider/narrower one, refuses by name.
 KNOWN_PARTITIONS = {
     "1x2": {"home", "draw", "away"},
     "home/draw/away": {"home", "draw", "away"},
@@ -49,6 +51,21 @@ def _odds(v):
     except Exception:
         return None
     return x if math.isfinite(x) and x > 1 else None
+
+
+def _declared_partition(declared):
+    """Normalised declared partition label set, or None if malformed.
+
+    A lawful declaration is a list/tuple/set of at least two distinct
+    non-empty labels. Anything else is no declaration at all, so an
+    unknown market carrying it refuses instead of guessing a partition.
+    """
+    if not isinstance(declared, (list, tuple, set)):
+        return None
+    labels = [_norm(label) for label in declared]
+    if len(labels) < 2 or not all(labels) or len(set(labels)) != len(labels):
+        return None
+    return set(labels)
 
 
 def validate_sharp_record(record, leg):
@@ -89,9 +106,22 @@ def validate_sharp_record(record, leg):
         if p is None or not _norm(label):
             return False, "SHARP_PARTITION_INCOMPLETE", None
         labelled[_norm(label)] = (str(label), p)
-    known = KNOWN_PARTITIONS.get(_norm(record.get("market")))
-    if known is not None and set(labelled) != known:
+    if len(labelled) != len(outcomes):
+        # Duplicate labels after normalisation hide an outcome.
         return False, "SHARP_PARTITION_INCOMPLETE", None
+    known = KNOWN_PARTITIONS.get(_norm(record.get("market")))
+    declared = record.get("declared_partition")
+    if known is not None:
+        if set(labelled) != known:
+            return False, "SHARP_PARTITION_INCOMPLETE", None
+        if declared is not None and _declared_partition(declared) != known:
+            return False, "SHARP_PARTITION_INCOMPLETE", None
+    else:
+        partition = _declared_partition(declared)
+        if partition is None:
+            return False, "SHARP_PARTITION_UNDECLARED", None
+        if partition != set(labelled):
+            return False, "SHARP_PARTITION_INCOMPLETE", None
     target = labelled.get(_norm(record.get("target_outcome")))
     if target is None:
         return False, "SHARP_TARGET_MISMATCH", None
@@ -102,10 +132,17 @@ def validate_sharp_record(record, leg):
     captured = _parse_dt(record.get("captured_at"))
     if captured is None:
         return False, "SHARP_TIMESTAMP_MISSING", None
-    kickoff = _parse_dt(record.get("kickoff") or leg.get("kickoff_iso")
-                         or leg.get("kickoff_wat") or leg.get("kickoff"))
+    # Age binds to the leg kickoff only. A record carrying its own
+    # kickoff must agree with the leg instant exactly; a disagreeing
+    # or unparseable record kickoff refuses, so a stale or
+    # after-kickoff price cannot pass by restating kickoff.
+    kickoff = _parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat")
+                         or leg.get("kickoff"))
     if kickoff is None:
         return False, "SHARP_KICKOFF_MISSING", None
+    if record.get("kickoff") not in (None, ""):
+        if _parse_dt(record.get("kickoff")) != kickoff:
+            return False, "SHARP_KICKOFF_MISMATCH", None
     if captured >= kickoff:
         return False, "SHARP_AFTER_KICKOFF", None
     if kickoff - captured > MAX_AGE:
