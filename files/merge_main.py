@@ -402,7 +402,16 @@ def main():
         problems.append(f"SRL fixtures present: {[v['eventId'] for v in srl]}")
 
     # Early verdicts: already booked overnight fixtures, appended as-is.
-    early = json.load(open(os.path.join(RUN, 'early_verdicts.json')))['verdicts']
+    # A missing file means the early pass produced no verdicts (the
+    # early fixture then sits in the main batches, as on 30 Dec 2026);
+    # name that as an empty early set instead of crashing the merge.
+    _early_path = os.path.join(RUN, 'early_verdicts.json')
+    if os.path.exists(_early_path):
+        early = json.load(open(_early_path))['verdicts']
+    else:
+        early = []
+        corrections.append(('early', 'early_verdicts.json absent, '
+                            'named empty early set', 0))
     for v in early:
         v['early_pass_done'] = True
         if 'level' not in v:
