@@ -79,8 +79,8 @@ class RegistryShapeTest(unittest.TestCase):
         self.assertEqual(brief_lint.check_registry(REGISTRY), [])
 
     def test_twenty_matrix_rows_plus_halt_assign_solutions(self):
-        self.assertEqual(len(REGISTRY["rows"]), 31)
-        for rid in ("D01", "D20", "D21", "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30", "D31"):
+        self.assertEqual(len(REGISTRY["rows"]), 32)
+        for rid in ("D01", "D20", "D21", "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30", "D31", "D32"):
             self.assertIn(rid, ROWS)
 
     def test_unknown_verbatim_never_carries_wording(self):
@@ -653,11 +653,11 @@ class RegistryValidatorStrictTest(unittest.TestCase):
         self.assertTrue(self.mutated(
             lambda r: r["rows"][0].pop("scope_source")))
 
-    def test_row_set_is_d01_to_d31_in_order(self):
+    def test_row_set_is_d01_to_d32_in_order(self):
         self.assertEqual([row["id"] for row in REGISTRY["rows"]],
-                         [f"D{n:02d}" for n in range(1, 32)])
+                         [f"D{n:02d}" for n in range(1, 33)])
         self.assertTrue(self.mutated(lambda r: r["rows"].pop(6)))
-        extra = lambda r: r["rows"].append(dict(r["rows"][-1], id="D32"))
+        extra = lambda r: r["rows"].append(dict(r["rows"][-1], id="D33"))
         self.assertTrue(self.mutated(extra))
         swapped = lambda r: r["rows"].__setitem__(
             slice(0, 2), [r["rows"][1], r["rows"][0]])

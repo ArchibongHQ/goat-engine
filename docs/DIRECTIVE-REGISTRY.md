@@ -747,3 +747,25 @@ Artefact field (D31): slips.json three_odds and three_odds_enhanced legs, optimi
 Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot with rows 2 to 5 lane.
 
 Superseded by: none. Supersedes: none.
+
+## D32
+
+Summary (non-authoritative): Split and form bonus kept narrowed, ranking only, combined agreement plus split/form cap 2 points
+
+> [D32 exact] "Approve all recommendations"
+
+Date: 2026-12-30 08:03 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter approved all recommendations 30 Dec 2026 08:03 WAT. Approved recommendation: keep split and form bonus narrowed to ranking only, never eligibility, probability, odds, product or joint probability, never rescue outside Option A, combined agreement plus split/form non-probability ranking bonus capped at 2 points total so they cannot stack to 4.
+
+Verbatim source: Peter message 30 Dec 2026 08:03 Nigerian time, recorded in source field
+
+Verbatim sha256: 26f988ec750ce21fdb81e718117e4117ef1ad7d2708595ef20f40dad3ea9ccf9
+
+Scope (non-authoritative summary): Three Odds and Enhanced optimizer leg ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus capped at 2 points. Agreement bonus plus split/form bonus combined capped at 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.
+
+Artefact field (D32): optimizer leg ranking score and chosen legs, with probability, odds, product and joint fields unchanged by bonus
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot.
+
+Superseded by: none. Supersedes: none.

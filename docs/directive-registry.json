@@ -1,6 +1,6 @@
 {
   "schema": "directive-registry-v1",
-  "generated_at_wat": "2026-12-30 07:36 Nigerian time, lane 1177",
+  "generated_at_wat": "2026-12-30 08:03 Nigerian time",
   "authority_rule": "Exact rows quote the whole recorded directive. Partial rows quote an exact fragment and quote_covers names what the fragment does not cover; the rest is recorded substance, never Peter words. Unknown rows carry no wording as Peter words; a brief citing one must copy the recorded substance line from verbatim_note labelled not Peter words. Summaries are non-authoritative and never substitute. Duplicate exact wording across rows is refused.",
   "rows": [
     {
@@ -788,13 +788,38 @@
       "summary_authoritative": false,
       "verbatim_note": "Exact words approved by Peter 30 Dec 2026 07:36 Nigerian time. Quote them character for character. The Option A parameter list in scope is the packet Peter confirmed.",
       "scope_source": "Peter confirmed Option A packet substance. The exact quote governs.",
-      "board_reflection_evidence": "Config carries target 3.0, ceiling 4.0, cap 5, joint floor 0.25, search pool 24, price gap 25, agreement bonus 2 and fifth minimum 70 for both categories. Reflection gaps 1 and 2 reconciled 30 Dec 2026: exact search uses the ranked search pool 24 prefix only, and search minimum 2 is distinguished from booked minimum 3 in defaults, config, optimizer, recheck and final fences. Fresh board reflection proof is still owed. League base rate label and penalty rank surface is files/slip_builder.py league_below_floor_label with 25 penalty points and no fence. Enhanced blend, boosts, demotion and top half swap cap surface is files/three_odds_enhanced.py shadow_score and accumulate_shadow. Named gap three: the split and form ranking bonus in three_odds_optimizer.py _split_form_bonus, thresholds 75 and 65 percent, recent goals 3.0 and 2.7, cap 2 points, feeds leg score ranking and is not covered by Option A, whose only rank bonus is agreement bonus 2. It stands unmapped as a named gap for a Peter decision, keep, narrow or remove, and is not claimed authorized.",
+      "board_reflection_evidence": "Config carries target 3.0, ceiling 4.0, cap 5, joint floor 0.25, search pool 24, price gap 25, agreement bonus 2 and fifth minimum 70 for both categories. Reflection gaps 1 and 2 reconciled 30 Dec 2026: exact search uses the ranked search pool 24 prefix only, and search minimum 2 is distinguished from booked minimum 3 in defaults, config, optimizer, recheck and final fences. Fresh board reflection proof is still owed. League base rate label and penalty rank surface is files/slip_builder.py league_below_floor_label with 25 penalty points and no fence. Enhanced blend, boosts, demotion and top half swap cap surface is files/three_odds_enhanced.py shadow_score and accumulate_shadow. Gap three resolved by D32 on 30 Dec 2026: split and form bonus kept narrowed to ranking only, combined agreement plus split/form cap 2 points total.",
       "acceptance_test_replay": "Acceptance: replay optimizer on lawful, thin, price gap, fifth leg, joint floor and band edge pools; booked legs 3 to 5 only, product at least 3.00 and below 4.00, joint at least 25 percent, fifth leg at least 70 percent, no code outside band, league base rate label penalty rank never exclusion, Enhanced blend boosts demotion and top half swap cap proven, search pool behaviour reconciled with Option A before closure.",
       "quote_covers": "whole recorded directive",
       "recovery_priority": null,
       "recovery_places_checked": [],
       "date_iso": "2026-12-30",
       "verbatim_source": "Peter message 30 Dec 2026 07:36 Nigerian time, recorded in source field"
+    },
+    {
+      "id": "D32",
+      "directive_summary": "Split and form bonus kept narrowed, ranking only, combined agreement plus split/form cap 2 points",
+      "exact_peter_words": "Approve all recommendations",
+      "verbatim_sha256": "26f988ec750ce21fdb81e718117e4117ef1ad7d2708595ef20f40dad3ea9ccf9",
+      "verbatim_status": "exact",
+      "date": "2026-12-30 08:03 Nigerian time",
+      "source": "Peter approved all recommendations 30 Dec 2026 08:03 WAT. Approved recommendation: keep split and form bonus narrowed to ranking only, never eligibility, probability, odds, product or joint probability, never rescue outside Option A, combined agreement plus split/form non-probability ranking bonus capped at 2 points total so they cannot stack to 4.",
+      "scope": "Three Odds and Enhanced optimizer leg ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus capped at 2 points. Agreement bonus plus split/form bonus combined capped at 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.",
+      "artefact_field": "optimizer leg ranking score and chosen legs, with probability, odds, product and joint fields unchanged by bonus",
+      "status": "approved, reflection proof owed in serial slot",
+      "owner": "Coordinator, registry serial slot",
+      "superseded_by": null,
+      "supersedes": [],
+      "summary_authoritative": false,
+      "verbatim_note": "Exact approval words 30 Dec 2026 08:03 WAT. Quote them character for character. Recommendation substance approved is recorded in source and scope, not as Peter words.",
+      "scope_source": "Approved recommendation substance. The exact approval quote governs.",
+      "board_reflection_evidence": "Implemented branch only on registry head 1fa23917: _leg_score caps agreement plus split/form at combined_rank_bonus_cap_pts 2.0, _split_form_bonus thresholds annotated D32. Fresh board reflection proof still owed.",
+      "acceptance_test_replay": "Acceptance: maximum split/form plus agreement receives 2 ranking points total not 4; probability, odds, product and joint unchanged; ineligible leg remains rejected despite maximum bonus; orphan audit maps thresholds and caps to D32.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-30",
+      "verbatim_source": "Peter message 30 Dec 2026 08:03 Nigerian time, recorded in source field"
     }
   ]
 }

@@ -18,7 +18,11 @@ is skipped: no slip, no code, reason named. Nothing is filled.
 
 Ranking inside the clean pool only: goal-rich league priority,
 team split and form evidence when carried, and Arbiter agreement
-when available. Agreement is valid evidence and a ranking bonus
+when available. Split/form and agreement are ranking only, never
+eligibility, probability, odds, product or joint probability,
+and their combined bonus is capped at 2 points total (Peter
+approved the narrowed recommendation 30 Dec 2026, D32).
+Agreement is valid evidence and a ranking bonus
 only, never compulsory and never a gate (Peter, 20 Dec 2026): a
 GOAT-only clean leg stays eligible, Oracle disagreement is a
 warning and rank effect only unless a hard gate fails, and absent
@@ -60,6 +64,9 @@ DEFAULTS = {
     "price_gap_max_pts": 25.0,
     # rule-map: D31 effect=rank
     "agreement_bonus_pts": 2.0,
+    # Combined agreement plus split/form ranking cap (D32).
+    # rule-map: D32 effect=cap
+    "combined_rank_bonus_cap_pts": 2.0,
     # rule-map: D31 effect=floor
     "fifth_min": 70.0,
     "fifth_key": "p_model_pct",
@@ -181,15 +188,20 @@ def _split_form_bonus(leg):
         rate = _num(leg.get(key))
         if rate is not None and 0 < rate <= 100.0:
             rate = rate * 100.0 if rate <= 1 else rate
+            # rule-map: D32 effect=rank
             if rate >= 75.0:
                 bonus += 1.0
+            # rule-map: D32 effect=rank
             elif rate >= 65.0:
                 bonus += 0.5
     form = _num(leg.get("recent_goals_per_match"))
+    # rule-map: D32 effect=rank
     if form is not None and form >= 3.0:
         bonus += 1.0
+    # rule-map: D32 effect=rank
     elif form is not None and form >= 2.7:
         bonus += 0.5
+    # rule-map: D32 effect=cap
     return min(bonus, 2.0)
 
 
@@ -214,16 +226,25 @@ def _label_penalty(leg):
 
 
 def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
+    """Ranking score only; bonuses never alter leg fields.
+
+    Agreement plus split/form share one combined cap, so the
+    two non-probability bonuses cannot stack past the cap.
+    """
     c_hat = _pct(leg, "c_hat", "confidence") or 0.0
-    score = c_hat + _split_form_bonus(leg) - _label_penalty(leg)
+    rank_bonus = _split_form_bonus(leg)
+    if agreement_ids and str(leg.get("eventId")) in agreement_ids:
+        # rule-map: D31 effect=rank
+        rank_bonus += cfg["agreement_bonus_pts"]
+    # rule-map: D32 effect=cap
+    rank_bonus = min(
+        rank_bonus, cfg.get("combined_rank_bonus_cap_pts", 2.0))
+    score = c_hat + rank_bonus - _label_penalty(leg)
     if bonus_fn is not None:
         try:
             score += float(bonus_fn(leg) or 0.0)
         except Exception:  # noqa: BLE001 ranking never crashes build
             pass
-    if agreement_ids and str(leg.get("eventId")) in agreement_ids:
-        # rule-map: D31 effect=rank
-        score += cfg["agreement_bonus_pts"]
     p_market = _pct(leg, "p_market_pct", "p_implied",
                     "implied_prob")
     if p_market is not None:
