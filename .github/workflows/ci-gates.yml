@@ -1,8 +1,11 @@
 # U5 CI gates: Q57 Q58 Q71 Q97 Q100 Q104.
 # One cheap job on pull requests. No install step and no LFS fetch,
-# so a hosted run costs seconds, not a full suite. The full suites
-# stay manual-only in ci.yml, app-ci.yml and qa.yml while hosted
-# minutes are tight (docs/local-ci-gate.md). Code only, no deploy.
+# so a hosted run costs seconds, not a full suite. The expensive
+# suites run once per exact head in ci.yml (Python plus Node, one
+# canonical-gate aggregate) during the temporary public window;
+# app-ci.yml and qa.yml stay manual-only and must not be dispatched
+# for a head ci.yml already ran (docs/local-ci-gate.md). Code only,
+# no deploy.
 name: CI gates (U5)
 on:
   pull_request:

@@ -1,10 +1,12 @@
 name: QA
 
-# Manual only: Actions minutes exhausted, local gate is the merge
-# road (docs/local-ci-gate.md). No push or pull request trigger.
+# Manual only. No push or pull request trigger. This workflow runs
+# the Python suite twice (flags off and on), so never dispatch it
+# for a head during the public-window drain: ci.yml is the one
+# canonical exact suite per exact head. Flags-off-and-on proof is
+# the nightly equivalent in docs/local-ci-gate.md.
 on:
   workflow_dispatch:
-  merge_group:
 
 concurrency:
   group: qa-${{ github.ref }}
