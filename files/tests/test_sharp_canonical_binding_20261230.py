@@ -99,6 +99,70 @@ class T(unittest.TestCase):
         self.assertEqual(good["sharp_source"], "oddspapi:pinnacle")
         self.assertEqual(good["sharp_captured_at"], CAP)
 
+    def test_kickoff_binds_to_leg_not_record(self):
+        # Stale against the leg kickoff, fresh against a record kickoff
+        # the record carries itself: disagreement refuses by name.
+        rec = record(captured_at="2026-12-30T19:20:00+01:00",
+                     kickoff="2026-12-30T19:45:00+01:00")
+        ok, reason, _ = sr.validate_sharp_record(rec, leg())
+        self.assertFalse(ok); self.assertEqual(reason, "SHARP_KICKOFF_MISMATCH")
+        # Captured after the leg kickoff, before a later record kickoff.
+        rec = record(captured_at="2026-12-30T20:10:00+01:00",
+                     kickoff="2026-12-30T20:30:00+01:00")
+        ok, reason, _ = sr.validate_sharp_record(rec, leg())
+        self.assertFalse(ok); self.assertEqual(reason, "SHARP_KICKOFF_MISMATCH")
+        # Unparseable record kickoff is a disagreement, never ignored.
+        ok, reason, _ = sr.validate_sharp_record(
+            record(kickoff="soon"), leg())
+        self.assertFalse(ok); self.assertEqual(reason, "SHARP_KICKOFF_MISMATCH")
+        # Same instant in another timezone agrees with the leg.
+        ok, reason, _ = sr.validate_sharp_record(
+            record(kickoff="2026-12-30T19:00:00Z"), leg())
+        self.assertTrue(ok, reason)
+        # Record kickoff may be absent; the leg kickoff binds age.
+        rec = record(); del rec["kickoff"]
+        ok, reason, _ = sr.validate_sharp_record(rec, leg())
+        self.assertTrue(ok, reason)
+        rec = record(captured_at="2026-12-30T19:15:00+01:00")
+        del rec["kickoff"]
+        ok, reason, _ = sr.validate_sharp_record(rec, leg())
+        self.assertFalse(ok); self.assertEqual(reason, "SHARP_STALE")
+        # No leg kickoff: the record cannot supply its own binding.
+        bare_leg = leg(); del bare_leg["kickoff_iso"]
+        ok, reason, _ = sr.validate_sharp_record(record(), bare_leg)
+        self.assertFalse(ok); self.assertEqual(reason, "SHARP_KICKOFF_MISSING")
+
+    def test_unknown_market_needs_declared_partition_exact(self):
+        mw_leg = leg(market="Match Winner")
+        mw = record(market="Match Winner",
+                    outcomes={"Home": 1.45, "Away": 2.80})
+        # No declaration: an incomplete partition (Draw omitted) refuses.
+        ok, reason, _ = sr.validate_sharp_record(mw, mw_leg)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "SHARP_PARTITION_UNDECLARED")
+        # Declared partition wider than the outcomes: incomplete.
+        ok, reason, _ = sr.validate_sharp_record(
+            dict(mw, declared_partition=["Home", "Draw", "Away"]), mw_leg)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "SHARP_PARTITION_INCOMPLETE")
+        # Malformed declarations refuse, never guess.
+        for bad in ("Home,Away", ["Home"], ["Home", "home"], ["Home", ""]):
+            ok, reason, _ = sr.validate_sharp_record(
+                dict(mw, declared_partition=bad), mw_leg)
+            self.assertFalse(ok, bad)
+            self.assertEqual(reason, "SHARP_PARTITION_UNDECLARED", bad)
+        # Declared partition exactly matching the labelled outcomes is
+        # a lawful two-way market.
+        ok, reason, norm = sr.validate_sharp_record(
+            dict(mw, declared_partition=["Away", "Home"]), mw_leg)
+        self.assertTrue(ok, reason)
+        self.assertEqual(norm["target_odds"], 1.45)
+        # A known market with a contradictory declaration refuses too.
+        ok, reason, _ = sr.validate_sharp_record(
+            record(declared_partition=["Home", "Away"]), leg())
+        self.assertFalse(ok)
+        self.assertEqual(reason, "SHARP_PARTITION_INCOMPLETE")
+
     def test_booking_revalidates_sharp(self):
         # Captured 45 min before kickoff: stale at booking revalidation.
         stale = record(captured_at="2026-12-30T19:15:00+01:00")

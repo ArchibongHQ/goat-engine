@@ -1,3 +1,4 @@
+# Test-change-reason: unknown-market sharp records must declare their partition exactly (30 Dec 2026 BLOCK fix); fixtures declare it, assertions unchanged.
 import os,sys,unittest
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),".."))
 import featured12_builder as f
@@ -12,7 +13,7 @@ def leg(i,prob=.72,odds=1.50,**kw):
  d={"event_id":f"sr:match:{i}","fixture":f"A{i} v B{i}","league":f"L{i%7}",
  "kickoff_iso":"2026-12-29T20:00:00+01:00","family":"totals over 1.5",
  "market":"Over/Under","outcome":"Over 1.5","bookie_odds":odds,"model_prob":prob,
- "sharp_record":{"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":"Over/Under","specifier":"","active":True,"outcomes":{"Over 1.5":1.45,"Under 1.5":2.80},"target_outcome":"Over 1.5"},
+ "sharp_record":{"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":"Over/Under","specifier":"","active":True,"outcomes":{"Over 1.5":1.45,"Under 1.5":2.80},"declared_partition":["Over 1.5","Under 1.5"],"target_outcome":"Over 1.5"},
  "data_tier":1,"is_senior":True,"thin_data":False,"audit_status":"SUPPORTED",
  "is_signed_arbiter":True,"is_main_run":True,"league_over15_rate":.8,"combined_xg":3.0,
  "xg_sample_matches":8,"xg_source":"fotmob","engine_exact_match":True,
@@ -20,8 +21,8 @@ def leg(i,prob=.72,odds=1.50,**kw):
  d.update(kw); return d
 def leg3(i,prob=.72,odds=1.50,**kw):
  fam,market,outcome=FAMS[i%3]
- rec={"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":market,"specifier":"","active":True,"outcomes":{outcome:1.45,"Other":2.80},"target_outcome":outcome}
- return leg(i,prob,odds,family=fam,market=market,outcome=outcome,sharp_record=rec,**kw)
+ rec={"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":market,"specifier":"","active":True,"outcomes":{outcome:1.45,"Other":2.80},"declared_partition":[outcome,"Other"],"target_outcome":outcome}
+ return leg(i,prob,odds,family=fam,market=market,outcome=outcome,sharp_record=kw.pop("sharp_record",rec),**kw)
 class T(unittest.TestCase):
  def test_devig_power_and_fail_closed(self):
   p,valid,m=f.devig(2.0,[2.0,3.4,3.8]); self.assertTrue(valid);self.assertEqual(m,"power");self.assertTrue(0<p<1)
