@@ -62,6 +62,17 @@ class CodesSlipEntryStamp(unittest.TestCase):
             self.assertNotIn("booked_at_utc", out)
 
 
+class StampForCode(unittest.TestCase):
+    def test_stamp_bound_to_exact_code(self):
+        for mod in (BSA, BMS):
+            self.assertEqual(mod.stamp_for_code(
+                {"code": "ABC123", "booked_at_utc": STAMP}, "ABC123"), STAMP)
+            self.assertIsNone(mod.stamp_for_code(
+                {"code": "XYZ789", "booked_at_utc": STAMP}, "ABC123"))
+            self.assertIsNone(mod.stamp_for_code(
+                {"booked_at_utc": STAMP}, "ABC123"))
+
+
 class MergeCodesDocStamp(unittest.TestCase):
     def _merge(self, log, existing_slips):
         tmp = tempfile.mkdtemp()

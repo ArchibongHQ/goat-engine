@@ -1985,6 +1985,15 @@ def _valid_booked_at_utc(value):
     return value
 
 
+def stamp_for_code(source, code):
+    """Mint stamp only from a record carrying this exact code."""
+    if not code or not isinstance(source, dict):
+        return None
+    if source.get("code") != code:
+        return None
+    return _valid_booked_at_utc(source.get("booked_at_utc"))
+
+
 def codes_leg_detail(booked_legs):
     """Booked leg detail for codes.json, from booked legs only.
 
@@ -5017,8 +5026,8 @@ def main():
                 # no early booking record exists, keep the error shape
                 # so the checklist fails honestly.
                 eb = early_booking_by_cat.get(name) or {}
-                _stamp = (eb.get("booked_at_utc")
-                          or e.get("booked_at_utc"))
+                _stamp = (stamp_for_code(eb, e.get("code"))
+                          or stamp_for_code(e, e.get("code")))
                 eb_legs = eb.get("booked_legs") or []
                 eb_unmatched = eb.get("unmatched") or []
                 if eb_legs:

@@ -275,6 +275,15 @@ def _valid_booked_at_utc(value):
     return value
 
 
+def stamp_for_code(source, code):
+    """Mint stamp only from a record carrying this exact code."""
+    if not code or not isinstance(source, dict):
+        return None
+    if source.get("code") != code:
+        return None
+    return _valid_booked_at_utc(source.get("booked_at_utc"))
+
+
 def codes_leg_detail(booked_legs):
     """Bound booked leg detail, same shape as the API booker.
     Local copy for the copied-script surface. Bound identity
@@ -2501,8 +2510,8 @@ def _main():
             eb = (early_booking_by_cat.get(display.get(name))
                   or early_booking_by_cat.get(name)
                   or early_booking_by_cat.get("all_early"))
-            _stamp = ((eb or {}).get("booked_at_utc")
-                      or e.get("booked_at_utc"))
+            _stamp = (stamp_for_code(eb, e.get("code"))
+                      or stamp_for_code(e, e.get("code")))
             eb_legs = (eb or {}).get("booked_legs") or []
             eb_unmatched = (eb or {}).get("unmatched") or []
             if eb_legs:
