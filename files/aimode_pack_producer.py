@@ -146,14 +146,11 @@ def _default_builder_inner(events, board_date, run_dir):
     # the failed tier stays named in chain status and in the pack.
     _table_mtime_after = (os.path.getmtime(_table_path)
                           if os.path.exists(_table_path) else None)
-    _build_ok = any(isinstance(r, dict)
-                    and r.get("cmd") == "build_xg_table.py"
-                    and r.get("returncode") == 0
-                    for r in (chain_results or []))
+    _builds = [r for r in (chain_results or [])
+               if isinstance(r, dict) and r.get("cmd") == "build_xg_table.py"]
+    _build_ok = bool(_builds) and _builds[-1].get("returncode") == 0
     _table_fresh = (chain_results is not None
-                    and _table_mtime_after is not None
-                    and (_build_ok
-                         or _table_mtime_after != _table_mtime_before))
+                    and _table_mtime_after is not None and _build_ok)
     table = (oracle_xg_plumbing.load_table(run_dir)
              if _table_fresh else {})
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
