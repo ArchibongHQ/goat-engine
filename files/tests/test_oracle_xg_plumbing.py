@@ -958,6 +958,15 @@ class ReviewFixes20261230(unittest.TestCase):
         self.assertEqual(ev[0]["xg"]["home"]["confidence"],"estimated")
         self.assertFalse(ev[0]["xg"]["home"]["measured"])
         self.assertTrue(ev[0]["xg"]["away"]["measured"])
+        self.assertEqual(ev[0]["xg"]["home"]["kind"],"proxy")
+        self.assertLessEqual(ev[0]["xg"]["home"]["weight"],0.5)
+        import story_selector as ss2
+        ev[0].update({"league":"Premier League","stats":{},
+                      "external":{},"odds":{"markets":[]}})
+        feats=ss2.build_features(ev[0],None,{},{})
+        self.assertFalse(feats["xg_home_measured"])
+        self.assertLessEqual(feats["xg_w_home"],0.5)
+        self.assertFalse(feats["xg_measured_pair"])
     def test_negative_cap_disables(self):
         from unittest import mock
         with mock.patch.dict(os.environ,{"ORACLE_XG_FALLBACK_MAX_TEAMS":"-1"}):

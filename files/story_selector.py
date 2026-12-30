@@ -1225,6 +1225,11 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             _cls = xg_provenance.classify_xg(source=_source)
         if _source == "football-data":
             _cls = dict(_cls, weight=min(_cls["weight"], 0.5))
+        if _row.get("xga_src") == "estimated":
+            _cls = dict(_cls, kind="proxy",
+                        weight=min(_cls["weight"], 0.5),
+                        measured=False, low_confidence=True,
+                        reason="estimated xGA (league mean), proxy weight")
         feats["xg_%s_pg" % _side] = _xgf
         feats["xg_%s_conc_pg" % _side] = _xga
         _side_sample[_side] = _num(_row.get("n"))
