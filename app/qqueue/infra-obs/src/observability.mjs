@@ -189,9 +189,10 @@ const LOG_FIELD_SHAPES = {
   traceId: (v) => typeof v === "string" && /^[0-9a-f]{32}$/.test(v),
   // Route labels only: no query string, no long token segment, no
   // phone-shaped digit run. Callers pass a matched route label, so a
-  // raw path carrying a code never reaches the log.
+  // raw path carrying a code never reaches the log. The bare root
+  // label "/" is a matched label too and must survive.
   route: (v) => typeof v === "string" && v.length <= 80
-    && /^(\/[A-Za-z0-9._~-]+)+$|^unmatched$/.test(v)
+    && /^\/$|^(\/[A-Za-z0-9._~-]+)+$|^unmatched$/.test(v)
     && !/\d{7,}/.test(v)
     && v.split("/").every((segment) => segment.length <= 24),
   status: (v) => Number.isInteger(v) && v >= 100 && v <= 599,
