@@ -205,14 +205,14 @@ class TestConsumer(unittest.TestCase):
         data["metrics"]["hit_rate_pct"] = {
             "status": "available", "value": 60.0, "denominator": 3000}
         data["metrics"]["claimed_confidence_pct"] = {
-            "status": "available", "value": 55.0, "denominator": 15}
+            "status": "available", "value": 55.0, "denominator": 3000}
         data["metrics"]["mean_clv_pct"] = {
             "status": "available", "value": 2.5, "denominator": 2700}
         data["signature"] = sign(data, KEY)
         html = render_section(load(data))
         self.assertIn("over 3000 decisive picks.", html)
         self.assertIn(
-            "over 15 decisive picks with a signed claimed confidence.",
+            "over 3000 decisive picks with a signed claimed confidence.",
             html)
         self.assertIn("over 2700 picks with a closing price.", html)
 
@@ -299,6 +299,17 @@ class TestConsumer(unittest.TestCase):
             clv_coverage_pct=90.0, clv_close_source="SportyBet close")
         data["metrics"]["mean_clv_pct"] = {
             "status": "available", "value": 2.5, "denominator": 18}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_claimed_denominator_below_per_bin_bands_refused(self):
+        data = fixture()
+        data.update(scored_days=30, wins=1800, losses=1200, pushes=0)
+        data["claims_evidence"].update(
+            per_bin_min_resolved=300, hit_rate_ci95_pct=[58.0, 62.0])
+        data["metrics"]["claimed_confidence_pct"] = {
+            "status": "available", "value": 55.0, "denominator": 15}
         data["signature"] = sign(data, KEY)
         with self.assertRaises(Refused):
             load(data)
