@@ -279,7 +279,7 @@ test('9. checkout sheet prints no limit absent from governing table and JJC rule
   for (const [name, clause] of [['terms', termsClause], ...faqClauses.map((c, i) => [`faq${i}`, c])]) {
     assert.ok(clause, `${name} has no Daily quotas sentence`);
     const low = deaccent(clause);
-    assert.ok(!/unlimited|generous/.test(low), `${name} prints an unproven or vague limit`);
+    assert.ok(!/unlimited|generous/.test(low.replace(/no tier is unlimited/g, '')), `${name} prints an unproven or vague limit`);
     assert.match(low, /once per identity per 7 days/, `${name} omits the JJC once per identity per 7 days rule`);
     const nums = [...clause.matchAll(/\b(\d+)\s+(queries|conversions?)\s+per\s+day\b/gi)].map((m) => Number(m[1]));
     assert.ok(nums.length > 0, `${name} prints no quota numbers`);
