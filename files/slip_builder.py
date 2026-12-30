@@ -1862,18 +1862,45 @@ def _bind_exact_signed_odds(leg, verdict):
     copied signed stamp never counts as exact coverage. Odds
     drift still never drops, swaps, refills, or withholds an
     open exact leg; this binds the one truthful built price.
+
+    The signed final odds bind beside the row. A verdict row
+    priced from another priced line at 2.88 beside the signed
+    final at 2.94 shipped the St Johnstone against Hearts
+    Lottery leg at the wrong price on 30 December 2026, so
+    when the final odds differ from the row odds the leg
+    claim fields restamp from the signed final in the one
+    shared definition, priced from the gated verdict card
+    probability claim, and the stale row claim fields never
+    copy over it. Restamping again changes nothing.
     """
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
         return leg
     if not _is_exact_signed_leg(leg, verdict):
         return leg
     odds = _odds_number(verdict.get("odds"))
-    if odds is None:
+    final = _parity.signed_final_pick(verdict) \
+        if _parity is not None else None
+    final_odds = _odds_number(final.get("odds")) \
+        if final else None
+    binding_source = "refreshed_signed_verdict_row"
+    if final_odds is not None and final_odds != odds:
+        if _odds_number(leg.get("odds")) != final_odds:
+            for field in ("raw_prob", "c_hat", "confidence",
+                          "confidence_calibrated",
+                          "implied_prob", "p_push", "p_push_pct",
+                          "push_split_known"):
+                if verdict.get(field) is not None:
+                    leg[field] = copy.deepcopy(verdict[field])
+            _parity.restamp_signed_final_claims(leg, final)
+        odds = final_odds
+        binding_source = "arbiter_signed_final"
+    elif odds is None:
         return leg
-    for field in _SIGNED_ODDS_FIELDS:
-        if verdict.get(field) is not None:
-            leg[field] = copy.deepcopy(verdict[field])
-    leg["odds"] = odds
+    else:
+        for field in _SIGNED_ODDS_FIELDS:
+            if verdict.get(field) is not None:
+                leg[field] = copy.deepcopy(verdict[field])
+        leg["odds"] = odds
     claim = verdict.get("c_hat")
     if isinstance(claim, bool) or not isinstance(
             claim, (int, float)):
@@ -1902,7 +1929,7 @@ def _bind_exact_signed_odds(leg, verdict):
     if isinstance(leg.get("board_pick"), dict):
         leg["board_pick"]["odds"] = odds
     leg["odds_binding"] = {
-        "source": "refreshed_signed_verdict_row",
+        "source": binding_source,
         "odds": odds,
         "implied_prob": leg.get("implied_prob"),
         "odds_age_hours": leg.get("odds_age_hours"),
@@ -1975,6 +2002,15 @@ def _assert_exact_signed_odds(built, verdicts):
     with two probabilities. A Best 40 engine leg is excluded:
     its probability record is the persisted engine leg, even
     when its triple matches the signed final.
+
+    The signed final odds judge the leg beside the row. A
+    row priced from another priced line at 2.88 beside the
+    signed final at 2.94 never covers an exact leg at 2.88,
+    and its stale claim fields never copy over a leg already
+    restamped to 2.94 (St Johnstone against Hearts,
+    30 December 2026). Only the gated probability basis
+    binds from such a row; the odds-derived fields stand as
+    restamped from the signed final.
     """
     finals = {str(v.get("eventId") or ""): v
               for v in _signed_final_rows(verdicts)}
@@ -1982,12 +2018,24 @@ def _assert_exact_signed_odds(built, verdicts):
         verdict = finals.get(str(leg.get("eventId") or ""))
         if verdict is None or not _is_exact_signed_leg(leg, verdict):
             continue
+        final = _parity.signed_final_pick(verdict) \
+            if _parity is not None else None
+        final_odds = _odds_number(final.get("odds")) \
+            if final else None
+        row_odds = _odds_number(verdict.get("odds"))
         sourced = str(leg.get("sourced_from") or "")
         if not sourced.startswith("best40:"):
-            for field in _EXACT_CARD_PROBABILITY_FIELDS:
+            fields = _EXACT_CARD_PROBABILITY_FIELDS
+            if final_odds is not None \
+                    and final_odds != row_odds:
+                fields = ("raw_prob", "confidence", "c_hat",
+                          "confidence_calibrated", "p_win_pct",
+                          "p_push_pct", "p_lose_pct")
+            for field in fields:
                 if verdict.get(field) is not None:
                     leg[field] = copy.deepcopy(verdict[field])
-        signed = _odds_number(verdict.get("odds"))
+        signed = final_odds if final_odds is not None \
+            else row_odds
         carried = _odds_number(leg.get("odds"))
         if signed is not None and carried != signed:
             raise ValueError(
@@ -9756,8 +9804,15 @@ def _exact_final_leg(verdict):
     with it by more than one point, restamp from the final
     record, clear the stale unshrunk and halves claims, and
     renormalise. No fence is lowered and no probability is
-    invented. A row already coherent with its final record is
-    returned unchanged.
+    invented. A row already coherent with its final record
+    probability still restamps its odds and odds-derived
+    claim fields from the signed final odds when its price
+    came from another priced line: the St Johnstone against
+    Hearts leg at 2.88 beside the signed final at 2.94
+    withheld the board on 30 December 2026 although its
+    probability was coherent. At the signed odds already,
+    the row is returned unchanged, so restamping again
+    changes nothing.
     """
     leg = dict(verdict)
     arbiter = verdict.get("arbiter") \
@@ -9802,6 +9857,8 @@ def _exact_final_leg(verdict):
     stale = (_confidence is None
              or abs(_confidence - probability_pct) > 1.0)
     if not stale:
+        if _parity is not None:
+            _parity.restamp_signed_final_claims(leg, final)
         return leg
     for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
                 "both_halves_shrunk_prob", "lb_chance", "lb_ev",
@@ -9831,6 +9888,10 @@ def _exact_final_leg(verdict):
     if final_odds is None or final_odds <= 1.0:
         final_odds = plain(verdict.get("odds"))
     if final_odds is not None and final_odds > 1.0:
+        # The signed odds themselves, never the row price
+        # from another priced line, price the restamped leg
+        # through coherence normalise below.
+        leg["odds"] = final_odds
         raw_implied = 100.0 / final_odds
         implied = plain(verdict.get("implied_prob"))
         implied_pct = None if implied is None else (
