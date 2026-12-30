@@ -140,7 +140,7 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     import shutil, time
     run_dir = Path(run_dir); root = run_dir / ".tmp"
     fd = root / "football_data_uk"; fd.mkdir(parents=True, exist_ok=True)
-    for n in ("matches.jsonl.gz", "manifest.json", "last_run.json"):
+    for n in ("matches.jsonl.gz", "manifest.json", "last_run.json", "team_map.json"):
         src = TOOLS / "football_data_uk" / n
         if src.exists() and not (fd / n).exists(): shutil.copyfile(src, fd / n)
     stamp = {}
@@ -155,6 +155,10 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
             results.append({"cmd": "fetch_football_data_uk.py", "returncode": r.returncode})
         except Exception as exc:
             results.append({"cmd": "fetch_football_data_uk.py", "error": type(exc).__name__})
+    link = run_dir / "tools"
+    if not link.exists():
+        try: link.symlink_to(TOOLS, target_is_directory=True)
+        except OSError: pass
     slate = root / "football_data_slate.json"
     slate_events=[dict(e, leagueId=e.get("leagueId") or e.get("tournament_id")) for e in events]
     slate.write_text(json.dumps({"events": slate_events}), encoding="utf-8")
@@ -163,7 +167,7 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         r = runner([sys.executable, str(TOOLS / "football_data_features.py"),
                     "--data-root", str(root), "--slate", str(slate),
                     "--as-of", str(board_date), "--out", str(out)],
-                   cwd=str(run_dir), env=dict(os.environ, PYTHONPATH=str(TOOLS)),
+                   cwd=str(run_dir), env=dict(os.environ, PYTHONPATH=str(run_dir) + os.pathsep + str(TOOLS)),
                    capture_output=True, text=True, timeout=300)
         results.append({"cmd": "football_data_features.py", "returncode": r.returncode,
                         "stdout_tail": (r.stdout or "")[-300:]})

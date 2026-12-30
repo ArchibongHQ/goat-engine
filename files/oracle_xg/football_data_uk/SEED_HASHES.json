@@ -1,5 +1,6 @@
 {
  "football_data_uk/last_run.json": "16c41f66617d5727037bf1309e1fe511bef69222f85485170f37436f6354fc53",
  "football_data_uk/manifest.json": "f51e6a1ca0272b0cb87eef65fc4758429810ef1f816f7a1a8362331c320a046a",
- "football_data_uk/matches.jsonl.gz": "71951bbf2064ead8463a0bcdb08fa8c266879049062b36eb757d041e139039a2"
+ "football_data_uk/matches.jsonl.gz": "71951bbf2064ead8463a0bcdb08fa8c266879049062b36eb757d041e139039a2",
+ "football_data_uk/team_map.json": "7cd3d3864a9efeb9978b21df21dce030c57f5cc584b63dab4b42e1c631cc1807"
 }
