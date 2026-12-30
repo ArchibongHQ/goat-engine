@@ -235,6 +235,11 @@ def _validate_shape(data):
     if per_bin * 10 > decisive:
         raise Refused(
             "per-bin minimum exceeds decisive picks across ten bands")
+    if claimed["status"] == "available" \
+            and claimed["denominator"] < per_bin * 10:
+        raise Refused(
+            "claimed confidence denominator is below ten bands "
+            "at the per-bin minimum")
     if coverage is not None and clv["status"] == "available":
         recomputed_coverage = clv["denominator"] * 100.0 / graded
         if abs(recomputed_coverage - coverage) > 0.05:
