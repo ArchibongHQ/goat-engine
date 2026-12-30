@@ -135,6 +135,7 @@ class TestBuilderFenceGuard(unittest.TestCase):
                 leg("c", odds=1.10)]
         verdicts = [verdict("a"), verdict("b"),
                     verdict("c", thin_data=True)]
+        # rule-map: D31 effect=floor
         info = self._fence("three_odds", legs, verdicts)
         self.assertEqual(info["legs"], [])
     def test_clean_target_passes_the_fence(self):
