@@ -107,7 +107,17 @@ class TestReferenceGuardAndDns(unittest.TestCase):
             self.assertEqual(rec["disposition"], "reference_only", kind)
 
     def test_dns_diagnostic_never_rewrites_host(self):
-        import dns_bootstrap as dns
+        # Load the repo copy by path: files/oracle_xg also carries
+        # a verbatim dns_bootstrap.py, and whichever test inserts
+        # that tree first shadows this module in a shared worker
+        # (QA hosted run 52824397475, 30 Dec 2026).
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "dns_bootstrap.py")
+        spec = importlib.util.spec_from_file_location(
+            "dns_bootstrap_repo", path)
+        dns = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dns)
         rec = dns.diagnose("www.sportybet.com",
                            resolver=lambda h: (_ for _ in ()).throw(OSError("x")),
                            env={})

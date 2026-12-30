@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanServedRow, recordedLinkSources } from '../board-product/src/index.js';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=STDY05';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST14';
 const FORGED = 'javascript:alert(1)';
 
 const shrinking = () => {
@@ -21,7 +21,7 @@ const shrinking = () => {
 
 test('shrinking-length proxy recordedLinks names mismatch', () => {
   const row = cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, recordedLinks: shrinking() },
+    { code: 'TEST14', loadUrl: CANON, recordedLinks: shrinking() },
     { category: 'steady_5' });
   assert.equal(row.linkStatus, 'rebuilt_mismatch');
   assert.equal(row.loadUrl, CANON);
@@ -48,10 +48,10 @@ test('throwing length proxy names mismatch, honest bound stays canonical', () =>
     },
   });
   assert.equal(cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON, recordedLinks: px },
+    { code: 'TEST14', loadUrl: CANON, recordedLinks: px },
     { category: 'steady_5' }).linkStatus, 'rebuilt_mismatch');
   assert.equal(cleanServedRow(
-    { code: 'STDY05', loadUrl: CANON,
+    { code: 'TEST14', loadUrl: CANON,
       recordedLinks: Array(2000).fill(CANON) },
     { category: 'steady_5' }).linkStatus, 'canonical');
 });

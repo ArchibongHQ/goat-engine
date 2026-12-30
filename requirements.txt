@@ -17,14 +17,18 @@
 #   imports are lazy or guarded and the daily pipeline never needs them;
 #   a fresh clone runs the daily pipeline without them. If the ORACLE
 #   score path is ever revived, its dependencies need their own manifest.
-# - Oracle full verbatim tree dependencies are listed below with
-#   floors from main; oracle_xg pins stay exact.
+# - numpy, pandas and scipy are declared below: the imported
+#   Oracle tree under files/oracle_imported/tools imports numpy
+#   and scipy unguarded at module level, and the Oracle full
+#   verbatim tree needs the rest. A clean hosted runner proved
+#   this on 30 Dec 2026; the live VM already had them installed,
+#   which hid the missing declaration locally.
 requests==2.34.2
 # Oracle xG funnel (files/oracle_xg) revived 30 Dec 2026
 playwright==1.57.0
 pyarrow==14.0.1
 
-# Oracle full verbatim tree dependencies (plumbing floors)
+# Oracle full verbatim tree dependencies (plumbing)
 numpy>=1.26
 pandas>=2.0
 scipy>=1.11
