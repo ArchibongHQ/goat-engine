@@ -263,6 +263,33 @@ class JudgeAuthorityRegistryTests(
         # No proof spin row is claimed by production authority.
         self.assertFalse(os.path.exists(self.state_path))
 
+    def test_blank_and_unknown_routes_never_book(self):
+        for route in ("kimi_token_pass", "claude_connector",
+                      "vercel_gateway", "deterministic",
+                      "no_model", "bogus_route"):
+            checker = judge.default_judge_checker(
+                environ={"GOAT_JUDGE_ROUTE": route})
+            result = {"booking_allowed": True, "withheld": False,
+                      "board_verification": {
+                          "ok": True, "booking_allowed": True,
+                          "withheld": False}}
+            self.assertTrue(
+                judge.enforce_booking_authority(result, checker),
+                route)
+            self.assertIs(result["booking_allowed"], False, route)
+            self.assertIs(result["withheld"], True, route)
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(
+            judge.enforce_booking_authority(result, None))
+        self.assertIs(result["booking_allowed"], False)
+
+    def test_missing_gemini_row_is_named(self):
+        registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
+        del registry["gemini_testing"]
+        self.assertIn(
+            "gemini_testing.missing",
+            judge.validate_adapter_registry(registry))
+
     def test_no_bet_candidate_never_stands_in_prompt(self):
         request = judge.judge_request(_packet())
         self.assertIn(

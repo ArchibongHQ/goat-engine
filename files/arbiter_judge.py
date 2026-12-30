@@ -304,6 +304,11 @@ def validate_adapter_registry(registry=None):
     if not isinstance(registry, dict) or not registry:
         return ("adapter_registry",)
     problems = []
+    for route in ("gemini_testing", "kimi_token_pass",
+                  "claude_connector", "vercel_gateway",
+                  "deterministic", "no_model"):
+        if route not in registry:
+            problems.append(route + ".missing")
     for route in sorted(registry, key=str):
         row = registry[route]
         if not isinstance(row, dict):
@@ -1820,7 +1825,7 @@ def enforce_booking_authority(result, checker):
     leaves the producer decision standing, so booking still
     needs every other gate. Returns True when forced off.
     """
-    if not isinstance(result, dict) or checker is None:
+    if not isinstance(result, dict):
         return False
     if getattr(checker, "production_authority", None) is True \
             and getattr(checker, "booking_allowed", None) is True:
@@ -1831,22 +1836,23 @@ def enforce_booking_authority(result, checker):
                        "allowed when all gates pass"),
         }
         return False
-    if getattr(checker, "booking_allowed", None) is not False \
-            and getattr(checker, "proof_spin_only", None) \
-            is not True:
-        return False
+    # Default deny. Blank routes, unknown routes, an unstamped
+    # injected checker and no checker at all carry no Peter
+    # authority, so degraded fallback never books.
     result["booking_allowed"] = False
     result["withheld"] = True
-    scope = getattr(checker, "gate_scope", PROOF_SPIN_SCOPE)
-    result["judge_booking_authority"] = {
+    scope = getattr(checker, "gate_scope", None) or "none"
+    stamp = {
         "authority_scope": scope,
-        "proof_spin_id": PROOF_SPIN_ID,
-        "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
-        "cap_scope": "persistent_proof_spin_total",
         "booking_allowed": False,
-        "reason": ("judge checker unavailable or proof spin: "
-                   "booking off"),
+        "reason": ("judge checker unavailable, blank route "
+                   "or proof spin: booking off"),
     }
+    if scope == PROOF_SPIN_SCOPE:
+        stamp["proof_spin_id"] = PROOF_SPIN_ID
+        stamp["max_routed_rows"] = PROOF_SPIN_MAX_ROUTED_ROWS
+        stamp["cap_scope"] = "persistent_proof_spin_total"
+    result["judge_booking_authority"] = stamp
     verdict = result.get("board_verification")
     if isinstance(verdict, dict):
         verdict["booking_allowed"] = False

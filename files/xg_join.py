@@ -493,7 +493,14 @@ def _wait_for_prep(manifest_path, rows_path, wait_s,
     still fails closed with its named failures. Stale rows
     are never joined.
     """
-    deadline = clock() + max(0.0, float(wait_s or 0))
+    try:
+        wait = float(wait_s or 0)
+    except (TypeError, ValueError, OverflowError):
+        wait = 0.0
+    if not math.isfinite(wait) or wait < 0:
+        wait = 0.0
+    wait = min(wait, 3600.0)
+    deadline = clock() + wait
     while True:
         manifest = rows = None
         try:
@@ -659,12 +666,18 @@ def main(argv=None):
                          "(early pass: early_verdicts.json)")
     ap.add_argument("--n", type=int, default=xf.DEFAULT_RECENT_N,
                     help="recent matches per team (default: 5)")
+    try:
+        wait_default = float(
+            os.environ.get("XG_JOIN_WAIT_PREP_S") or 1800)
+    except (TypeError, ValueError, OverflowError):
+        wait_default = 1800.0
+    if not math.isfinite(wait_default) or wait_default < 0:
+        wait_default = 1800.0
     ap.add_argument(
         "--wait-prep-s", type=float,
-        default=float(os.environ.get("XG_JOIN_WAIT_PREP_S")
-                      or 1800),
+        default=min(wait_default, 3600.0),
         help="bounded wait for a started prep manifest "
-             "(default 1800 seconds)")
+             "(default 1800 seconds, capped 3600)")
     args = ap.parse_args(argv)
     run_date = resolve_run_date(args.run_dir, args.date)
     if run_date is None:
