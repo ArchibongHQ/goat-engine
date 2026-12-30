@@ -14,7 +14,7 @@
 // Amounts are integer kobo. Times are epoch ms; the quota reset clock
 // is 00:00 Africa/Lagos (WAT, UTC+1, no daylight saving).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { getTierPolicy } from '../backend/chat-tiers/index.js';
+import { getTierPolicy, freezeDecision } from '../backend/chat-tiers/index.js';
 import { corruptError } from './store.mjs';
 
 export const PLANS = Object.freeze({
@@ -77,6 +77,7 @@ export function createPayments({
   let confirmCards = new Map();    // cardId -> { payloadHash, used, expiresAtMs }
   let creditedBoards = new Set();  // `${userId}|${boardDate}` Q15 idempotency
   let disputes = new Map();        // userId -> count
+  let premiumBenefits = new Map(); // userId -> one benefit record beside the billing entitlement
 
   // Persistence seam. With a store, every outermost call reloads the
   // saved state first and mutating calls save before returning, under
@@ -95,6 +96,7 @@ export function createPayments({
     seenEvents: [...seenEvents], mismatches, auditLog,
     usage: [...usage], confirmCards: [...confirmCards],
     creditedBoards: [...creditedBoards], disputes: [...disputes],
+    premiumBenefits: [...premiumBenefits],
   });
   function loadState(state) {
     const pairs = (v) => Array.isArray(v) && v.every((e) => Array.isArray(e) && e.length === 2
@@ -131,6 +133,11 @@ export function createPayments({
           <= e.contributions.reduce((s, x) => s + x.ms, 0)
             + (Array.isArray(state.creditedBoards)
               ? state.creditedBoards.filter((b) => typeof b === 'string' && b.startsWith(`${e.userId}|`)).length * DAY_MS : 0)
+            // A recorded freeze extends expiry by exactly its days;
+            // unrecorded extension is still corrupt state.
+            + (Array.isArray(state.premiumBenefits)
+              ? ((state.premiumBenefits.find((x) => Array.isArray(x) && x[0] === e.userId)?.[1]?.freezeDaysUsed || 0) * DAY_MS
+                + (state.premiumBenefits.find((x) => Array.isArray(x) && x[0] === e.userId)?.[1]?.shadowMergedMs || 0)) : 0)
             + 1000))
       || !pairs(state.usage)
       || !state.usage.every(([, u]) => nonNegInt(u.query) && nonNegInt(u.conversion))
@@ -140,7 +147,38 @@ export function createPayments({
       || !strings(state.seenEvents)
       || !strings(state.creditedBoards) || !objects(state.mismatches) || !objects(state.auditLog)
       || !Array.isArray(state.disputes)
-      || !state.disputes.every((e) => Array.isArray(e) && typeof e[0] === 'string' && nonNegInt(e[1]))) {
+      || !state.disputes.every((e) => Array.isArray(e) && typeof e[0] === 'string' && nonNegInt(e[1]))
+      || (state.premiumBenefits !== undefined && (!pairs(state.premiumBenefits)
+        || !state.premiumBenefits.every(([key, r]) => key === r.userId
+          && (r.entitlementReference === null || typeof r.entitlementReference === 'string')
+          && Array.isArray(r.entitlementReferences)
+          && r.entitlementReferences.length <= 64
+          && new Set(r.entitlementReferences).size === r.entitlementReferences.length
+          && r.entitlementReferences.every((x) => typeof x === 'string' && x.length <= 128)
+          && (r.benefitPeriodEndsAtMs === null || r.benefitPeriodEndsAtMs === undefined
+            || finite(r.benefitPeriodEndsAtMs))
+          && (r.legacyMigrated === undefined || typeof r.legacyMigrated === 'boolean')
+          && (r.shadowMergedMs === undefined || (finite(r.shadowMergedMs) && r.shadowMergedMs >= 0 && r.shadowMergedMs <= 366 * DAY_MS))
+          && nonNegInt(r.freezeDaysUsed) && r.freezeDaysUsed <= 30
+          && (r.frozenAtMs === null || finite(r.frozenAtMs))
+          && (r.frozenUntilMs === null || finite(r.frozenUntilMs))
+          && (r.frozenUntilMs === null || (r.frozenAtMs !== null
+            && r.frozenUntilMs > r.frozenAtMs
+            && r.frozenUntilMs - r.frozenAtMs <= r.freezeDaysUsed * DAY_MS + 1000))
+          && (r.merch === null || (r.merch && typeof r.merch === 'object'
+            && ['pending_fulfilment', 'fulfilled'].includes(r.merch.status)
+            && (r.merch.size === null || r.merch.size === undefined
+              || (typeof r.merch.size === 'string' && r.merch.size.length <= 16))
+            && (r.merch.trackingRef === undefined
+              || (typeof r.merch.trackingRef === 'string' && r.merch.trackingRef.length <= 128))))
+          && (r.adoptedEntitlement === null || (r.adoptedEntitlement
+            && typeof r.adoptedEntitlement.reference === 'string'
+            && r.adoptedEntitlement.reference.length <= 128
+            && finite(r.adoptedEntitlement.grantedAtMs)
+            && finite(r.adoptedEntitlement.expiresAtMs)
+            && r.adoptedEntitlement.expiresAtMs > r.adoptedEntitlement.grantedAtMs
+            && r.adoptedEntitlement.expiresAtMs - r.adoptedEntitlement.grantedAtMs <= 92 * DAY_MS
+            && r.adoptedEntitlement.grantedAtMs <= now() + DAY_MS)))))) {
       throw corruptError('saved state shape is not version 1 payments state');
     }
     checkouts = new Map(state.checkouts);
@@ -152,6 +190,7 @@ export function createPayments({
     confirmCards = new Map(state.confirmCards);
     creditedBoards = new Set(state.creditedBoards);
     disputes = new Map(state.disputes);
+    premiumBenefits = new Map(state.premiumBenefits || []);
   }
   function reload() {
     if (!store) return;
@@ -272,6 +311,11 @@ export function createPayments({
       }
       entitlements.set(userId, entitlement);
     }
+    if (tier === 'odogwu' && premiumBenefits.has(userId)) {
+      const head = entitlements.get(userId);
+      let tail = head; while (tail?.queued) tail = tail.queued;
+      benefitRecord(userId, chainRefs(head), head.startsAtMs, tail.expiresAtMs);
+    }
     audit(userId, 'entitlement.granted', { tier, days, reference, source });
     return entitlement;
   }
@@ -279,17 +323,29 @@ export function createPayments({
   function activeEntitlement(userId) {
     const t = now();
     let e = entitlements.get(userId);
-    while (e && e.queued && t >= e.expiresAtMs) {
+    const graceMs = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
+    while (e && e.queued && t >= e.expiresAtMs
+      && !(e.tier === 'odogwu' && t < e.expiresAtMs + graceMs)) {
       e = e.queued;
       entitlements.set(userId, e);
       dirty = true;
     }
-    return e && !e.revoked && t >= e.startsAtMs && t < e.expiresAtMs ? e : null;
+    if (e && !e.revoked && t >= e.startsAtMs && t < e.expiresAtMs) return e;
+    // Premium grace serves tier in every store, even when a weaker
+    // queued pass follows: the queued pass starts after grace here
+    // only for serving; its stored start is unchanged.
+    if (e && !e.revoked && e.tier === 'odogwu' && t >= e.expiresAtMs
+      && t < e.expiresAtMs + getTierPolicy('odogwu').benefits.graceDays * DAY_MS) return e;
+    return null;
   }
 
   function snapshot(userId) {
     const t = now();
-    const e = activeEntitlement(userId);
+    const frozen = premiumBenefits.get(userId)?.frozenUntilMs > t;
+    const unified = frozen ? null : premiumState(userId).entitlement;
+    const e = frozen ? null : (unified
+      ? { tier: 'odogwu', expiresAtMs: unified.expiresAt }
+      : activeEntitlement(userId));
     const tier = e ? e.tier : 'free-trial';
     const policy = getTierPolicy(tier);
     const used = usage.get(`${userId}|${watDayKey(t)}`) || { query: 0, conversion: 0 };
@@ -476,6 +532,79 @@ export function createPayments({
     return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed' };
   }
 
+
+  // One Premium benefit record, in this billing store, beside the
+  // entitlement it belongs to. Freeze extension, freeze allowance,
+  // frozen window and merch claim mutate in the same commitSync /
+  // wrapped save as the entitlement, so a crash cannot extend the
+  // pass without recording the freeze, or record it twice. A local
+  // Premium shadow is adopted into this record once; after that the
+  // shadow is never an authority again, so the two stores cannot
+  // each grant a freeze or a merch claim (no double dip).
+  const benefitRecord = (userId, refs = [], startsAtMs = null, endsAtMs = null) => {
+    let r = premiumBenefits.get(userId);
+    const graceMs = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
+    // One benefit epoch per continuous Premium period. Overlapping
+    // passes and passes bought during grace share the epoch, so
+    // freeze and merch cannot reset by switching store. Only a pass
+    // starting after the prior period and its grace resets.
+    if (r && startsAtMs !== null && r.benefitPeriodEndsAtMs
+      && startsAtMs > r.benefitPeriodEndsAtMs + graceMs) r = null;
+    if (!r) {
+      r = { userId, entitlementReference: refs[0] ?? null,
+        entitlementReferences: [...new Set(refs.filter((x) => typeof x === 'string' && x.length <= 128))].slice(-64), adoptedEntitlement: null,
+        benefitPeriodEndsAtMs: endsAtMs, legacyMigrated: false,
+        freezeDaysUsed: 0, frozenAtMs: null, frozenUntilMs: null, merch: null };
+      premiumBenefits.set(userId, r);
+    } else {
+      if (refs.length) {
+        r.entitlementReference = refs[0];
+        r.entitlementReferences = [...new Set([...r.entitlementReferences,
+          ...refs.filter((x) => typeof x === 'string' && x.length <= 128)])].slice(-64);
+      }
+      if (endsAtMs) r.benefitPeriodEndsAtMs =
+        Math.max(r.benefitPeriodEndsAtMs || 0, endsAtMs);
+    }
+    return r;
+  };
+  const sameEpoch = (r, startsAtMs) => Boolean(r && (startsAtMs === null
+    || !r.benefitPeriodEndsAtMs
+    || startsAtMs <= r.benefitPeriodEndsAtMs
+      + getTierPolicy('odogwu').benefits.graceDays * DAY_MS));
+  const benefitIsFrozen = (userId) =>
+    Boolean(premiumBenefits.get(userId)?.frozenUntilMs > now());
+  function premiumState(userId) {
+    const t = now();
+    const pass = (() => { let e = entitlements.get(userId);
+      const grace = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
+      while (e?.queued && t >= e.expiresAtMs
+        && !(e.tier === 'odogwu' && t < e.expiresAtMs + grace)) {
+        e = e.queued; entitlements.set(userId, e); dirty = true; }
+      return e && !e.revoked && e.tier === 'odogwu' ? e : null; })();
+    const policy = getTierPolicy('odogwu');
+    const graceMs = policy.benefits.graceDays * DAY_MS;
+    if (pass && t >= pass.startsAtMs && t < pass.expiresAtMs + graceMs) {
+      const adopted = premiumBenefits.get(userId)?.adoptedEntitlement;
+      return { status: t < pass.expiresAtMs ? 'active' : 'grace', policy, pass,
+        // An overlapping adopted pass shares this record, so buying
+        // billing Premium cannot reset freeze or merch (double dip).
+        startsAtMs: pass.startsAtMs,
+        endsAtMs: (() => { let tail = pass; while (tail.queued) tail = tail.queued; return tail.expiresAtMs; })(),
+        refs: [...chainRefs(pass), ...(adopted ? [adopted.reference] : [])],
+        entitlement: { userId, tier: 'odogwu', reference: pass.reference,
+          grantedAt: pass.grantedAtMs, expiresAt: pass.expiresAtMs, source: pass.source } };
+    }
+    const adopted = premiumBenefits.get(userId)?.adoptedEntitlement;
+    if (adopted && t >= adopted.grantedAtMs && t < adopted.expiresAtMs + graceMs) {
+      return { status: t < adopted.expiresAtMs ? 'active' : 'grace', policy,
+        pass: null, startsAtMs: adopted.grantedAtMs, endsAtMs: adopted.expiresAtMs, refs: [adopted.reference],
+        entitlement: { userId, tier: 'odogwu', reference: adopted.reference,
+          grantedAt: adopted.grantedAtMs, expiresAt: adopted.expiresAtMs,
+          source: 'adopted_local_premium' } };
+    }
+    return { status: 'none', policy, pass: null, startsAtMs: null, endsAtMs: null, refs: [], entitlement: null };
+  }
+
   const api = {
     PLANS, snapshot,
 
@@ -483,6 +612,9 @@ export function createPayments({
     // one entitlement whichever checkout route granted it. Null when
     // no pass is active: expired, revoked or not yet started.
     entitlementFor(userId) {
+      if (benefitIsFrozen(userId)) return null;
+      const unified = premiumState(userId);
+      if (unified.entitlement) return unified.entitlement;
       const e = activeEntitlement(userId);
       if (!e) return null;
       return {
@@ -490,6 +622,205 @@ export function createPayments({
         grantedAt: e.grantedAtMs, expiresAt: e.expiresAtMs,
         source: e.source,
       };
+    },
+
+    premiumBenefits: {
+      isFrozen: benefitIsFrozen,
+      recordFor: (userId) => {
+        const r = premiumBenefits.get(userId);
+        return r ? JSON.parse(JSON.stringify(r)) : null;
+      },
+      // Unified Premium entitlement (billing pass first, then an adopted
+      // local pass), active or in the same 2-day grace every store
+      // serves, null while frozen.
+      entitlementFor(userId) {
+        if (benefitIsFrozen(userId)) return null;
+        const s = premiumState(userId);
+        return ['active', 'grace'].includes(s.status) ? s.entitlement : null;
+      },
+      state: (userId) => {
+        const s = premiumState(userId);
+        return { status: benefitIsFrozen(userId) ? 'frozen' : s.status,
+          entitlement: s.entitlement };
+      },
+      adoptLocalPremium({ userId, reference, grantedAt, expiresAt } = {}) {
+        const existing = premiumState(userId);
+        if (existing.entitlement) return { ok: true, adopted: false, entitlement: existing.entitlement };
+        if (typeof userId !== 'string' || !userId
+          || typeof reference !== 'string' || !reference || reference.length > 128
+          || !Number.isFinite(grantedAt) || !Number.isFinite(expiresAt)
+          || expiresAt <= grantedAt || expiresAt - grantedAt > 62 * DAY_MS
+          || grantedAt > now() + DAY_MS
+          || expiresAt + getTierPolicy('odogwu').benefits.graceDays * DAY_MS <= now()) {
+          return { ok: false, reason: 'premium_entitlement_source_unavailable' };
+        }
+        const r = benefitRecord(userId, [reference], grantedAt, expiresAt);
+        r.adoptedEntitlement = { reference, grantedAtMs: grantedAt, expiresAtMs: expiresAt };
+        audit(userId, 'premium.entitlement_adopted', { reference });
+        return { ok: true, adopted: true,
+          entitlement: premiumState(userId).entitlement };
+      },
+
+      migrateLegacy({ userId, legacy, localEntitlement = null } = {}) {
+        if (!legacy || typeof legacy !== 'object') return { ok: true, migrated: false };
+        const existing = premiumBenefits.get(userId);
+        const preFreezeUsed = existing?.freezeDaysUsed || 0;
+        if (existing?.legacyMigrated) return { ok: true, migrated: false };
+        const freezeDaysUsed = Number.isInteger(legacy.freezeDaysUsed)
+          ? Math.min(30, Math.max(0, legacy.freezeDaysUsed)) : 0;
+        const frozenUntilMs = Number.isFinite(legacy.frozenUntil)
+          && Number.isFinite(legacy.frozenAt) && legacy.frozenAt <= now()
+          && legacy.frozenUntil > legacy.frozenAt
+          && legacy.frozenUntil - legacy.frozenAt <= freezeDaysUsed * DAY_MS + 1000
+          && legacy.frozenUntil <= now() + 30 * DAY_MS ? legacy.frozenUntil : null;
+        const local = localEntitlement?.tier === 'odogwu' ? localEntitlement : null;
+        const state = premiumState(userId);
+        const localValid = local && typeof local.reference === 'string'
+          && local.reference && local.reference.length <= 128
+          && Number.isFinite(local.grantedAt) && Number.isFinite(local.expiresAt)
+          && local.expiresAt > local.grantedAt
+          && local.expiresAt - local.grantedAt <= 62 * DAY_MS
+          && local.grantedAt <= now() + DAY_MS ? local : null;
+        const refs = [...state.refs,
+          ...(typeof legacy.entitlementReference === 'string'
+            && legacy.entitlementReference.length <= 128 ? [legacy.entitlementReference] : []),
+          ...(localValid ? [localValid.reference] : [])];
+        const legacyRefMatches = legacy.entitlementReference
+          && [...state.refs, localValid?.reference].includes(legacy.entitlementReference);
+        // Benefit events can precede pass expiry by weeks. Use a
+        // conservative upper bound (max plan plus max freeze) before
+        // declaring the legacy epoch expired, so an overlapping
+        // renewal can never reset freeze or merch.
+        const legacyEventEnd = Math.max(frozenUntilMs || 0,
+          Number.isFinite(legacy.merch?.claimedAt)
+            && legacy.merch.claimedAt <= now() + DAY_MS ? legacy.merch.claimedAt : 0);
+        const legacyPeriodEnd = Math.max(
+          legacyEventEnd ? legacyEventEnd + 62 * DAY_MS : 0,
+          legacyRefMatches ? (localValid?.expiresAt || 0) : 0) || null;
+        const graceMs = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
+        const currentStart = state.startsAtMs ?? localValid?.grantedAt ?? null;
+        if (legacyPeriodEnd && currentStart && !legacyRefMatches
+          && currentStart > legacyPeriodEnd + graceMs) {
+          const fresh = benefitRecord(userId, state.refs, state.startsAtMs, state.endsAtMs);
+          fresh.legacyMigrated = true;
+          audit(userId, 'premium.legacy_benefits_expired_epoch', {});
+          return { ok: true, migrated: true, expiredEpoch: true };
+        }
+        const r = benefitRecord(userId, refs,
+          state.startsAtMs ?? localValid?.grantedAt ?? null,
+          Math.max(state.endsAtMs || 0, localValid?.expiresAt || 0,
+            legacyPeriodEnd || 0) || null);
+        r.freezeDaysUsed = Math.min(30, (r.freezeDaysUsed || 0) + freezeDaysUsed);
+        if (!r.merch && ['pending_fulfilment', 'fulfilled'].includes(legacy.merch?.status)) {
+          r.merch = { status: legacy.merch.status,
+            size: typeof legacy.merch.size === 'string' && legacy.merch.size.length <= 16
+              ? legacy.merch.size : null,
+            entitlementReference: typeof legacy.entitlementReference === 'string'
+              && legacy.entitlementReference.length <= 128 ? legacy.entitlementReference : null,
+            claimedAt: Number.isFinite(legacy.merch.claimedAt) ? legacy.merch.claimedAt : now(),
+            ...(typeof legacy.merch.trackingRef === 'string'
+              && legacy.merch.trackingRef.length <= 128
+              ? { trackingRef: legacy.merch.trackingRef } : {}) };
+        }
+        if (frozenUntilMs && frozenUntilMs > now()) {
+          // Pause the billing clock for the remaining legacy freeze
+          // once, in this same save, so merged access stays paused
+          // without the billing pass burning days.
+          if (state.pass && frozenUntilMs > (r.frozenUntilMs || 0)) {
+            const allowanceMs = Math.max(0,
+              (30 - preFreezeUsed) * DAY_MS);
+            const remaining = Math.min(allowanceMs,
+              frozenUntilMs - Math.max(now(), r.frozenUntilMs || 0));
+            state.pass.expiresAtMs += remaining;
+            if (state.pass.queued) shiftChain(state.pass.queued, remaining);
+            r.benefitPeriodEndsAtMs = Math.max(r.benefitPeriodEndsAtMs || 0,
+              premiumState(userId).endsAtMs || 0);
+          }
+          const cappedUntil = Math.min(frozenUntilMs,
+            now() + Math.max(0, (30 - preFreezeUsed)) * DAY_MS);
+          if (cappedUntil > now()) {
+            r.frozenAtMs = Math.min(Number.isFinite(legacy.frozenAt) ? legacy.frozenAt : now(), now());
+            r.frozenUntilMs = Math.max(r.frozenUntilMs || 0, cappedUntil);
+          }
+        }
+        if (!state.pass && localValid && !r.adoptedEntitlement
+          && Number.isFinite(local.grantedAt) && Number.isFinite(local.expiresAt)
+          && local.expiresAt > local.grantedAt
+          && local.expiresAt - local.grantedAt <= 62 * DAY_MS
+          && local.grantedAt <= now() + DAY_MS
+          && typeof local.reference === 'string' && local.reference.length <= 128
+          && local.expiresAt + getTierPolicy('odogwu').benefits.graceDays * DAY_MS > now()) {
+          r.adoptedEntitlement = { reference: localValid.reference,
+            grantedAtMs: localValid.grantedAt, expiresAtMs: localValid.expiresAt };
+        }
+        r.legacyMigrated = true;
+        audit(userId, 'premium.legacy_benefits_migrated', {});
+        return { ok: true, migrated: true };
+      },
+      freeze({ userId, days, shadowExpiresAt = null } = {}) {
+        const s = premiumState(userId);
+        if (s.status !== 'active')
+          return { ok: false, reason: 'freeze_requires_active_entitlement' };
+        if (benefitIsFrozen(userId)) return { ok: false, reason: 'already_frozen' };
+        const existing = premiumBenefits.get(userId);
+        const freezeDaysUsed = sameEpoch(existing, s.startsAtMs)
+          ? existing.freezeDaysUsed || 0 : 0;
+        const decision = freezeDecision({ tier: 'odogwu',
+          requestedDays: freezeDaysUsed + (Number.isInteger(days) ? days : 0) });
+        if (!Number.isInteger(days) || days < 1 || !decision.allowed)
+          return { ok: false, reason: 'freeze_not_in_tier_or_over_max',
+            maxDays: s.policy.benefits.freezeMaxDays, freezeDaysUsed };
+        const r = benefitRecord(userId, s.refs, s.startsAtMs, s.endsAtMs);
+        if (s.pass) {
+          // Overlapping local Premium time is not lost when billing
+          // becomes authority, and it is not extended twice: the
+          // unified expiry is the later pass plus the frozen days.
+          const shadow = Number.isFinite(shadowExpiresAt)
+            && shadowExpiresAt <= now() + 62 * DAY_MS ? shadowExpiresAt : 0;
+          const shift = Math.max(s.pass.expiresAtMs, shadow) + days * DAY_MS
+            - s.pass.expiresAtMs;
+          s.pass.expiresAtMs += shift;
+          r.shadowMergedMs = Math.min(366 * DAY_MS, (r.shadowMergedMs || 0) + Math.max(0, shift - days * DAY_MS));
+          if (s.pass.queued) shiftChain(s.pass.queued, shift);
+        } else {
+          r.adoptedEntitlement.expiresAtMs += days * DAY_MS;
+        }
+        r.freezeDaysUsed = freezeDaysUsed + days;
+        r.benefitPeriodEndsAtMs = Math.max(r.benefitPeriodEndsAtMs || 0,
+          premiumState(userId).endsAtMs || 0);
+        r.frozenAtMs = now();
+        r.frozenUntilMs = now() + days * DAY_MS;
+        audit(userId, 'premium.freeze', { days });
+        return { ok: true, days, freezeDaysUsed: r.freezeDaysUsed,
+          expiresAt: premiumState(userId).entitlement.expiresAt };
+      },
+      claimMerch({ userId, size = null } = {}) {
+        if (size !== null && (typeof size !== 'string' || size.length > 16))
+          return { ok: false, reason: 'merch_size_invalid' };
+        const s = premiumState(userId);
+        if (benefitIsFrozen(userId) || !['active', 'grace'].includes(s.status)
+          || !s.policy.benefits.freeMerch)
+          return { ok: false, reason: 'merch_premium_only' };
+        const existing = premiumBenefits.get(userId);
+        if (sameEpoch(existing, s.startsAtMs) && existing.merch)
+          return { ok: false, reason: 'merch_already_claimed', merch: existing.merch };
+        const r = benefitRecord(userId, s.refs, s.startsAtMs, s.endsAtMs);
+        r.merch = { status: 'pending_fulfilment', size,
+          entitlementReference: s.entitlement.reference, claimedAt: now() };
+        audit(userId, 'premium.merch_claimed', {});
+        return { ok: true, merch: r.merch };
+      },
+      fulfilMerch({ userId, trackingRef, actorUserId = null } = {}) {
+        const r = premiumBenefits.get(userId);
+        if (!r?.merch) return { ok: false, reason: 'merch_not_claimed' };
+        if (r.merch.status === 'fulfilled')
+          return { ok: false, reason: 'merch_already_fulfilled', merch: r.merch };
+        if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128)
+          return { ok: false, reason: 'tracking_ref_required' };
+        r.merch = { ...r.merch, status: 'fulfilled', trackingRef, fulfilledAt: now() };
+        audit(userId, 'premium.merch_fulfilled', { actorUserId });
+        return { ok: true, merch: r.merch };
+      },
     },
 
     async startCheckout({ userId, tier, days, provider = 'paystack', email, fx = null } = {}) {
@@ -842,6 +1173,8 @@ export function createPayments({
           .map((c) => ({ ...c })),
         audit: auditLog.filter((e) => e.userId === userId).map((e) => ({ ...e })),
         snapshot: snapshot(userId),
+        premiumBenefits: premiumBenefits.get(userId)
+          ? JSON.parse(JSON.stringify(premiumBenefits.get(userId))) : null,
       };
     },
     // SEC-015 deletion reaches this store. Entitlement, usage,
@@ -865,6 +1198,7 @@ export function createPayments({
         if (key.startsWith(`${userId}|`)) creditedBoards.delete(key);
       }
       disputes.delete(userId);
+      premiumBenefits.delete(userId);
       let anonymisedAudit = 0;
       for (const e of auditLog) {
         if (e.userId === userId) { e.userId = null; anonymisedAudit += 1; }
@@ -911,8 +1245,32 @@ export function createPayments({
     for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
       'redeemConfirmCard', 'adminGrant', 'adminRefund', 'eraseUser']) wrapSync(n, true);
     for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
-    for (const n of ['mismatchQueue', 'reconciliationReport',
+    for (const n of ['entitlementFor', 'mismatchQueue', 'reconciliationReport',
       'pendingPaymentScreen', 'billingAudit', 'exportFor']) wrapSync(n, false);
+    // Premium benefit mutations share the billing store commit:
+    // reload, mutate entitlement and benefit record together, save.
+    for (const n of ['adoptLocalPremium', 'migrateLegacy', 'freeze', 'claimMerch', 'fulfilMerch']) {
+      const fn = api.premiumBenefits[n];
+      api.premiumBenefits[n] = (...args) => {
+        if (depth > 0) return fn(...args);
+        depth += 1;
+        try {
+          const run = () => { reload(); const r = fn(...args); persist(); return r; };
+          return typeof store.lock === 'function' ? store.lock(run) : run();
+        } finally { depth -= 1; }
+      };
+    }
+    for (const n of ['isFrozen', 'recordFor', 'entitlementFor', 'state']) {
+      const fn = api.premiumBenefits[n];
+      api.premiumBenefits[n] = (...args) => {
+        if (depth > 0) return fn(...args);
+        depth += 1;
+        try {
+          const run = () => { reload(); const r = fn(...args); if (dirty) persist(); return r; };
+          return typeof store.lock === 'function' ? store.lock(run) : run();
+        } finally { depth -= 1; }
+      };
+    }
     wrapAsync('startCheckout');
     wrapAsync('pollPending');
   }
