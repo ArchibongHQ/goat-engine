@@ -13,10 +13,13 @@ const down4 = readFileSync(new URL('compensating/0004_clerk_email_nullable.down.
 
 test('migration order numbered, expand phase, transactional', () => {
   // Test-change-reason: B60 adds migration 0003 (durable collections)
-  // and the Neon settings route adds 0004 (Clerk email nullable);
-  // the inventory assertion grows with them, nothing is weakened.
+  // and the Neon settings route adds 0004 (Clerk email nullable),
+  // then referral slice 1 adds 0005 (subscriber records, renumbered
+  // from 0004 on restack because 0004 was taken on main); the
+  // inventory assertion grows with them, nothing is weakened.
   assert.deepEqual(files, ['0001_schema_v1.sql', '0002_auth_data_expand.sql',
-    '0003_durable_collections.sql', '0004_clerk_email_nullable.sql']);
+    '0003_durable_collections.sql', '0004_clerk_email_nullable.sql',
+    '0005_subscriber_records.sql']);
   assert.match(m2, /-- phase: expand/);
   assert.match(m2, /^BEGIN;/m); assert.match(m2, /COMMIT;/);
   assert.doesNotMatch(m2, /\b(drop table|drop column|truncate)\b/i);

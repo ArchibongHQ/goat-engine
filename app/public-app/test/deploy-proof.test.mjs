@@ -37,8 +37,20 @@ test('production boot fails closed with no vendor slots', () => {
   assert.throws(() => createApp({ env: { NODE_ENV: 'production' } }), /env_fail_closed/);
 });
 
-test('staging boot serves health with security headers, no HSTS', async () => {
-  const server = createApp({ env: { GOAT_ENV: 'staging' } });
+test('staging boot serves health with security headers and HSTS', async () => {
+  // Deployed boot requires Neon subscriber storage. This offline
+  // fake carries the same commit contract, with no network.
+  const subscriberStorage = {
+    mode: 'neon', label: 'Neon subscriber storage', version: 0,
+    state: { localDb: {}, paymentsState: null },
+    async commit() { return { version: 1 }; },
+  };
+  const server = createApp({
+    env: { GOAT_ENV: 'staging',
+      GOAT_KILL_SWITCH_PATH: '/tmp/goat-proof-kill.json',
+      GOAT_ANNOUNCEMENTS_PATH: '/tmp/goat-proof-announcements.json' },
+    subscriberStorage,
+  });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address();
@@ -46,7 +58,7 @@ test('staging boot serves health with security headers, no HSTS', async () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
-    assert.equal(res.headers.get('strict-transport-security'), null);
+    assert.match(res.headers.get('strict-transport-security') || '', /max-age=/);
     const body = await res.json();
     assert.equal(body.ok, true);
     assert.equal(body.money, false);

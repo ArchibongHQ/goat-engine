@@ -99,7 +99,7 @@ test('app boot refuses a corrupt restored db instead of serving empty', (t) => {
   const path = join(dir, 'local-db.json');
   writeFileSync(path, '{"users":[');
   assert.throws(
-    () => createApp({ env: { GOAT_ENV: 'staging' }, dbPath: path }),
+    () => createApp({ env: {}, dbPath: path }),
     /local_db_corrupt/,
   );
   assert.equal(readFileSync(path, 'utf8'), '{"users":[', 'refused boot must not wipe the evidence');
