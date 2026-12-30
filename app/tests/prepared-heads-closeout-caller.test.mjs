@@ -91,10 +91,13 @@ test('real observers run, unproven proof stays missing by name', async () => {
   assert.equal(r.surfaces.admin_god_mode.ready, true);
   assert.equal(r.surfaces.user_chats.ready, true);
   assert.equal(r.surfaces.user_dashboard.ready, true);
-  // Real frontend observer: featured renderer and bound board are
-  // observed from disk and artefact; no mobile proof was loaded.
+  // Real frontend observer: the board binds from the artefact;
+  // renderer proof stays missing under the 30 Dec 2026
+  // analysis bound on the real bundle, and no mobile proof
+  // was loaded.
   assert.equal(r.checks.frontend.board_bound, true);
-  assert.equal(r.checks.frontend.featured12_first, true);
+  assert.equal(r.checks.frontend.featured12_first, false);
+  assert.ok(r.missing.frontend.includes('featured12_first'));
   assert.ok(r.missing.frontend.includes('mobile_motion'));
   // Real backend observer: isolated auth and persistence prove,
   // build binding and pipeline stay missing by name.

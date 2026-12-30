@@ -8,7 +8,7 @@
 // deploy, payment or real account.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadBoard } from '../public-app/board-feed.mjs';
@@ -47,7 +47,7 @@ function loadedBoard(date) {
   return loadBoard({ dir });
 }
 
-test('featured, adopted 51 and unavailable prove, mobile named missing', () => {
+test('unavailable proves, renderer and mobile named missing', () => {
   const nowMs = Date.now();
   const board = loadedBoard(lagosToday(nowMs));
   assert.equal(board.status, 'published');
@@ -59,16 +59,22 @@ test('featured, adopted 51 and unavailable prove, mobile named missing', () => {
     },
     nowMs,
   });
-  assert.equal(result.evidence.adopted51_rows, true);
+  // Named limit, 30 Dec 2026: the real subscriber bundle is
+  // above the hand collector analysis bound, so featured and
+  // adopted renderer proof stays missing by name until the
+  // parser scope replacement lifts the bound. Unavailable
+  // verbatim still proves from the bound board.
+  assert.equal(result.evidence.adopted51_rows, false);
   assert.equal(result.evidence.unavailable_verbatim, true);
-  assert.equal(result.evidence.featured12_first, true);
-  assert.equal(result.checks.featured_renderer_present, true);
-  assert.deepEqual(result.sections, ['featured12', 'adopted51']);
+  assert.equal(result.evidence.featured12_first, false);
+  assert.equal(result.checks.featured_renderer_present, false);
+  assert.deepEqual(result.sections, []);
   // Honest blocker: no mobile proof artefact supplied.
   assert.equal(result.evidence.mobile_motion, false);
   assert.equal(result.mobile_binding.reason,
     'mobile_proof_artefact_missing');
-  assert.deepEqual(result.frontend.missing, ['mobile_motion']);
+  assert.deepEqual(result.frontend.missing,
+    ['featured12_first', 'adopted51_rows', 'mobile_motion']);
   assert.equal(result.frontend.ready, false);
   assert.equal(result.ready, false);
   assert.equal(result.spend_allowed, false);
@@ -101,8 +107,11 @@ test('bound mobile artefact proves motion, stale or wrong head refuses', () => {
   };
   const ok = frontendPreparedHeads({ ...base, mobileProof: proof });
   assert.equal(ok.evidence.mobile_motion, true);
-  assert.deepEqual(ok.frontend.missing, []);
-  assert.equal(ok.frontend.ready, true);
+  // Renderer proof stays missing under the analysis bound
+  // named above, so the frontend surface is not ready.
+  assert.deepEqual(ok.frontend.missing,
+    ['featured12_first', 'adopted51_rows']);
+  assert.equal(ok.frontend.ready, false);
   // Frontend ready alone never allows spend.
   assert.equal(ok.ready, false);
   assert.equal(ok.spend_allowed, false);
@@ -1222,4 +1231,19 @@ test('asserted frontend source shapes earn no proof', () => {
     'featured12_first', 'adopted51_rows', 'mobile_motion',
     'unavailable_verbatim',
   ]);
+});
+
+// Regression, 30 Dec 2026: observing the real subscriber app.js
+// took minutes because a trailing-identifier regex rescanned the
+// whole file for every parenthesis. The owner closeout route
+// calls this observer in production, so it must finish promptly
+// on the real file, whatever verdict it returns.
+test('renderer bound checks finish promptly on the real app.js', () => {
+  const js = readFileSync(
+    new URL('../public-app/app.js', import.meta.url), 'utf8');
+  const started = Date.now();
+  assert.equal(typeof adoptedRendererBound(js), 'boolean');
+  assert.equal(typeof featuredRendererBound(js), 'boolean');
+  assert.ok(Date.now() - started < 20000,
+    'renderer bound checks on real app.js exceeded 20 seconds');
 });

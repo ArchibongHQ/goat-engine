@@ -109,8 +109,12 @@ export function createStrategyBuilder({ db, payments, now = () => Date.now(), lo
   const ledger = () => { db.data.researchLedger = db.data.researchLedger || []; return db.data.researchLedger; };
   const tierOf = (userId) => payments.entitlementFor(userId)?.tier || 'free-trial';
   function balance(userId) {
-    const tier = tierOf(userId);
-    const variant = TIER_RESEARCH[tier] || TIER_RESEARCH['free-trial'];
+    const rawTier = tierOf(userId);
+    // Own-property lookup: an unknown tier such as constructor
+    // must fall to Free Trial, never read the prototype chain.
+    const tier = Object.hasOwn(TIER_RESEARCH, rawTier)
+      ? rawTier : 'free-trial';
+    const variant = TIER_RESEARCH[tier];
     const day = lagosDayKey(now());
     const used = ledger().filter((r) => r.userId === userId && r.day === day)
       .reduce((a, r) => a + r.units, 0);

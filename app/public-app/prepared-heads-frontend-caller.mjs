@@ -5,8 +5,9 @@
 // Nigerian time, bound by date, source and generation to what
 // the closeout caller expected; a withheld, stale or hand-made board fails
 // closed by name. Featured order is derived from the subscriber
-// files on disk, so until a featured renderer exists in index.html
-// and app.js that proof stays missing by name. Mobile motion needs
+// files on disk: the featured renderer in index.html and app.js
+// must be bound to the featured rows, or that proof stays missing
+// by name. Mobile motion needs
 // a bound device proof artefact beside the code; code presence
 // alone is never device proof. No spend is allowed from this
 // caller alone, and other surfaces stay missing and named.
@@ -221,6 +222,34 @@ function maskJsLiterals(text, preserved = new Set()) {
   }
   return out;
 }
+
+// The identifier a text ends with, or undefined when it ends
+// with anything else. Equivalent to matching
+// /([A-Za-z_$][\w$]*)$/ but scanned backwards from the end:
+// the regex rescans the whole file for every parenthesis it is
+// asked about, which made observing the real app.js take
+// minutes on 30 Dec 2026. Only the trailing word run is read.
+function trailingIdentifier(text, end = text.length) {
+  let start = end;
+  while (start > 0 && /[\w$]/.test(text[start - 1])) start -= 1;
+  while (start < end && !/[A-Za-z_$]/.test(text[start])) {
+    start += 1;
+  }
+  return start < end ? text.slice(start, end) : undefined;
+}
+
+// Named limit, 30 Dec 2026: this hand-written scope collector
+// is quadratic on a full subscriber bundle. Observing the real
+// app.js (about 52 KB) took minutes and blocked the owner
+// closeout route, so analysis above this size refuses and the
+// proof stays missing by name, ready false and spend false.
+// The parser-based scope replacement must lift this bound and
+// prove the real bundle promptly before featured or adopted
+// renderer proof can be earned from it. Refusing is the safe
+// direction: no proof is granted that was not checked.
+const MAX_ANALYSED_JS = 16384;
+const analysableJs = (js) => typeof js === 'string'
+  && js.length <= MAX_ANALYSED_JS;
 
 // A container hidden by class or stylesheet earns no section,
 // the same as one hidden by attribute or inline style. The class
@@ -458,7 +487,9 @@ function selectorContextMatches(selector, tag, ancestors = []) {
 // its showing declarations earn nothing, because this static
 // proof cannot show the condition applies. Font, keyframe and
 // page blocks carry no element rules and are skipped whole.
+let cssRulesCache = { css: null, rules: null };
 function parseCssRules(css) {
+  if (cssRulesCache.css === css) return cssRulesCache.rules;
   const rules = [];
   let order = 0;
   const parseBlock = (text, conditional) => {
@@ -504,6 +535,7 @@ function parseCssRules(css) {
     }
   };
   parseBlock(String(css || '').replace(/\/\*[\s\S]*?\*\//g, ''), false);
+  cssRulesCache = { css, rules };
   return rules;
 }
 
@@ -713,6 +745,9 @@ function visibleContainerAt(html, idPattern, css, js = '') {
 // testable without pretending the current markup has a featured
 // section it does not have.
 export function parseRenderedSections(html, css = '', js = '') {
+  // Oversized bundle: router proof is not analysed, so a hidden
+  // section stays hidden and earns no order. See MAX_ANALYSED_JS.
+  if (!analysableJs(js)) js = '';
   const text = stripHtmlComments(typeof html === 'string' ? html : '');
   // Inline style blocks hide a container the same way the app
   // stylesheet does, so both are read before a section is earned.
@@ -863,7 +898,11 @@ function destructuringAssigns(text, name) {
 // closed. Cross-scope execution order among reachable scopes
 // cannot be proven statically and stays a named limit of this
 // proof, but a scope nothing can reach earns no proof at all.
+let functionRangesCache = { code: null, ranges: null };
 function functionRanges(code) {
+  if (functionRangesCache.code === code) {
+    return functionRangesCache.ranges;
+  }
   const ranges = [];
   // Parameter lists are scanned with a balance counter, never
   // matched by a fixed-depth pattern, so a default value nested
@@ -938,9 +977,8 @@ function functionRanges(code) {
         }
       }
     } else {
-      const name = /[A-Za-z_$][\w$]*$/
-        .exec(code.slice(0, beforeArrow + 1));
-      if (name) start = beforeArrow + 1 - name[0].length;
+      const name = trailingIdentifier(code.slice(0, beforeArrow + 1));
+      if (name) start = beforeArrow + 1 - name.length;
     }
     if (start < 0) continue;
     let body = match.index + 2;
@@ -1062,6 +1100,7 @@ function functionRanges(code) {
       });
     }
   }
+  functionRangesCache = { code, ranges };
   return ranges;
 }
 
@@ -1089,7 +1128,12 @@ function functionRanges(code) {
 // function is dead: a good assignment inside it earns nothing
 // beside a live scope whose final assignment clears the
 // container.
+let reachableRangesCache = { code: null, ranges: null, reachable: null };
 function reachableRanges(code, ranges) {
+  if (reachableRangesCache.code === code
+    && reachableRangesCache.ranges === ranges) {
+    return reachableRangesCache.reachable;
+  }
   const containing = (range) => {
     let best = null;
     for (const other of ranges) {
@@ -1138,6 +1182,10 @@ function reachableRanges(code, ranges) {
     const ownSize = parent ? parent.end - parent.start : Infinity;
     const shadowed = (index) => rivals.some(({ candidate, scope, size }) =>
       (!scope || (index >= scope.start && index < scope.end))
+      // A hoisted declaration shadows its whole scope; an
+      // assigned replacement shadows only references after it,
+      // so a call before the assignment still runs this body.
+      && (candidate.declared || index >= candidate.start)
       && (size < ownSize
         || (size === ownSize && candidate.start > range.start)));
     const innermostAt = (index) => {
@@ -1473,8 +1521,30 @@ function reachableRanges(code, ranges) {
       // long-term replacement; it needs a parser dependency
       // decision in its own slot, named in the plan.
       const uncertainAny = new Set();
+      let definitionsCache = null;
+      const pairs = { '(': ')', '[': ']', '{': '}' };
+      // Matching bracket for every opener in beforeRef, in one
+      // stack pass with the same mismatch rule balancedEnd used
+      // per opener: a closer that does not match the innermost
+      // opener is ignored. Rescanning from every opener made
+      // observing the real app.js take minutes on 30 Dec 2026.
+      const bracketMatch = new Map();
+      {
+        const stack = [];
+        for (let i = 0; i < beforeRef.length; i += 1) {
+          const ch = beforeRef[i];
+          if (pairs[ch]) stack.push(i);
+          else if (stack.length
+            && pairs[beforeRef[stack[stack.length - 1]]] === ch) {
+            bracketMatch.set(stack.pop(), i);
+          }
+        }
+      }
       const balancedEnd = (text, openAt) => {
-        const pairs = { '(': ')', '[': ']', '{': '}' };
+        if (text === beforeRef) {
+          return bracketMatch.has(openAt)
+            ? bracketMatch.get(openAt) : -1;
+        }
         const stack = [pairs[text[openAt]]];
         for (let i = openAt + 1; i < text.length; i += 1) {
           if (pairs[text[i]]) stack.push(pairs[text[i]]);
@@ -1493,6 +1563,7 @@ function reachableRanges(code, ranges) {
         const containsSource = new RegExp(
           `(?<![\\w$.])${sourcePath}(?![\\w$.])`);
         const classify = (expr) => {
+          if (!expr.includes(source.split('.')[0])) return null;
           let value = expr.trim()
             .replace(/^(?:await|yield)\s+/, '');
           while (value.startsWith('(')
@@ -1556,6 +1627,11 @@ function reachableRanges(code, ranges) {
         }
         const computedStored = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*)(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\[[^\]]*\]\s*=(?![=>])\s*([^;]+)/g;
         for (const match of beforeRef.matchAll(computedStored)) {
+          // A declaration keyword before a bracket is a
+          // destructuring pattern, not a computed storage slot.
+          if (['const', 'let', 'var'].includes(normPath(match[1]))) {
+            continue;
+          }
           if (classify(match[2])) {
             uncertainAny.add(normPath(match[1]));
           }
@@ -1591,11 +1667,22 @@ function reachableRanges(code, ranges) {
           if (beforeRef[at] !== '(') continue;
           const closeAt = balancedEnd(beforeRef, at);
           if (closeAt < 0) continue;
+          // Both branches bind only through a value containing
+          // the source root; a list without it binds nothing.
+          const rootAt = beforeRef.indexOf(
+            source.split('.')[0], at + 1);
+          if (rootAt < 0 || rootAt >= closeAt) continue;
           const inner = beforeRef.slice(at + 1, closeAt);
-          const after = beforeRef.slice(closeAt + 1)
-            .trimStart();
-          const before = beforeRef.slice(0, at).trimEnd();
-          const word = before.match(/([A-Za-z_$][\w$]*)$/)?.[1];
+          let afterAt = closeAt + 1;
+          while (afterAt < beforeRef.length
+            && /\s/.test(beforeRef[afterAt])) afterAt += 1;
+          const after = beforeRef.slice(afterAt, afterAt + 2);
+          let beforeAt = at - 1;
+          while (beforeAt >= 0 && /\s/.test(beforeRef[beforeAt])) {
+            beforeAt -= 1;
+          }
+          const before = beforeAt >= 0 ? beforeRef[beforeAt] : '';
+          const word = trailingIdentifier(beforeRef, beforeAt + 1);
           const keyword = ['if', 'for', 'while', 'switch',
             'catch', 'with', 'return', 'typeof'].includes(word);
           if (!keyword && (after.startsWith('=>')
@@ -1634,7 +1721,7 @@ function reachableRanges(code, ranges) {
             continue;
           }
           if (keyword || word === 'function'
-            || !/[\w$)\]]$/.test(before)) continue;
+            || !/[\w$)\]]/.test(before)) continue;
           const args = splitTop(inner);
           let kind = null;
           for (const arg of args) {
@@ -1653,9 +1740,12 @@ function reachableRanges(code, ranges) {
         }
       };
       for (let pass = 0; pass < 4; pass += 1) {
+        const sizeBefore = aliasOf.size + uncertain.size
+          + uncertainAny.size;
         const known = [...targets, ...aliasOf.keys(),
           ...uncertain];
         for (const source of known) {
+          if (!beforeRef.includes(source.split('.')[0])) continue;
           const force = uncertain.has(source);
           const canonical = aliasOf.get(source) || source;
           const addExact = (name) => {
@@ -1755,7 +1845,7 @@ function reachableRanges(code, ranges) {
           const paramList = '(?:\\(([^)]*)\\)'
             + '|([A-Za-z_$][\\w$]*)\\s*=>)';
           const callbackForms = [
-            `\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}\\b[^\\]]*\\]`
+            `\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}(?![\\w$.])[^\\]]*\\]`
               + `\\s*\\.\\s*[A-Za-z_$][\\w$]*\\s*\\(\\s*`
               + `(?:async\\s*)?(?:function\\s*\\w*\\s*)?${paramList}`,
             `\\bPromise\\s*\\.\\s*resolve\\s*\\(\\s*${sourcePath}`
@@ -1764,11 +1854,11 @@ function reachableRanges(code, ranges) {
             `\\([^;]*?(?<![\\w$.])${sourcePath}(?![\\w$.])`
               + `[^;]*?(?:\\(([^)]*)\\)`
               + '|([A-Za-z_$][\\w$]*))\\s*=>',
-            `\\(([^)]*)\\)\\s*=>[\\s\\S]*?\\}\\s*\\)\\s*\\(\\s*`
-              + `(?:[^)]*,\\s*)?${sourcePath}\\b`,
+            `\\(?\\(([^)]*)\\)\\s*=>[\\s\\S]*?\\}\\s*\\)\\s*\\(\\s*`
+              + `(?:[^)]*,\\s*)?${sourcePath}(?![\\w$.])`,
             `\\(\\s*(?:async\\s*)?function\\s*\\w*\\s*`
               + `\\(([^)]*)\\)[\\s\\S]*?\\}\\s*\\)\\s*\\(\\s*`
-              + `(?:[^)]*,\\s*)?${sourcePath}\\b`,
+              + `(?:[^)]*,\\s*)?${sourcePath}(?![\\w$.])`,
           ];
           for (const form of callbackForms) {
             for (const match of beforeRef.matchAll(
@@ -1779,7 +1869,7 @@ function reachableRanges(code, ranges) {
           const loopForm = new RegExp(
             '\\bfor\\s*\\(\\s*(?:const|let|var)?\\s*'
             + '([A-Za-z_$][\\w$]*|\\{[^{}]*\\}|\\[[^\\[\\]]*\\])'
-            + `\\s+of\\s+\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}\\b`,
+            + `\\s+of\\s+\\[\\s*(?:[^\\]]*,\\s*)?${sourcePath}(?![\\w$.])`,
           'g');
           for (const match of beforeRef.matchAll(loopForm)) {
             addParams(match[1], canonical, force);
@@ -1787,7 +1877,8 @@ function reachableRanges(code, ranges) {
           // A named function whose call, or whose passing
           // beside the target in one call, binds its
           // parameters to the target.
-          const definitions = new RegExp(
+          const definitions = definitionsCache
+            || (definitionsCache = [...beforeRef.matchAll(new RegExp(
             '(?:function\\s+([A-Za-z_$][\\w$]*)\\s*\\(([^)]*)\\)'
             + '|(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*'
             + '(?:async\\s*)?(?:function\\s*\\w*\\s*)?\\(([^)]*)\\)'
@@ -1795,8 +1886,8 @@ function reachableRanges(code, ranges) {
             + '(?:async\\s*)?([A-Za-z_$][\\w$]*)\\s*=>'
             + '|(?:^|[{,;\\n])\\s*(?:static[ \\t]+)?'
             + '(?:async[ \\t]+)?([A-Za-z_$][\\w$]*)\\s*'
-            + '\\(([^)]*)\\)\\s*\\{)', 'g');
-          for (const match of beforeRef.matchAll(definitions)) {
+            + '\\(([^)]*)\\)\\s*\\{)', 'g'))]);
+          for (const match of definitions) {
             const fname = match[1] || match[3] || match[5]
               || match[7];
             const params = match[2] || match[4] || match[6]
@@ -1806,6 +1897,23 @@ function reachableRanges(code, ranges) {
                 'with', 'return', 'function'].includes(fname)) {
               continue;
             }
+            // Every call alternative needs the name and the
+            // source root in one semicolon-free span; without
+            // one the regex cannot match, so skip its scan.
+            const sourceRoot = source.split('.')[0];
+            let nearCall = false;
+            for (let at = beforeRef.indexOf(fname);
+              at >= 0 && !nearCall;
+              at = beforeRef.indexOf(fname, at + 1)) {
+              for (let root = beforeRef.indexOf(sourceRoot);
+                root >= 0 && !nearCall;
+                root = beforeRef.indexOf(sourceRoot, root + 1)) {
+                nearCall = !beforeRef
+                  .slice(Math.min(at, root), Math.max(at, root))
+                  .includes(';');
+              }
+            }
+            if (!nearCall) continue;
             const call = new RegExp(
               `(?:^|[^\\w$])${esc(fname)}\\s*\\([^;]*?`
               + `(?<![\\w$.])${sourcePath}(?![\\w$.])[^;]*?\\)`
@@ -1824,6 +1932,8 @@ function reachableRanges(code, ranges) {
           }
           collectStructural(source, canonical, force, addExact);
         }
+        if (aliasOf.size + uncertain.size + uncertainAny.size
+          === sizeBefore) break;
       }
       for (const [alias, canonical] of aliasOf) {
         const suffix = fullTarget.slice(canonical.length)
@@ -1918,7 +2028,10 @@ function reachableRanges(code, ranges) {
       const before = text.slice(Math.max(0, match.index - 24),
         match.index);
       const after = text.slice(match.index + range.name.length,
-        match.index + range.name.length + 8);
+        match.index + range.name.length + 24);
+      // A destructuring binding target writes the name; it is
+      // not a reference that runs this body.
+      if (/^\s*[\]}]+\s*=(?![=>])/.test(after)) continue;
       if (/\.\s*$/.test(before)
         || /(?:\+\+|--)\s*$/.test(before)
         || /\bdelete\s*$/.test(before)
@@ -1948,6 +2061,7 @@ function reachableRanges(code, ranges) {
       }
     }
   }
+  reachableRangesCache = { code, ranges, reachable };
   return reachable;
 }
 
@@ -2455,6 +2569,7 @@ function isRowsBranch(expr, code) {
 // scope, and a later overwrite in the same scope all earn
 // nothing.
 export function featuredRendererBound(js) {
+  if (!analysableJs(js)) return false;
   const code = maskJsLiterals(js);
   return finalContainerAssignments(code, 'featured12|featuredSlips')
     .some((side) => {
@@ -2485,6 +2600,7 @@ export function featuredRendererBound(js) {
 // assignment in a dead scope, and a later overwrite in the
 // same scope, earn nothing.
 export function adoptedRendererBound(js) {
+  if (!analysableJs(js)) return false;
   const code = maskJsLiterals(js);
   return finalContainerAssignments(code, 'boardSlips')
     .some((side) => {

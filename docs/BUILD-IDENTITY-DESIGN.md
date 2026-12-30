@@ -1,6 +1,6 @@
 # Build identity design
 
-Status: preparation branch, 29 December 2026. Not merged, not live.
+Status: landed on main with the local flawless stack, 30 December 2026. Local flawless itself is not proven: ready and spend stay false until every surface binds on a fresh board.
 
 ## Problem
 

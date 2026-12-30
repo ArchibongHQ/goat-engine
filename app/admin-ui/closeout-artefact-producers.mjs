@@ -8,8 +8,8 @@
 // by name, and the write step clears any stale artefact of that
 // name so the route keeps naming it missing with ready false and
 // spend false. Nothing here books, mints, sends, deploys or runs a
-// browser; who calls these producers at board time is serial slot
-// wiring.
+// browser. The owner closeout route production caller calls
+// these producers at closeout time.
 import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

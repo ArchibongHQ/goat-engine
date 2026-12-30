@@ -92,9 +92,11 @@ test('valid capture produces artefact proving mobile motion', () => {
     nowMs,
   });
   assert.equal(result.evidence.mobile_motion, true);
-  // Featured renderer, adopted rows and unavailable verbatim all
-  // prove from the bound board and subscriber files in this stack.
-  assert.deepEqual(result.frontend.missing, []);
+  // Renderer proof stays missing under the 30 Dec 2026
+  // analysis bound on the real subscriber bundle; mobile
+  // motion itself proves from the produced artefact.
+  assert.deepEqual(result.frontend.missing,
+    ['featured12_first', 'adopted51_rows']);
   assert.equal(result.spend_allowed, false);
 });
 

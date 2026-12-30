@@ -57,7 +57,10 @@ test('dashboard surface proves from bound board and isolated store', () => {
   assert.equal(result.checks.featured12_service_fence, true);
   const observed = observeDashboardSource({
     board,
-    expectedBoard: { board_date: board.date, source_id: board.source },
+    expectedBoard: {
+      board_date: board.date, source_id: board.source,
+      generation_id: board.generationId,
+    },
     nowMs,
   });
   assert.deepEqual(observed.source.featured12, {
