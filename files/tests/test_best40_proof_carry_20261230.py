@@ -247,5 +247,131 @@ class LawfulEmptyTest(unittest.TestCase):
         self.assertNotIn("agreement_best_40", by_cat)
 
 
+class DefectEmptyTest(unittest.TestCase):
+    """Fresh review block 2, 30 Dec 2026: an empty Best 40 row
+    is lawful only when admission reasons prove standing
+    fences removed every pool leg, or the pool is truly empty
+    with no defect exclusion. A leg excluded for a booking
+    identity fault, a malformed shape or an unknown origin
+    emptied the pool by defect, and the shortfall must name
+    that exclusion in all five categories so the funnel
+    census alarms defect_empty_category, never lawful."""
+
+    def _funnel_codes(self, rows):
+        cards = [{"eventId": "e%d" % i, "verdict": "SELECTION",
+                  "slip_eligible": True} for i in range(12)]
+        slips = [{"category": name, "legs": row["legs"],
+                  "qualified": row["qualified"],
+                  "empty_reason": row["shortfall"],
+                  "note": "", "pool_counts": {"eligible": 12}}
+                 for name, row in rows.items()]
+        census = funnel_census.build_funnel_census(
+            {"cards": cards, "slips": slips})
+        by_cat = {}
+        for alarm in census["alarms"]:
+            by_cat.setdefault(alarm.get("category"), []).append(
+                alarm["code"])
+        return by_cat
+
+    def test_goat_booking_identity_fault_pool0_alarms_defect(self):
+        leg = goat_leg(
+            booking_identity_fault="market_id_unbound")
+        out = best40_builder.build_best40([row(goat=leg)], [])
+        goat = out["goat_best_40"]
+        self.assertEqual(goat["legs"], [])
+        self.assertEqual(goat["qualified"], 0)
+        self.assertEqual(goat["census"]["identity_fault"], 1)
+        self.assertIn("identity_fault=1", goat["shortfall"])
+        self.assertNotIn("no eligible leg after admission fences",
+                         goat["shortfall"])
+        codes = self._funnel_codes(
+            {"goat_best_40": goat})
+        self.assertIn("defect_empty_category",
+                      codes.get("goat_best_40", []))
+
+    def test_defect_exclusions_named_in_all_five_categories(self):
+        goat = goat_leg(
+            booking_identity_fault="market_id_unbound")
+        oracle = oracle_leg(odds=0.5)  # malformed price shape
+        final = goat_leg(9, booking_identity_fault="unbound")
+        final.pop("engine")
+        final.update(source="arbiter_final",
+                     chosen_engine="goat")
+        out = best40_builder.build_best40(
+            [row(goat=goat, oracle=oracle)], [final])
+        expected = {
+            "oracle_best_40": ("malformed=1",),
+            "goat_best_40": ("identity_fault=1",),
+            "oracle_goat_best_40": ("identity_fault=1",
+                                    "malformed=1"),
+            "agreement_best_40": ("identity_fault=1",
+                                  "malformed=1"),
+            "arbiter_best_40": ("identity_fault=1",),
+        }
+        for name, tokens in expected.items():
+            with self.subTest(category=name):
+                self.assertEqual(out[name]["legs"], [])
+                for token in tokens:
+                    self.assertIn(token, out[name]["shortfall"])
+                self.assertNotIn(
+                    "no eligible leg after admission fences",
+                    out[name]["shortfall"])
+        codes = self._funnel_codes(out)
+        for name in expected:
+            with self.subTest(funnel=name):
+                self.assertIn("defect_empty_category",
+                              codes.get(name, []))
+
+    def test_unknown_origin_and_unrankable_are_defect_empties(self):
+        out = best40_builder.build_best40(
+            [row(goat=goat_leg(engine="mystery"),
+                 oracle=oracle_leg(data_tier=None))], [])
+        self.assertIn("unknown_origin=1",
+                      out["goat_best_40"]["shortfall"])
+        self.assertIn("unrankable=1",
+                      out["oracle_best_40"]["shortfall"])
+        for name in ("goat_best_40", "oracle_best_40"):
+            self.assertNotIn(
+                "no eligible leg after admission fences",
+                out[name]["shortfall"])
+        codes = self._funnel_codes(out)
+        self.assertIn("defect_empty_category",
+                      codes.get("goat_best_40", []))
+        self.assertIn("defect_empty_category",
+                      codes.get("oracle_best_40", []))
+
+    def test_truly_empty_no_defect_stays_lawful(self):
+        out = best40_builder.build_best40([row()], [])
+        for name, built in out.items():
+            with self.subTest(category=name):
+                self.assertEqual(built["legs"], [])
+                self.assertIn(
+                    "no eligible leg after admission fences",
+                    built["shortfall"])
+        codes = self._funnel_codes(out)
+        for name in out:
+            self.assertNotIn("defect_empty_category",
+                             codes.get(name, []))
+
+    def test_unproven_admission_removal_is_not_lawful(self):
+        for verdict in ((False, []),
+                        (False, ["mystery_reason"])):
+            with self.subTest(verdict=verdict):
+                out = best40_builder.build_best40(
+                    [row(goat=goat_leg())], [],
+                    admit=lambda category, leg, v=verdict: v)
+                goat = out["goat_best_40"]
+                self.assertEqual(goat["legs"], [])
+                self.assertIn("admission_unproven=1",
+                              goat["shortfall"])
+                self.assertNotIn(
+                    "no eligible leg after admission fences",
+                    goat["shortfall"])
+                codes = self._funnel_codes(
+                    {"goat_best_40": goat})
+                self.assertIn("defect_empty_category",
+                              codes.get("goat_best_40", []))
+
+
 if __name__ == "__main__":
     unittest.main()
