@@ -29,6 +29,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # the patched staging goat_merge.py lives here
 
+from ci_skip import has_path, load_json_file  # noqa: E402
+
 import goat_merge as gm  # noqa: E402
 
 # Real Goal Bounds market, sr:match:73497160 (NK Mladost Zdralovi v
@@ -261,16 +263,14 @@ class TestBatch2AllGbDcPicks(unittest.TestCase):
         "neural-engine/regen-batch2/batch_2.json")
 
     def test_all_25_keep_recorded_implied(self):
-        if not (os.path.exists(self.EVENTS_PATH)
-                and os.path.exists(self.BATCH2_PATH)):
+        if not (has_path(self.EVENTS_PATH)
+                and has_path(self.BATCH2_PATH)):
             self.skipTest("real run files not present")
-        with open(self.EVENTS_PATH, encoding="utf-8") as f:
-            events_doc = json.load(f)
+        events_doc = load_json_file(self.EVENTS_PATH)
         ev_list = (events_doc if isinstance(events_doc, list)
                    else events_doc.get("events", []))
         by_id = {e["eventId"]: e for e in ev_list}
-        with open(self.BATCH2_PATH, encoding="utf-8") as f:
-            b2 = json.load(f)
+        b2 = load_json_file(self.BATCH2_PATH)
         verdicts = b2 if isinstance(b2, list) else b2.get("verdicts", [])
         picks = [v for v in verdicts
                  if "Goal Bounds" in (v.get("market") or "")

@@ -31,6 +31,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import grading
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ci_skip import has_path, materialize_archived_run  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
@@ -351,7 +354,7 @@ class TestD27FlagGating(unittest.TestCase):
         return out, bad
 
     def test_flag_off_prices_nothing_flag_on_prices_d27(self):
-        if not os.path.exists(os.path.join(RUN2, "events.json")):
+        if not has_path(os.path.join(RUN2, "events.json")):
             self.skipTest("2 Dec run folder not present")
         with open(os.path.join(
                 RUN2, "analysis_batches", "batch_4.json")) as f:
@@ -362,10 +365,12 @@ class TestD27FlagGating(unittest.TestCase):
         with tempfile.TemporaryDirectory() as stub:
             os.makedirs(os.path.join(stub, "analysis_batches"))
             os.makedirs(os.path.join(stub, "analysis_results"))
-            for name in ("events.json", "enrichment_v2.json",
-                         "football_data.json", "msport_comparison.json"):
-                os.symlink(os.path.join(RUN2, name),
-                           os.path.join(stub, name))
+            # Driver opens plain names; archived .json.gz siblings
+            # are decompressed into the stub, source untouched.
+            materialize_archived_run(
+                RUN2, stub,
+                names=("events.json", "enrichment_v2.json",
+                       "football_data.json", "msport_comparison.json"))
             with open(os.path.join(stub, "analysis_batches",
                                    "batch_4.json"), "w") as f:
                 json.dump({"batch": 4, "eventIds": [STUB_FIXTURE],
