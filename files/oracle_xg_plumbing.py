@@ -694,8 +694,13 @@ def apply_table(events, table):
                 kind = cls["kind"]
                 measured = bool(cls.get("measured"))
                 low_conf = bool(cls.get("low_confidence"))
+                weight = cls["weight"]; reason = cls["reason"]
                 if row.get("xga_src") == "estimated":
+                    # League-mean xGA: proxy tier, never measured.
                     confidence = "estimated"; measured = False
+                    kind = "proxy"; weight = min(weight, 0.5)
+                    low_conf = True
+                    reason = "estimated xGA (league mean), proxy weight"
                 elif low_conf:
                     confidence = "low"
                 elif kind == "real":
@@ -709,10 +714,10 @@ def apply_table(events, table):
                               "div": row.get("div"),
                               "confidence": confidence,
                               "kind": kind, "xg_kind": kind,
-                              "weight": cls["weight"],
+                              "weight": weight,
                               "measured": measured,
                               "low_confidence": low_conf,
-                              "provenance_reason": cls["reason"],
+                              "provenance_reason": reason,
                               "xga_src": row.get("xga_src"), "fetched_at": row.get("fetched_at")}
                 counts["by_src"][src] = counts["by_src"].get(src, 0) + 1
                 counts["by_kind"][kind] = counts["by_kind"].get(kind, 0) + 1
