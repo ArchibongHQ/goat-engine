@@ -300,6 +300,14 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
                               (int, float)):
                     probe["implied_prob"] = round(
                         float(leg["implied_prob"]) * 100.0, 4)
+                # The probe must carry lower bound ev for the
+                # 29 Dec 2026 clean floor; without it every
+                # clean leg read missing and refused.
+                for _key in ("lb_ev", "lower_bound_ev",
+                             "lb_basis", "p_push", "p_push_pct",
+                             "p_draw"):
+                    if leg.get(_key) is not None:
+                        probe[_key] = leg[_key]
                 return _parity.slip_admission_ok(category, probe)
         best40_rows = best40_builder.build_best40(
             engine_legs, final_picks, admit=admit)

@@ -892,6 +892,12 @@ def push_corrected_lb_ev(leg):
     44 of 125 selections, the push-corrected floor admits 78."""
     lb_ev = _num((leg or {}).get("lb_ev"))
     if lb_ev is None:
+        # Engine legs persist the same value as lower_bound_ev.
+        # Reading only lb_ev made every generic Best 40 leg read
+        # missing and refuse clean admission under the 29 Dec
+        # 2026 floor, however sound its recorded value.
+        lb_ev = _num((leg or {}).get("lower_bound_ev"))
+    if lb_ev is None:
         return None
     if (leg or {}).get("lb_basis") == LB_BASIS:
         return lb_ev  # push already in the stamp (issue 454)

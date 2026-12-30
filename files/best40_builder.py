@@ -474,10 +474,17 @@ def _clean_leg(leg, engine, census):
     # It travels for every engine, strictly inside its range
     # like p_stats. Dropping it made coherence read unproven
     # and emptied three Best 40 categories on 29 Dec 2026.
-    numeric = ("edge", "implied_prob") + (
+    # Lower bound ev travels for every engine since the
+    # 29 Dec 2026 clean floor: admission refuses a clean leg
+    # whose value is missing, so dropping it here emptied
+    # every Best 40 category exactly as dropping implied
+    # probability did. The lb_ev spelling is the verdict
+    # stamp; lower_bound_ev is the engine leg spelling.
+    numeric = ("edge", "implied_prob", "lower_bound_ev") + (
         ("story_strength", "p_stats", "delta_p")
-        if engine == "oracle" else
-        ("lower_bound_ev",) if engine == "arbiter" else ())
+        if engine == "oracle" else ())
+    if "lower_bound_ev" not in leg and "lb_ev" in leg:
+        leg = dict(leg, lower_bound_ev=leg["lb_ev"])
     for name in numeric:
         if name in leg:
             number = _num(leg[name])
