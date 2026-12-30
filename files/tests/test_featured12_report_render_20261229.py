@@ -48,7 +48,24 @@ def f12_leg(i, prob=.72, odds=1.80, **kw):
         "model_prob": prob,
         "sharp_odds": 1.45,
         "sharp_market_odds": [1.45, 2.80],
-        "sharp_source": "named",
+        "sharp_source": "oddspapi:pinnacle",
+        # Canonical sharp record (30 Dec 2026 binding): bare odds
+        # lists refuse as SHARP_RECORD_MISSING, so a valid featured
+        # leg carries the named record bound to its own identity,
+        # captured 15 minutes before kickoff.
+        "sharp_record": {
+            "event_id": "sr:match:%d" % i,
+            "provider": "oddspapi",
+            "bookmaker": "pinnacle",
+            "captured_at": "2026-12-29T19:45:00+01:00",
+            "kickoff": "2026-12-29T20:00:00+01:00",
+            "market": "Over/Under",
+            "specifier": "",
+            "active": True,
+            "outcomes": {"Over 1.5": 1.45, "Under 1.5": 2.80},
+            "declared_partition": ["Over 1.5", "Under 1.5"],
+            "target_outcome": "Over 1.5",
+        },
         "data_tier": 1,
         "is_senior": True,
         "thin_data": False,
@@ -128,7 +145,7 @@ class Featured12RenderedFirstTest(unittest.TestCase):
     def test_missing_named_sharp_source_ships_empty_never_invented(self):
         no_sharp = [
             f12_leg(i, sharp_market_odds=[], sharp_odds=None,
-                    sharp_source="")
+                    sharp_source="", sharp_record=None)
             for i in range(10)]
         board = build_report._featured12_report_safe(
             no_sharp, regen_time=NOW)
@@ -138,6 +155,7 @@ class Featured12RenderedFirstTest(unittest.TestCase):
                  for r in board["rejected_audit_log"]]
         self.assertTrue(
             "SHARP_SOURCE_MISSING" in codes
+            or "SHARP_RECORD_MISSING" in codes
             or "DEVIG_INVALID" in codes, codes)
         out = build_report.codes_section_html(
             [], {}, display={}, verdicts=no_sharp, regen_time=NOW)
