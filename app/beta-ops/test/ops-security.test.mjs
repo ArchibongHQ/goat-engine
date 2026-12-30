@@ -205,6 +205,18 @@ test('secretScan: vendor status fixture is plainly fake, scanner unchanged', () 
     ops.secretScan(text + '\napi_key = "' + 'Z'.repeat(24) + '"').ok, false);
 });
 
+test('secretScan: board identity fixtures use placeholder secrets, real values still flag', () => {
+  for (const rel of [
+    '../../public-app/test/generation-runner-lane1154.test.mjs',
+    '../../public-app/test/producer-identity-lane841.test.mjs',
+  ]) {
+    const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.deepEqual(ops.secretScan(text), { ok: true, hits: [] }, rel);
+    assert.equal(
+      ops.secretScan(text + '\napi_key = "' + 'Z'.repeat(24) + '"').ok, false, rel);
+  }
+});
+
 test('review fix: backup drill restores to disk, 0600, hash not beside ciphertext', async () => {
   const { statSync } = await import('node:fs');
   const dir = mkdtempSync(join(tmpdir(), 'goat-ops-fix-'));
