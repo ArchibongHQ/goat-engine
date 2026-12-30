@@ -352,6 +352,13 @@ def stage_chain(run_dir, files_dir=None):
                         raise ValueError("staged dir symlink refused: %s" % os.path.join(_dp, _d))
                 for _f in _fn:
                     _rel = os.path.relpath(os.path.join(_dp, _f), _dst_root)
+                    if os.path.basename(_dp) == "__pycache__":
+                        _mod = _f.split(".cpython-")[0] + ".py"
+                        _parent = os.path.relpath(os.path.dirname(_dp), _dst_root)
+                        _want = _mod if _parent == "." else os.path.join(_parent, _mod)
+                        if not (_f.endswith(".pyc") and ".cpython-" in _f and _want in _expected):
+                            raise ValueError("staged extra file refused: %s/%s" % (tree, _rel))
+                        continue
                     if _rel not in _expected:
                         raise ValueError("staged extra file refused: %s/%s" % (tree, _rel))
                     if os.path.islink(os.path.join(_dp, _f)):
@@ -541,8 +548,13 @@ def check_chain(run_dir, files_dir=None):
                     if _e.is_symlink():
                         problems.append("oracle_imported/%s: symlink refused in run folder" % _rel)
                     elif _e.is_dir(follow_symlinks=False):
-                        if _e.name != "__pycache__":
-                            _stack.append(_e.path)
+                        _stack.append(_e.path)
+                    elif os.path.basename(os.path.dirname(_e.path)) == "__pycache__":
+                        _mod = _e.name.split(".cpython-")[0] + ".py"
+                        _parent = os.path.relpath(os.path.dirname(os.path.dirname(_e.path)), oracle_dst)
+                        _want = _mod if _parent == "." else os.path.join(_parent, _mod)
+                        if not (_e.name.endswith(".pyc") and ".cpython-" in _e.name and _want in _expected):
+                            problems.append("oracle_imported/%s: unexpected extra file in run folder" % _rel)
                     elif _rel not in _expected:
                         problems.append("oracle_imported/%s: unexpected extra file in run folder" % _rel)
     return (not problems, problems)

@@ -126,6 +126,9 @@ def _default_builder(events, board_date, run_dir):
                             "refusals": fd_payload.get("refusals") if isinstance(fd_payload, dict) else None})
     chain_results = None
     chain_status = None
+    _table_path = os.path.join(run_dir, ".tmp", "xg", "team_xg_table.json")
+    _table_mtime_before = (os.path.getmtime(_table_path)
+                           if os.path.exists(_table_path) else None)
     if os.environ.get("ORACLE_XG_CHAIN") != "0":
         chain_results = oracle_xg_plumbing.run_oracle_chain(
             run_dir, board_date=board_date)
@@ -138,7 +141,18 @@ def _default_builder(events, board_date, run_dir):
     # Exit 1 is never success in status, but a table whose final
     # build succeeded is loaded even when an optional tier failed;
     # the failed tier stays named in chain status and in the pack.
-    table = oracle_xg_plumbing.load_table(run_dir)
+    _table_mtime_after = (os.path.getmtime(_table_path)
+                          if os.path.exists(_table_path) else None)
+    _build_ok = any(isinstance(r, dict)
+                    and r.get("cmd") == "build_xg_table.py"
+                    and r.get("returncode") == 0
+                    for r in (chain_results or []))
+    _table_fresh = (chain_results is not None
+                    and _table_mtime_after is not None
+                    and (_build_ok
+                         or _table_mtime_after != _table_mtime_before))
+    table = (oracle_xg_plumbing.load_table(run_dir)
+             if _table_fresh else {})
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
     if table or any(e.get("oracle_football_data") for e in events):
         _write_json_atomic(
@@ -212,7 +226,7 @@ def _default_builder(events, board_date, run_dir):
                     oracle_xg_plumbing.GAPFILL_CAP_ENV,
                     oracle_xg_plumbing.GAPFILL_CAP)
                 tier["gapfill_deferred"] = deferred
-                tier["teams"] = len(kept); tier["gap"] = len(kept)
+                tier["gap"] = len(kept) + deferred
                 tier["residual"] = len(kept) + deferred
                 tier["deferred"] = deferred
                 tier["delegated_to"] = oracle_xg_plumbing.ODDXG_AI_MODE_OWNER

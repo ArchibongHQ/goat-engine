@@ -780,11 +780,21 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         return [{"cmd": "run_football_data", "error": "invalid_board_date",
                  "returncode": 2}], {}
     run_dir = Path(run_dir); root = run_dir / ".tmp"
-    fd = root / "football_data_uk"; fd.mkdir(parents=True, exist_ok=True)
+    fd = root / "football_data_uk"
+    if fd.is_symlink() or root.is_symlink():
+        return [{"cmd": "run_football_data",
+                 "error": "football_data_symlink_refused",
+                 "returncode": 2}], {}
+    fd.mkdir(parents=True, exist_ok=True)
     for n in ("matches.jsonl.gz", "manifest.json", "last_run.json", "team_map.json"):
         src = TOOLS / "football_data_uk" / n
+        if (fd / n).is_symlink():
+            return [{"cmd": "run_football_data",
+                     "error": "football_data_symlink_refused",
+                     "returncode": 2}], {}
         if src.exists() and not (fd / n).exists():
-            shutil.copyfile(src, fd / n)
+            fd_tmp = fd / (n + ".seed.tmp")
+            shutil.copyfile(src, fd_tmp); os.replace(fd_tmp, fd / n)
     stamp = {}
     try:
         stamp = json.loads((fd / "last_run.json").read_text())
@@ -799,7 +809,7 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
             before = _fd_match_count(matches) if matches.exists() else -1
             snapshot = fd / ".matches_snapshot.jsonl.gz"
             had_snapshot = matches.exists()
-            if had_snapshot:
+            if had_snapshot and not snapshot.is_symlink() and not matches.is_symlink():
                 shutil.copyfile(matches, snapshot)
             fetch_rc = None
             try:
@@ -817,8 +827,10 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                                 "error": type(exc).__name__,
                                 "matches_before": before})
             after = _fd_match_count(matches) if matches.exists() else -1
-            if had_snapshot and (fetch_rc != 0 or after < before):
-                shutil.copyfile(snapshot, matches)
+            if had_snapshot and (fetch_rc != 0 or after < before) and not matches.is_symlink():
+                _restore_tmp = fd / ".matches_restore.tmp"
+                shutil.copyfile(snapshot, _restore_tmp)
+                os.replace(_restore_tmp, matches)
                 results.append({
                     "cmd": "fetch_football_data_uk.py",
                     "error": "restored_shrinking_football_data_matches",
