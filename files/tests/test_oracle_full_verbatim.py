@@ -75,6 +75,11 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         self.assertIn("typescript", pkg["devDependencies"])
         tsconfig = json.loads((FULL / "tsconfig.json").read_text())
         self.assertIn("@oracle/engine", tsconfig["compilerOptions"]["paths"])
+        for name, rel in pkg["oracleWorkspacePackages"].items():
+            sub = json.loads((FULL / rel / "package.json").read_text())
+            self.assertTrue((FULL / rel / sub["main"]).exists(), name)
+            for target in tsconfig["compilerOptions"]["paths"][name]:
+                self.assertTrue((FULL / target).exists(), target)
     def test_import_smoke_hfpts_xg_football_data(self):
         from oracle_full_plumbing import import_smoke
         result = import_smoke()

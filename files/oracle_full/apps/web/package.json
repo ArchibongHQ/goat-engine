@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "main": "src/cli.ts",
-  "types": "src/cli.ts",
+  "main": "src/server.ts",
+  "types": "src/server.ts",
   "description": "Plumbing only workspace declaration for verbatim Oracle tree; source unmodified."
 }
