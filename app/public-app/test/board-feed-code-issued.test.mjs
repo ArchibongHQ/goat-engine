@@ -11,11 +11,11 @@ import { signBundle, CATEGORY_DEFS } from '../../board-product/src/index.js';
 // The document generated_at_utc must never stand in for it: a
 // legacy slip with only a document stamp exposes null and no
 // expiry flag.
-function boardWith(slips, generatedAt) {
+function boardWith(slips, generatedAt, codes = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'goat-issued-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-19', generated_at_utc: generatedAt,
-    codes: {}, slips,
+    codes, slips,
   }));
   writeFileSync(join(dir, 'verdicts.json'),
     JSON.stringify({ date: '2026-12-19', verdicts: [] }));
@@ -115,6 +115,67 @@ test('future, impossible and zoneless stamps expose null', () => {
     assert.equal(row(b).codeIssuedAt, null);
     assert.equal(row(b).codeExpired, false);
   }
+});
+
+test('stamp requires slip code exactly equal to served code', () => {
+  const fresh = new Date(Date.now() - 60e3).toISOString();
+  for (const code of ['OTHER1', null, 'bad code!']) {
+    const b = boardWith([slip({ code, booked_at_utc: fresh })],
+      new Date().toISOString(), { steady_2: 'TSTCD1' });
+    assert.equal(row(b).code, code === 'OTHER1' ? 'OTHER1' : 'TSTCD1');
+    assert.equal(row(b).booked_at_utc, null);
+    assert.equal(row(b).codeIssuedAt, null);
+    assert.equal(row(b).codeExpired, false);
+  }
+});
+
+test('stamp kept when map code absent, equal or invalid', () => {
+  const fresh = new Date(Date.now() - 60e3).toISOString();
+  for (const codes of [{}, { steady_2: 'TSTCD1' },
+    { steady_2: 'bad code!' }]) {
+    const b = boardWith([slip({ booked_at_utc: fresh })],
+      new Date().toISOString(), codes);
+    assert.equal(row(b).codeIssuedAt, fresh);
+  }
+});
+
+test('signed bundle cleaner drops stamp for mismatched codes', () => {
+  const keys = generateKeyPairSync('ed25519');
+  const pub = keys.publicKey.export({ type: 'spki', format: 'pem' });
+  const priv = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const now = new Date();
+  const today = new Date(now.getTime() + 3600e3).toISOString().slice(0, 10);
+  const fresh = new Date(now.getTime() - 60e3).toISOString();
+  const signed = signBundle({
+    privateKeyPem: priv, keyId: 'board-1', sequence: 8,
+    issuedAt: new Date(now.getTime() - 120e3).toISOString(),
+    expiresAt: new Date(now.getTime() + 3600e3).toISOString(),
+    payload: {
+      date: today, categoryVersion: BOARD_CATEGORY_VERSION,
+      categories: CATEGORY_DEFS.map((c) => ({
+        category: c.category, name: c.name,
+        status: c.category === 'steady_2' ? 'booked' : 'empty',
+        code: c.category === 'steady_2' ? 'TSTCD1' : null, legs: 2,
+      })),
+      codes: {
+        date: today, codes: { steady_2: 'TSTCD1' },
+        slips: [slip({ code: 'OTHER1', booked_at_utc: fresh })],
+      },
+      verdicts: { date: today, verdicts: [] },
+    },
+  });
+  assert.equal('booked_at_utc' in signed.payload.codes.slips[0], false);
+  const dir = mkdtempSync(join(tmpdir(), 'goat-issued-signed-mismatch-'));
+  writeFileSync(join(dir, 'signed-bundle.json'), JSON.stringify(signed));
+  const b = loadBoard({
+    dir, now,
+    env: { GOAT_ENV: 'staging', BUNDLE_SIGNING_PUBLIC_KEY: pub,
+      BUNDLE_SIGNING_KEY_ID: 'board-1' },
+  });
+  assert.equal(b.source, 'signed-bundle');
+  assert.equal(row(b).code, 'OTHER1');
+  assert.equal(row(b).booked_at_utc, null);
+  assert.equal(row(b).codeIssuedAt, null);
 });
 
 test('hand built codeIssuedAt alone exposes null', () => {

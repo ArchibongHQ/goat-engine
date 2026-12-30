@@ -770,7 +770,9 @@ function cleanCodesDoc(doc) {
     // Per-slip mint stamp survives the signed bundle allowlist so
     // the feed can derive codeIssuedAt from it. Bounded timestamp
     // only; absent or hostile stays absent.
-    const booked = boundTimestamp(readField(slip, 'booked_at_utc'));
+    const booked = row.code
+      && (!codes[def[0]] || row.code === codes[def[0]])
+      ? boundTimestamp(readField(slip, 'booked_at_utc')) : null;
     if (booked) row.booked_at_utc = booked;
     const tuples = cleanLegTuples(readField(slip, 'legs'))
       ?? cleanLegTuples(readField(slip, 'leg_detail'));

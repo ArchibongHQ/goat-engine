@@ -56,6 +56,8 @@ class CodesSlipEntryStamp(unittest.TestCase):
 
     def test_hostile_stamp_stays_absent(self):
         for stamp in ("2026-02-31T04:00:00Z", "2026-12-19T04:00:00",
+                      "2026-12-19T04:00:00+13:60",
+                      "2026-12-19T04:00:00-11:60",
                       {"x": 1}, "x" * 200):
             out = BSA.codes_slip_entry(
                 log_entry(booked_at_utc=stamp), "steady_2", "Steady 2")
@@ -71,6 +73,18 @@ class StampForCode(unittest.TestCase):
                 {"code": "XYZ789", "booked_at_utc": STAMP}, "ABC123"))
             self.assertIsNone(mod.stamp_for_code(
                 {"booked_at_utc": STAMP}, "ABC123"))
+            for stamp in ("2026-12-19T04:00:00+13:60",
+                          "2026-12-19T04:00:00-11:60",
+                          "2026-12-19T04:00:00+00:60"):
+                self.assertIsNone(mod.stamp_for_code(
+                    {"code": "ABC123", "booked_at_utc": stamp},
+                    "ABC123"))
+            for stamp in ("2026-12-19T04:00:00+13:59",
+                          "2026-12-19T04:00:00+14:00",
+                          "2026-12-19T04:00:00-12:00"):
+                self.assertEqual(mod.stamp_for_code(
+                    {"code": "ABC123", "booked_at_utc": stamp},
+                    "ABC123"), stamp)
 
 
 class MergeCodesDocStamp(unittest.TestCase):

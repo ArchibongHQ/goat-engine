@@ -17,9 +17,12 @@ import { codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
 // Mint stamp origin: strict timestamp with explicit zone only.
 // A stamp more than five minutes in the future is absent, never
 // fresh, so it cannot hide expiry.
-function issuedStamp(slip, code) {
+function issuedStamp(slip, code, mapCode = null,
+  slipCode = validBookingCode(field(slip, 'code'))) {
   const stamp = field(slip, 'booked_at_utc');
-  const issuedMs = code && typeof stamp === 'string'
+  const bound = slipCode && slipCode === code
+    && (!mapCode || slipCode === mapCode);
+  const issuedMs = bound && typeof stamp === 'string'
     ? parseStrictTimestampMs(stamp) : NaN;
   if (Number.isNaN(issuedMs) || issuedMs > Date.now() + 5 * 60e3) {
     return { booked_at_utc: null, codeIssuedAt: null, codeExpired: false };
@@ -272,8 +275,9 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // from a recorded link.
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
-    const code = validBookingCode(field(slip, 'code'))
-      ?? validBookingCode(codeById.get(category));
+    const slipCode = validBookingCode(field(slip, 'code'));
+    const mapCode = validBookingCode(codeById.get(category));
+    const code = slipCode ?? mapCode;
     // Lane 4826: every recorded source is checked, so a
     // canonical slip link cannot mask a forged codes map link.
     // Lane 4848: forward the slip own recordedLinks too.
@@ -286,7 +290,7 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // the document generatedAt: merge writes refresh that stamp,
     // so it would hide exactly the expired codes. Absent or
     // unparseable stays null and never flags expired.
-    const issued = issuedStamp(slip, code);
+    const issued = issuedStamp(slip, code, mapCode, slipCode);
     return {
       ...cleanServedRow({
         category,

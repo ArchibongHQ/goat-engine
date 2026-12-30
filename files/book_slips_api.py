@@ -1970,7 +1970,7 @@ def _valid_booked_at_utc(value):
         return None
     if not re.fullmatch(
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"
-            r"(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})",
+            r"(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:[0-5]\d)",
             value):
         return None
     try:
