@@ -25,7 +25,7 @@ function boardWith(slips, generatedAt, codes = {}) {
 // Test-change-reason: main's strict six-character code grammar
 // refuses the old TESTCODE fixture; the stamp assertions are unchanged.
 const slip = (extra) => ({
-  category: 'steady_2', display_name: 'Steady 2', code: 'TSTCD1',
+  category: 'steady_2', display_name: 'Steady 2', code: 'TEST32',
   status: 'booked', legs: 2, combined_odds: 2.4, ...extra,
 });
 const row = (b) => b.slips.find((s) => s.category === 'steady_2');
@@ -86,10 +86,10 @@ test('signed bundle keeps the slip stamp through the allowlist', () => {
       categories: CATEGORY_DEFS.map((c) => ({
         category: c.category, name: c.name,
         status: c.category === 'steady_2' ? 'booked' : 'empty',
-        code: c.category === 'steady_2' ? 'TSTCD1' : null, legs: 2,
+        code: c.category === 'steady_2' ? 'TEST32' : null, legs: 2,
       })),
       codes: {
-        date: today, codes: { steady_2: 'TSTCD1' },
+        date: today, codes: { steady_2: 'TEST32' },
         slips: [slip({ booked_at_utc: fresh })],
       },
       verdicts: { date: today, verdicts: [] },
@@ -119,10 +119,10 @@ test('future, impossible and zoneless stamps expose null', () => {
 
 test('stamp requires slip code exactly equal to served code', () => {
   const fresh = new Date(Date.now() - 60e3).toISOString();
-  for (const code of ['OTHER1', null, 'bad code!']) {
+  for (const code of ['TEST31', null, 'bad code!']) {
     const b = boardWith([slip({ code, booked_at_utc: fresh })],
-      new Date().toISOString(), { steady_2: 'TSTCD1' });
-    assert.equal(row(b).code, code === 'OTHER1' ? 'OTHER1' : 'TSTCD1');
+      new Date().toISOString(), { steady_2: 'TEST32' });
+    assert.equal(row(b).code, code === 'TEST31' ? 'TEST31' : 'TEST32');
     assert.equal(row(b).booked_at_utc, null);
     assert.equal(row(b).codeIssuedAt, null);
     assert.equal(row(b).codeExpired, false);
@@ -131,7 +131,7 @@ test('stamp requires slip code exactly equal to served code', () => {
 
 test('stamp kept when map code absent, equal or invalid', () => {
   const fresh = new Date(Date.now() - 60e3).toISOString();
-  for (const codes of [{}, { steady_2: 'TSTCD1' },
+  for (const codes of [{}, { steady_2: 'TEST32' },
     { steady_2: 'bad code!' }]) {
     const b = boardWith([slip({ booked_at_utc: fresh })],
       new Date().toISOString(), codes);
@@ -155,11 +155,11 @@ test('signed bundle cleaner drops stamp for mismatched codes', () => {
       categories: CATEGORY_DEFS.map((c) => ({
         category: c.category, name: c.name,
         status: c.category === 'steady_2' ? 'booked' : 'empty',
-        code: c.category === 'steady_2' ? 'TSTCD1' : null, legs: 2,
+        code: c.category === 'steady_2' ? 'TEST32' : null, legs: 2,
       })),
       codes: {
-        date: today, codes: { steady_2: 'TSTCD1' },
-        slips: [slip({ code: 'OTHER1', booked_at_utc: fresh })],
+        date: today, codes: { steady_2: 'TEST32' },
+        slips: [slip({ code: 'TEST31', booked_at_utc: fresh })],
       },
       verdicts: { date: today, verdicts: [] },
     },
@@ -173,7 +173,7 @@ test('signed bundle cleaner drops stamp for mismatched codes', () => {
       BUNDLE_SIGNING_KEY_ID: 'board-1' },
   });
   assert.equal(b.source, 'signed-bundle');
-  assert.equal(row(b).code, 'OTHER1');
+  assert.equal(row(b).code, 'TEST31');
   assert.equal(row(b).booked_at_utc, null);
   assert.equal(row(b).codeIssuedAt, null);
 });
