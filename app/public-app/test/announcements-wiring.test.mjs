@@ -128,7 +128,7 @@ test('guest sees audience all only; invalid token reads as guest', async () => {
   } finally { app.close(); }
 });
 
-test('founding item needs an assigned member and the read assigns nobody', async () => {
+test('founding item needs a paid assigned member and the read assigns nobody', async () => {
   const app = await start([
     rec({ id: 'ann-all', title: 'For all' }),
     rec({ id: 'ann-founding', title: 'Founding only', audience: 'founding' }),
@@ -136,14 +136,17 @@ test('founding item needs an assigned member and the read assigns nobody', async
   try {
     const member = await app.register();
     await app.pay(member);
-    // Paid but not yet assigned: a pure read must not assign, so the
-    // founding item stays absent until assignment really happens.
-    assert.deepEqual(await app.titles({ token: member }), ['For all']);
+    // Assignment happens when the first paid pass starts, in paid
+    // order, so the founding item is present without any read
+    // assigning it first.
+    assert.ok((await app.titles({ token: member })).includes('Founding only'));
     const assigned = await app.call('/api/founding', { token: member });
     assert.equal(assigned.body.founding, true);
-    assert.ok((await app.titles({ token: member })).includes('Founding only'));
     const other = await app.register();
     assert.deepEqual(await app.titles({ token: other }), ['For all']);
+    const unassigned = await app.call('/api/founding', { token: other });
+    assert.equal(unassigned.body.founding, false,
+      'a pure read assigns nobody who has not paid');
   } finally { app.close(); }
 });
 

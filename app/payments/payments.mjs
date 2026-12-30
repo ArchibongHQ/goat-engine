@@ -78,6 +78,7 @@ export function createPayments({
   let creditedBoards = new Set();  // `${userId}|${boardDate}` Q15 idempotency
   let disputes = new Map();        // userId -> count
   let premiumBenefits = new Map(); // userId -> one benefit record beside the billing entitlement
+  let extensionLedger = new Map(); // reference -> extension state
 
   // Persistence seam. With a store, every outermost call reloads the
   // saved state first and mutating calls save before returning, under
@@ -97,6 +98,7 @@ export function createPayments({
     usage: [...usage], confirmCards: [...confirmCards],
     creditedBoards: [...creditedBoards], disputes: [...disputes],
     premiumBenefits: [...premiumBenefits],
+    extensionLedger: [...extensionLedger],
   });
   function loadState(state) {
     const pairs = (v) => Array.isArray(v) && v.every((e) => Array.isArray(e) && e.length === 2
@@ -112,16 +114,21 @@ export function createPayments({
     const validCheckout = ([key, c]) => key === c.reference && typeof c.userId === 'string'
       && PLANS[c.tier] && PLANS[c.tier].some((p) => p.days === c.days && p.naira * 100 === c.amountMinor)
       && ['paystack', 'bachs', 'second-ngn'].includes(c.provider) && c.currency === 'NGN'
-      && ['pending', 'paid', 'failed', 'underpaid', 'refunded', 'disputed'].includes(c.status)
+      && ['pending', 'paid', 'partially_refunded', 'failed', 'underpaid', 'refunded', 'disputed'].includes(c.status)
       && finite(c.createdAtMs)
-      && (c.paidMinor === undefined || nonNegInt(c.paidMinor));
+      && (c.paidMinor === undefined || nonNegInt(c.paidMinor))
+      && (c.refundedMinor === undefined || (nonNegInt(c.refundedMinor) && c.refundedMinor <= c.amountMinor))
+      && (c.paidClawedMs === undefined || finite(c.paidClawedMs))
+      && (c.disputeClawedMs === undefined || finite(c.disputeClawedMs));
     const validPass = (e, nested) => e && typeof e.userId === 'string' && PLANS[e.tier]
       && PLANS[e.tier].some((p) => p.days === e.days && p.naira * 100 === e.amountMinor)
       && typeof e.reference === 'string'
       && finite(e.grantedAtMs) && finite(e.startsAtMs) && finite(e.expiresAtMs)
       && e.expiresAtMs > e.startsAtMs && typeof e.revoked === 'boolean'
       && (e.contributions === undefined || (Array.isArray(e.contributions)
-        && e.contributions.every((x) => x && typeof x.reference === 'string' && finite(x.ms) && x.ms > 0)))
+        && e.contributions.every((x) => x && typeof x.reference === 'string' && finite(x.ms) && x.ms > 0
+          && (x.originalMs === undefined || (finite(x.originalMs) && x.originalMs >= x.ms))
+          && (x.revokedMs === undefined || finite(x.revokedMs)))))
       && (e.queued === undefined || (nested < 10 && validPass(e.queued, nested + 1)
         && e.queued.userId === e.userId));
     if (!state || typeof state !== 'object' || Array.isArray(state) || state.version !== 1
@@ -178,7 +185,11 @@ export function createPayments({
             && finite(r.adoptedEntitlement.expiresAtMs)
             && r.adoptedEntitlement.expiresAtMs > r.adoptedEntitlement.grantedAtMs
             && r.adoptedEntitlement.expiresAtMs - r.adoptedEntitlement.grantedAtMs <= 92 * DAY_MS
-            && r.adoptedEntitlement.grantedAtMs <= now() + DAY_MS)))))) {
+            && r.adoptedEntitlement.grantedAtMs <= now() + DAY_MS)))))
+      || (state.extensionLedger !== undefined && (!pairs(state.extensionLedger)
+        || !state.extensionLedger.every(([key, e]) => (key === e.reference
+          || key === `${e.userId}|${e.reference}`)
+          && typeof e.userId === 'string' && finite(e.ms) && finite(e.revokedMs || 0))))) {
       throw corruptError('saved state shape is not version 1 payments state');
     }
     checkouts = new Map(state.checkouts);
@@ -191,22 +202,50 @@ export function createPayments({
     creditedBoards = new Set(state.creditedBoards);
     disputes = new Map(state.disputes);
     premiumBenefits = new Map(state.premiumBenefits || []);
+    extensionLedger = new Map((state.extensionLedger || [])
+      .map(([, e]) => [`${e.userId}|${e.reference}`, e]));
   }
+  // Digest of the snapshot currently held in memory, when the
+  // adapter can report one. An unchanged snapshot skips the parse
+  // and validation on read paths. A changed snapshot always
+  // reloads before the answer is served, and a failed persist
+  // clears the digest so the next call reloads instead of trusting
+  // memory that may have diverged from the saved state.
+  let loadedDigest = null;
+  let digestKnown = false;
+  // The skip needs both halves of the digest pair. snapshotDigest
+  // alone cannot tell a deleted snapshot from a loaded digest of
+  // null, so an adapter without seenDigest always reloads.
+  const digestPair = () => typeof store.snapshotDigest === 'function'
+    && typeof store.seenDigest === 'function';
   function reload() {
     if (!store) return;
+    if (digestKnown && !dirty && typeof store.snapshotDigest === 'function'
+      && store.snapshotDigest() === loadedDigest) return;
     const state = store.load();
     if (state === null) {
       if (hadSavedState) throw corruptError('saved state disappeared');
+      loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+      digestKnown = digestPair();
       return;
     }
     loadState(state);
     hadSavedState = true;
+    loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+    digestKnown = digestPair();
   }
   function persist() {
     if (!store) return;
-    store.save(serialize());
+    try {
+      store.save(serialize());
+    } catch (e) {
+      digestKnown = false;
+      throw e;
+    }
     hadSavedState = true;
     dirty = false;
+    loadedDigest = typeof store.seenDigest === 'function' ? store.seenDigest() : null;
+    digestKnown = digestPair();
   }
   // One atomic reload, mutate, save section. Async callers commit
   // through here after their awaits, never across them.
@@ -438,8 +477,14 @@ export function createPayments({
     return { status: 'success', amountMinor: checkout?.amountMinor, currency: 'NGN', mode: 'mock' };
   }
 
-  function settleSuccess(checkout, { amountMinor, currency, source }) {
-    if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
+  function settleSuccess(checkout, { amountMinor, currency, source, paidAtMs = null }) {
+    if (['paid', 'partially_refunded'].includes(checkout.status)) return { ok: true, deduped: true, entitlementGranted: false };
+    const heldDispute = Boolean(checkout.preSuccessReversal
+      && (checkout.disputeClawedMs || 0) > 0);
+    const heldPartialRefundMinor = (checkout.refundedMinor || 0) > 0
+      && (checkout.paidClawedMs || 0) >= checkout.days * DAY_MS
+      ? checkout.refundedMinor : 0;
+    if (heldDispute && checkout.status === 'disputed') checkout.status = 'pending';
     if (checkout.status === 'refunded' || checkout.status === 'disputed') {
       // A refunded or disputed checkout is terminal. A later success
       // event for the same reference never resurrects the pass.
@@ -469,39 +514,100 @@ export function createPayments({
     }
     checkout.status = 'paid';
     checkout.paidMinor = totalMinor;
-    checkout.paidAtMs = now();
+    checkout.paidAtMs = Number.isFinite(paidAtMs) && paidAtMs <= now() + 5 * 60e3
+      ? paidAtMs : now();
     const entitlement = grantPass({
       userId: checkout.userId, tier: checkout.tier, days: checkout.days,
       reference: checkout.reference, source, amountMinor: checkout.amountMinor,
     });
     audit(checkout.userId, 'payment.paid', { reference: checkout.reference, amountMinor: totalMinor, provider: checkout.provider });
+    let heldPartialReversal = null;
+    if (heldPartialRefundMinor > 0) {
+      checkout.refundedMinor = 0;
+      checkout.paidClawedMs = 0;
+      heldPartialReversal = revokeForReference(checkout.reference, 'payment.refunded',
+        { refundMinor: heldPartialRefundMinor,
+          eventId: `held-partial:${checkout.reference}:${heldPartialRefundMinor}` });
+      if (!heldPartialReversal.ok) {
+        return { ...heldPartialReversal, entitlementGranted: false, entitlement };
+      }
+    }
+    if (heldDispute) {
+      checkout.preSuccessReversal = false;
+      checkout.paidClawedMs = Math.round(checkout.days * DAY_MS
+        * (checkout.refundedMinor || 0) / checkout.amountMinor);
+      checkout.disputeClawedMs = 0;
+      const reversal = revokeForReference(checkout.reference, 'payment.disputed',
+        { eventId: `held-dispute:${checkout.reference}` });
+      return { ...reversal, ok: true, entitlementGranted: false, entitlement,
+        heldDispute: true, heldPartialRefund: heldPartialRefundMinor > 0 };
+    }
+    if (heldPartialReversal) {
+      return { ...heldPartialReversal, ok: true, entitlementGranted: true,
+        entitlement, heldPartialRefund: true };
+    }
     return { ok: true, entitlementGranted: true, entitlement };
   }
 
-  function revokeForReference(reference, action) {
-    const checkout = checkouts.get(reference);
-    if (!checkout) return { ok: false, reason: 'unknown_reference' };
-    checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
+  function adjustContribution(userId, reference, deltaMs, checkout = null) {
+    if (!deltaMs) return { adjusted: false, clawedBackMs: 0 };
     const t = now();
-    let e = entitlements.get(checkout.userId);
+    let e = entitlements.get(userId);
     while (e?.queued && t >= e.expiresAtMs) e = e.queued;
-    if (e) entitlements.set(checkout.userId, e);
-    let revoked = false;
-    let clawedBackMs = 0;
-    // Walk main pass plus queued chain. A contribution slice is
-    // clawed back from its pass; a queued pass bought by this
-    // checkout is removed and the rest of the chain shifts earlier;
-    // ending the main pass promotes the queued paid pass.
+    if (e) entitlements.set(userId, e);
+    if (!e && deltaMs > 0 && checkout) {
+      const startsAtMs = checkout.paidAtMs || t;
+      e = { userId, tier: checkout.tier, days: checkout.days,
+        amountMinor: checkout.amountMinor, reference, source: 'webhook',
+        grantedAtMs: startsAtMs, startsAtMs,
+        expiresAtMs: startsAtMs + deltaMs, revoked: false,
+        contributions: [{ reference, ms: deltaMs,
+          originalMs: checkout.days * DAY_MS,
+          revokedMs: Math.max(0, checkout.days * DAY_MS - deltaMs) }] };
+      entitlements.set(userId, e);
+      return { adjusted: true, restoredMs: deltaMs, clawedBackMs: 0 };
+    }
     let parent = null;
     for (let pass = e; pass; parent = pass, pass = pass.queued) {
       const slice = (pass.contributions || []).find((x) => x.reference === reference);
       const legacyMain = !pass.contributions && pass.reference === reference;
-      if (!slice && !legacyMain) continue;
-      clawedBackMs = slice ? slice.ms : pass.expiresAtMs - pass.startsAtMs;
+      if (!slice && !legacyMain && deltaMs < 0) continue;
+      if (deltaMs > 0 && !slice && !legacyMain) {
+        if (checkout && pass.tier !== checkout.tier) {
+          return { adjusted: false, clawedBackMs: 0, reason: 'restore_tier_segment_missing' };
+        }
+        // Restore after a full dispute clawback removed the slice.
+        // The checkout row carries the exact dispute amount, so the
+        // slice can be recreated on the current main pass.
+        if (parent) continue;
+        pass.contributions = pass.contributions || [];
+        pass.contributions.push({ reference, ms: deltaMs, originalMs: deltaMs, revokedMs: 0 });
+        pass.expiresAtMs += deltaMs;
+        pass.revoked = false;
+        if (pass.queued) shiftChain(pass.queued, deltaMs);
+        return { adjusted: true, restoredMs: deltaMs, clawedBackMs: 0 };
+      }
+      const sliceMs = slice ? slice.ms : pass.expiresAtMs - pass.startsAtMs;
+      if (deltaMs > 0) {
+        if (slice) {
+          slice.originalMs = slice.originalMs || slice.ms;
+          slice.ms += deltaMs;
+          slice.revokedMs = Math.max(0, (slice.revokedMs || 0) - deltaMs);
+        }
+        pass.expiresAtMs += deltaMs;
+        pass.revoked = false;
+        if (pass.queued) shiftChain(pass.queued, deltaMs);
+        return { adjusted: true, restoredMs: deltaMs, clawedBackMs: 0 };
+      }
+      const clawedBackMs = Math.min(sliceMs, -deltaMs);
       if (parent) {
-        // Queued pass: remove only this slice, or the whole queued
-        // pass when the slice was all of it.
-        if (slice && pass.contributions.length > 1) {
+        if (slice && clawedBackMs < slice.ms) {
+          slice.originalMs = slice.originalMs || slice.ms;
+          slice.ms -= clawedBackMs;
+          slice.revokedMs = (slice.revokedMs || 0) + clawedBackMs;
+          pass.expiresAtMs -= clawedBackMs;
+          shiftChain(pass.queued, -clawedBackMs);
+        } else if (slice && pass.contributions.length > 1) {
           pass.contributions = pass.contributions.filter((x) => x.reference !== reference);
           pass.expiresAtMs -= clawedBackMs;
           shiftChain(pass.queued, -clawedBackMs);
@@ -509,27 +615,182 @@ export function createPayments({
           parent.queued = pass.queued ? shiftChain(pass.queued, pass.startsAtMs - pass.queued.startsAtMs) : undefined;
           if (!parent.queued) delete parent.queued;
         }
-        revoked = true;
-        break;
+        return { adjusted: true, clawedBackMs };
       }
-      if (slice && pass.contributions.length > 1) {
+      if (slice && clawedBackMs < slice.ms) {
+        slice.originalMs = slice.originalMs || slice.ms;
+        slice.ms -= clawedBackMs;
+        slice.revokedMs = (slice.revokedMs || 0) + clawedBackMs;
+        pass.expiresAtMs -= clawedBackMs;
+        if (pass.queued) shiftChain(pass.queued, -clawedBackMs);
+        if (pass.expiresAtMs <= t) {
+          pass.revoked = true;
+          promoteQueued(userId, pass, t);
+        }
+      } else if (slice && pass.contributions.length > 1) {
         pass.contributions = pass.contributions.filter((x) => x.reference !== reference);
         pass.expiresAtMs -= clawedBackMs;
         if (pass.queued) shiftChain(pass.queued, -clawedBackMs);
         if (pass.expiresAtMs <= t) {
           pass.revoked = true;
-          promoteQueued(checkout.userId, pass, t);
-          revoked = true;
+          promoteQueued(userId, pass, t);
         }
-      } else if (!pass.revoked) {
+      } else if (!pass.revoked || clawedBackMs > 0) {
+        pass.expiresAtMs -= clawedBackMs;
         pass.revoked = true;
-        promoteQueued(checkout.userId, pass, t);
-        revoked = true;
+        promoteQueued(userId, pass, t);
       }
-      break;
+      return { adjusted: true, clawedBackMs };
     }
-    audit(checkout.userId, action, { reference, quotaReversed: revoked, clawedBackMs });
-    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed' };
+    return { adjusted: false, clawedBackMs: 0 };
+  }
+
+  function revokeForReference(reference, action, detail = {}) {
+    const checkout = checkouts.get(reference);
+    if (!checkout) return { ok: false, reason: 'unknown_reference' };
+    if (!['paid', 'partially_refunded', 'disputed'].includes(checkout.status)) {
+      // A reversal that arrives before the success event is still
+      // terminal. A later success or poller result must not grant.
+      const heldRefundMinor = action === 'payment.refunded'
+        ? (detail.refundMinor ?? checkout.amountMinor) : null;
+      if (action === 'payment.refunded'
+        && (!Number.isInteger(heldRefundMinor) || heldRefundMinor <= 0
+          || heldRefundMinor > checkout.amountMinor - (checkout.refundedMinor || 0))) {
+        return { ok: false, reason: 'refund_amount_invalid', reference,
+          userId: checkout.userId, action: null, checkoutStatus: checkout.status };
+      }
+      if (action === 'payment.refunded' && heldRefundMinor < checkout.amountMinor) {
+        checkout.refundedMinor = (checkout.refundedMinor || 0) + heldRefundMinor;
+        checkout.paidClawedMs = checkout.days * DAY_MS;
+        audit(checkout.userId, 'payment.partially_refunded',
+          { reference, heldBeforeSuccess: true, refundMinor: heldRefundMinor });
+        return { ok: true, revoked: false, clawedBackMs: 0, heldBeforeSuccess: true,
+          reference, userId: checkout.userId, action: 'payment.partially_refunded',
+          checkoutStatus: checkout.status, amountMinor: checkout.amountMinor,
+          refundMinor: heldRefundMinor,
+          cumulativeRefundMinor: checkout.refundedMinor,
+          eventId: detail.eventId || null, checkoutStatus: checkout.status };
+      }
+      checkout.preSuccessReversal = true;
+      checkout.refundedMinor = action === 'payment.refunded'
+        ? checkout.amountMinor : (checkout.refundedMinor || 0);
+      checkout.paidClawedMs = checkout.days * DAY_MS;
+      checkout.disputeClawedMs = action === 'payment.disputed'
+        ? Math.max(0, checkout.days * DAY_MS - Math.round(checkout.days * DAY_MS
+          * (checkout.refundedMinor || 0) / checkout.amountMinor)) : 0;
+      checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
+      audit(checkout.userId, action, { reference, preSuccessReversal: true });
+      return { ok: true, revoked: false, clawedBackMs: 0,
+        frozen: action === 'payment.disputed', reference,
+        userId: checkout.userId, action, amountMinor: checkout.amountMinor,
+        refundMinor: detail.refundMinor || null,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    if (action === 'payment.disputed' && checkout.status === 'disputed') {
+      return { ok: true, deduped: true, revoked: true, clawedBackMs: checkout.disputeClawedMs || 0,
+        frozen: true, reference, userId: checkout.userId, action,
+        amountMinor: checkout.amountMinor, refundedMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    const originalMs = checkout.days * DAY_MS;
+    let deltaMs = 0;
+    let resultAction = action;
+    if (action === 'payment.refunded') {
+      const alreadyRefunded = checkout.refundedMinor || 0;
+      const remainingMinor = checkout.amountMinor - alreadyRefunded;
+      const refundMinor = detail.refundMinor === undefined || detail.refundMinor === null
+        ? remainingMinor : detail.refundMinor;
+      if (!Number.isInteger(refundMinor) || refundMinor <= 0 || refundMinor > remainingMinor) {
+        mismatches.push({ reference, reason: 'refund_amount_invalid',
+          expectedAtMostMinor: remainingMinor, gotMinor: refundMinor, atMs: now() });
+        return { ok: false, reason: 'refund_amount_invalid', reference,
+          userId: checkout.userId, action: null, checkoutStatus: checkout.status };
+      }
+      const wasDisputed = checkout.status === 'disputed';
+      checkout.refundedMinor = alreadyRefunded + refundMinor;
+      const targetClawedMs = Math.round(originalMs * checkout.refundedMinor / checkout.amountMinor);
+      if (wasDisputed) {
+        deltaMs = 0;
+        checkout.disputeClawedMs = Math.max(0, originalMs - targetClawedMs);
+        checkout.paidClawedMs = originalMs;
+      } else {
+        deltaMs = Math.max(0, targetClawedMs - (checkout.paidClawedMs || 0));
+        checkout.paidClawedMs = (checkout.paidClawedMs || 0) + deltaMs;
+      }
+      resultAction = checkout.refundedMinor >= checkout.amountMinor
+        ? 'payment.refunded' : 'payment.partially_refunded';
+      checkout.status = checkout.refundedMinor >= checkout.amountMinor
+        ? 'refunded' : (wasDisputed ? 'disputed' : 'partially_refunded');
+      detail = { ...detail, refundMinor, cumulativeRefundMinor: checkout.refundedMinor };
+    } else {
+      deltaMs = Math.max(0, originalMs - (checkout.paidClawedMs || 0));
+      checkout.disputeClawedMs = deltaMs;
+      checkout.paidClawedMs = originalMs;
+      checkout.status = 'disputed';
+    }
+    const adjusted = adjustContribution(checkout.userId, reference, -deltaMs);
+    audit(checkout.userId, resultAction, { reference,
+      quotaReversed: adjusted.adjusted, clawedBackMs: deltaMs,
+      refundMinor: detail.refundMinor || null,
+      cumulativeRefundMinor: checkout.refundedMinor || 0 });
+    return { ok: true, revoked: adjusted.adjusted, clawedBackMs: deltaMs,
+      frozen: resultAction === 'payment.disputed',
+      reference, userId: checkout.userId, action: resultAction,
+      amountMinor: checkout.amountMinor,
+      refundMinor: detail.refundMinor || null,
+      cumulativeRefundMinor: checkout.refundedMinor || 0,
+      eventId: detail.eventId || null, checkoutStatus: checkout.status };
+  }
+
+  function restoreForReference(reference, detail = {}) {
+    const checkout = checkouts.get(reference);
+    if (!checkout) return { ok: false, reason: 'unknown_reference' };
+    if (checkout.status === 'disputed' && checkout.preSuccessReversal) {
+      checkout.preSuccessReversal = false;
+      checkout.paidClawedMs = (checkout.refundedMinor || 0) > 0
+        ? checkout.days * DAY_MS : 0;
+      checkout.disputeClawedMs = 0;
+      checkout.status = 'pending';
+      audit(checkout.userId, 'payment.dispute_won', { reference, heldBeforeSuccess: true });
+      return { ok: true, deduped: false, restored: false, restoredMs: 0,
+        heldBeforeSuccess: true, reference, userId: checkout.userId,
+        action: 'payment.dispute_won', checkoutStatus: checkout.status,
+        amountMinor: checkout.amountMinor,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null };
+    }
+    if (checkout.status !== 'disputed') {
+      return { ok: true, deduped: true, restored: false, restoredMs: 0,
+        reference, userId: checkout.userId, action: 'payment.dispute_won',
+        amountMinor: checkout.amountMinor,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    const restoredMs = checkout.disputeClawedMs || 0;
+    checkout.paidClawedMs = Math.max(0, (checkout.paidClawedMs || 0) - restoredMs);
+    checkout.disputeClawedMs = 0;
+    checkout.status = (checkout.refundedMinor || 0) > 0
+      ? 'partially_refunded' : 'paid';
+    const adjusted = adjustContribution(checkout.userId, reference, restoredMs, checkout);
+    if (restoredMs > 0 && !adjusted.adjusted) {
+      checkout.paidClawedMs = (checkout.paidClawedMs || 0) + restoredMs;
+      checkout.disputeClawedMs = restoredMs;
+      checkout.status = 'disputed';
+      return { ok: false, reason: adjusted.reason || 'restore_segment_missing',
+        restored: false, restoredMs: 0, reference, userId: checkout.userId,
+        action: 'payment.dispute_won', checkoutStatus: checkout.status,
+        amountMinor: checkout.amountMinor,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null };
+    }
+    audit(checkout.userId, 'payment.dispute_won', { reference,
+      restored: adjusted.adjusted, restoredMs });
+    return { ok: true, restored: adjusted.adjusted, restoredMs,
+      reference, userId: checkout.userId, action: 'payment.dispute_won',
+      amountMinor: checkout.amountMinor,
+      cumulativeRefundMinor: checkout.refundedMinor || 0,
+      eventId: detail.eventId || null, checkoutStatus: checkout.status };
   }
 
 
@@ -907,7 +1168,25 @@ export function createPayments({
         return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
       }
       const eventId = String(rawEventId);
-      if (seenEvents.has(`${provider}:${eventId}`)) return { ok: true, deduped: true, entitlementGranted: false };
+      const earlyType = event.event || event.type;
+      const earlyData = event.data || event;
+      const earlyReference = provider === 'second-ngn' ? earlyData.tx_ref : earlyData.reference;
+      const earlyAction = ['refund.processed', 'refund.success'].includes(earlyType)
+        ? 'payment.refunded'
+        : earlyType === 'charge.dispute.create' ? 'payment.disputed'
+        : ['charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(earlyType)
+          ? 'payment.dispute_won' : null;
+      if (seenEvents.has(`${provider}:${eventId}`)) {
+        const known = checkouts.get(earlyReference);
+        return { ok: true, deduped: true, entitlementGranted: false,
+          reference: earlyReference || null, userId: known?.userId || null,
+          action: earlyAction === 'payment.refunded' && known?.status === 'partially_refunded'
+            ? 'payment.partially_refunded' : earlyAction,
+          amountMinor: known?.amountMinor || null,
+          refundMinor: earlyAction === 'payment.refunded' ? (earlyData.amount ?? null) : null,
+          cumulativeRefundMinor: known?.refundedMinor || 0, eventId,
+          checkoutStatus: known?.status || null };
+      }
       const type = event.event || event.type;
       const data = event.data || event;
       // Flutterwave shape: tx_ref is our reference, amount is naira.
@@ -924,11 +1203,43 @@ export function createPayments({
         mismatches.push({ reference, reason: 'provider_mismatch', atMs: now() });
         return { ok: false, reason: 'provider_mismatch', entitlementGranted: false };
       }
+      // A signed reversal must name the original currency. A
+      // missing currency is a mismatch, not a silent assumption,
+      // and the refusal happens before the event id is burned so a
+      // corrected event with the same id can still be processed.
+      if (['refund.processed', 'refund.success', 'charge.dispute.create',
+        'charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type)
+        && data.currency !== checkout.currency) {
+        mismatches.push({ reference, reason: 'currency_mismatch', atMs: now() });
+        return { ok: false, reason: 'amount_or_currency_mismatch',
+          entitlementGranted: false, reference, userId: checkout.userId,
+          action: null, eventId };
+      }
+      if (type === 'refund.processed' || type === 'refund.success') {
+        let refundMinor = data.amount;
+        if (provider === 'second-ngn') {
+          refundMinor = typeof data.amount === 'number' ? Math.round(data.amount * 100) : NaN;
+          if (!Number.isFinite(data.amount) || Math.abs(data.amount * 100 - refundMinor) > 1e-6) refundMinor = NaN;
+        }
+        const remainingMinor = checkout.amountMinor - (checkout.refundedMinor || 0);
+        if (refundMinor !== undefined && refundMinor !== null
+          && (!Number.isInteger(refundMinor) || refundMinor <= 0 || refundMinor > remainingMinor)) {
+          mismatches.push({ reference, reason: 'refund_amount_invalid',
+            expectedAtMostMinor: remainingMinor, gotMinor: refundMinor, atMs: now() });
+          return { ok: false, reason: 'refund_amount_invalid', entitlementGranted: false,
+            reference, userId: checkout.userId, action: null, eventId };
+        }
+        seenEvents.add(`${provider}:${eventId}`);
+        return revokeForReference(reference, 'payment.refunded',
+          { refundMinor: refundMinor ?? null, eventId });
+      }
       seenEvents.add(`${provider}:${eventId}`);
-      if (type === 'refund.processed' || type === 'refund.success') return revokeForReference(reference, 'payment.refunded');
       if (type === 'charge.dispute.create') {
         disputes.set(checkout.userId, (disputes.get(checkout.userId) || 0) + 1);
-        return revokeForReference(reference, 'payment.disputed');
+        return revokeForReference(reference, 'payment.disputed', { eventId });
+      }
+      if (['charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type)) {
+        return restoreForReference(reference, { eventId });
       }
       const successType = provider === 'second-ngn' ? 'charge.completed' : 'charge.success';
       const successStatus = provider === 'second-ngn' ? 'successful' : 'success';
@@ -957,7 +1268,8 @@ export function createPayments({
         audit(checkout.userId, 'payment.amount_mismatch', { reference });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
-      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook' });
+      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook',
+        paidAtMs: Date.parse(data.paid_at || data.transaction_date || data.created_at || '') || null });
     },
 
     // Q23: pending checkouts older than 10 minutes are verified with
@@ -980,7 +1292,7 @@ export function createPayments({
           const r = commitSync(() => {
             const fresh = checkouts.get(reference);
             return fresh
-              ? settleSuccess(fresh, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller' })
+              ? settleSuccess(fresh, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller', paidAtMs: v.paidAtMs || v.paidAt || null })
               : { entitlementGranted: false };
           });
           if (r.entitlementGranted) granted += 1; else mismatched += 1;
@@ -1028,6 +1340,184 @@ export function createPayments({
       used[kind] += 1;
       usage.set(key, used);
       return { ok: true, snapshot: snapshot(userId) };
+    },
+
+    // Referral settlement extends the billed pass in place. The
+    // reference is the contribution key, so a replayed settlement
+    // cannot add the same access days twice. No active billed pass
+    // returns a plain refusal and the caller may use its local pass.
+    extendPassDays({ userId, days, reference, source = 'referral' } = {}) {
+      if (!userId || !Number.isInteger(days) || days < 1 || days > 31 || !reference) {
+        return { ok: false, reason: 'extension_days_1_to_31_and_reference_required' };
+      }
+      const prior = extensionLedger.get(`${userId}|${reference}`);
+      if (prior && prior.userId === userId) {
+        const current = activeEntitlement(userId);
+        return { ok: true, tier: prior.tier, expiresAt: current?.expiresAtMs || null,
+          extended: true, deduped: true };
+      }
+      const entitlement = activeEntitlement(userId);
+      if (!entitlement) return { ok: false, reason: 'no_active_billed_pass' };
+      entitlement.contributions = entitlement.contributions
+        || [{ reference: entitlement.reference, ms: entitlement.expiresAtMs - entitlement.startsAtMs }];
+      let chain = entitlement;
+      while (chain) {
+        if ((chain.contributions || []).some((entry) => entry.reference === reference)
+          || (chain.revokedExtensions || []).some((entry) => entry.reference === reference)) {
+          return { ok: true, tier: chain.tier, expiresAt: chain.expiresAtMs,
+            extended: true, deduped: true };
+        }
+        chain = chain.queued;
+      }
+      entitlement.expiresAtMs += days * DAY_MS;
+      entitlement.contributions.push({ reference, ms: days * DAY_MS,
+        originalMs: days * DAY_MS, revokedMs: 0 });
+      extensionLedger.set(`${userId}|${reference}`, { reference, userId, tier: entitlement.tier,
+        ms: days * DAY_MS, revokedMs: 0 });
+      if (entitlement.queued) shiftChain(entitlement.queued, days * DAY_MS);
+      audit(userId, 'entitlement.extended', { days, reference, source });
+      return { ok: true, tier: entitlement.tier, expiresAt: entitlement.expiresAtMs,
+        extended: true, deduped: false };
+    },
+
+    revokeExtension({ userId, reference, ms = null, eventKey = null } = {}) {
+      if (!userId || !reference) return { ok: false, reason: 'user_and_reference_required' };
+      let pass = entitlements.get(userId);
+      let parent = null;
+      while (pass) {
+        const slice = (pass.contributions || []).find((entry) => entry.reference === reference);
+        if (slice) {
+          slice.originalMs = slice.originalMs || slice.ms;
+          slice.events = slice.events || [];
+          if (eventKey && slice.events.includes(eventKey)) {
+            return { ok: true, revoked: false, deduped: true, clawedBackMs: 0,
+              expiresAt: pass.expiresAtMs };
+          }
+          const clawedBackMs = ms === null || ms === undefined
+            ? slice.ms : Math.max(0, Math.min(slice.ms, Math.round(ms)));
+          if (eventKey) slice.events.push(eventKey);
+          slice.revokedMs = (slice.revokedMs || 0) + clawedBackMs;
+          pass.expiresAtMs -= clawedBackMs;
+          if (pass.queued) shiftChain(pass.queued, -clawedBackMs);
+          if (clawedBackMs >= slice.ms) {
+            pass.revokedExtensions = pass.revokedExtensions || [];
+            const removedExisting = pass.revokedExtensions
+              .find((entry) => entry.reference === reference);
+            if (removedExisting) {
+              removedExisting.originalMs = slice.originalMs;
+              removedExisting.revokedMs = slice.revokedMs;
+              removedExisting.events = slice.events;
+              removedExisting.restoreEvents = slice.restoreEvents || [];
+            } else {
+              pass.revokedExtensions.push({ reference, originalMs: slice.originalMs,
+                revokedMs: slice.revokedMs, events: slice.events,
+                restoreEvents: slice.restoreEvents || [] });
+            }
+            pass.contributions = pass.contributions.filter((entry) => entry.reference !== reference);
+          } else {
+            slice.ms -= clawedBackMs;
+          }
+          if (!parent && pass.expiresAtMs <= now()) {
+            pass.revoked = true;
+            promoteQueued(userId, pass, now());
+          }
+          const ledger = extensionLedger.get(`${userId}|${reference}`);
+          if (ledger) ledger.revokedMs = slice.revokedMs;
+          audit(userId, 'entitlement.extension_revoked', { reference, ms: clawedBackMs });
+          return { ok: true, revoked: clawedBackMs > 0, clawedBackMs,
+            deduped: clawedBackMs === 0, expiresAt: pass.expiresAtMs };
+        }
+        const removed = (pass.revokedExtensions || []).find((entry) => entry.reference === reference);
+        if (removed) {
+          return { ok: true, revoked: false, deduped: true, clawedBackMs: 0,
+            expiresAt: pass.expiresAtMs };
+        }
+        parent = pass;
+        pass = pass.queued;
+      }
+      return { ok: true, revoked: false, deduped: true, clawedBackMs: 0 };
+    },
+
+    restoreExtension({ userId, reference, ms = null, eventKey = null, tier = null } = {}) {
+      if (!userId || !reference) return { ok: false, reason: 'user_and_reference_required' };
+      let pass = entitlements.get(userId);
+      while (pass) {
+        const slice = (pass.contributions || []).find((entry) => entry.reference === reference);
+        const removed = (pass.revokedExtensions || []).find((entry) => entry.reference === reference);
+        const state = slice || removed;
+        if (state) {
+          state.restoreEvents = state.restoreEvents || [];
+          if (eventKey && state.restoreEvents.includes(eventKey)) {
+            return { ok: true, restored: false, deduped: true, restoredMs: 0,
+              expiresAt: pass.expiresAtMs };
+          }
+          const availableMs = state.revokedMs || 0;
+          const restoredMs = ms === null || ms === undefined
+            ? availableMs : Math.max(0, Math.min(availableMs, Math.round(ms)));
+          if (eventKey) state.restoreEvents.push(eventKey);
+          state.revokedMs = availableMs - restoredMs;
+          pass.expiresAtMs += restoredMs;
+          pass.revoked = false;
+          if (pass.queued) shiftChain(pass.queued, restoredMs);
+          if (removed) {
+            pass.contributions = pass.contributions || [];
+            pass.contributions.push({ reference, ms: restoredMs,
+              originalMs: removed.originalMs, revokedMs: removed.revokedMs,
+              events: removed.events || [], restoreEvents: removed.restoreEvents });
+            if (removed.revokedMs <= 0) {
+              pass.revokedExtensions = pass.revokedExtensions
+                .filter((entry) => entry.reference !== reference);
+            }
+          } else {
+            slice.ms += restoredMs;
+          }
+          const ledger = extensionLedger.get(`${userId}|${reference}`);
+          if (ledger) ledger.revokedMs = state.revokedMs;
+          audit(userId, 'entitlement.extension_restored', { reference, ms: restoredMs });
+          return { ok: true, restored: restoredMs > 0, restoredMs,
+            deduped: restoredMs === 0, expiresAt: pass.expiresAtMs };
+        }
+        pass = pass.queued;
+      }
+      const main = entitlements.get(userId);
+      const ledger = extensionLedger.get(`${userId}|${reference}`);
+      if (main && ms > 0 && ((tier && main.tier !== tier)
+        || (ledger?.tier && main.tier !== ledger.tier))) {
+        return { ok: false, restored: false, restoredMs: 0,
+          reason: 'extension_tier_segment_missing' };
+      }
+      if (main && ms > 0 && ledger && ledger.revokedMs >= Math.round(ms)) {
+        const restoredMs = Math.round(ms);
+        main.contributions = main.contributions || [];
+        ledger.revokedMs -= restoredMs;
+        main.contributions.push({ reference, ms: restoredMs,
+          originalMs: ledger.ms || restoredMs, revokedMs: ledger.revokedMs,
+          events: [], restoreEvents: eventKey ? [eventKey] : [] });
+        main.expiresAtMs += restoredMs;
+        main.revoked = false;
+        if (main.queued) shiftChain(main.queued, restoredMs);
+        audit(userId, 'entitlement.extension_restored', { reference, ms: restoredMs });
+        return { ok: true, restored: true, restoredMs, deduped: false,
+          expiresAt: main.expiresAtMs };
+      }
+      return { ok: false, restored: false, restoredMs: 0, reason: 'extension_missing' };
+    },
+
+    hasPaidPassHistory(userId) {
+      return [...checkouts.values()].some((checkout) => checkout.userId === userId
+        && ['paid', 'partially_refunded', 'refunded', 'disputed'].includes(checkout.status));
+    },
+
+    paidPassEvidence(userId) {
+      const rows = [...checkouts.values()]
+        .filter((checkout) => checkout.userId === userId
+          && ['paid', 'partially_refunded', 'refunded', 'disputed'].includes(checkout.status))
+        .map((checkout) => ({ reference: checkout.reference,
+          status: checkout.status, paidAt: checkout.paidAtMs || checkout.createdAtMs,
+          tier: checkout.tier, days: checkout.days, amountMinor: checkout.amountMinor,
+          refundedMinor: checkout.refundedMinor || 0 }))
+        .sort((a, b) => a.paidAt - b.paidAt);
+      return rows[0] || null;
     },
 
     // Q15: a missed board credits every active pass one day, once
@@ -1135,7 +1625,8 @@ export function createPayments({
       const state = c.status === 'paid' ? 'confirmed'
         : c.status === 'underpaid' ? 'underpaid_top_up_needed'
           : c.status === 'failed' ? 'failed'
-            : c.status === 'refunded' ? 'refunded'
+            : c.status === 'partially_refunded' ? 'partially_refunded'
+              : c.status === 'refunded' ? 'refunded'
               : c.status === 'disputed' ? 'disputed' : 'confirming';
       return {
         state, reference, tier: c.tier, days: c.days, amountMinor: c.amountMinor,
@@ -1240,10 +1731,14 @@ export function createPayments({
         return fn(...args);
       };
     };
-    for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
-      'redeemConfirmCard', 'adminGrant', 'adminRefund', 'eraseUser']) wrapSync(n, true);
-    for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
-    for (const n of ['entitlementFor', 'mismatchQueue', 'reconciliationReport',
+    for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'extendPassDays', 'revokeExtension',
+      'restoreExtension', 'issueConfirmCard', 'redeemConfirmCard', 'adminGrant', 'adminRefund',
+      'eraseUser']) wrapSync(n, true);
+    // Entitlement reads reload under the lock too: a refund landed
+    // by another instance on the same snapshot must be visible on
+    // the next read, never served stale from boot state.
+    for (const n of ['snapshot', 'subscriptionScreen', 'entitlementFor']) wrapSync(n, false, true);
+    for (const n of ['mismatchQueue', 'reconciliationReport', 'hasPaidPassHistory', 'paidPassEvidence',
       'pendingPaymentScreen', 'billingAudit', 'exportFor']) wrapSync(n, false);
     // Premium benefit mutations share the billing store commit:
     // reload, mutate entitlement and benefit record together, save.

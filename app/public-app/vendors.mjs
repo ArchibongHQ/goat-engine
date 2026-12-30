@@ -220,7 +220,8 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!reference) return invalid('payments', { verified: false });
         if (env.PAYSTACK_HELPER_PATH) {
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
-          return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
+          return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference,
+            paidAt: Date.parse(data.paid_at || data.transaction_date || data.created_at || '') || null };
         }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
         return attempt('payments', { reference, verified: false }, async () => {
@@ -228,7 +229,8 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
           });
           return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
-            amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference };
+            amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference,
+            paidAt: Date.parse(data.data?.paid_at || data.data?.transaction_date || data.data?.created_at || '') || null };
         });
       },
       // Bachs hosted checkout shape; live endpoint confirmed at deploy
@@ -258,7 +260,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('email', { queued: false }); if (gated) return gated;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
           return invalid('email', { queued: false });
-        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
+        if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text, from: from || null, idempotencyKey: idempotencyKey || null }); return placeholder('resend', { queued: true }); }
         if (!from || /example\.invalid/i.test(from))
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {

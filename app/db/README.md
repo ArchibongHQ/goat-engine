@@ -51,7 +51,7 @@ proven: parallel-connection double-spend, the pgvector
 bundle_embeddings path, and any Neon apply. Live Neon writes stay
 gated on Peter approval, branch first (see NEON-RUNBOOK.md).
 
-## Migration 0004, subscriber records
+## Migration 0005, subscriber records
 
 `migrations/0005_subscriber_records.sql` adds `subscriber_records`
 and `subscriber_state_meta`. The application storage seam in
@@ -77,7 +77,7 @@ conflict and fails closed until it reloads stored state. Direct
 user-role reads still need the Clerk to Neon user identifier mapping;
 service reads always carry an owner filter in the repository.
 
-## Migration 0005, identity map
+## Migration 0006, identity map
 
 `migrations/0006_identity_map.sql` binds external sign-in subject,
 application owner identifier and Neon universally unique identifier

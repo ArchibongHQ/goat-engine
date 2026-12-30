@@ -145,6 +145,7 @@ real database: the 0004 guard refuses for exactly that reason, and
 if a real email cannot be resolved, stop instead of writing one.
 The 0001 script drops every 0001 table and both enum types, so it runs
 last and only on a branch unless Peter approves the exact main write.
+
 ## Migration 0005 subscriber records
 
 Apply `0003_durable_collections.sql` and
@@ -165,7 +166,13 @@ Apply only after owner approval, with `--apply
 once, reloads, and verifies counts. Only then set
 `GOAT_STORAGE_MODE=neon`, pooled `DATABASE_URL` and
 `GOAT_DB_SERVICE_USER_ID` in Coolify secrets or the approved secret
-store. Remove `GOAT_LOCAL_DB`, `GOAT_PAYMENTS_STORE_PATH` and
+store. Also set `GOAT_KILL_SWITCH_PATH` and
+`GOAT_ANNOUNCEMENTS_PATH` in both the public and administrator
+processes, pointing at the same shared files on a shared volume.
+Without a local database path there is no derived shared file, so
+both processes refuse to boot in deployed or Neon mode until those
+two paths are set. An incident toggle or announcement that reaches
+nobody must never report success. Remove `GOAT_LOCAL_DB`, `GOAT_PAYMENTS_STORE_PATH` and
 `GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH` from the deployed environment.
 The application refuses to start when those local paths ride beside
 Neon mode, and staging or production refuses local development mode.

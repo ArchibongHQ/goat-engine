@@ -345,7 +345,7 @@ test('support operating system: articles, macros, routes, rota and report intake
   try {
     const viewer = await app.token('support');
     const r = await app.call('/api/support', { token: viewer });
-    assert.equal(r.body.articles.length, 10);
+    assert.equal(r.body.articles.length, 11); // referral help article added
     assert.ok(r.body.macros.length >= 5);
     assert.deepEqual(r.body.tags.sort(), ['account', 'board', 'conversion', 'payment']);
     assert.ok(r.body.routes.some((x) => x.tier === 'odogwu' && x.window === 'instantly'));
