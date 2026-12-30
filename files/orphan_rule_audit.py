@@ -2446,19 +2446,23 @@ def _is_code_line(line):
 def _is_continuation(lines, first, index):
     """True only while the bound statement is still open at index.
 
-    A completed multiline filler closes its brackets before the
-    target line, so depth is back to zero and binding breaks.
+    Bracket depth must stay positive after every line from the
+    bound statement up to the target. Once depth returns to zero
+    the bound statement has completed, so a later open call, a new
+    method, or any other statement can never inherit the mapping.
+    A backslash continuation binds only the immediately next line.
     """
+    if index == first + 1 and lines[first].rstrip().endswith("\\"):
+        return True
     depth = 0
     for pos in range(first, index):
-        text = re.sub(r"""(['"])(?:(?!\1).)*\1""", "", lines[pos])
+        text = re.sub(r"""(['\"])(?:(?!\1).)*\1""", "", lines[pos])
         depth += (text.count("(") + text.count("[") + text.count("{")
                   - text.count(")") - text.count("]")
                   - text.count("}"))
-    if depth > 0:
-        return True
-    return index > first and lines[index - 1].rstrip().endswith("\\")
-
+        if depth <= 0:
+            return False
+    return depth > 0
 
 def _annotation_for(lines, index):
     """Annotation binding this statement, never by mere distance."""
