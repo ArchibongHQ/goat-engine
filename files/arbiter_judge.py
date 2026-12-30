@@ -1818,8 +1818,12 @@ def enforce_booking_authority(result, checker):
     """
     if not isinstance(result, dict) or checker is None:
         return False
+    _gate_fields = getattr(checker, "gate_fields", None) or {}
     if getattr(checker, "gate_scope", None) == PRODUCTION_SCOPE \
-            and getattr(checker, "booking_allowed", None) is True:
+            and getattr(checker, "booking_allowed", None) is True \
+            and _gate_fields.get("by") == "Peter Archibong" \
+            and _gate_fields.get("on") \
+            and _gate_fields.get("reference"):
         result["judge_booking_authority"] = {
             "authority_scope": PRODUCTION_SCOPE,
             "booking_allowed": True,
@@ -1934,9 +1938,15 @@ def _production_authority(environ):
         fields[field] = value or None
         if not value:
             missing.append(field)
+    if fields.get("authorised_by") != "Peter Archibong":
+        if "authorised_by" not in missing:
+            missing.append("authorised_by")
     if fields.get("authorised_on"):
         try:
-            _date.fromisoformat(fields["authorised_on"])
+            authorised_on = _date.fromisoformat(
+                fields["authorised_on"])
+            if authorised_on > _date.today():
+                raise ValueError("future authority date")
         except ValueError:
             if "authorised_on" not in missing:
                 missing.append("authorised_on")
@@ -1958,10 +1968,19 @@ def _stamp_production_metadata(checker, fields):
 
 
 def _apply_authority_stamp(checker, requested, fields):
-    """Production stamp when complete, proof spin stamp else."""
+    """Stamp an unavailable checker booking off, every scope.
+
+    Production authority stamps only the real configured
+    checker. An unavailable checker can never decide a fixture,
+    so booking stays off with a named reason even when the
+    production fields are complete.
+    """
+    checker = _stamp_gate_metadata(checker)
     if requested:
-        return _stamp_production_metadata(checker, fields)
-    return _stamp_gate_metadata(checker)
+        checker.authority_reason = (
+            "judge production authority configured but checker "
+            "unavailable: booking off")
+    return checker
 
 
 def _stamp_authority_refusal(checker, missing):

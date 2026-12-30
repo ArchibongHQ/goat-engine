@@ -95,7 +95,7 @@ class ProductionAuthorityTests(unittest.TestCase):
         checker = judge.default_judge_checker(self._environ(
             GOAT_JUDGE_AUTHORITY_SCOPE="production",
             GOAT_JUDGE_AUTHORISED_BY="Peter Archibong",
-            GOAT_JUDGE_AUTHORISED_ON="2026-12-31",
+            GOAT_JUDGE_AUTHORISED_ON="2026-12-30",
             GOAT_JUDGE_APPROVAL_REFERENCE="Peter approval test"))
         self.assertIs(checker.booking_allowed, True)
         self.assertIs(checker.proof_spin_only, False)
@@ -145,3 +145,39 @@ class XgJoinWaitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewBlockRegressionTests(unittest.TestCase):
+    def test_wait_bound_clamps_non_finite_and_huge(self):
+        self.assertEqual(xg_join._bounded_wait_seconds(
+            float("inf")), 1200.0)
+        self.assertEqual(xg_join._bounded_wait_seconds(
+            10 ** 9), xg_join.MAX_WAIT_SECONDS)
+        self.assertEqual(xg_join._bounded_wait_seconds(-5), 0.0)
+
+    def test_production_missing_connector_booking_off(self):
+        environ = {
+            "GOAT_JUDGE_ROUTE": "gemini_testing",
+            "GOAT_JUDGE_AUTHORITY_SCOPE": "production",
+            "GOAT_JUDGE_AUTHORISED_BY": "Peter Archibong",
+            "GOAT_JUDGE_AUTHORISED_ON": "2026-12-30",
+            "GOAT_JUDGE_APPROVAL_REFERENCE": "approval",
+        }
+        checker = judge.default_judge_checker(environ)
+        self.assertIs(checker.booking_allowed, False)
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(judge.enforce_booking_authority(
+            result, checker))
+        self.assertIs(result["booking_allowed"], False)
+
+    def test_production_wrong_authoriser_refused(self):
+        environ = {
+            "GOAT_JUDGE_ROUTE": "gemini_testing",
+            "GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini",
+            "GOAT_JUDGE_AUTHORITY_SCOPE": "production",
+            "GOAT_JUDGE_AUTHORISED_BY": "Someone Else",
+            "GOAT_JUDGE_AUTHORISED_ON": "2026-12-30",
+            "GOAT_JUDGE_APPROVAL_REFERENCE": "approval",
+        }
+        checker = judge.default_judge_checker(environ)
+        self.assertIs(checker.booking_allowed, False)
