@@ -28,11 +28,20 @@ def write_teams_file(events, run_dir):
 def run_oracle_chain(run_dir, runner=subprocess.run):
     """Run verbatim Oracle tools in Oracle order. AI Mode last, cap 25."""
     run_dir = Path(run_dir); teams = run_dir / ".tmp" / "xg" / "teams_today.txt"
-    env = dict(os.environ, ORACLE_XG_FALLBACK_MAX_TEAMS=str(CAP))
+    link = run_dir / "tools"
+    if not link.exists():
+        try: link.symlink_to(TOOLS, target_is_directory=True)
+        except OSError: pass
+    env = dict(os.environ, ORACLE_XG_FALLBACK_MAX_TEAMS=str(CAP),
+               PYTHONPATH=str(run_dir) + os.pathsep + str(TOOLS))
     cmds = [
         [sys.executable, str(TOOLS / "fetch_xg.py")],
         [sys.executable, str(TOOLS / "fetch_fotmob_xg.py"), "--teams-file", str(teams),
          "--out", str(run_dir / ".tmp" / "xg" / "fotmob_xg.json")],
+        [sys.executable, str(TOOLS / "fetch_sofascore.py"), "--xg-teams",
+         ",".join(teams.read_text(encoding="utf-8").splitlines()) if teams.exists() else "",
+         "--xg-out", str(run_dir / ".tmp" / "xg" / "sofascore_xg.json")],
+        [sys.executable, str(TOOLS / "fetch_fbref.py")],
         [sys.executable, str(TOOLS / "build_xg_table.py")],
         [sys.executable, str(TOOLS / "fetch_xg_fallback.py"), "--teams-file", str(teams),
          "--residual-from", str(run_dir / ".tmp" / "xg" / "team_xg_table.json"),
@@ -44,7 +53,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run):
     capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
     capped.parent.mkdir(parents=True, exist_ok=True)
     capped.write_text("\n".join(all_teams[:CAP]) + "\n", encoding="utf-8")
-    cmds[3][cmds[3].index("--teams-file") + 1] = str(capped)
+    cmds[5][cmds[5].index("--teams-file") + 1] = str(capped)
     results = []
     for cmd in cmds:
         r = runner(cmd, cwd=str(run_dir), env=env, capture_output=True, text=True)

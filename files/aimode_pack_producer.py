@@ -116,7 +116,7 @@ def _default_builder(events, board_date, run_dir):
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.
     oracle_xg_plumbing.write_teams_file(events, run_dir)
-    if os.environ.get("ORACLE_XG_CHAIN") == "1":
+    if os.environ.get("ORACLE_XG_CHAIN") != "0":
         oracle_xg_plumbing.run_oracle_chain(run_dir)
     table = oracle_xg_plumbing.load_table(run_dir)
     if table:
