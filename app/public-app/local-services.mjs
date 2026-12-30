@@ -1534,8 +1534,20 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       // past expiry (website benefits govern); other tiers hold none.
       // Past grace the entitlement is gone and callers downgrade.
       const state = this.premiumBenefits.entitlementState(userId);
-      return state.status === 'grace'
-        ? entitlementView(e, { grace: true, graceEndsAt: state.graceEndsAt }) : null;
+      if (state.status === 'grace') {
+        return entitlementView(e, { grace: true, graceEndsAt: state.graceEndsAt });
+      }
+      // A referral grant applied inside grace recorded the grace
+      // window it interrupted. Clawing that grant back restores the
+      // recorded window, so the member keeps the grace they had.
+      const clawedBack = (e.referralRevokedKeys || []).length > 0
+        || Object.values(e.referralPartialRevokedByKey || {})
+          .some((state) => (state?.ms || 0) > 0);
+      const restoreUntil = clawedBack ? Math.max(0,
+        ...Object.values(e.referralGraceRestoreByKey || {}),
+        e.referralGraceRestoreUntil || 0) : 0;
+      return restoreUntil > now()
+        ? entitlementView(e, { grace: true, graceEndsAt: restoreUntil }) : null;
     },
   };
 }

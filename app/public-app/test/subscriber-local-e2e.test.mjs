@@ -41,6 +41,7 @@ function fakeSignedEnvelope({ date = DATE, sequence = 53,
     expiresAt,
     payload: {
       date,
+      selections: [],
       categoryVersion: BOARD_CATEGORY_VERSION,
       categories: CATEGORY_DEFS.map((c) => ({
         category: c.category,
@@ -322,21 +323,23 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(restartedSupport.body.threads[0].reference, supportReference);
     assert.equal(restartedSupport.body.threads[0].messages.length, 2);
 
-    clock = NEXT_DAY + 36 * DAY;
+    // Test-change-reason: D34 Premium grace is 2 days, not the old
+    // 7 day window this journey was written against.
+    clock = NEXT_DAY + 34 * DAY;
     await login(friend);
     const gracePass = await entitlement(friend);
     assert.equal(gracePass.tier, 'odogwu');
     assert.equal(gracePass.grace, true);
-    assert.equal(gracePass.graceEndsAt, NEXT_DAY + 40 * DAY);
+    assert.equal(gracePass.graceEndsAt, NEXT_DAY + 35 * DAY);
 
-    clock = NEXT_DAY + 41 * DAY;
+    clock = NEXT_DAY + 36 * DAY;
     await login(friend);
     writeFileSync(join(boardDir, 'signed-bundle.json'), JSON.stringify(fakeSignedEnvelope({
-      date: '2027-02-03', sequence: 54,
-      issuedAt: '2027-02-03T04:30:00Z', expiresAt: '2027-02-04T00:00:00Z',
+      date: '2027-01-29', sequence: 54,
+      issuedAt: '2027-01-29T04:30:00Z', expiresAt: '2027-01-30T00:00:00Z',
     })));
     assert.equal(await entitlement(friend), null,
-      'paid pass plus referral days plus grace must read expired after 41 days');
+      'paid pass plus referral days plus D34 grace must read expired after 36 days');
     const expiredBoard = await call('/api/board', { token: friend.token });
     assert.notEqual(expiredBoard.body.access, 'full');
     assert.ok(!JSON.stringify(expiredBoard.body).includes('FAKE55'));
