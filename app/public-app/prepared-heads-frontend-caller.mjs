@@ -1189,9 +1189,29 @@ function reachableRanges(code, ranges) {
         // loose match fails closed.
         const scopeText = code.slice(scope ? scope.start : 0,
           scope ? scope.end : code.length);
+        const nameAfterDecl = new RegExp('\\b' + esc(range.name)
+          + '(?:\\s*(?:=|,|;|}|\\))|\\s+(?:of|in)\\b|\\s*\\n|$)');
         const lexicalDeclared = candidate.lexical
-          || new RegExp('\\b(?:const|let|var)\\s+[^;]*?\\b'
-            + esc(range.name) + '\\s*(?:=|,|;|$)').test(scopeText);
+          || [...scopeText.matchAll(/\b(?:const|let|var)\s+/g)]
+            .some((decl) => {
+              // Depth aware list scan: semicolons inside nested
+              // braces, parentheses or brackets do not end the
+              // declaration list, a semicolon at list depth or
+              // the scope closing brace does.
+              let depth = 0;
+              let end = decl.index + decl[0].length;
+              while (end < scopeText.length) {
+                const ch = scopeText[end];
+                if ('([{'.includes(ch)) depth += 1;
+                else if (')]}'.includes(ch)) {
+                  if (depth === 0) break;
+                  depth -= 1;
+                } else if (ch === ';' && depth === 0) break;
+                end += 1;
+              }
+              return nameAfterDecl.test(scopeText.slice(
+                decl.index + decl[0].length, end));
+            });
         return {
           candidate,
           scope,
