@@ -2042,15 +2042,21 @@ class NinthReviewRegressionTests(unittest.TestCase):
         packet, _order = arb.build_factcheck_packet(
             bucket(), *split(), "seed", arb.DEFAULT_CONFIG)
         invalid = dict(verdict(), checker_confidence="high")
+        # Mixed abstain and invalid failures get one further
+        # attempt (early board 31 Dec 2026: ending unusable
+        # after two unlike failures wasted a decidable fixture),
+        # so mixed sequences carry a third reply and still end
+        # unusable when it also fails. Same failure twice keeps
+        # its named twice kind after two attempts.
         sequences = [
-            ([verdict("abstain"), invalid],
-             "judge_verdict_unusable"),
-            ([invalid, verdict("abstain")],
-             "judge_verdict_unusable"),
+            ([verdict("abstain"), invalid, invalid],
+             "judge_verdict_unusable", 3),
+            ([invalid, verdict("abstain"), verdict("abstain")],
+             "judge_verdict_unusable", 3),
             ([verdict("abstain"), verdict("abstain")],
-             "abstain_twice"),
-            ([invalid, invalid], "invalid_twice")]
-        for replies, expected in sequences:
+             "abstain_twice", 2),
+            ([invalid, invalid], "invalid_twice", 2)]
+        for replies, expected, attempts in sequences:
             queue = list(replies)
 
             def checker(packet, feedback=None, route=None,
@@ -2060,7 +2066,7 @@ class NinthReviewRegressionTests(unittest.TestCase):
             result = arb.run_factcheck(packet, checker)
             self.assertEqual(result["status"], expected)
             self.assertEqual(result["log"]["failure_kind"], expected)
-            self.assertEqual(result["log"]["attempts"], 2)
+            self.assertEqual(result["log"]["attempts"], attempts)
 
 
 class TenthReviewRegressionTests(unittest.TestCase):
