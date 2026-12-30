@@ -1830,7 +1830,13 @@ def enforce_booking_authority(result, checker):
     _gate_fields = getattr(checker, "gate_fields", None) or {}
     if getattr(checker, "production_authority", None) is True \
             and getattr(checker, "booking_allowed", None) is True \
-            and getattr(checker, "proof_spin_only", None) is not True \
+            and getattr(checker, "proof_spin_only", None) is False \
+            and getattr(checker, "gate_scope", None) == \
+            PRODUCTION_SCOPE \
+            and getattr(checker, "judge_route", None) == \
+            "gemini_testing" \
+            and getattr(checker, "judge_provider", None) == \
+            "gemini_testing" \
             and _gate_fields.get("by") == \
             _GEMINI_PRODUCTION_AUTHORITY_FIELDS["authorised_by"] \
             and _gate_fields.get("on") == \
