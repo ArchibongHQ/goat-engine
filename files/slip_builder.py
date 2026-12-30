@@ -7036,6 +7036,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             "thin_data": row.get("thin_data"),
             "slip_eligible": row.get("slip_eligible"),
             "board_slip_eligible": row.get("board_slip_eligible"),
+            # rule-map: D27 effect=fence
             "gate_blocked": row.get("gate_blocked"),
             "audit_verdict": audit_verdict(row),
             "audit_blocked": row.get("audit_blocked"),

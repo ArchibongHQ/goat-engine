@@ -2890,6 +2890,11 @@ def _skip_path(path, include_tests=False):
     normalised = (path or "").replace("\\", "/").lstrip("./")
     if normalised == "files/orphan_rule_audit.py":
         return True
+    # The pinned directive registry is authority input validated by
+    # brief lint, not shipped code. Its scope prose naming a rule
+    # class is the mapping source, never an enforced rule itself.
+    if normalised == "docs/directive-registry.json":
+        return True
     if normalised.endswith((".md", ".rst", ".txt", ".adoc")):
         return True
     if include_tests:
