@@ -1716,7 +1716,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <nav aria-label="Main"><div class="nav-in">
 <a class="wordmark" href="#top" aria-label="Defter home"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#05080C" stroke="rgba(255,255,255,.12)"/><path d="M14 10c8 2 12 7 13 14M50 10c-8 2-12 7-13 14" stroke="#9CCBFF" stroke-width="5" fill="none" stroke-linecap="round"/><text x="32" y="51" font-family="Archivo,Arial" font-size="27" font-weight="900" fill="#FFFFFF" text-anchor="middle">D</text></svg><span>Defter<small>Defter</small></span></a>
 <div class="nav-links">
-<a href="#why" data-nav="why">Why</a><a href="#features" data-nav="features">Features</a><a href="#how" data-nav="how">How</a><a href="#books" data-nav="books">Bookies</a><a href="#pricing" data-nav="pricing">Pricing</a><a href="#challenge" data-challenge-open>Challenge</a><a href="#rewards" data-nav="rewards">Rewards</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#faq" data-nav="faq">FAQ</a><a href="#contact" data-nav="contact">Contact</a></div>
+<a href="#why" data-nav="why">Why</a><a href="#features" data-nav="features">Features</a><a href="#how" data-nav="how">How</a><a href="#books" data-nav="books">Bookies</a><a href="#scored-proof" data-nav="scored-proof">Proof</a><a href="#pricing" data-nav="pricing">Pricing</a><a href="#challenge" data-challenge-open>Challenge</a><a href="#rewards" data-nav="rewards">Rewards</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#faq" data-nav="faq">FAQ</a><a href="#contact" data-nav="contact">Contact</a></div>
 <button class="menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></button>
 <a class="nav-login" href="#">Log in</a><span class="nav-age" aria-label="Adults only, 18 plus">18+</span><button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch to light theme">Light</button><a class="btn btn-primary nav-cta" href="#">Try Free Trial</a>
 </div>
@@ -1879,6 +1879,16 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <p class="pay-note reveal" style="text-align:left">Listed bookmakers, with the true state of each route shown in the open. Local shape is not a live route. Always check a loaded slip before staking. Odds move, and a market can suspend after a code is built.</p>
 </div></section>
 
+<!-- scored-proof:start -->
+<section id="scored-proof">
+<h2>Scored record</h2>
+<p>Hit rate: Not publicly available. Claimed confidence: Not publicly available. Mean closing line value: Not publicly available.</p>
+<p>Confidence is interim judgement until about 30 scored days. No proven edge is claimed.</p>
+<p>Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.</p>
+<p>18+. Bet responsibly. No pick is a guaranteed win. <a href="terms.html">Terms</a> <a href="privacy.html">Privacy</a> <a href="responsible.html">Responsible Betting</a> <a href="claims-policy.html">Claims and Proof Policy</a></p>
+</section>
+<!-- scored-proof:end -->
+
 <section class="sec" id="pricing"><div class="wrap">
 <div class="sec-head editorial-head center reveal"><p class="sec-index"><span>05</span> Pricing</p><h2>Choose your access.</h2><p class="lede">Pick a window. Cancel when it stops paying for itself. Prices are shown in full, with query and conversion limits on every card. 18+.</p></div>
 <div class="cur-toggle reveal" role="group" aria-label="Choose currency">
@@ -1987,7 +1997,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <div class="socials"><a href="#contact" aria-label="Contact Defter on Telegram">TG</a></div>
 </div>
 <div class="foot-col"><h4>Product</h4>
-<a href="#features">Features</a><a href="#how">Book it your way</a><a href="#pricing">Pricing</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#challenge" data-challenge-open>Weekly Challenge</a><a href="#rewards">Rewards</a><a href="#books">Bookies</a><a href="#">Try Free Trial</a><a href="#contact">Contact</a><a href="https://muse.ai/s/goat-brand-guide-xqg6xaxc2nnmxqxw/-Jej2a7M4ET7n4qqdTKdDS0h8zufye1pD_5mKyNzMGc" target="_blank" rel="noopener noreferrer">Brand Guide</a>
+<a href="#features">Features</a><a href="#how">Book it your way</a><a href="#scored-proof">Proof</a><a href="#pricing">Pricing</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#challenge" data-challenge-open>Weekly Challenge</a><a href="#rewards">Rewards</a><a href="#books">Bookies</a><a href="#">Try Free Trial</a><a href="#contact">Contact</a><a href="https://muse.ai/s/goat-brand-guide-xqg6xaxc2nnmxqxw/-Jej2a7M4ET7n4qqdTKdDS0h8zufye1pD_5mKyNzMGc" target="_blank" rel="noopener noreferrer">Brand Guide</a>
 </div>
 <div class="foot-col"><h4>Account</h4>
 <a href="#">Web app</a>
@@ -3176,7 +3186,7 @@ if('IntersectionObserver' in window){
  var nio=new IntersectionObserver(function(es){es.forEach(function(e){
   if(e.isIntersecting){document.querySelectorAll('[data-nav]').forEach(function(a){a.classList.toggle('active',a.getAttribute('data-nav')===e.target.id)})}
  })},{rootMargin:'-40% 0px -55% 0px'});
- ['why','features','how','books','pricing','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
+ ['why','features','how','books','scored-proof','pricing','faq','contact'].forEach(function(id){var el=document.getElementById(id);if(el)nio.observe(el)});
 }
 sweepMotion();
 
