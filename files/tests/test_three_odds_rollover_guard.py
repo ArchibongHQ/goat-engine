@@ -128,6 +128,14 @@ class TestBuilderFenceGuard(unittest.TestCase):
         self.assertEqual(info["legs"], [])
         self.assertIn("below the 3.00", " ".join(info["notes"]))
 
+    def test_drop_to_two_in_band_empties_the_slip(self):
+        # Booked minimum 3: pair at 3.24 still mints no code.
+        legs = [leg("a", odds=1.80), leg("b", odds=1.80),
+                leg("c", odds=1.10)]
+        verdicts = [verdict("a"), verdict("b"),
+                    verdict("c", thin_data=True)]
+        info = self._fence("three_odds", legs, verdicts)
+        self.assertEqual(info["legs"], [])
     def test_clean_target_passes_the_fence(self):
         legs = [leg("a"), leg("b"), leg("c")]
         verdicts = [verdict("a"), verdict("b"), verdict("c")]
@@ -176,6 +184,12 @@ class TestBookingGateGuard(unittest.TestCase):
         self.assertEqual(removed, [])
         self.assertTrue(record["ok"], record)
 
+
+    def test_pair_in_band_mints_no_code(self):
+        legs = [leg("a", odds=1.80), leg("b", odds=1.80)]
+        kept, _r, _rec = slip_gate.enforce_post_backfill(
+            "three_odds", self._pairs(legs), 2, CFG)
+        self.assertEqual(kept, [])
 
 class TestParityPoolBeforeOptimizer(unittest.TestCase):
     def test_parity_failing_leg_excluded_before_optimizing(self):
