@@ -40,8 +40,11 @@ export function parseCloseoutRequest(body) {
     expected_board: ['board_date', 'generation_id', 'source_id'],
     expected_mobile: ['head', 'producer_id', 'source_id'],
   };
+  // The written reason every privileged mutation carries is accepted
+  // beside the bindings and stored in the audit log. It is never
+  // evidence: artefacts, sources and spend approval still refuse.
   const refused = Object.keys(input)
-    .filter((key) => !Object.hasOwn(allowed, key)); // rule-map: D36 effect=filter
+    .filter((key) => key !== 'reason' && !Object.hasOwn(allowed, key)); // rule-map: D36 effect=filter
   for (const [group, keys] of Object.entries(allowed)) {
     for (const key of Object.keys(obj(input[group]) || {})) {
       if (!keys.includes(key)) refused.push(`${group}.${key}`);
@@ -55,6 +58,7 @@ export function parseCloseoutRequest(body) {
   const mobile = obj(input.expected_mobile) || {};
   return {
     ok: true,
+    reason: text(input.reason),
     expectedBundle: {
       bundle_date: text(bundle.bundle_date),
       generation_id: text(bundle.generation_id),
