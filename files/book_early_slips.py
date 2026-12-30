@@ -343,6 +343,13 @@ def bind_live(leg, event_cache):
                     "outcomeId": str(o.get("id")),
                     "odds": float(o.get("odds")),
                     "_match": f"{leg['home']} v {leg['away']}",
+                    "_home": leg.get("home"),
+                    "_away": leg.get("away"),
+                    # EL: confidence rides to the booked record so
+                    # codes.json leg detail can carry it. Underscore
+                    # fields are stripped from the mint payload.
+                    "_c_hat": leg.get("c_hat"),
+                    "_confidence": leg.get("confidence"),
                     "_market": str(m.get("name")),
                     "_outcome": str(o.get("desc")),
                     "_analysed_odds": leg["odds"],
@@ -625,6 +632,9 @@ def main():
                  "combined_odds_analysed": s["combined_odds"],
                  "unmatched": dropped, "booked_at_utc": ts(),
                  "booked_legs": [{"eventId": x["eventId"], "match": x["_match"],
+                                  "home": x.get("_home"), "away": x.get("_away"),
+                                  "c_hat": x.get("_c_hat"),
+                                  "confidence": x.get("_confidence"),
                                   "bound_market": x["_market"], "bound_outcome": x["_outcome"],
                                   "bound_odds": x["odds"], "analysed_odds": x["_analysed_odds"],
                                   "bound_market_id": x["marketId"],
