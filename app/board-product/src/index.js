@@ -635,14 +635,30 @@ const boundDate = (value) => typeof value === 'string'
 // this one helper instead of a local free text bound.
 // Lane 4946: the admin board runs path shares it too.
 export const boundTimestamp = (value) => {
+  // Strict calendar timestamp with an explicit zone. Impossible
+  // dates, missing zones and out of range offsets stay absent.
   if (typeof value !== 'string' || value.length > 64) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/
     .exec(value);
   if (!m) return null;
-  const [, , mo, d, h, mi, s] = m;
-  return +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31
-    && +h <= 23 && +mi <= 59 && (s === undefined || +s <= 60)
-    ? value : null;
+  const [year, mo, d, h, mi] = m.slice(1, 6).map(Number);
+  const sec = m[6] === undefined ? 0 : Number(m[6]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
+  if (m[8] !== 'Z') {
+    const sign = m[8][0] === '-' ? -1 : 1;
+    const offHour = Number(m[8].slice(1, 3));
+    const offMinute = Number(m[8].slice(4, 6));
+    const maxOffHour = sign < 0 ? 12 : 14;
+    if (offHour > maxOffHour || offMinute > 59
+      || (offHour === maxOffHour && offMinute !== 0)) return null;
+  }
+  const written = new Date(0);
+  written.setUTCFullYear(year, mo - 1, d);
+  written.setUTCHours(h, mi, sec, 0);
+  return written.getUTCFullYear() === year
+    && written.getUTCMonth() === mo - 1 && written.getUTCDate() === d
+    && written.getUTCHours() === h && written.getUTCMinutes() === mi
+    && written.getUTCSeconds() === sec ? value : null;
 };
 // Lane 4958: exported so the admin board runs incident id
 // shares this one id shape instead of a local free text bound.
@@ -708,7 +724,7 @@ export function cleanEarlyReport(report) {
 }
 function cleanLegTuples(legs) {
   if (!Array.isArray(legs)) return null;
-  return snapshotRows(legs, 60).map((leg) => {
+  return snapshotRows(legs, 50).map((leg) => {
     const specifier = readField(leg, 'specifier');
     return {
       eventId: boundId(readField(leg, 'eventId')
@@ -719,6 +735,11 @@ function cleanLegTuples(legs) {
         : boundText(specifier, 60),
       outcome: boundText(readField(leg, 'outcome')
         ?? readField(leg, 'selection'), 120),
+      confidencePct: (() => {
+        const value = readField(leg, 'confidencePct');
+        return Number.isFinite(value) && value > 1 && value <= 100
+          ? value : null;
+      })(),
     };
   });
 }
@@ -746,7 +767,15 @@ function cleanCodesDoc(doc) {
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     const row = cleanServedRow(slip, { category: def[0], name: def[1] });
-    const tuples = cleanLegTuples(readField(slip, 'legs'));
+    // Per-slip mint stamp survives the signed bundle allowlist so
+    // the feed can derive codeIssuedAt from it. Bounded timestamp
+    // only; absent or hostile stays absent.
+    const booked = row.code
+      && (!codes[def[0]] || row.code === codes[def[0]])
+      ? boundTimestamp(readField(slip, 'booked_at_utc')) : null;
+    if (booked) row.booked_at_utc = booked;
+    const tuples = cleanLegTuples(readField(slip, 'legs'))
+      ?? cleanLegTuples(readField(slip, 'leg_detail'));
     slips.push(tuples ? { ...row, legs: tuples } : row);
   }
   const out = { date: boundDate(readField(doc, 'date')), codes, slips };
