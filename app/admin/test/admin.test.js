@@ -84,9 +84,11 @@ test('kill switch toggle needs CSRF + reason, is audited, wires to bundle bridge
   assert.equal((await call(handler, 'POST', '/admin/kill-switches/evil',
     { token: 'tok-admin', csrf: 'csrf-secret', body: { engaged: true, reason: 'x' } })).status, 404);
   assert.throws(() => registry.set('Bad Name!', true, { actor: 'u3', reason: 'x' }));
-  // unbuilt money/conversion surfaces default engaged (fail-closed foundations)
-  assert.equal(registry.isEngaged('feature:conversion'), true);
-  assert.equal(registry.isEngaged('feature:payments'), true);
+  // Test-change-reason: built surfaces now default open so the admin
+  // screen matches the running app (coordinator call, named in PR).
+  assert.equal(registry.isEngaged('feature:conversion'), false);
+  assert.equal(registry.isEngaged('feature:payments'), false);
+  assert.equal(registry.isEngaged('feature:nope'), true);
 });
 
 test('cost dashboard stub: caps, warn/breach, honest stub flag, validation', () => {

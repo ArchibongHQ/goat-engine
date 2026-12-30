@@ -196,7 +196,11 @@ from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private
 path to the delivery ledger the admin operations wall reads for
 channel receipts, with codes and chat identifiers stripped), and
 GOAT_BACKUP_MANIFEST_PATH (optional private path to the backup
-manifest the admin operations wall reads for backup record state).
+manifest the admin operations wall reads for backup record state),
+and GOAT_KILL_SWITCH_PATH (shared kill-switch file the admin writes
+and the public app reads fresh per gated request; health features
+default open, unknown names and a corrupt file read engaged, and a
+payment webhook stays open so a paid grant still lands).
 
 Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
 CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,

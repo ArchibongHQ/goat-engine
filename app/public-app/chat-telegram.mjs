@@ -9,6 +9,7 @@ import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
 import { lagosDayKey } from './dashboard.mjs';
 import { tombstoneFor } from './local-services.mjs';
 import { queueView } from './refill2.mjs';
+import { switchEngaged } from '../support/src/kill-switches.mjs';
 import { parseConvertCommand, createLocalTelegramConverter,
   formatConvertReply, convertUsage } from '../conversion/src/telegram-convert.js';
 
@@ -16,7 +17,7 @@ const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is config
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null, telegramConverter = null } = {}) {
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null, telegramConverter = null, killSwitchPath = null } = {}) {
   // CP-05: one local converter per service unless a test or a later
   // live adapter injects its own. Quota stays on the shared counter.
   const convertOnTelegram = telegramConverter || createLocalTelegramConverter();
@@ -105,7 +106,8 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     ok: true, jobId: job.id, status: job.status, tier: job.tier, action: job.action,
     channel: job.channel, waitMs: Math.max(0, job.releaseAt - now()),
     releaseAt: new Date(job.releaseAt).toISOString(),
-    reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
+    reply: job.reply, cancelReason: job.cancelReason ?? null,
+    aiMode: job.aiMode, aiProvider: job.aiProvider,
     aiModel: job.aiModel ?? null, aiStatus: job.aiStatus ?? null, aiError: job.aiError ?? null,
     aiThinkingLevel: job.aiThinkingLevel ?? null,
     aiFallback: Boolean(job.aiFallback), aiReceipt: job.aiReceipt ?? null,
@@ -134,6 +136,19 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         continue;
       }
       if (owner.paused || job.releaseAt > now()) continue;
+      // Kill switch rechecked at release: engaged after queueing
+      // still stops the AI call. Quota was charged at enqueue; the
+      // refund ledger is a separate parked slice.
+      if (switchEngaged(killSwitchPath, 'feature:llm-chat')) {
+        job.status = 'cancelled'; job.reply = null;
+        job.cancelReason = 'surface_stopped';
+        job.aiMode = 'not-called'; job.aiProvider = null;
+        job.aiModel = null; job.aiStatus = null; job.aiError = null;
+        job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
+        job.cancelledAt = now();
+        db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel, reason: 'surface_stopped' }, now());
+        continue;
+      }
       job.status = 'processing';
       job.processingStartedAt = now();
       try {
@@ -210,6 +225,10 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     if (!policy.chat.enabled) return reject('tier_no_chat');
     if (!entitlement) return reject('billing_not_verified');
     if (action === 'convert' && !policy.capabilities.convert) return reject('capability_not_in_tier');
+    // Kill switch before the quota increment, so web and Telegram
+    // stop together and neither charges. Convert action is a chat
+    // surface action here; conversion posts gate in the server.
+    if (switchEngaged(killSwitchPath, 'feature:llm-chat')) return reject('surface_stopped');
     const usage = usageFor(userId);
     const kind = action === 'convert' ? 'conversions' : 'queries';
     const limit = action === 'convert' ? policy.quotas.conversionsPerDay : policy.quotas.queriesPerDay;
