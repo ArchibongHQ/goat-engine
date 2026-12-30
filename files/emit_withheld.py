@@ -57,7 +57,9 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -202,10 +204,39 @@ def _load_checklist(run_dir):
 
 
 def _atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=1)
-    os.replace(tmp, path)
+    _atomic_write_bytes(path, json.dumps(obj, indent=1).encode("utf-8"))
+
+
+def _atomic_write_bytes(path, data):
+    """Write bytes to path through an exclusive temp plus replace.
+
+    Opening a fixed temp name or the target name directly follows a
+    planted hardlink or symlink and truncates the outside file
+    (lane 4458 slice B). mkstemp creates a fresh exclusive inode in
+    the target folder, so a planted link at either name is replaced
+    itself or ignored, never written through. An existing target
+    keeps its permission bits; a new file gets 0o644.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".atomic-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        try:
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _event_path(run_dir, run_date):
@@ -1161,8 +1192,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             checklist_path=verdict_file, fix_note=fix_note,
             generation_id=generation_id)
         page_bytes = page_html.encode("utf-8")
-        with open(page_path, "wb") as f:
-            f.write(page_bytes)
+        _atomic_write_bytes(page_path, page_bytes)
         # Lane 131: the event binds the exact page bytes, the
         # ledger notice binds the same bytes as its source hash,
         # and a withheld receipt binds them as its text hash.
@@ -1357,8 +1387,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             checklist_path="hard_blockers.json", fix_note=fix_note,
             generation_id=generation_id)
         page_bytes = page_html.encode("utf-8")
-        with open(page_path, "wb") as f:
-            f.write(page_bytes)
+        _atomic_write_bytes(page_path, page_bytes)
     except WithheldPageUnsafeError as exc:
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
         event["unsafe_tokens"] = exc.tokens
