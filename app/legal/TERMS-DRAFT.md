@@ -24,7 +24,7 @@ Free Trial is simple: sign up, and the next day 3 odds code is sent to your dash
 
 ## 5. Payment and activation
 
-Payment is taken on the provider's own hosted checkout (Paystack for naira card, bank and USSD), named again at checkout. No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree.
+Payment is taken on the payment provider's own hosted checkout for Naira card, bank and USSD, or stablecoin checkout where offered. The provider is named on the payment page before you pay. No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree.
 
 ## 6. No guarantee
 
