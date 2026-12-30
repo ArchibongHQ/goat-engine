@@ -55,6 +55,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
   };
   return {
     entitlementState,
+    isFrozen,
     // Freeze: extend the persisted expiry by the frozen days, capped
     // in total by the tier maximum. The clock pause is the extension;
     // there is no separate timer to drift from the store.

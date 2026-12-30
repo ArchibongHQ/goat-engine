@@ -103,3 +103,13 @@ test('freeze suspends benefits and cannot resurrect grace', () => {
   assert.equal(createPremiumBenefits({ db: db2, now: () => now })
     .freeze({ userId: 'u1', days: 3 }).reason, 'freeze_requires_active_entitlement');
 });
+
+test('frozen entitlement serves no tier through payments', async () => {
+  const { createLocalDb, createLocalPayments } = await import('../local-services.mjs');
+  const now = 8_000_000; const db = createLocalDb({});
+  db.data.entitlements.push(premium(now));
+  const payments = createLocalPayments({ db, prices: {}, now: () => now });
+  assert.equal(payments.entitlementFor('u1').tier, 'odogwu');
+  payments.premiumBenefits.freeze({ userId: 'u1', days: 2 });
+  assert.equal(payments.entitlementFor('u1'), null);
+});

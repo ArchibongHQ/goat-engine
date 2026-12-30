@@ -867,6 +867,9 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
       if (!e) return null;
+      // Frozen means paused: no tier, board or benefit access until
+      // the freeze window ends. Expiry already moved by those days.
+      if (this.premiumBenefits.isFrozen(userId)) return null;
       if (now() < e.expiresAt) return e;
       // One grace authority: the tier policy. Premium holds 2 days
       // past expiry (website benefits govern); other tiers hold none.
