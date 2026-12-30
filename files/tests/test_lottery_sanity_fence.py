@@ -165,6 +165,20 @@ class TestLotteryFenceUnits(unittest.TestCase):
         self.assertIsNone(parity.bound_admission_reason(
             "lottery_ticket", v, 4.57))
 
+    def test_signed_final_favourable_drift_still_books_lottery(self):
+        # Fresh review block: bound reprice above the floor
+        # must not switch the exception off and drop the
+        # signed final on confidence under 50.
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        self.assertIsNone(parity.bound_admission_reason(
+            "lottery_ticket", v, 2.64))
+        probe = dict(v)
+        parity.ensure_lb_fields(probe, odds=2.64)
+        self.assertEqual(
+            parity.lottery_fence(probe, odds=2.64), (True, []))
+
     def test_unsigned_below_clean_floor_keeps_lottery_fence(self):
         v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
         ok, reasons = parity.lottery_fence(v)

@@ -946,8 +946,21 @@ def signed_final_lottery_only(leg, verdict=None):
     nothing. Banned direction, kickoff, market gone,
     coherence, audit and contract fences still refuse by
     their own names in their own homes."""
-    return bool(below_clean_floor(leg)
-                and exact_signed_leg(leg, verdict))
+    if not exact_signed_leg(leg, verdict):
+        return False
+    if below_clean_floor(leg):
+        return True
+    # Bound-price reprice must not switch the exception off:
+    # favourable drift raising lb_ev above the floor at
+    # booking still books the signed final on Lottery,
+    # labelled. The stamp binds the analysed lb_ev that was
+    # below the floor; exact identity above stops a copied
+    # stamp on another leg switching it on.
+    analysed = _num((leg or {}).get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    return bool((leg or {}).get("signed_final_lottery_only")
+                is True and analysed is not None
+                and analysed < CLEAN_LB_FLOOR)
 
 
 def stamp_signed_final_lottery_only(leg, verdict=None):
@@ -957,6 +970,8 @@ def stamp_signed_final_lottery_only(leg, verdict=None):
             leg, verdict):
         return False
     leg["signed_final_lottery_only"] = True
+    leg["signed_final_lottery_only_analysed_lb_ev"] = \
+        push_corrected_lb_ev(leg)
     leg["below_clean_floor"] = True
     leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
     return True

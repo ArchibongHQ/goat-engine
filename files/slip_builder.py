@@ -3879,6 +3879,7 @@ def _clean_pool(cat_name, legs, verdicts=None):
             leg["below_clean_floor"] = _parity.below_clean_floor(leg)
             leg["clean_floor_penalty_pts"] = (
                 _parity.clean_floor_penalty_pts(leg))
+            _parity.stamp_signed_final_lottery_only(leg)
             out.append(leg)
     excluded = len(legs) - len(out)
     if excluded:
@@ -11435,6 +11436,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     _parity.below_clean_floor(_leg))
                 _leg["clean_floor_penalty_pts"] = (
                     _parity.clean_floor_penalty_pts(_leg))
+                _parity.stamp_signed_final_lottery_only(_leg)
             # Bind the label to the reader name the slip face
             # prints, suffix included. Binding the base name
             # failed Halves 10 (6 legs), Singles Basket

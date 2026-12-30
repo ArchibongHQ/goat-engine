@@ -208,6 +208,8 @@ def _stamp_clean_floor(leg, cfg=None):
     penalty = _clean_floor_penalty(leg, cfg)
     leg["below_clean_floor"] = penalty > 0
     leg["clean_floor_penalty_pts"] = round(penalty, 4)
+    import leg_parity
+    leg_parity.stamp_signed_final_lottery_only(leg)
     return leg
 
 
