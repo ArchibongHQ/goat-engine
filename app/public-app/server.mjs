@@ -955,7 +955,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, 403, { ok: false, reason: 'freeze_requires_active_entitlement' });
         }
         if (path === '/api/premium/freeze') {
-          const used = epochStale ? (billingRecord?.freezeDaysUsed || 0) : Math.min(30, (billingRecord?.freezeDaysUsed || 0)
+          const used = epochStale ? 0 : Math.min(30, (billingRecord?.freezeDaysUsed || 0)
             + (billingRecord?.legacyMigrated ? 0 : (legacyRow?.freezeDaysUsed || 0)));
           if (body.days > 30 || used + body.days > 30) {
             return json(res, 422, { ok: false,
