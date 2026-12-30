@@ -324,6 +324,16 @@ def _persisted_engine_leg(clean, core, fixture):
         "lb_ev": (core or {}).get("lower_bound_ev"),
         "lb_basis": (core or {}).get("lb_basis"),
         "p_push": (core or {}).get("p_push"),
+        # Point expected value in points, the ev_value basis
+        # slip proof judges. Core ev_pct is that value.
+        # Dropping it emptied Best 40 on 30 Dec 2026.
+        "ev_value": (core or {}).get("ev_value")
+        if (core or {}).get("ev_value") is not None
+        else (core or {}).get("ev_pct"),
+        "p_win": (core or {}).get("p_win"),
+        "p_draw": (core or {}).get("p_draw"),
+        "push_split_known": (core or {}).get(
+            "push_split_known"),
     }
     if clean.get("engine") == "oracle":
         core = core or {}
@@ -469,6 +479,12 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
         "lower_bound_ev": core.get("lower_bound_ev"),
         "lb_basis": core.get("lb_basis"),
         "p_push": core.get("p_push"),
+        "ev_value": core.get("ev_value")
+        if core.get("ev_value") is not None
+        else core.get("ev_pct"),
+        "p_win": core.get("p_win"),
+        "p_draw": core.get("p_draw"),
+        "push_split_known": core.get("push_split_known"),
         "slip_score": score,
         "tags": _tags(clean, core, record),
         "kickoff": fixture.get("kickoff"),

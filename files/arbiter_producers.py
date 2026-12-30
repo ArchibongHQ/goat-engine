@@ -1251,6 +1251,17 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         verdict.get("p_push")
         if _is_number(verdict.get("p_push")) else None,
         "verdict_odds": pick.get("odds"),
+        # Shippable proof for Best 40 engine legs, exact
+        # verdict values only. Absent stays absent.
+        "ev_value": verdict.get("ev_value")
+        if _is_number(verdict.get("ev_value")) else None,
+        "p_win": verdict.get("p_win")
+        if _is_number(verdict.get("p_win")) else None,
+        "p_draw": verdict.get("p_draw")
+        if _is_number(verdict.get("p_draw")) else None,
+        "push_split_known": verdict.get("push_split_known")
+        if isinstance(verdict.get("push_split_known"), bool)
+        else None,
         "central": verdict.get("central") or (
             verdict.get("one_engine") or {}).get("central"),
         "market_manifest_summary": verdict.get("market_manifest"),
@@ -1513,6 +1524,15 @@ def _produce_oracle_card(packet, event_id, now_ts, verified):
         if _is_number(chosen.get("p_push")) else chosen.get("push")
         if _is_number(chosen.get("push")) else None,
         "oracle_odds": chosen.get("odds"),
+        "ev_value": chosen.get("ev_value")
+        if _is_number(chosen.get("ev_value")) else None,
+        "p_win": chosen.get("p_win")
+        if _is_number(chosen.get("p_win")) else None,
+        "p_draw": chosen.get("p_draw")
+        if _is_number(chosen.get("p_draw")) else None,
+        "push_split_known": chosen.get("push_split_known")
+        if isinstance(chosen.get("push_split_known"), bool)
+        else None,
         "oracle_chosen_by": chosen.get("chosen_by"),
         # Best 40 slice 1: Oracle rank fields travel as named
         # core fields, read from Oracle's chosen record exactly

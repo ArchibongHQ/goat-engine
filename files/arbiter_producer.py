@@ -2168,6 +2168,41 @@ def build(run_dir, now=None, future_only=True, checker=None,
             result["summary"].get("judge_present_class_census"),
     }
     applied = apply_to_verdicts(result, rows, now=now)
+    # Fresh evidence audit on exact signed finals before
+    # slips build. An odds refresh after verification left
+    # audits bound to old odds on 30 Dec 2026, so stale
+    # audit refused 234 category placements and 24 exact
+    # finals reached no slip. Re-audit judges the exact
+    # market, outcome, specifier and current odds with the
+    # fixture enrichment record; a failed re-audit leaves
+    # the row stale and blocked, never supported by fiat.
+    try:
+        import repair_evidence
+        _enrichment = {}
+        _enrich_path = _first_existing(
+            run_dir, names["enrichment"])
+        if _enrich_path:
+            with open(_enrich_path, encoding="utf-8") as _fh:
+                _loaded = json.load(_fh)
+            if isinstance(_loaded, dict):
+                _enrichment = _loaded
+        def _reaudit(verdict, record):
+            if not isinstance(record, dict) or not record:
+                raise ValueError(
+                    "no enrichment record for re-audit")
+            return repair_evidence._default_reaudit(
+                verdict, record)
+        _repaired, _reaudit_stats = \
+            repair_evidence.repair_verdicts(
+                {"verdicts": applied}, reaudit_fn=_reaudit,
+                enrichment=_enrichment)
+        applied = _repaired.get("verdicts") or applied
+        result["reaudit_stats"] = _reaudit_stats
+    except Exception as _reaudit_exc:  # noqa: BLE001
+        result["reaudit_stats"] = {
+            "error": "%s: %s" % (
+                type(_reaudit_exc).__name__, _reaudit_exc)}
+    result["_applied_rows"] = applied
     slips_document = {}
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
@@ -2309,26 +2344,12 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     never overwrites this board stamp.
     """
     if row.get("verdict") != "SELECTION":
-        if row.get("no_bet_reason_code") in (
-                "kicked_off", "buffer", "no_markets", "srl",
-                "data_void"):
-            # A hard No bet can never enter a slip, so the stamp
-            # is decided false, never undecided. A kicked-off
-            # fixture restored after the Arbiter pass carries no
-            # final pick, and the board verifier rightly refused
-            # its undecided stamp as unstamped on 24 December
-            # 2026, withholding a board whose only fault was
-            # this stamp.
-            row["slip_eligible"] = False
-        elif row.get("slip_eligible") is True:
-            row["slip_eligible"] = False
-        elif "slip_eligible" not in row:
-            # Stamp the explicit undecided gate state. A
-            # missing key read as unstamped on 24 December
-            # 2026, although the No bet reason and the Arbiter
-            # final stood on the row. The explicit value can
-            # never be read as eligible.
-            row["slip_eligible"] = None
+        # Every No bet row is never slip eligible, whatever
+        # the reason. An undecided stamp on a nonsenior thin
+        # No bet row withheld the 30 Dec 2026 board as
+        # eligibility_unstamped although the row could never
+        # enter a slip. False is the decided truth.
+        row["slip_eligible"] = False
         if isinstance(row.get("arbiter"), dict):
             row["arbiter"]["slip_eligible"] = row.get(
                 "slip_eligible")
@@ -2895,6 +2916,29 @@ def apply_to_verdicts(result, rows, now=None):
                             final.get("lower_bound_ev"),
                             (int, float)):
                         new["lb_ev"] = final["lower_bound_ev"]
+                    # Exact leg odds truth is the refreshed
+                    # board row. The bucket final stamp kept
+                    # older odds beside the refreshed slip leg
+                    # on 30 Dec 2026 (lottery 2.88 beside
+                    # signed 2.94) and withheld the board.
+                    # Restamp the final pick and chosen engine
+                    # leg to the row odds, built odds kept.
+                    if isinstance(new.get("odds"), (int, float)) \
+                            and not isinstance(
+                                new.get("odds"), bool):
+                        _fp = new["arbiter"]["final_pick"]
+                        if _fp.get("odds") != new["odds"]:
+                            _fp["built_odds"] = _fp.get("odds")
+                            _fp["odds"] = new["odds"]
+                        _legs = new["arbiter"].get(
+                            "engine_legs") or {}
+                        _chosen = _legs.get(
+                            final.get("chosen_engine"))
+                        if isinstance(_chosen, dict) and \
+                                _chosen.get("odds") != new["odds"]:
+                            _chosen["built_odds"] = _chosen.get(
+                                "odds")
+                            _chosen["odds"] = new["odds"]
                 else:
                     different_leg_ids.add(str(row.get("eventId")))
                     new["market"] = final["market"]
@@ -4009,6 +4053,7 @@ def main(argv=None):
             environ=judge_environ),
         early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
+    _applied_rows = result.pop("_applied_rows", None)
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))
     will_promote = promotion_allowed(result, slips_built)
@@ -4097,7 +4142,8 @@ def main(argv=None):
     verdicts_path = os.path.join(
         args.run_dir, names["verdicts_sidecar"])
     _write_json(record_path, result)
-    applied = apply_to_verdicts(result, rows, now=now)
+    applied = _applied_rows if _applied_rows is not None \
+        else apply_to_verdicts(result, rows, now=now)
     # Lane 133: the promoted rows carry the envelope generation
     # identity, so agreement judges the board bytes the producer
     # actually wrote instead of a fixture-only shape.

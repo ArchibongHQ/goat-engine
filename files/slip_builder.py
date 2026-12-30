@@ -8313,6 +8313,15 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
                 kept.append(leg)
                 continue
             verdict = by_id.get(leg.get("eventId")) or leg
+            # A Best 40 engine leg is a different exact leg
+            # from the verdict on the same fixture. R25 judges
+            # the shipped leg identity, never another leg's
+            # market on that fixture.
+            if (str(verdict.get("market") or "")
+                    != str(leg.get("market") or "")
+                    or str(verdict.get("outcome") or "")
+                    != str(leg.get("outcome") or "")):
+                verdict = leg
             if name == "overnight" and leg.get("early_pass_done"):
                 # Carried early-pass record: already booked, cannot
                 # be unbooked, ships labelled (same exception as
@@ -10462,6 +10471,20 @@ def _best40_generic_leg(leg, by_event):
                 if _src.get(_key) is not None:
                     out[_key] = _src[_key]
             break
+    # Shippable proof carries exactly as persisted on the
+    # engine leg, or from the verdict only on exact identity
+    # match (same source rule as the lb triple above).
+    # Dropping ev_value here made the proof fence drop every
+    # Best 40 leg on 30 Dec 2026. Absent stays absent and
+    # the fence still fails closed.
+    for _src in _sources:
+        if isinstance(_src.get("ev_value"), (int, float)) \
+                and not isinstance(_src.get("ev_value"), bool):
+            out["ev_value"] = float(_src["ev_value"])
+            for _key in ("p_win", "p_draw", "push_split_known"):
+                if _src.get(_key) is not None:
+                    out[_key] = _src[_key]
+            break
     if leg.get("market_id"):
         out["market_id"] = str(leg["market_id"])
         out["bookAs"] = {"market_id": str(leg["market_id"]),
@@ -11368,6 +11391,18 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # Contract exclusions can drop a rollover slip below its
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
+    apply_slip_blocking_fence(out, verdicts, cfg)
+    # Contract and fence passes removed exact finals placed
+    # by completion on 30 Dec 2026 (15 of 24 uncovered).
+    # Run completion once more after those passes, then
+    # judge the result under the same contract and fence.
+    # A leg those gates still refuse stands named uncovered;
+    # no gate is weakened to keep it.
+    _complete_exact_final_coverage(
+        out, verdicts, cfg, regen_time=regen_time)
+    apply_slip_contract(out, cfg, eligible=ranked_eligible,
+                        verdicts=verdicts, regen_time=regen_time)
+    apply_exact_duplicate_dedup(out)
     apply_slip_blocking_fence(out, verdicts, cfg)
     # Later passes preserve exact coverage or the fault stands
     # named in the refreshed record for the verifier.
