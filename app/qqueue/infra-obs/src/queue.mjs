@@ -115,16 +115,18 @@ export class JobQueue {
     if (!dueJobs.length) return null;
     let due = dueJobs[0];
     const lowestDueRank = Math.max(...dueJobs.map((j) => LANE_RANK[j.lane]));
-    if (this.higherLaneStreak >= this.starvationCap && LANE_RANK[due.lane] < lowestDueRank) {
+    // Filtered claims never move the shared streak: one caller's
+    // scoped drain must not consume or reset another caller's cap.
+    if (filter === null && this.higherLaneStreak >= this.starvationCap && LANE_RANK[due.lane] < lowestDueRank) {
       // Starvation cap hit: oldest due job below the top lane next,
       // so every due lane progresses. Picking the lowest lane here
       // starved the middle lane forever under replenishment.
       due = dueJobs.filter((j) => LANE_RANK[j.lane] > LANE_RANK[dueJobs[0].lane])
         .sort(byAge)[0];
       this.higherLaneStreak = 0;
-    } else if (LANE_RANK[due.lane] < lowestDueRank) {
+    } else if (filter === null && LANE_RANK[due.lane] < lowestDueRank) {
       this.higherLaneStreak += 1;
-    } else {
+    } else if (filter === null) {
       this.higherLaneStreak = 0;
     }
     due.state = "running";

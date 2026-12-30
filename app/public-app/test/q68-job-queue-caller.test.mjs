@@ -154,3 +154,21 @@ test('Q68 caller: unsubscribed job never reaches the send hook', () => {
   assert.equal(s.outbox.length, 0);
   assert.deepEqual(sent, [], 'cancelled reminder must not be sent');
 });
+
+test('Q68 filtered claims never move the shared starvation streak', () => {
+  const q = new JobQueue({ now: () => 1000, starvationCap: 2 });
+  q.enqueue('bulk-job', {}, { lane: 'bulk' });
+  q.enqueue('critical-job', {}, { lane: 'critical' });
+  q.enqueue('critical-job', {}, { lane: 'critical' });
+  q.enqueue('mine', {}, { lane: 'bulk' });
+  // Two unfiltered critical claims reach the cap.
+  assert.equal(q.claim().type, 'critical-job');
+  assert.equal(q.claim().type, 'critical-job');
+  // A filtered claim for one caller must not reset the streak that
+  // protects the unfiltered queue.
+  assert.equal(q.claim((j) => j.type === 'mine').type, 'mine');
+  q.enqueue('critical-job', {}, { lane: 'critical' });
+  assert.equal(q.claim().type, 'bulk-job',
+    'bulk must claim at the cap despite an intervening filtered claim');
+});
+
