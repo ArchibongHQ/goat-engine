@@ -56,10 +56,13 @@ test('unknown tier on chat-delay is a named 400, never a server crash', async ()
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.address().port}`;
   try {
-    const bad = await fetch(`${base}/api/chat-delay?tier=premium`);
-    assert.equal(bad.status, 400);
-    const body = await bad.json();
-    assert.equal(body.error, 'unknown_tier');
+    for (const name of ['premium', '%20%20', 'constructor']) {
+      const bad = await fetch(`${base}/api/chat-delay?tier=${name}`);
+      assert.equal(bad.status, 400, name);
+      const body = await bad.json();
+      assert.equal(body.error, 'unknown_tier', name);
+      assert.ok(body.referenceId, name);
+    }
     // The process must still answer after the bad request.
     const health = await fetch(`${base}/health`);
     assert.equal(health.status, 200);
