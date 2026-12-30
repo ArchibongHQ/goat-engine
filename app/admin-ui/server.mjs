@@ -2594,7 +2594,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }));
       }
       if (path === '/api/operations/prepared-heads/closeout' && req.method === 'POST') {
-        const session = gate(req, res, { minRole: 'owner', stepUp: true, permission: 'operations:administer' }); if (!session) return; // rule-map: D36 effect=gate
+        const session = gate(req, res, { minRole: 'owner', stepUp: true, mutation: true, permission: 'operations:administer' }); if (!session) return; // rule-map: D36 effect=gate
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         // Owner-only closeout. The gate exempts the owner, so
         // runOwnerCloseout re-checks owner role and the 5 minute

@@ -147,3 +147,46 @@ test('live route: anon 401, admin 403, owner needs step-up', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('live route: corrupt audit store blocks closeout mutation', async () => {
+  const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createFileAuditStore } = await import('../audit-store.mjs');
+  const password = 'local-admin-placeholder';
+  const path = join(mkdtempSync(join(tmpdir(), 'goat-closeout-audit-')), 'audit.jsonl');
+  const server = createApp({
+    auditStore: createFileAuditStore(path),
+    env: { ADMIN_UI_LOCAL_PASSWORD: password },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (p, token, body = {}) => {
+    const res = await fetch(base + p, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  };
+  try {
+    const login = await call('/api/auth/login', null, { username: 'owner', password });
+    assert.equal(login.status, 200);
+    const token = login.body.token;
+    const step = await call('/api/auth/step-up', token, { password });
+    assert.equal(step.status, 200);
+    const lines = readFileSync(path, 'utf8').trim().split('\n');
+    const forged = JSON.parse(lines[lines.length - 1]);
+    forged.reason = 'never happened';
+    lines[lines.length - 1] = JSON.stringify(forged);
+    writeFileSync(path, lines.join('\n') + '\n');
+    const blocked = await call(CLOSEOUT_ROUTE.path, token, {
+      expected_bundle: { bundle_date: '2026-12-29', generation_id: 'g1', source_id: 's1' },
+      expected_board: { board_date: '2026-12-29', generation_id: 'g1', source_id: 's1' },
+      expected_mobile: { head: 'abc1234', producer_id: 'p1', source_id: 's1' },
+    });
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.body.error, 'audit_store_corrupt');
+  } finally { server.close(); }
+});

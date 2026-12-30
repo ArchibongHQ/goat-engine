@@ -242,7 +242,7 @@ test('caller pipeline artefacts cannot prove a different board', async () => {
           date, status: 'published', generation_id: 'gen-other',
         },
         receipts: [{
-          category: 'steady_2', code: 'TEST75',
+          category: 'steady_2', code: 'TEST07',
           generation_id: 'gen-other', booking_reload_exact: true,
         }],
         expected_generation_id: 'gen-other',

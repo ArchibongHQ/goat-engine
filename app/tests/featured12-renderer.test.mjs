@@ -26,10 +26,10 @@ const raw = {
       legs: [{ fixture: 'C v D', market: 'BTTS', outcome: 'Yes',
         bookie_odds: 1.8 }] },
     { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
-      booking_code: 'TEST74',
+      booking_code: 'TEST01',
       legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }] },
     { key: 'not_a_featured_key', status: 'BOOKED',
-      booking_code: 'TEST77', legs: [] },
+      booking_code: 'TEST06', legs: [] },
   ],
   rejected_audit_log: [{ detail: 'must not serve' }], // rule-map: D36 effect=gate
 };
@@ -44,7 +44,7 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(JSON.stringify(featured).includes('evil.example'), false);
   assert.equal(JSON.stringify(featured).includes('script'), false);
   assert.equal(JSON.stringify(featured).includes('must not serve'), false);
-  assert.equal(JSON.stringify(featured).includes('TEST77'), false);
+  assert.equal(JSON.stringify(featured).includes('TEST06'), false);
   const double = featured.slips.find((x) => x.key === 'double_pick');
   assert.equal(double.code, null);
   assert.equal(double.loadUrl, null);
