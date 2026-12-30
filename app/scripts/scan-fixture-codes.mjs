@@ -17,7 +17,9 @@ import { pathToFileURL } from 'node:url';
 const CODE = /(?<![A-Z0-9])(?=[A-Z0-9]{6}(?![A-Z0-9]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
 const CATEGORY_IDS = new Set(['LADDER_OVER15', 'LADDER_OVER25', 'STATS_ODDS100']);
 const SPLIT = /(?<![A-Z0-9_])([A-Z0-9]{3})[-. _]([A-Z0-9]{3})(?![A-Z0-9_])/g;
-const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512)$/;
+// OVER15 and OVER25 are ladder category identifiers
+// (LADDER_OVER15, LADDER_OVER25), never booking codes.
+const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512|OVER15|OVER25)$/;
 const mixed = (s) => /[A-Z]/.test(s) && /[0-9]/.test(s);
 
 // Undo the cheap encodings before scanning: zero-width joiners and

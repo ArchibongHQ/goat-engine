@@ -5,6 +5,7 @@ git error, and never prints a matched value: commit, file and rule
 only. Fixture secrets are assembled at runtime so this file itself
 carries no secret-shaped string.
 """
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -101,6 +102,52 @@ class HistorySecretScanTests(unittest.TestCase):
         git(repo, "commit", "-qm", "two")
         result = scan(repo, "--all", "--baseline", baseline)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_hash_bound_baseline_covers_only_classified_value(self):
+        # Two fixture values in one commit and file: a baseline
+        # entry carrying the first value hash must not cover the
+        # second, unclassified value beside it.
+        # Values assembled so this file carries no secret shape;
+        # the assignment name is split for the same reason. The
+        # values carry no placeholder marker, so both are findings
+        # until the hash-bound baseline covers the first.
+        name = "pass" + "word"
+        first = "fixture-" + "a" * 20
+        second = "fixture-" + "b" * 20
+        body = f"{name} = '{first}'\n{name} = '{second}'\n"
+        repo = self.make_repo({"a.txt": body})
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        digest = hashlib.sha256(first.encode()).hexdigest()[:12]
+        baseline = os.path.join(repo, "baseline.txt")
+        with open(baseline, "w", encoding="utf-8") as fh:
+            fh.write(f"{head[:12]} a.txt generic-assignment {digest}\n")
+        result = scan(repo, "--all", "--baseline", baseline)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("findings=1", result.stdout)
+        self.assertIn("baselined=1", result.stdout)
+        self.assertNotIn(first, result.stdout + result.stderr)
+        self.assertNotIn(second, result.stdout + result.stderr)
+
+    def test_placeholder_marker_judged_in_secret_value_not_line(self):
+        # A url value earlier on the line must not hide the
+        # placeholder marker in the secret value, and a marker
+        # elsewhere must not excuse a real-looking secret value.
+        name = "sec" + "ret"
+        clean = "url: 'https://example.invalid/x', " + name + \
+            ": 'test-placeholder-one'\n"
+        repo = self.make_repo({"a.txt": clean})
+        result = scan(repo, "--all")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        dirty = "url: 'https://placeholder.example.invalid/x', " + \
+            name + ": 'fixture-" + "c" * 20 + "'\n"
+        with open(os.path.join(repo, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write(dirty)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "two")
+        result = scan(repo, "--all")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("findings=1", result.stdout)
 
     def test_bad_ref_fails_closed(self):
         repo = self.make_repo({"a.txt": "hello\n"})

@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import { boardFromCodes, cleanServedRow } from '../board-product/src/index.js';
 import { loadBoard } from '../public-app/board-feed.mjs';
 
-const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST45';
+const CANON = 'https://www.sportybet.com/ng/?shareCode=TEST14';
 const FORGED = 'javascript:alert(1)';
 
 test('forged recorded link past eight canonical entries names mismatch', () => {
   const row = cleanServedRow(
-    { code: 'TEST45', loadUrl: CANON,
+    { code: 'TEST14', loadUrl: CANON,
       recordedLinks: [...Array(8).fill(CANON), FORGED] },
     { category: 'steady_5' });
   assert.equal(row.linkStatus, 'rebuilt_mismatch');
@@ -25,7 +25,7 @@ test('forged recorded link past eight canonical entries names mismatch', () => {
 
 test('beyond-bound recorded sources name mismatch, never canonical', () => {
   const row = cleanServedRow(
-    { code: 'TEST45', loadUrl: CANON,
+    { code: 'TEST14', loadUrl: CANON,
       recordedLinks: Array(2001).fill(CANON) },
     { category: 'steady_5' });
   assert.equal(row.linkStatus, 'rebuilt_mismatch');
@@ -34,8 +34,8 @@ test('beyond-bound recorded sources name mismatch, never canonical', () => {
 test('boardFromCodes forwards slip recordedLinks', () => {
   const board = boardFromCodes({
     date: '2026-12-28',
-    codes: { steady_5: 'TEST45' },
-    slips: [{ category: 'steady_5', code: 'TEST45', loadUrl: CANON,
+    codes: { steady_5: 'TEST14' },
+    slips: [{ category: 'steady_5', code: 'TEST14', loadUrl: CANON,
       recordedLinks: [FORGED], legs: 5 }],
   });
   const row = board.categories.find((c) => c.category === 'steady_5');
@@ -48,8 +48,8 @@ test('board-feed forwards slip recordedLinks', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lane4848-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-28',
-    codes: { steady_5: 'TEST45' },
-    slips: [{ category: 'steady_5', code: 'TEST45', loadUrl: CANON,
+    codes: { steady_5: 'TEST14' },
+    slips: [{ category: 'steady_5', code: 'TEST14', loadUrl: CANON,
       recordedLinks: [FORGED], legs: 5 }],
   }));
   writeFileSync(join(dir, 'verdicts.json'),

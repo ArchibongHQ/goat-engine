@@ -41,7 +41,7 @@ test('known 51 rows not yet live are named with layer, never dropped', () => {
   const out = sanitizeBoardPayload({
     date: '2026-12-28',
     categories: [
-      { category: 'stats_best_40', name: 'Stats Best 40', code: 'TEST11', legs: 40, status: 'booked' },
+      { category: 'stats_best_40', name: 'Stats Best 40', code: 'TEST10', legs: 40, status: 'booked' },
       { category: 'oracle_best_40', name: 'Oracle only Best 40', code: 'BEST1', legs: 40, status: 'booked' },
       { category: 'double_pick', name: 'Double Pick', code: 'GOAT1', legs: 2, status: 'booked' },
     ],
@@ -52,7 +52,7 @@ test('known 51 rows not yet live are named with layer, never dropped', () => {
     ['oracle_best_40', 'best-40'],
     ['steady_2', 'goat-core'],
   ]);
-  assert.ok(!JSON.stringify(out).includes('TEST11'));
+  assert.ok(!JSON.stringify(out).includes('TEST10'));
 });
 
 test('boardFromCodes names unknown slips and code keys', () => {
@@ -96,7 +96,7 @@ test('engine keys and retired aliases resolve to contract layer', () => {
   const out = sanitizeBoardPayload({
     date: '2026-12-28',
     categories: [
-      { category: 'STATS_BEST', code: 'TEST11', legs: 40, status: 'booked' },
+      { category: 'STATS_BEST', code: 'TEST10', legs: 40, status: 'booked' },
       { category: 'LADDER_OVER15', code: 'ORACLE2', legs: 5, status: 'booked' },
       { category: 'MORNING_KO', code: 'ORACLE3', legs: 5, status: 'booked' },
       { category: 'TOP39_PRICE_ONLY', code: 'ORACLE4', legs: 5, status: 'booked' },
@@ -121,13 +121,13 @@ test('unknown naming bounded, code in category or name not echoed', () => {
   const out = sanitizeBoardPayload({
     date: '2026-12-28',
     categories: [
-      { category: 'ABC' + '124', name: 'ABC' + '124', code: 'XYZ' + '999', legs: 2, status: 'booked' },
+      { category: 'TEST03', name: 'TEST03', code: 'TEST17', legs: 2, status: 'booked' },
       { category: 'evil', name: `<script>${'x'.repeat(5016)}</script>`, code: 'EVIL1', legs: 2, status: 'booked' },
       { category: 'a'.repeat(200), name: 'Long Id', code: 'LONG1', legs: 2, status: 'booked' },
     ],
   });
   const text = JSON.stringify(out.unknownRows);
-  assert.ok(!text.includes('ABC' + '124'));
+  assert.ok(!text.includes('TEST03'));
   assert.ok(!text.includes('<script>'));
   assert.ok(!text.includes('a'.repeat(65)));
   assert.ok(out.unknownRows.every((r) => r.code === null
@@ -171,17 +171,17 @@ test('singles basket numbered rows stay separate named rows', () => {
 import { mergeUnknownRows } from '../board-product/src/index.js';
 
 test('code shaped tokens anywhere in kept fields are not echoed', () => {
-  const bad = ['ABC-1234', 'ABC_1234', 'A123456', 'ABC' + '124',
-    'Code ' + 'ABC' + '124' + ' here', 'ABC 1234', '1234ABC', 'A1B' + '2C3',
-    'https://www.sportybet.com/ng/?shareCode=' + 'ABC' + '124',
-    'sportybet shareCode ' + 'ABC' + '124', 'www.example.com/x',
+  const bad = ['ABC-1234', 'ABC_1234', 'A123456', 'TEST03',
+    'Code TEST03 here', 'ABC 1234', '1234ABC', 'TEST01',
+    'https://www.sportybet.com/ng/?shareCode=TEST03',
+    'sportybet shareCode TEST03', 'www.example.com/x',
     'onclick=evil()', 'javascript:evil()'];
   for (const value of bad) {
     const rows = mergeUnknownRows([], [
       { category: value, name: value, code: 'LEAK1' }]);
     const text = JSON.stringify(rows);
     assert.ok(!text.includes(value), value);
-    assert.ok(!text.includes('ABC' + '124'), value);
+    assert.ok(!text.includes('TEST03'), value);
     assert.ok(rows.every((r) => r.code === null), value);
   }
 });
@@ -400,7 +400,7 @@ test('cross field split strict six codes in unknown rows are not echoed', () => 
       .join('').replace(/[^A-Z0-9]/g, '');
     assert.ok(!joined.includes('ABCDEF'), JSON.stringify(row));
     assert.ok(!joined.includes('A1BC2D3'), JSON.stringify(row));
-    assert.ok(!joined.includes('AB1' + 'CD2'), JSON.stringify(row));
+    assert.ok(!joined.includes('TEST02'), JSON.stringify(row));
     assert.ok(!joined.includes('ABCABC'), JSON.stringify(row));
     assert.ok(rows.every((r) => r.code === null), JSON.stringify(row));
   }

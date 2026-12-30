@@ -253,7 +253,11 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
       method: 'POST', token: admin,
       body: { purpose: 'support_case', caseReference: 'case-9',
         secondApprover: 'local-owner', recipient: 'finance desk',
-        expiresAt: '2027-01-24T12:00:00Z', retention: 'delete after case',
+        // Expiry must sit in the future whenever the suite runs;
+        // a fixed December date rotted into the past and the
+        // export gate refused it by name (30 Dec 2026).
+        expiresAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+        retention: 'delete after case',
         reason: 'persist export proof' },
     });
     assert.equal(exported.status, 200, JSON.stringify(exported.body));

@@ -17,7 +17,12 @@
 #   imports are lazy or guarded and the daily pipeline never needs them;
 #   a fresh clone runs the daily pipeline without them. If the ORACLE
 #   score path is ever revived, its dependencies need their own manifest.
-# - No numpy/pandas/catboost anywhere in the import scan.
+# - numpy, pandas and scipy are declared below: the imported
+#   Oracle tree under files/oracle_imported/tools imports numpy
+#   and scipy unguarded at module level, and the Oracle full
+#   verbatim tree needs the rest. A clean hosted runner proved
+#   this on 30 Dec 2026; the live VM already had them installed,
+#   which hid the missing declaration locally.
 requests==2.34.2
 # Oracle xG funnel (files/oracle_xg) revived 30 Dec 2026
 playwright>=1.40

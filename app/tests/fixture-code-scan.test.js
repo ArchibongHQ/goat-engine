@@ -9,7 +9,7 @@ import { findBookingCodes, scanApp } from '../scripts/scan-fixture-codes.mjs';
 const realLooking = 'Q7X' + '2KP';
 
 test('synthetic and technical tokens are allowed', () => {
-  assert.deepEqual(findBookingCodes('Lottery TEST40, NONSENIOR TEST01, demo ABC123, SHA256'), []);
+  assert.deepEqual(findBookingCodes('Lottery TEST40, NONSENIOR TEST01, demo ABC123, SHA256, LADDER_OVER15, LADDER_OVER25'), []);
 });
 
 test('uppercase category identifier segments are not booking codes', () => {
