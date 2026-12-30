@@ -70,7 +70,7 @@ run weaken-scan python3 .qa/qa_enforcement.py weaken-scan \
 # updates this pin in the same commit, with fresh review.
 run orphan-rule-audit python3 files/orphan_rule_audit.py \
   --registry docs/directive-registry.json \
-  --registry-sha256 20e2e04ceb1139de9c3f1f1eb58194c7e91a12018563600d6d20186bfc3f18f9 \
+  --registry-sha256 7e4dde8139a86cf2966639a21be58ffb986c1d97e7b350243a5e32b5c26d4b4b \
   --base "$BASE" --head HEAD
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
 # QA-015 skip register truth: every static skip site has exactly one

@@ -47,7 +47,7 @@
     "target": 3.0,
     "optimizer": {
      "min_legs": 2,
-     "_rule_map_booked_min_legs": "rule-map: D31 effect=floor",
+     "_note": "rule-map: D31 effect=floor",
      "booked_min_legs": 3,
      "search_pool": 24,
      "price_gap_max_pts": 25.0,
@@ -90,7 +90,7 @@
     "target": 3.0,
     "optimizer": {
      "min_legs": 2,
-     "_rule_map_booked_min_legs": "rule-map: D31 effect=floor",
+     "_note": "rule-map: D31 effect=floor",
      "booked_min_legs": 3,
      "search_pool": 24,
      "price_gap_max_pts": 25.0,
