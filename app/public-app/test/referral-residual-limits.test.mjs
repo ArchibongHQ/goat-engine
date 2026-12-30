@@ -262,11 +262,11 @@ test('admin lock refusal is a plain client error and changes nothing', async () 
   }
 });
 
-const signBilling = (raw, secret = 'lane54-dummy-secret') =>
+const signBilling = (raw, secret = 'local-placeholder-secret') =>
   createHmac('sha512', secret).update(raw).digest('hex');
 
 async function paidBilling() {
-  const payments = createPayments({ webhookSecret: 'lane54-dummy-secret', env: {} });
+  const payments = createPayments({ webhookSecret: 'local-placeholder-secret', env: {} });
   const started = await payments.startCheckout(
     { userId: 'buyer-1', tier: 'odogwu', days: 30, provider: 'paystack' });
   assert.equal(started.ok, true, JSON.stringify(started));
@@ -330,13 +330,13 @@ test('local signed reversal without currency is refused and the event id stays u
   const db = createLocalDb({ path: join(dir, 'local-db.json') });
   const prices = { odogwu: [{ days: 30, naira: 9999 }] };
   const payments = createLocalPayments(
-    { db, prices, webhookSecret: 'lane54-local-secret' });
+    { db, prices, webhookSecret: 'local-placeholder-secret-2' });
   const started = payments.startCheckout(
     { userId: 'buyer-2', tier: 'odogwu', days: 30, provider: 'paystack' });
   assert.equal(started.ok, true, JSON.stringify(started));
   const checkout = started.checkout;
   const signLocal = (raw) =>
-    createHmac('sha512', 'lane54-local-secret').update(raw).digest('hex');
+    createHmac('sha512', 'local-placeholder-secret-2').update(raw).digest('hex');
   const paidRaw = JSON.stringify({ id: 'evt-lane54-local-paid', type: 'charge.success',
     status: 'success', reference: checkout.reference,
     amountMinor: checkout.amountMinor, currency: 'NGN' });
@@ -429,7 +429,7 @@ test('payments restart on the snapshot seam keeps entitlement and replay guard',
   const dir = mkdtempSync(join(tmpdir(), 'lane54-restart-'));
   const path = join(dir, 'payments.json');
   const first = createPayments({
-    webhookSecret: 'lane54-dummy-secret', env: {}, store: createFileStore(path) });
+    webhookSecret: 'local-placeholder-secret', env: {}, store: createFileStore(path) });
   const started = await first.startCheckout(
     { userId: 'buyer-3', tier: 'odogwu', days: 30, provider: 'paystack' });
   assert.equal(started.ok, true, JSON.stringify(started));
@@ -444,7 +444,7 @@ test('payments restart on the snapshot seam keeps entitlement and replay guard',
   // on the same snapshot file. Entitlement and the seen event
   // replay guard both survive.
   const restarted = createPayments({
-    webhookSecret: 'lane54-dummy-secret', env: {}, store: createFileStore(path) });
+    webhookSecret: 'local-placeholder-secret', env: {}, store: createFileStore(path) });
   assert.equal(restarted.entitlementFor('buyer-3').expiresAt, expiry);
   const replay = restarted.handleWebhook(paidRaw, signBilling(paidRaw));
   assert.equal(replay.deduped, true, JSON.stringify(replay));
@@ -455,7 +455,7 @@ test('payments restart on the snapshot seam keeps entitlement and replay guard',
   // through the lock and reload cycle, and its refund is visible
   // to the first instance on its next read.
   const second = createPayments({
-    webhookSecret: 'lane54-dummy-secret', env: {}, store: createFileStore(path) });
+    webhookSecret: 'local-placeholder-secret', env: {}, store: createFileStore(path) });
   const refundRaw = JSON.stringify({ id: 'evt-lane54-restart-refund',
     event: 'refund.processed',
     data: { reference: checkout.reference, status: 'success',
@@ -470,7 +470,7 @@ test('verified reversal without currency changes nothing on the local route', as
   const dir = mkdtempSync(join(tmpdir(), 'lane54-verified-'));
   const db = createLocalDb({ path: join(dir, 'local-db.json') });
   const prices = { odogwu: [{ days: 30, naira: 9999 }] };
-  const payments = createLocalPayments({ db, prices, webhookSecret: 'lane54-local-secret' });
+  const payments = createLocalPayments({ db, prices, webhookSecret: 'local-placeholder-secret-2' });
   const checkout = payments.startCheckout(
     { userId: 'buyer-4', tier: 'odogwu', days: 30, provider: 'paystack' }).checkout;
   const noCurrencyGrant = payments.grantVerifiedPaystack(
@@ -705,7 +705,7 @@ test('digest skip needs both digest functions, deleted snapshot still fails clos
     snapshotDigest: () => inner.snapshotDigest(),
   };
   const payments = createPayments(
-    { webhookSecret: 'lane54-dummy-secret', env: {}, store: adapter });
+    { webhookSecret: 'local-placeholder-secret', env: {}, store: adapter });
   const started = await payments.startCheckout(
     { userId: 'buyer-5', tier: 'odogwu', days: 30, provider: 'paystack' });
   assert.equal(started.ok, true, JSON.stringify(started));
