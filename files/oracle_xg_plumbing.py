@@ -47,7 +47,7 @@ def _env_cap(name, default):
         value = int(str(os.environ.get(name, default)).strip())
     except (TypeError, ValueError):
         return default
-    return min(value, default) if value >= 0 else default
+    return min(value, default) if value >= 0 else 0
 
 
 def enforce_gapfill_cap(entries, cap=None):
@@ -694,7 +694,9 @@ def apply_table(events, table):
                 kind = cls["kind"]
                 measured = bool(cls.get("measured"))
                 low_conf = bool(cls.get("low_confidence"))
-                if low_conf:
+                if row.get("xga_src") == "estimated":
+                    confidence = "estimated"; measured = False
+                elif low_conf:
                     confidence = "low"
                 elif kind == "real":
                     confidence = "measured"
@@ -779,6 +781,25 @@ def _fd_match_count(path):
     except Exception:
         return -1
 
+def verify_seed_hashes():
+    """SEED_HASHES.json must match shipped football-data seed bytes."""
+    seed_dir = TOOLS / "football_data_uk"
+    try:
+        hashes = json.loads((seed_dir / "SEED_HASHES.json").read_text())
+    except Exception:
+        return False
+    if not isinstance(hashes, dict) or not hashes:
+        return False
+    for rel, want in hashes.items():
+        name = Path(str(rel)).name
+        f = seed_dir / name
+        if f.is_symlink() or not f.is_file():
+            return False
+        if hashlib.sha256(f.read_bytes()).hexdigest() != want:
+            return False
+    return True
+
+
 def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     """Seed database, stale catch-up fetch, features join. Fail-open named.
 
@@ -799,6 +820,10 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     if fd.is_symlink() or root.is_symlink():
         return [{"cmd": "run_football_data",
                  "error": "football_data_symlink_refused",
+                 "returncode": 2}], {}
+    if not verify_seed_hashes():
+        return [{"cmd": "run_football_data",
+                 "error": "football_data_seed_hash_mismatch",
                  "returncode": 2}], {}
     fd.mkdir(parents=True, exist_ok=True)
     for n in ("matches.jsonl.gz", "manifest.json", "last_run.json", "team_map.json"):
