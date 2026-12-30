@@ -27,7 +27,7 @@ function totp(secret, at = Date.now()) {
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
 }
 const deployedEnv = (extra = {}) => ({
-  GOAT_ENV: 'staging',
+  GOAT_ENV: 'production',
   GOAT_KILL_SWITCH_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'kill.json'),
   GOAT_ANNOUNCEMENTS_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'announcements.json'),
   ADMIN_UI_ACCOUNT_PASSWORD_HASHES: JSON.stringify({
@@ -141,15 +141,15 @@ async function login(base, username = 'operator', stepUp = false) {
   return result.body.token;
 }
 
-test('staging and production refuse administrator local or memory storage', () => {
+test('production refuses administrator local or memory storage', () => {
   for (const env of [
-    { GOAT_ENV: 'staging', ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
+    { GOAT_ENV: 'production', ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
     { NODE_ENV: 'production', ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
   ]) {
     assert.throws(() => createApp({ env }), /admin_storage_neon_required/);
   }
   assert.throws(() => createApp({
-    env: { GOAT_ENV: 'staging', ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
+    env: { GOAT_ENV: 'production', ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
     adminStorage: fakeStorage({ mode: 'local-development-memory' }),
   }), /admin_storage_neon_required/);
 });
