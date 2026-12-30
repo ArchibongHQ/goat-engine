@@ -637,3 +637,91 @@ Artefact field (D26): app fixture-code scan result over test fixtures
 Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
 
 Superseded by: none. Supersedes: none.
+
+## D27
+
+Summary (non-authoritative): Guard and pool parity, signed final wins, no probability copied
+
+> [D27 exact] "Guard and pool parity: guard fields travel unchanged, dedupe never merges guard-differing rows, one leg per fixture, duplicate alternatives stay visible and never combine, a signed final wins and is never split, watchlisted or erased, and no probability is copied into another field."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 1c2a02fed6be3bfa85ba1e0ec8ac8d52c55bbeb7d29567dc596f647ca9d3927f
+
+Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population and feasibility proof, including proof code reading the same configured leg bounds, cap and floor names without selecting legs. Guard fence, filter, exclusion, reject, eligibility, admission and finality effects only. This row does not authorise optimizer parameters, which remain a separate pending decision.
+
+Artefact field (D27): population trace, lawful pool sink, frozen record and signed final identity in slips
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D28
+
+Summary (non-authoritative): Invalid price and probability refused by name, unscored Enhanced after scored
+
+> [D28 exact] "Invalid price and probability shapes are refused by name, never invented; unscored Enhanced legs rank after scored legs."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 479212e0e07237a008e7f4439e30fd9b7d8e83917e939975b019a7b39a02c459
+
+Scope (non-authoritative summary): Invalid price or probability shape reject, fence, gate and threshold checks in Enhanced scoring and gate feasibility, plus rank and demotion ordering where unscored legs stay after scored legs. No invented value replaces a refused shape.
+
+Artefact field (D28): Enhanced rank order, demoted flag and named refusal reasons
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D29
+
+Summary (non-authoritative): No odds ceiling selects legs, no 2.10 cap
+
+> [D29 exact] "No odds ceiling selects legs, and there is no 2.10 cap."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 47686095210e563c0636abb83faf4316f754cf97958e6135498117b7b3ad198b
+
+Scope (non-authoritative summary): No odds ceiling or cap filter, exclusion, gate or fence selects or removes a leg in Three Odds and Enhanced feasibility or population. A leg above 2.10 stays lawful where every other adopted rule passes.
+
+Artefact field (D29): feasibility proof for a leg priced above 2.10
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D30
+
+Summary (non-authoritative): Dashboard codes enumeration bound fail-closed
+
+> [D30 exact] "Dashboard codes enumeration is bound fail-closed."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 59c6613c13686cf3489ab5ceed49334e8d5e73646e83d8ed966af03d95c8a95e
+
+Scope (non-authoritative summary): Dashboard codes enumeration limit and cap: enumeration stops at the named bound, excess codes reject by name, and the gate fence fails closed instead of silently shrinking the codes map.
+
+Artefact field (D30): dashboard codes refusal naming too many codes
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.

@@ -79,8 +79,8 @@ class RegistryShapeTest(unittest.TestCase):
         self.assertEqual(brief_lint.check_registry(REGISTRY), [])
 
     def test_twenty_matrix_rows_plus_halt_assign_solutions(self):
-        self.assertEqual(len(REGISTRY["rows"]), 26)
-        for rid in ("D01", "D20", "D21", "D22", "D23", "D24", "D25", "D26"):
+        self.assertEqual(len(REGISTRY["rows"]), 30)
+        for rid in ("D01", "D20", "D21", "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30"):
             self.assertIn(rid, ROWS)
 
     def test_unknown_verbatim_never_carries_wording(self):
@@ -100,7 +100,7 @@ class RegistryShapeTest(unittest.TestCase):
         counts = {}
         for row in REGISTRY["rows"]:
             counts[row["verbatim_status"]] = counts.get(row["verbatim_status"], 0) + 1
-        self.assertEqual(counts, {"exact": 6, "partial": 2, "unknown": 18})
+        self.assertEqual(counts, {"exact": 10, "partial": 2, "unknown": 18})
         self.assertEqual(ROWS["D05"]["verbatim_status"], "unknown")
         self.assertIsNone(ROWS["D05"]["exact_peter_words"])
         self.assertNotIn("especially Arbiter", ROWS["D05"]["verbatim_note"])
