@@ -1888,7 +1888,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 </div></div>
 <p class="cur-note reveal" id="curNote">Prices are shown in full before you choose a pass.</p>
 <p class="sr-only" id="priceLive" aria-live="polite" aria-atomic="true"></p>
-<div class="plans" id="planGrid"></div><noscript><div class="plans-raw"><article><h3>Free Trial</h3><p>₦0. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.</p></article><article><h3>JJC</h3><p>₦200 for one day. Full daily report, 10 queries, 1 conversion. </p></article><article><h3>Ọbọñg Owo (Pro)</h3><p>₦1,899 for 7 days or ₦5,999 for 30 days. Analysis, conversion and booking, 10-second chat delay.</p></article><article><h3>Òdógwú (Premium)</h3><p>₦599 for one day, ₦3,499 for 7 days or ₦9,999 for 30 days. Instant chat and priority support.</p></article></div></noscript>
+<div class="plans" id="planGrid"></div><noscript><div class="plans-raw"><article><h3>Free Trial</h3><p>₦0. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. 0 queries per day and 0 conversions per day.</p></article><article><h3>JJC</h3><p>₦200 for one day. Punter Report, All Fixtures Report and ticket tools, 10 queries per day and 1 conversion per day. The JJC pass can be bought once per identity per 7 days. No support and no ads removal.</p></article><article><h3>Ọbọñg Owo (Pro)</h3><p>₦1,899 for 7 days or ₦5,999 for 30 days. Analysis, conversion and booking, 50 queries per day and 10 conversions per day, 10-second chat delay, same-day email support within 4 hours, no ads removal.</p></article><article><h3>Òdógwú (Premium)</h3><p>₦599 for one day, ₦3,499 for 7 days or ₦9,999 for 30 days. Everything in Pro with Premium quotas: 200 queries per day and 50 conversions per day. Instant chat, priority support, Team Special Daily Picks, report delivery to email, 2-day grace period, freeze up to 1 month, no ads and free merch under terms.</p></article><p>Daily quotas reset at Lagos midnight. No tier is unlimited.</p></div></noscript>
 <p class="pay-note reveal">Daily quotas reset at Lagos midnight. No tier is unlimited. Quota reached? You still get an answer, with the reset time.</p>
 </div></section>
 
@@ -2569,13 +2569,13 @@ var PLANS=[
  prices:{ngn:{'1':['₦200','₦200 for one day','Local payment rails only']},
          crypto:{'1':['₦200','₦200 for one day','Local payment rails only: no stablecoin JJC']}},
  yes:['Punter Report and All Fixtures Report for one day','Analyse games, screenshot and paste import, split and trim','10 queries per day','1 conversion per day','JJC pass once per identity per 7 days','Local payment rails only','Chat response: 60-second delay'],
- no:['No ads in dashboard','Support','Feeling Lucky','Priority queue']},
+ no:['Ads removal','Support','Feeling Lucky','Priority queue']},
 {id:'pro',name:'Ọbọñg Owo (Pro)',tag:'Most complete',cls:'pop',for:'The daily reports and ticket tools, for about ₦200 a day on 30 days.',cta:'Get Ọbọñg Owo',
  durs:[['7','7 days'],['30','30 days']],
  prices:{ngn:{'7':['₦1,899','₦271/day','Naira checkout'],'30':['₦5,999','₦200/day','Naira checkout']},
          crypto:{'7':['$1.99','$0.28/day','Stablecoin checkout'],'30':['$4.99','$0.17/day','Stablecoin checkout']}},
  yes:['Punter Report slip codes, standard categories','All Fixtures Report','50 queries per day','10 conversions per day','Analyse games','Convert and book code, conversion tools in local shape, 0 live routes proven yet','Screenshot and paste import','Split and trim, within your query quota','Chat response: 10-second delay','Same-day email support, within 4 hours'],
- no:['Instant chat response','No ads in dashboard','Specialist/corners slips, early report and Feeling Lucky']},
+ no:['Instant chat response','Ads removal','Specialist/corners slips, early report and Feeling Lucky']},
 {id:'max',name:'Òdógwú (Premium)',tag:'Everything',cls:'max',for:'Everything in Ọbọñg Owo, plus instant chat response and the specialist slips.',cta:'Get Òdógwú',
  durs:[['1','1 day'],['7','7 days'],['30','30 days']],
  prices:{ngn:{'1':['₦599','₦599 for one big matchday',''],'7':['₦3,499','₦500/day','Save 17% vs the daily rate'],'30':['₦9,999','₦333/day','Save 44% vs the daily rate']},
@@ -2866,9 +2866,9 @@ function openSheet(id,trigger){
  var pr=p.prices[cur][selDur[p.id]];
  document.getElementById('sheetTitle').textContent=p.name+': '+durLabel(p);
  document.getElementById('sheetSub').textContent={
-  jjc:'Punter Report, All Fixtures Report and ticket tools for one day. 10 queries per day and 1 conversion per day, resetting at Lagos midnight. Chat response has a 60-second delay. No support and no ads removal. The JJC pass can be bought once per identity per 7 days. Local payment rails only.',
-  pro:'Punter Report slip codes, All Fixtures, 50 queries per day and 10 conversions per day, resetting at Lagos midnight. Screenshot and paste import, split and trim. Analyse, convert and book code. Chat response has a 10-second delay. Same-day email support within 4 hours. No ads removal.',
-  max:'Everything in Ọbọñg Owo, with Premium quotas: 200 queries per day and 50 conversions per day, resetting at Lagos midnight. Analyse, convert and book code with instant chat and instant support, plus Team Special Daily Picks, report delivery to email, 2-day grace period, freeze up to 1 month, no ads and free merch under terms.'
+  jjc:'Punter Report, All Fixtures Report and ticket tools for one day. 10 queries per day and 1 conversion per day, resetting at Lagos midnight. Chat response has a 60-second delay. No support and no ads removal. The JJC pass can be bought once per identity per 7 days. Local payment rails only. No tier is unlimited.',
+  pro:'Punter Report slip codes, All Fixtures, 50 queries per day and 10 conversions per day, resetting at Lagos midnight. Screenshot and paste import, split and trim. Analyse, convert and book code. Chat response has a 10-second delay. Same-day email support within 4 hours. No ads removal. No tier is unlimited.',
+  max:'Everything in Ọbọñg Owo, with Premium quotas: 200 queries per day and 50 conversions per day, resetting at Lagos midnight. Analyse, convert and book code with instant chat and instant support, plus Team Special Daily Picks, report delivery to email, 2-day grace period, freeze up to 1 month, no ads and free merch under terms. No tier is unlimited.'
  }[p.id]||p.for;
  var sheetRows=document.getElementById('sheetRows');
  sheetRows.replaceChildren();
