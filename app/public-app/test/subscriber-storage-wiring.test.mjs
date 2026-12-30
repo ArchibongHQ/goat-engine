@@ -3,7 +3,16 @@
 // composition root injects. No credential or network is used.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../server.mjs';
+
+const sharedControlEnv = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-shared-controls-'));
+  return { GOAT_KILL_SWITCH_PATH: join(dir, 'kill.json'),
+    GOAT_ANNOUNCEMENTS_PATH: join(dir, 'announcements.json') };
+};
 
 async function withServer(server, run) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -35,7 +44,7 @@ test('registration response waits for subscriber storage commit and health names
       return { version: 3 };
     },
   };
-  const server = createApp({ env: {}, subscriberStorage });
+  const server = createApp({ env: sharedControlEnv(), subscriberStorage });
   await withServer(server, async (base) => {
     const response = await register(base, 'stored@example.com');
     assert.equal(response.status, 201);
@@ -62,7 +71,7 @@ test('storage commit failure returns unavailable instead of a false success', as
     state: { localDb: {}, paymentsState: null },
     async commit() { throw new Error('database unavailable'); },
   };
-  const server = createApp({ env: {}, subscriberStorage });
+  const server = createApp({ env: sharedControlEnv(), subscriberStorage });
   await withServer(server, async (base) => {
     const response = await register(base, 'failed@example.com');
     assert.equal(response.status, 503);
@@ -91,4 +100,12 @@ test('local application health is labelled local development only', async () => 
     assert.equal(health.storageLabel, 'Local development only');
     assert.equal(health.subscriberData, false);
   });
+});
+
+test('Neon mode refuses boot without shared kill switch and announcement paths', () => {
+  const subscriberStorage = { mode: 'neon', label: 'Neon subscriber storage',
+    version: 0, state: { localDb: {}, paymentsState: null },
+    async commit() { return { version: 1 }; } };
+  assert.throws(() => createApp({ env: {}, subscriberStorage }),
+    /shared_control_paths_required_in_deployed_mode/);
 });

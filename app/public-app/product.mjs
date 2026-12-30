@@ -216,8 +216,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     }
     const live = db.data.entitlements.find((e) => e.userId === userId && !e.revoked
       && (t < e.expiresAt
-        || (['webhook', 'paystack_webhook_verified'].includes(e.source)
-          && !e.noGrace && t < e.expiresAt + 7 * DAY)));
+        || (e.tier === 'odogwu'
+          && ['webhook', 'paystack_webhook_verified'].includes(e.source)
+          && !e.noGrace && t < e.expiresAt + 2 * DAY)));
     const external = externalEntitlementFor?.(userId) || null;
     const externalWins = external && extendExternalEntitlement && (!live
       || (TIER_RANK[external.tier] ?? 0) > (TIER_RANK[live.tier] ?? 0)
@@ -256,8 +257,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     }
     const live = db.data.entitlements.find((e) => e.userId === userId && !e.revoked
       && (t < e.expiresAt
-        || (['webhook', 'paystack_webhook_verified'].includes(e.source)
-          && !e.noGrace && t < e.expiresAt + 7 * DAY)));
+        || (e.tier === 'odogwu'
+          && ['webhook', 'paystack_webhook_verified'].includes(e.source)
+          && !e.noGrace && t < e.expiresAt + 2 * DAY)));
     if (live) {
       live.referralGrantKeys = live.referralGrantKeys || [];
       if (idempotencyKey && live.referralGrantKeys.some((stored) => grantKeyMatches(stored, idempotencyKey))) {
@@ -267,7 +269,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       if (['webhook', 'paystack_webhook_verified'].includes(live.source)
         && idempotencyKey) {
         live.referralGraceRestoreByKey = live.referralGraceRestoreByKey || {};
-        live.referralGraceRestoreByKey[keyHash(idempotencyKey)] = live.expiresAt + 7 * DAY;
+        live.referralGraceRestoreByKey[keyHash(idempotencyKey)] = live.tier === 'odogwu' ? live.expiresAt + 2 * DAY : live.expiresAt;
       }
       live.expiresAt += days * DAY;
       if (idempotencyKey) live.referralGrantKeys.push(keyHash(idempotencyKey));
@@ -1216,7 +1218,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     const local = db.data.entitlements.find((e) => e.userId === userId && !e.revoked
       && ['webhook', 'paystack_webhook_verified'].includes(e.source)
       && (now() < e.expiresAt
-        || (!e.noGrace && now() < e.expiresAt + 7 * DAY)));
+        || (e.tier === 'odogwu' && !e.noGrace && now() < e.expiresAt + 2 * DAY)));
     const external = externalEntitlementFor?.(userId);
     return Boolean(local
       || (external && ['webhook', 'poller', 'paystack_webhook_verified'].includes(external.source)));

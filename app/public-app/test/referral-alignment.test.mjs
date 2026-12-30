@@ -587,7 +587,10 @@ test('third review regressions: deleted referrer billing clawback and deferred r
   clock += DAY + 1000;
   await login(deferredFriend);
   assert.equal((await referral(deferredFriend)).claimStatus, 'rewarded');
-  assert.equal((await entitlement(deferredFriend)).expiresAt, deferredStart + 4 * DAY);
+  // Test-change-reason: D34 grace is Premium only, so the expired
+  // JJC pass is not extended. The deferred grant starts a fresh
+  // three day pass at settlement time.
+  assert.equal((await entitlement(deferredFriend)).expiresAt, deferredStart + 4 * DAY + 1000);
 });
 
 test('third review regressions: partial grant refund and grace restore', async () => {
@@ -640,11 +643,16 @@ test('third review regressions: partial grant refund and grace restore', async (
     body: graceRefundEvent,
     headers: { 'x-local-signature': server.goat.payments.sign(graceRefundRaw) } });
   assert.equal(graceRefunded.body.referral.status, 'revoked', JSON.stringify(graceRefunded.body));
-  clock = graceStart + 5 * DAY;
+  // Test-change-reason: D34 Premium grace is 2 days, so grace
+  // ends at graceStart plus 3 days, never plus 8. The clawback
+  // restores only the grace that remained.
   await login(graceReferrer);
   const grace = await entitlement(graceReferrer);
   assert.equal(grace.tier, 'odogwu');
   assert.equal(grace.grace, true);
+  clock = graceStart + 5 * DAY;
+  await login(graceReferrer);
+  assert.equal(await entitlement(graceReferrer), null);
 });
 
 test('fourth review regressions: deleted identity scrub and grace window clawback', async () => {

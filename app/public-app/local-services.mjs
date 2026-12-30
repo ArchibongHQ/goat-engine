@@ -1543,9 +1543,13 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       const clawedBack = (e.referralRevokedKeys || []).length > 0
         || Object.values(e.referralPartialRevokedByKey || {})
           .some((state) => (state?.ms || 0) > 0);
-      const restoreUntil = clawedBack ? Math.max(0,
+      // Cap any recorded restore window at the D34 grace end:
+      // Premium only, expiry plus two days. Older records written
+      // with a longer window must not outlive the policy.
+      const restoreCap = e.tier === 'odogwu' ? e.expiresAt + 2 * 86_400_000 : e.expiresAt;
+      const restoreUntil = clawedBack ? Math.min(restoreCap, Math.max(0,
         ...Object.values(e.referralGraceRestoreByKey || {}),
-        e.referralGraceRestoreUntil || 0) : 0;
+        e.referralGraceRestoreUntil || 0)) : 0;
       return restoreUntil > now()
         ? entitlementView(e, { grace: true, graceEndsAt: restoreUntil }) : null;
     },
