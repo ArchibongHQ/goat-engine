@@ -948,6 +948,12 @@ def signed_final_lottery_only(leg, verdict=None):
     their own names in their own homes."""
     if not exact_signed_leg(leg, verdict):
         return False
+    if (leg or {}).get("signed_final_lottery_only") is True:
+        stamped = (leg or {}).get(
+            "signed_final_lottery_only_identity")
+        if not isinstance(stamped, (list, tuple)) or \
+                tuple(stamped) != signed_leg_identity(leg):
+            return False
     if below_clean_floor(leg):
         return True
     # Bound-price reprice must not switch the exception off:
@@ -982,11 +988,23 @@ def stamp_signed_final_lottery_only(leg, verdict=None):
     # Point EV is never lb_ev: analysed stays None when the
     # lower bound is missing, so the drift path fails closed
     # while the Lottery-only label still prints.
+    identity = list(signed_leg_identity(leg))
+    prior = _num(leg.get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    if leg.get("signed_final_lottery_only") is True and \
+            leg.get("signed_final_lottery_only_identity") == \
+            identity and prior is not None:
+        # Restamp after favourable drift preserves the
+        # analysed snapshot; overwriting it would switch
+        # the Lottery exception off on its own label refresh.
+        leg["below_clean_floor"] = True
+        leg["clean_floor_penalty_pts"] = \
+            clean_floor_penalty_pts(leg)
+        return True
     analysed = push_corrected_lb_ev(leg)
     leg["signed_final_lottery_only"] = True
     leg["signed_final_lottery_only_analysed_lb_ev"] = analysed
-    leg["signed_final_lottery_only_identity"] = list(
-        signed_leg_identity(leg))
+    leg["signed_final_lottery_only_identity"] = identity
     leg["signed_final_lottery_only_lb_basis"] = leg.get(
         "lb_basis")
     leg["signed_final_lottery_only_p_push"] = _push_frac(leg)

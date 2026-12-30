@@ -9800,7 +9800,8 @@ def _exact_final_leg(verdict):
                 "lb_sd", "lb_shrink_weight", "lb_basis",
                 "lb_rank_score", "claimed_raw_edge_pts",
                 "raw_edge", "value_edge", "ev_value",
-                "ev_printed_pts"):
+                "ev_printed_pts", "p_push", "p_push_pct",
+                "p_draw", "lower_bound_ev"):
         leg.pop(key, None)
     # The signed final carries its own lower bound ev. Restamp
     # it instead of leaving the leg missing: under the 29 Dec
@@ -9842,6 +9843,10 @@ def _exact_final_leg(verdict):
             and (leg.get("implied_prob") is None
                  or (leg_implied is not None and leg_implied > 0)):
         _coherence_gate.normalise(leg)
+    if isinstance(leg.get("lb_ev"), (int, float)):
+        # One leg, one lb number: both spellings agree after
+        # any coherence recompute.
+        leg["lower_bound_ev"] = leg["lb_ev"]
     leg["exact_final_probability_restamped"] = {
         "source": "arbiter_final_record",
         "probability_pct": probability_pct,

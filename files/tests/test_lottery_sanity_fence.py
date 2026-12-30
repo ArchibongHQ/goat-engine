@@ -186,9 +186,20 @@ class TestLotteryFenceUnits(unittest.TestCase):
         v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
         v["arbiter_final"] = True
         self.assertTrue(parity.stamp_signed_final_lottery_only(v))
-        copied = dict(v, outcome="Under 2.5", lb_ev=-0.10)
+        copied = dict(v, outcome="Under 2.5")
         self.assertFalse(
             parity.signed_final_lottery_only(copied))
+
+    def test_restamp_after_drift_preserves_analysed_lb(self):
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        v["lb_ev"] = -0.10
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        self.assertEqual(
+            v["signed_final_lottery_only_analysed_lb_ev"],
+            -0.2309)
+        self.assertTrue(parity.signed_final_lottery_only(v))
 
     def test_best40_generic_leg_never_inherits_other_identity_lb(self):
         engine_leg = {
