@@ -611,7 +611,24 @@ test('router tie, dead scope and tied rows refuse', () => {
       + ` function boot() { load(); ${decl} load; load = () => {}; }`
       + ' boot();'),
     false, `${decl} separate declaration`);
+    assert.equal(featuredRendererBound(
+      `function load() { ${good} }`
+      + ` function boot() { load(); load = () => {}; ${decl} load; }`
+      + ' boot();'),
+    false, `${decl} declaration after assignment`);
   }
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function boot() { load(); let other = {}, load = () => {}; }'
+    + ' boot();'), false, 'brace initializer second declarator');
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function boot() { load()\nlet other = 1, load = () => {}; }'
+    + ' boot();'), false, 'automatic semicolon insertion');
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function boot() { load(); let load = ((() => {})); } boot();'),
+  false, 'nested parentheses');
   assert.equal(adoptedRendererBound(
     "function dead() { $('boardSlips').innerHTML"
     + ' = slipCards(b.board51); }'

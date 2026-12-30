@@ -1039,9 +1039,9 @@ function functionRanges(code) {
         match.index);
       const declaredAssigned = new RegExp(
         '(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)'
-        + '\\s*=\\s*\\(?\\s*(?:async\\s*)?$').exec(before);
+        + '\\s*=\\s*(?:\\(\\s*)*(?:async\\s*)?$').exec(before);
       const assigned = declaredAssigned
-        || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*\(?\s*(?:async\s*)?$/
+        || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*(?:\(\s*)*(?:async\s*)?$/
           .exec(before);
       const stored = new RegExp(
         '[A-Za-z_$][\\w$]*\\s*(?:\\?\\.)?\\.'
@@ -1182,14 +1182,16 @@ function reachableRanges(code, ranges) {
         // initializer or a separate declaration followed by a
         // plain assignment is still a lexical binding, even
         // where the assignment spelling alone looks plain.
+        // The whole rival scope is scanned, before and after
+        // the assignment, and the scan crosses braces inside
+        // earlier initializers and automatic semicolon
+        // insertion. A match only ever refuses proof, so a
+        // loose match fails closed.
         const scopeText = code.slice(scope ? scope.start : 0,
-          candidate.start);
+          scope ? scope.end : code.length);
         const lexicalDeclared = candidate.lexical
-          || [...scopeText.matchAll(
-            /(?:^|[;{}])\s*(?:const|let|var)\s+([^;{}]*)/g)]
-            .some((decl) => new RegExp(
-              '(?:^|,)\\s*' + esc(range.name)
-              + '\\s*(?:=|,|$)').test(decl[1]));
+          || new RegExp('\\b(?:const|let|var)\\s+[^;]*?\\b'
+            + esc(range.name) + '\\s*(?:=|,|;|$)').test(scopeText);
         return {
           candidate,
           scope,
