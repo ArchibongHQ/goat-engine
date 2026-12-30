@@ -50,3 +50,22 @@ test('all-fixtures dashboard route streams gzip, view only, no download', async 
     app.close();
   }
 });
+
+test('unknown tier on chat-delay is a named 400, never a server crash', async () => {
+  const app = createApp({ env: {} });
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.address().port}`;
+  try {
+    const bad = await fetch(`${base}/api/chat-delay?tier=premium`);
+    assert.equal(bad.status, 400);
+    const body = await bad.json();
+    assert.equal(body.error, 'unknown_tier');
+    // The process must still answer after the bad request.
+    const health = await fetch(`${base}/health`);
+    assert.equal(health.status, 200);
+    const good = await fetch(`${base}/api/chat-delay?tier=odogwu`);
+    assert.equal(good.status, 200);
+  } finally {
+    app.close();
+  }
+});

@@ -151,6 +151,7 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
 export function recordPage(record) {
   const head = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<link rel="icon" href="/icon.svg" type="image/svg+xml">'
     + '<title>Public scored record</title></head><body><main>';
   const foot = '<p><a href="/trust">Trust pages</a> · <a href="/">Home</a></p>'
     + '<p>18+ only. Analysis only, no profit promise. Past results '

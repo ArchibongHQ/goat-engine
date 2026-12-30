@@ -69,7 +69,14 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';
     const now = Date.now();
-    return reply(200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
+    try {
+      return reply(200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
+    } catch (err) {
+      // An unknown tier name is caller error, never a process crash:
+      // the delay table refuses it by name and the server stays up.
+      if (err instanceof RangeError) return reply(400, { error: 'unknown_tier' });
+      throw err;
+    }
   }
   if (url.pathname === '/api/challenge/categories') return reply(200, { categories: CATEGORIES });
 
