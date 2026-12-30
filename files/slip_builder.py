@@ -4753,7 +4753,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 if _parity is not None and not (
                         leg.get("parity") or {}).get("ok"):
                     _pr = (leg.get("parity") or {}).get("reasons") or []
-                    fixture_drops.append(_pr[0] if _pr else "parity")
+                    fixture_drops.append(_pr[0] if _pr and all(ch.isalnum() or ch in "_-" for ch in str(_pr[0])) else "parity")
                     continue  # themed parity: direction/lb/cal
                 if is_corners_leg(leg) and not corners_flag_on():
                     fixture_drops.append("corners_flag_off")
@@ -4780,20 +4780,31 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         # selection is one leg at the refreshed signed odds.
         options.sort(key=_family_rank_key)
         candidates.extend(_prefer_signed_row_copies(options, v))
+    # Gate drops after options exist are counted per fixture:
+    # a fixture counts once, only when the gate removes its
+    # last option. Leg counts would mix units with the
+    # per-fixture counts above and overstate the reason.
+    def _count_fixture_drops(before, after, reason):
+        lost = ({c.get("eventId") for c in before}
+                - {c.get("eventId") for c in after})
+        if lost:
+            drop_reasons[reason] = (
+                drop_reasons.get(reason, 0) + len(lost))
     if build.get("exclude_thin_data"):
+        _before = candidates
         candidates = [c for c in candidates
                       if not c.get("thin_data")
                       or _arbiter_final(c)]
+        _count_fixture_drops(_before, candidates, "thin_data")
     if build.get("filters"):
+        _before = candidates
         candidates = [c for c in candidates
                       if _leg_filters_ok(c, build["filters"])]
-    _pre_clean = len(candidates)
+        _count_fixture_drops(_before, candidates, "filters")
+    _before = candidates
     candidates = _clean_pool(cat.get("name") or "clean", candidates,
                              verdicts=list(by_id.values()))
-    if _pre_clean > len(candidates):
-        drop_reasons["clean_gate"] = (
-            drop_reasons.get("clean_gate", 0)
-            + _pre_clean - len(candidates))
+    _count_fixture_drops(_before, candidates, "clean_gate")
     # Best surviving option per fixture, in category rank order.
     candidates.sort(key=_family_rank_key)
     candidates = _one_leg_per_fixture(candidates)

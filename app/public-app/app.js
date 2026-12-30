@@ -324,7 +324,7 @@ if(attempt.status!=='complete'||!attempt.createdSessionId){clerkOut('Sign-in is 
 await Clerk.setActive({session:attempt.createdSessionId});clerkFlow=null;await clerkExchange()}
 catch(e){clerkErr(e)}}
 async function clerkComplete(){if(!clerkReady)return;if(!clerkRequireDeclaration())return;await clerkExchange()}
-async function clerkSignOut(){if(clerkReady&&window.Clerk)await Clerk.signOut();
+async function clerkSignOut(){lastSlip=null;if(clerkReady&&window.Clerk)await Clerk.signOut();
 token='';localStorage.removeItem('goatToken');sessionStorage.removeItem('goatClerkAge18');
 clerkOut('Signed out. The app session on this device was cleared.')}
 const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,bestPriceTool,personalRecordsTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,viewSlipTool};

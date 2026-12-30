@@ -54,7 +54,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   // Only the caller that flips charged to refunded appends the event
   // and moves the counter, in the same save as the job outcome.
   const refundOnce = (job, reason) => {
-    if (!job || job.action !== 'chat' || job.quotaState !== 'charged') return false;
+    if (!job || job.action !== 'chat' || job.quotaState !== 'charged' || !job.chargeKey) return false;
     const key = `refund:${job.chargeKey}`;
     job.quotaState = 'refunded';
     job.quotaRefundReason = reason;
@@ -164,9 +164,9 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
           const reason = ai.mode === 'vendor-error'
             ? (stopped ? 'providers_stopped' : 'vendor_error')
             : 'empty_answer';
-          refundOnce(job, reason);
+          const refunded = refundOnce(job, reason);
           job.reply = 'The AI provider could not be reached. No answer was generated. '
-            + (job.action === 'chat' ? 'Your chat query was returned. ' : '')
+            + (refunded ? 'Your chat query was returned. ' : '')
             + 'Please try again.';
         }
       } catch (e) {
@@ -176,9 +176,9 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.aiStatus = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
         job.aiError = e?.message || 'vendor_error';
         const timedOut = /timeout|timed out|abort/i.test(String(e?.message || e?.name || ''));
-        refundOnce(job, timedOut ? 'vendor_timeout' : 'vendor_error');
+        const refunded = refundOnce(job, timedOut ? 'vendor_timeout' : 'vendor_error');
         job.reply = 'The AI provider could not be reached. No answer was generated. '
-          + (job.action === 'chat' ? 'Your chat query was returned. ' : '')
+          + (refunded ? 'Your chat query was returned. ' : '')
           + 'Please try again.';
       }
       job.status = 'answered'; job.answeredAt = now();
