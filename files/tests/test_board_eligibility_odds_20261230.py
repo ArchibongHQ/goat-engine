@@ -310,6 +310,37 @@ class SignedOddsRestamp(unittest.TestCase):
             self.assertIsNone(leg["lb_ev"], over)
             self.assertIsNone(leg["lower_bound_ev"], over)
 
+    def test_restamp_draw_no_bet_push_without_p_draw(self):
+        # Fresh review block 1: a Draw No Bet leg may carry
+        # its refund chance only as p_push, with no p_draw.
+        # The restamp must read that same push definition
+        # _push_frac reads, and stamp p_push beside
+        # p_push_pct together, or the split and expected
+        # value price a push of zero.
+        leg = {
+            "eventId": "sr:match:dnb-restamp",
+            "market": "Draw No Bet", "specifier": "",
+            "outcome": "Home", "odds": 2.88,
+            "confidence": 50.0, "c_hat": 50.0,
+            "raw_prob": 50.0, "p_push": 0.20,
+            "p_push_pct": 0.0, "p_lose_pct": 50.0,
+        }
+        self.assertNotIn("p_draw", leg)
+        final = {
+            "event_id": "sr:match:dnb-restamp",
+            "market": "Draw No Bet", "specifier": "",
+            "outcome": "Home", "odds": 2.94,
+            "probability": 0.50,
+        }
+        changed = leg_parity.restamp_signed_final_claims(
+            leg, final)
+        self.assertTrue(changed)
+        self.assertEqual(leg["odds"], 2.94)
+        self.assertEqual(leg["p_push"], 0.20)
+        self.assertEqual(leg["p_push_pct"], 20.0)
+        self.assertEqual(leg["p_lose_pct"], 30.0)
+        self.assertEqual(leg["ev_value"], 67.0)
+
     def test_parity_and_projection_share_signed_odds(self):
         verdict = st_johnstone_row()
         verdict["arbiter_final"] = True

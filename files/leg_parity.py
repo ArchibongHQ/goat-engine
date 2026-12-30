@@ -833,10 +833,16 @@ def restamp_signed_final_claims(leg, final,
         leg["p_model_pct"] = probability_pct
     leg["p_win_pct"] = probability_pct
     if push_known:
+        # Fraction and percent spellings move together, so a
+        # reader of either one prices the same push. A Draw
+        # No Bet leg carrying only p_push, with no p_draw,
+        # restamps both from that one recorded chance.
+        leg["p_push"] = round(push_pct / 100.0, 6)
         leg["p_push_pct"] = round(push_pct, 4)
         leg["p_lose_pct"] = round(
             100.0 - probability_pct - push_pct, 4)
     else:
+        leg["p_push"] = None
         leg["p_push_pct"] = None
         leg["p_lose_pct"] = None
     if suppressed:
@@ -990,12 +996,18 @@ def is_verdict_leg(leg, verdict):
 
 
 def _push_pct(leg):
-    market=str(leg.get("market") or "").lower()
-    if "double chance" in market: return 0.0
-    raw=leg.get("p_draw") if ("draw no bet" in market or "dnb" in market) else leg.get("p_push")
-    n=_num(raw)
-    if n is None: return 0.0
-    return n if n>1 else n*100
+    """Recorded push chance in percent, zero when unrecorded.
+
+    The one push definition is _push_frac, in percent here:
+    Double Chance has no push, Draw No Bet reads p_draw and
+    falls back to p_push then p_push_pct, and every other
+    market reads p_push then p_push_pct. Reading p_draw
+    alone priced a Draw No Bet leg carrying only p_push at
+    a push of zero while the lower bound priced its real
+    refund chance, splitting the two claims on one leg.
+    """
+    push = _push_frac(leg)
+    return 0.0 if push is None else push * 100.0
 
 def stamp_parity(leg, verdict, bound_odds=None):
     """Stamp calibration + lb fields and the parity record on a leg.
