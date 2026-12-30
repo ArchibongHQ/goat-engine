@@ -25,3 +25,19 @@ class T2(unittest.TestCase):
         import json,pathlib
         m=json.loads((pathlib.Path(o.TOOLS)/"HASH_MANIFEST.json").read_text())
         self.assertEqual(o.hash_manifest(),m)
+
+class FootballDataTests(unittest.TestCase):
+    def test_stale_catchup_mirrors_oracle(self):
+        import time
+        now = time.time() * 1000
+        self.assertTrue(o.fd_needs_fetch({}, now))
+        self.assertFalse(o.fd_needs_fetch(
+            {"at": "2999-01-01T00:00:00Z", "complete": True}, now) is False)
+    def test_apply_preserves_source(self):
+        events = [{"eventId": "sr:match:1", "home": "A", "away": "B"}]
+        payload = {"features": {"sr:match:1": {
+            "fd_home": {"xg_for": 1.5, "xg_against": 1.1, "elo": 1500},
+            "fd_away": {"xg_for": 1.2, "xg_against": 1.4, "elo": 1490}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 1)
+        self.assertEqual(events[0]["xg"]["home"]["src"], "football-data")

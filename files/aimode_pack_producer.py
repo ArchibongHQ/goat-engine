@@ -116,13 +116,22 @@ def _default_builder(events, board_date, run_dir):
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.
     oracle_xg_plumbing.write_teams_file(events, run_dir)
+    # Football-data first in Oracle order: fetch stale catch-up, features join.
+    if os.environ.get("ORACLE_FOOTBALL_DATA") != "0":
+        fd_results, fd_payload = oracle_xg_plumbing.run_football_data(events, run_dir, board_date)
+        fd_counts = oracle_xg_plumbing.apply_football_data(events, fd_payload)
+        _write_json_atomic(os.path.join(run_dir, "football_data_chain.json"),
+                           {"results": fd_results, "counts": fd_counts,
+                            "matched": fd_payload.get("matched"),
+                            "refusals": fd_payload.get("refusals")})
     chain_results = None
     if os.environ.get("ORACLE_XG_CHAIN") != "0":
         chain_results = oracle_xg_plumbing.run_oracle_chain(
             run_dir, board_date=board_date)
         _write_json_atomic(os.path.join(run_dir, "oracle_xg_chain.json"),
                            chain_results)
-    table = oracle_xg_plumbing.load_table(run_dir) if chain_results else {}
+    final_ok = bool(chain_results) and chain_results[-1].get("returncode") == 0
+    table = oracle_xg_plumbing.load_table(run_dir) if final_ok else {}
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
     if table:
         pass
@@ -131,12 +140,7 @@ def _default_builder(events, board_date, run_dir):
             events)
     pack = google_ai_mode.build_cloud_query_pack(
         events, board_date, run_dir, structured_xg=table or None)
-    # Bundle xG bypassed only when Oracle table actually covers.
-    if counts.get("fixtures_both_sides"):
-        for tier in pack.get("tiers") or []:
-            if tier.get("tier") == "xg_all_fixtures":
-                tier["entries"] = []
-                tier["queries"] = 0
+    # Residual bundle entries retained for uncovered teams.
     return pack
 
 

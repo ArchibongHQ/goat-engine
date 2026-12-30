@@ -307,6 +307,8 @@ def stage_chain(run_dir, files_dir=None):
             )
         sources[name] = src
 
+    if not os.path.isfile(os.path.join(files_dir, "oracle_xg", "HASH_MANIFEST.json")):
+        raise FileNotFoundError("oracle_xg tree missing from files dir %s" % files_dir)
     oracle_src = os.path.join(files_dir, "oracle_imported")
     if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
         raise FileNotFoundError(
@@ -436,6 +438,21 @@ def check_chain(run_dir, files_dir=None):
                     problems.append(
                         "oracle_imported/%s: stale copy in run folder"
                         % relative)
+    xg_src = os.path.join(files_dir, "oracle_xg")
+    xg_dst = os.path.join(os.path.abspath(run_dir), "oracle_xg")
+    if not os.path.isfile(os.path.join(xg_src, "HASH_MANIFEST.json")):
+        problems.append("oracle_xg: missing from files dir %s" % files_dir)
+    else:
+        for dirpath, _d, filenames in os.walk(xg_src):
+            for filename in filenames:
+                if filename.endswith(".pyc"): continue
+                src = os.path.join(dirpath, filename)
+                rel = os.path.relpath(src, xg_src)
+                dst = os.path.join(xg_dst, rel)
+                if not os.path.isfile(dst):
+                    problems.append("oracle_xg/%s: missing from run folder" % rel)
+                elif _sha256(dst) != _sha256(src):
+                    problems.append("oracle_xg/%s: stale copy in run folder" % rel)
     return (not problems, problems)
 
 

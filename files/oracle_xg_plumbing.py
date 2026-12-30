@@ -63,7 +63,8 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None):
         if Path(cmd[1]).name == "fetch_xg_fallback.py":
             # Cap 25 AFTER residual filter, Oracle order: missing first.
             table = load_table(run_dir)
-            covered = {_key(k) for k in table} | {_key(_norm(k) or "") for k in table}
+            valid = [k for k, v in table.items() if isinstance(v, dict) and isinstance(v.get("xgf"), (int, float)) and isinstance(v.get("xga"), (int, float)) and 0.05 <= v["xgf"] <= 3.75 and 0.05 <= v["xga"] <= 3.75]
+            covered = {_key(k) for k in valid} | {_key(_norm(k) or "") for k in valid}
             all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
             residual = [x for x in all_teams if _key(x) not in covered and _key(_norm(x) or "") not in covered]
             capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
@@ -82,7 +83,8 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None):
 def load_table(run_dir):
     p = Path(run_dir) / ".tmp" / "xg" / "team_xg_table.json"
     if not p.exists(): return {}
-    d = json.loads(p.read_text(encoding="utf-8"))
+    try: d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception: return {}
     return d if isinstance(d, dict) else {}
 def apply_table(events, table):
     """Read team_xg_table into event xg bucket, src preserved."""
@@ -98,7 +100,7 @@ def apply_table(events, table):
         for side in ("home", "away"):
             row = by_key.get(_key(ev.get(side))) or by_key.get(_key(_norm(ev.get(side)) or "")) or {}
             xgf, xga = row.get("xgf"), row.get("xga")
-            if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0 < xgf < 10 and 0 < xga < 10):
+            if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75):
                 src = row.get("src") or "unknown"
                 pair[side] = {"xgf": float(xgf), "xga": float(xga),
                               "n": row.get("n"), "src": src,
@@ -118,3 +120,75 @@ def apply_table(events, table):
 def hash_manifest():
     return {str(p.relative_to(TOOLS)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(TOOLS.rglob("*.py"))}
+
+# Football-data verbatim adoption, Peter ruling 30 Dec 2026 commercial risk his.
+# Plumbing only: stale catch-up decision mirrors Oracle footballDataFresh.ts
+# (20h max age, 3h incomplete retry), slate in, features out, fd source kept.
+def fd_needs_fetch(stamp, now_ms):
+    try:
+        from datetime import datetime
+        at = datetime.fromisoformat(str((stamp or {}).get("at")).replace("Z", "+00:00")).timestamp() * 1000
+    except Exception:
+        return True
+    age_h = (now_ms - at) / 3600000
+    if age_h < 0: return True
+    if (stamp or {}).get("complete") is False and age_h >= 3: return True
+    return age_h >= 20
+
+def run_football_data(events, run_dir, board_date, runner=subprocess.run):
+    """Seed database, stale catch-up fetch, features join. Fail-open named."""
+    import shutil, time
+    run_dir = Path(run_dir); root = run_dir / ".tmp"
+    fd = root / "football_data_uk"; fd.mkdir(parents=True, exist_ok=True)
+    for n in ("matches.jsonl.gz", "manifest.json", "last_run.json"):
+        src = TOOLS / "football_data_uk" / n
+        if src.exists() and not (fd / n).exists(): shutil.copyfile(src, fd / n)
+    stamp = {}
+    try: stamp = json.loads((fd / "last_run.json").read_text())
+    except Exception: pass
+    results = []
+    if fd_needs_fetch(stamp, time.time() * 1000):
+        try:
+            r = runner([sys.executable, str(TOOLS / "fetch_football_data_uk.py"),
+                        "--data-root", str(root), "--budget-s", "540"],
+                       cwd=str(run_dir), capture_output=True, text=True, timeout=600)
+            results.append({"cmd": "fetch_football_data_uk.py", "returncode": r.returncode})
+        except Exception as exc:
+            results.append({"cmd": "fetch_football_data_uk.py", "error": type(exc).__name__})
+    slate = root / "football_data_slate.json"
+    slate_events=[dict(e, leagueId=e.get("leagueId") or e.get("tournament_id")) for e in events]
+    slate.write_text(json.dumps({"events": slate_events}), encoding="utf-8")
+    out = fd / f"features_{board_date}.json"
+    try:
+        r = runner([sys.executable, str(TOOLS / "football_data_features.py"),
+                    "--data-root", str(root), "--slate", str(slate),
+                    "--as-of", str(board_date), "--out", str(out)],
+                   cwd=str(run_dir), env=dict(os.environ, PYTHONPATH=str(TOOLS)),
+                   capture_output=True, text=True, timeout=300)
+        results.append({"cmd": "football_data_features.py", "returncode": r.returncode,
+                        "stdout_tail": (r.stdout or "")[-300:]})
+    except Exception as exc:
+        results.append({"cmd": "football_data_features.py", "error": type(exc).__name__})
+    payload = {}
+    try: payload = json.loads(out.read_text())
+    except Exception: pass
+    return results, payload
+
+def apply_football_data(events, payload):
+    """Merge fd blocks into events, source football-data preserved."""
+    feats = (payload or {}).get("features") or {}
+    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {}}
+    for ev in events or []:
+        block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
+        if not isinstance(block, dict): continue
+        ev["oracle_football_data"] = block
+        ev.setdefault("statscoverage", {})["football_data"] = True
+        counts["matched"] += 1; counts["by_src"]["football-data"] = counts["by_src"].get("football-data", 0) + 1
+        for side in ("home", "away"):
+            fd_side = block.get("fd_" + side) or {}
+            xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
+            pair = ev.setdefault("xg", {})
+            if side not in pair and isinstance(xgf, (int, float)) and isinstance(xga, (int, float)):
+                pair[side] = {"xgf": float(xgf), "xga": float(xga), "src": "football-data",
+                              "confidence": "measured", "elo": fd_side.get("elo")}
+    return counts
