@@ -113,3 +113,164 @@ test('frozen entitlement serves no tier through payments', async () => {
   payments.premiumBenefits.freeze({ userId: 'u1', days: 2 });
   assert.equal(payments.entitlementFor('u1'), null);
 });
+
+test('HTTP freeze and merch routes use verified session and admin role only', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 9_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, { token, body = {} } = {}) => {
+    const res = await fetch(base + path, { method: 'POST',
+      headers: { 'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const reg = server.goat.auth.register({ email: 'premium@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    server.goat.db.data.entitlements.push({ userId: reg.user.id, tier: 'odogwu',
+      reference: 'local-premium', grantedAt: now, expiresAt: now + 30 * DAY,
+      source: 'webhook' });
+    server.goat.db.save();
+
+    assert.equal((await call('/api/premium/freeze', { body: { days: 2 } })).status, 401);
+    assert.equal((await call('/api/premium/merch/claim', { body: { size: 'L' } })).status, 401);
+    const claimedIdentity = await call('/api/premium/merch/claim', { token: reg.token,
+      body: { size: 'L', userId: 'someone-else', tier: 'odogwu' } });
+    assert.equal(claimedIdentity.status, 422);
+    assert.equal(claimedIdentity.body.error, 'unknown_fields');
+    assert.equal(server.goat.db.data.premiumBenefits.length, 0);
+
+    const claim = await call('/api/premium/merch/claim', { token: reg.token, body: { size: 'L' } });
+    assert.equal(claim.status, 201);
+    assert.equal(claim.body.merch.status, 'pending_fulfilment');
+
+    const selfFulfil = await call('/api/admin/premium/merch/fulfil', { token: reg.token,
+      body: { userId: reg.user.id, trackingRef: 'trk-self', role: 'admin' } });
+    assert.equal(selfFulfil.status, 403);
+    assert.equal(server.goat.db.data.premiumBenefits[0].merch.status, 'pending_fulfilment');
+
+    const admin = server.goat.auth.provisionClerk(
+      { id: 'clerk-admin', roles: ['admin'] },
+      { ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    const fulfilled = await call('/api/admin/premium/merch/fulfil', { token: admin.token,
+      body: { userId: reg.user.id, trackingRef: 'trk-1' } });
+    assert.equal(fulfilled.status, 200);
+    assert.equal(fulfilled.body.merch.status, 'fulfilled');
+    assert.equal((await call('/api/admin/premium/merch/fulfil', { token: admin.token,
+      body: { userId: reg.user.id, trackingRef: 'trk-2' } })).status, 409);
+
+    const frozen = await call('/api/premium/freeze', { token: reg.token, body: { days: 2 } });
+    assert.equal(frozen.status, 200);
+    assert.equal(frozen.body.expiresAt, now + 32 * DAY);
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id), null);
+    const frozenAgain = await call('/api/premium/freeze', { token: reg.token, body: { days: 1 } });
+    assert.equal(frozenAgain.status, 409);
+    assert.equal(frozenAgain.body.reason, 'already_frozen');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('HTTP premium routes fail closed when billing store is the entitlement source', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 10_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, token, body) => {
+    const res = await fetch(base + path, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const reg = server.goat.auth.register({ email: 'billing-premium@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    const payload = { action: 'admin.grant', userId: reg.user.id,
+      tier: 'odogwu', days: 30, actor: 'test-admin' };
+    const card = server.goat.billing.issueConfirmCard(payload);
+    const granted = server.goat.billing.adminGrant({ userId: reg.user.id,
+      tier: 'odogwu', days: 30, actor: 'test-admin', confirmToken: card.token });
+    assert.equal(granted.ok, true);
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id).tier, 'odogwu');
+
+    for (const [path, body] of [
+      ['/api/premium/freeze', { days: 2 }],
+      ['/api/premium/merch/claim', { size: 'M' }],
+    ]) {
+      const r = await call(path, reg.token, body);
+      assert.equal(r.status, 409, path);
+      assert.equal(r.body.reason, 'premium_entitlement_source_unavailable', path);
+    }
+    assert.equal(server.goat.db.data.premiumBenefits.length, 0);
+    assert.equal(server.goat.billing.entitlementFor(reg.user.id).expiresAt, now + 30 * DAY);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('HTTP premium routes refuse non-premium and invalid input without mutation', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 11_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, token, body) => {
+    const res = await fetch(base + path, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const reg = server.goat.auth.register({ email: 'pro@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    server.goat.db.data.entitlements.push({ userId: reg.user.id, tier: 'obong-owo',
+      reference: 'local-pro', grantedAt: now, expiresAt: now + 30 * DAY, source: 'webhook' });
+    assert.equal((await call('/api/premium/freeze', reg.token, { days: 1 })).status, 403);
+    assert.equal((await call('/api/premium/merch/claim', reg.token, { size: 'L' })).status, 403);
+    assert.equal((await call('/api/premium/freeze', reg.token, { days: '2' })).status, 422);
+    assert.equal(server.goat.db.data.entitlements[0].expiresAt, now + 30 * DAY);
+    assert.equal(server.goat.db.data.premiumBenefits.length, 0);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('freeze cannot un-shadow a weaker billing entitlement', async () => {
+  const { createApp } = await import('../server.mjs');
+  const { LEGAL_VERSION } = await import('../local-services.mjs');
+  const now = 12_000_000;
+  const server = createApp({ now: () => new Date(now), env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const reg = server.goat.auth.register({ email: 'double-source@example.com',
+      password: 'password123', ageDeclared18: true, legalVersion: LEGAL_VERSION });
+    server.goat.db.data.entitlements.push({ userId: reg.user.id, tier: 'odogwu',
+      reference: 'local-later', grantedAt: now, expiresAt: now + 30 * DAY,
+      source: 'webhook' });
+    const payload = { action: 'admin.grant', userId: reg.user.id,
+      tier: 'odogwu', days: 7, actor: 'test-admin' };
+    const card = server.goat.billing.issueConfirmCard(payload);
+    assert.equal(server.goat.billing.adminGrant({ userId: reg.user.id,
+      tier: 'odogwu', days: 7, actor: 'test-admin',
+      confirmToken: card.token }).ok, true);
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id).reference, 'local-later');
+
+    const res = await fetch(base + '/api/premium/freeze', { method: 'POST',
+      headers: { 'content-type': 'application/json',
+        authorization: `Bearer ${reg.token}` },
+      body: JSON.stringify({ days: 14 }) });
+    assert.equal(res.status, 200);
+    assert.equal(server.goat.billing.entitlementFor(reg.user.id).tier, 'odogwu');
+    assert.equal(server.goat.payments.entitlementFor(reg.user.id), null);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
