@@ -1624,6 +1624,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
         if (!flagOn('loyalty', { id: a.userId })) return flagOffReply(res, 'loyalty');
+        if (a.body.action === 'referral') return json(res, 422, { error: 'referral_points_system_granted' });
         try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
