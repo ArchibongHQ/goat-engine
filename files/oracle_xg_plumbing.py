@@ -772,8 +772,11 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
 
     A fresh folder has no raw CSV seed, so stale catch-up runs the
     fetch anyway and snapshot restores the seeded matches file if
-    the rebuild shrinks or fails. A features payload whose as_of
-    is not the board date is discarded by name.
+    the rebuild shrinks or fails. The snapshot identity recorded
+    at creation is verified before restore, so a symlink or
+    hardlink swapped in during fetch is refused by name. A
+    features payload whose as_of is not the board date is
+    discarded by name.
     """
     import shutil, time
     if not _valid_board_date(board_date):
@@ -816,6 +819,14 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
             before = _fd_match_count(matches) if matches.exists() else -1
             _sfd, _snap = tempfile.mkstemp(dir=str(fd), prefix=".matches_snapshot.")
             snapshot = Path(_snap)
+            # Record the snapshot file identity from the exclusive
+            # descriptor. Restore later requires the same device
+            # and inode with a single link, so a symlink or
+            # hardlink swapped in during fetch, or an extra
+            # hardlink to the snapshot itself, is never read back
+            # as the snapshot.
+            _snap_stat = os.fstat(_sfd)
+            _snap_id = (_snap_stat.st_dev, _snap_stat.st_ino)
             had_snapshot = matches.exists() and not matches.is_symlink()
             if had_snapshot:
                 with os.fdopen(_sfd, "wb") as _out, open(matches, "rb") as _in:
@@ -838,7 +849,25 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                                 "error": type(exc).__name__,
                                 "matches_before": before})
             after = _fd_match_count(matches) if matches.exists() else -1
-            if had_snapshot and (fetch_rc != 0 or after < before) and not matches.is_symlink() and not snapshot.is_symlink():
+            _needs_restore = had_snapshot and (fetch_rc != 0
+                                               or after < before)
+            _snapshot_intact = False
+            if _needs_restore:
+                try:
+                    _st = os.lstat(snapshot)
+                    _snapshot_intact = (
+                        (_st.st_dev, _st.st_ino) == _snap_id
+                        and _st.st_nlink == 1
+                        and not snapshot.is_symlink())
+                except OSError:
+                    _snapshot_intact = False
+            if _needs_restore and not _snapshot_intact:
+                results.append({
+                    "cmd": "fetch_football_data_uk.py",
+                    "error": "football_data_snapshot_link_refused",
+                    "matches_before": before, "matches_after": after,
+                    "restored": False})
+            if _needs_restore and _snapshot_intact and not matches.is_symlink():
                 _fd, _restore_tmp = tempfile.mkstemp(dir=str(fd), prefix=".matches_restore.")
                 try:
                     with os.fdopen(_fd, "wb") as _out, open(snapshot, "rb") as _in:
@@ -853,7 +882,9 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                     "error": "restored_shrinking_football_data_matches",
                     "matches_before": before, "matches_after": after,
                     "restored": True})
-            if snapshot.exists():
+            # lexists, not exists: a broken symlink swapped in for
+            # the snapshot is still removed, never left behind.
+            if os.path.lexists(snapshot):
                 snapshot.unlink()
         slate = root / "football_data_slate.json"
         slate_events = [dict(e, leagueId=e.get("leagueId")

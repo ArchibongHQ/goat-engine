@@ -682,5 +682,224 @@ class ReviewBlockTests(unittest.TestCase):
             else: os.environ[o.AI_MODE_OWNER_ENV] = old
 
 
+class FootballDataTempLinkTests(unittest.TestCase):
+    """Regression tests for football-data temp-file link attacks.
+
+    Seed, snapshot and restore copies must use exclusive mkstemp
+    files written through the open descriptor, never a predictable
+    temp name. A symlink or hardlink planted at an old predictable
+    name must therefore be ignored: the file it points at is never
+    truncated or written through, and the real data still lands.
+    The snapshot also lives across the fetch subprocess, so a link
+    swapped in for the snapshot during fetch must be refused at
+    restore time instead of being read back as the snapshot.
+    """
+
+    board_date = "2026-12-30"
+
+    def _write_matches(self, fd, rows):
+        import gzip
+        with gzip.open(fd / "matches.jsonl.gz", "wt",
+                       encoding="utf-8") as fh:
+            for i in range(rows):
+                fh.write(json.dumps({"i": i}) + "\n")
+
+    def _read_matches(self, fd):
+        import gzip
+        with gzip.open(fd / "matches.jsonl.gz", "rt",
+                       encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def _setup_fd(self, tmp, rows=3):
+        fd = pathlib.Path(tmp) / ".tmp" / "football_data_uk"
+        fd.mkdir(parents=True)
+        self._write_matches(fd, rows)
+        (fd / "manifest.json").write_text("{}")
+        (fd / "team_map.json").write_text("{}")
+        # An old stamp forces the stale catch-up fetch path.
+        (fd / "last_run.json").write_text(json.dumps(
+            {"at": "2020-01-01T00:00:00Z", "complete": True}))
+        return fd, (fd / "matches.jsonl.gz").read_bytes()
+
+    def _runner(self, fd, shrink=False, on_fetch=None):
+        def runner(cmd, **kwargs):
+            name = pathlib.Path(cmd[1]).name
+            if name == "fetch_football_data_uk.py":
+                if on_fetch is not None:
+                    on_fetch()
+                if shrink:
+                    self._write_matches(fd, 1)
+                return FakeProc(0)
+            out = pathlib.Path(cmd[cmd.index("--out") + 1])
+            out.write_text(json.dumps(
+                {"as_of": self.board_date, "matched": 0, "features": {}}))
+            return FakeProc(0)
+        return runner
+
+    def _plant_link(self, kind, victim, link):
+        if kind == "symlink":
+            try:
+                os.symlink(victim, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks not supported here")
+        else:
+            os.link(victim, link)
+
+    def _assert_link_intact(self, kind, victim, link, victim_bytes):
+        self.assertEqual(pathlib.Path(victim).read_bytes(), victim_bytes)
+        if kind == "symlink":
+            self.assertTrue(os.path.islink(link))
+            self.assertEqual(os.readlink(link), str(victim))
+        else:
+            self.assertEqual(os.stat(link).st_ino,
+                             os.stat(victim).st_ino)
+
+    def test_planted_seed_temp_links_never_written_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd = pathlib.Path(tmp) / ".tmp" / "football_data_uk"
+            fd.mkdir(parents=True)
+            victim = pathlib.Path(tmp) / "victim.txt"
+            victim.write_bytes(b"victim-seed\n")
+            victim2 = pathlib.Path(tmp) / "victim2.txt"
+            victim2.write_bytes(b"victim-seed-hardlink\n")
+            names = ("matches.jsonl.gz", "manifest.json",
+                     "last_run.json", "team_map.json")
+            planted = {}
+            for name in names:
+                link = fd / (name + ".seed.tmp")
+                if name == "manifest.json":
+                    self._plant_link("hardlink", victim2, link)
+                    planted[name] = ("hardlink", victim2, link)
+                else:
+                    self._plant_link("symlink", victim, link)
+                    planted[name] = ("symlink", victim, link)
+            results, payload = o.run_football_data(
+                [{"eventId": "1", "home": "A", "away": "B"}],
+                tmp, self.board_date, runner=self._runner(fd))
+            self.assertEqual(payload.get("as_of"), self.board_date)
+            self.assertFalse(any(
+                r.get("error") == "football_data_symlink_refused"
+                for r in results), results)
+            for name in names:
+                seeded = fd / name
+                self.assertTrue(seeded.is_file(), name)
+                self.assertFalse(seeded.is_symlink(), name)
+                kind, target, link = planted[name]
+                self._assert_link_intact(
+                    kind, target, link,
+                    b"victim-seed-hardlink\n" if kind == "hardlink"
+                    else b"victim-seed\n")
+                leftovers = {p.name for p in fd.glob(name + ".*")}
+                self.assertEqual(leftovers, {name + ".seed.tmp"}, name)
+            self.assertGreater(o._fd_match_count(fd / "matches.jsonl.gz"),
+                               1000)
+
+    def test_planted_restore_temp_link_never_written_through(self):
+        for kind in ("symlink", "hardlink"):
+            with self.subTest(kind=kind), \
+                    tempfile.TemporaryDirectory() as tmp:
+                fd, original = self._setup_fd(tmp)
+                victim = pathlib.Path(tmp) / "victim.txt"
+                victim.write_bytes(b"victim-restore\n")
+                link = fd / ".matches_restore.tmp"
+                self._plant_link(kind, victim, link)
+                results, payload = o.run_football_data(
+                    [{"eventId": "1", "home": "A", "away": "B"}],
+                    tmp, self.board_date,
+                    runner=self._runner(fd, shrink=True))
+                self.assertEqual(payload.get("as_of"), self.board_date)
+                self.assertTrue(any(r.get("restored") for r in results),
+                                results)
+                self.assertEqual((fd / "matches.jsonl.gz").read_bytes(),
+                                 original)
+                self._assert_link_intact(kind, victim, link,
+                                         b"victim-restore\n")
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_restore.*")},
+                    {".matches_restore.tmp"})
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_snapshot.*")},
+                    set())
+
+    def test_planted_snapshot_link_never_written_through(self):
+        for kind in ("symlink", "hardlink"):
+            with self.subTest(kind=kind), \
+                    tempfile.TemporaryDirectory() as tmp:
+                fd, original = self._setup_fd(tmp)
+                victim = pathlib.Path(tmp) / "victim.txt"
+                victim.write_bytes(b"victim-snapshot\n")
+                link = fd / ".matches_snapshot.jsonl.gz"
+                self._plant_link(kind, victim, link)
+                results, payload = o.run_football_data(
+                    [{"eventId": "1", "home": "A", "away": "B"}],
+                    tmp, self.board_date,
+                    runner=self._runner(fd, shrink=True))
+                self.assertEqual(payload.get("as_of"), self.board_date)
+                self.assertTrue(any(r.get("restored") for r in results),
+                                results)
+                self.assertEqual((fd / "matches.jsonl.gz").read_bytes(),
+                                 original)
+                self._assert_link_intact(kind, victim, link,
+                                         b"victim-snapshot\n")
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_snapshot.*")},
+                    {".matches_snapshot.jsonl.gz"})
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_restore.*")},
+                    set())
+
+    def test_snapshot_link_swapped_during_fetch_refused(self):
+        # The fetch step runs as a subprocess with the data folder
+        # reachable, so it can find the snapshot temp and swap a
+        # link in for it. Restore must refuse that link (symlink
+        # or hardlink) rather than read the victim back as the
+        # snapshot, and the victim must stay untouched.
+        for kind in ("symlink", "hardlink", "broken_symlink"):
+            with self.subTest(kind=kind), \
+                    tempfile.TemporaryDirectory() as tmp:
+                fd, _original = self._setup_fd(tmp)
+                victim = pathlib.Path(tmp) / "victim.txt"
+                if kind != "broken_symlink":
+                    victim.write_bytes(b"victim-swapped-snapshot\n")
+                seen = {}
+
+                def swap_snapshot():
+                    candidates = sorted(fd.glob(".matches_snapshot.*"))
+                    seen["candidates"] = [p.name for p in candidates]
+                    if len(candidates) == 1:
+                        candidates[0].unlink()
+                        self._plant_link(
+                            "symlink" if kind == "broken_symlink" else kind,
+                            victim, candidates[0])
+
+                results, payload = o.run_football_data(
+                    [{"eventId": "1", "home": "A", "away": "B"}],
+                    tmp, self.board_date,
+                    runner=self._runner(fd, shrink=True,
+                                        on_fetch=swap_snapshot))
+                self.assertEqual(len(seen.get("candidates", [])), 1, seen)
+                self.assertEqual(payload.get("as_of"), self.board_date)
+                self.assertFalse(any(r.get("restored") for r in results),
+                                 results)
+                self.assertTrue(any(
+                    r.get("error")
+                    == "football_data_snapshot_link_refused"
+                    for r in results), results)
+                # The shrunk fetch result stands; the victim bytes
+                # were never adopted as the restored matches file.
+                self.assertEqual(self._read_matches(fd), [{"i": 0}])
+                if kind == "broken_symlink":
+                    self.assertFalse(victim.exists())
+                else:
+                    self.assertEqual(victim.read_bytes(),
+                                     b"victim-swapped-snapshot\n")
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_snapshot.*")},
+                    set())
+                self.assertEqual(
+                    {p.name for p in fd.glob(".matches_restore.*")},
+                    set())
+
+
 if __name__ == "__main__":
     unittest.main()

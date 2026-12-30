@@ -374,5 +374,140 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertTrue(ok, problems)
 
 
+class BytecodeStagingTests(unittest.TestCase):
+    """Regression tests for the staging bytecode rule.
+
+    A ``__pycache__`` entry is accepted only when it is the cached
+    bytecode of a module the tree actually stages, in the matching
+    folder: ``mod.cpython-312.pyc`` beside ``mod.py``, and the same
+    under ``lib/``. Bytecode for a module that is not staged, or
+    staged in a different folder, is an unexpected extra file and
+    is refused. A symlinked cache entry is refused even when its
+    name is valid, so a link can never stand in for staged code.
+    Both staged trees (oracle_xg and oracle_imported) follow the
+    same rule in stage_chain and check_chain.
+    """
+
+    TREES = ("oracle_xg", "oracle_imported")
+
+    def _src_with_modules(self, tmp):
+        src = TestStageRunChainD70._fake_files_dir(self, tmp)
+        for tree in self.TREES:
+            root = os.path.join(src, tree)
+            with open(os.path.join(root, "mod.py"), "w") as fh:
+                fh.write("VALUE = 1\n")
+            os.makedirs(os.path.join(root, "lib"))
+            with open(os.path.join(root, "lib", "nested.py"), "w") as fh:
+                fh.write("VALUE = 2\n")
+        return src
+
+    def _pyc_name(self, stem):
+        tag = sys.implementation.cache_tag or "cpython-312"
+        return "%s.%s.pyc" % (stem, tag)
+
+    def _pyc_path(self, run_dir, tree, parent, stem):
+        parts = [run_dir, tree]
+        if parent:
+            parts.append(parent)
+        parts.extend(["__pycache__", self._pyc_name(stem)])
+        return os.path.join(*parts)
+
+    def _write_pyc(self, path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"cached-bytecode")
+
+    def test_valid_bytecode_accepted_both_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._src_with_modules(tmp)
+            run_dir = os.path.join(tmp, "run")
+            # Valid cache entries already in the run folder before
+            # staging, at the tree root and nested under lib/.
+            for tree in self.TREES:
+                self._write_pyc(self._pyc_path(run_dir, tree, "", "mod"))
+                self._write_pyc(
+                    self._pyc_path(run_dir, tree, "lib", "nested"))
+            stage_run_chain.stage_chain(run_dir, src)
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok, problems)
+            self.assertEqual(problems, [])
+            # A second stage with the cache still present is a
+            # clean no-op, not an extra-file refusal.
+            stage_run_chain.stage_chain(run_dir, src)
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok, problems)
+
+    def test_evil_pyc_in_pycache_refused_both_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._src_with_modules(tmp)
+            run_dir = os.path.join(tmp, "run")
+            stage_run_chain.stage_chain(run_dir, src)
+            cases = []
+            for tree in self.TREES:
+                # Bytecode for a module the tree does not stage.
+                cases.append((tree, "", "evil"))
+                # Bytecode whose module is staged at the root, not
+                # under lib/, so the folder does not match.
+                cases.append((tree, "lib", "mod"))
+            for tree, parent, stem in cases:
+                with self.subTest(tree=tree, parent=parent, stem=stem):
+                    path = self._pyc_path(run_dir, tree, parent, stem)
+                    self._write_pyc(path)
+                    try:
+                        ok, problems = stage_run_chain.check_chain(
+                            run_dir, src)
+                        self.assertFalse(ok)
+                        self.assertTrue(
+                            any(self._pyc_name(stem) in p
+                                and "unexpected extra" in p
+                                for p in problems),
+                            problems)
+                        with self.assertRaises(ValueError) as caught:
+                            stage_run_chain.stage_chain(run_dir, src)
+                        self.assertIn(self._pyc_name(stem),
+                                      str(caught.exception))
+                    finally:
+                        os.remove(path)
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok, problems)
+
+    def test_symlinked_valid_pyc_refused_both_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._src_with_modules(tmp)
+            run_dir = os.path.join(tmp, "run")
+            stage_run_chain.stage_chain(run_dir, src)
+            victim = os.path.join(tmp, "victim.pyc")
+            with open(victim, "wb") as fh:
+                fh.write(b"victim-bytecode")
+            cases = [(tree, "", "mod") for tree in self.TREES]
+            cases.append(("oracle_xg", "lib", "nested"))
+            for tree, parent, stem in cases:
+                with self.subTest(tree=tree, parent=parent, stem=stem):
+                    path = self._pyc_path(run_dir, tree, parent, stem)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    try:
+                        os.symlink(victim, path)
+                    except (OSError, NotImplementedError):
+                        self.skipTest("symlinks not supported here")
+                    try:
+                        ok, problems = stage_run_chain.check_chain(
+                            run_dir, src)
+                        self.assertFalse(ok)
+                        self.assertTrue(
+                            any(self._pyc_name(stem) in p
+                                and "symlink refused" in p
+                                for p in problems),
+                            problems)
+                        with self.assertRaises(ValueError) as caught:
+                            stage_run_chain.stage_chain(run_dir, src)
+                        self.assertIn("symlink", str(caught.exception))
+                    finally:
+                        os.remove(path)
+            with open(victim, "rb") as fh:
+                self.assertEqual(fh.read(), b"victim-bytecode")
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok, problems)
+
+
 if __name__ == "__main__":
     unittest.main()
