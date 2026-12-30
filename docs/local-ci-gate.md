@@ -36,10 +36,13 @@ workflow is manual-only and is not the nightly of record.
 
 ## Burn cuts
 
-- Only ci.yml triggers on pull requests, as four exact-suite
-  shards on standard Linux runners. No push or schedule triggers
-  remain, and no self-hosted runner is ever attached while the
-  repository is public.
+- ci.yml is the one canonical exact-suite route on pull requests,
+  as four Python shards plus the Node suite once on standard Linux
+  runners. The cheap gates in ci-gates.yml also run on every pull
+  request, and the PGlite proof runs on labelled pull requests
+  touching its paths. No push or schedule triggers remain, and no
+  self-hosted runner is ever attached while the repository is
+  public.
 - Cancel-in-progress concurrency stays on, so one push cannot
   queue duplicate full suites on the same ref.
 - Local proof files and logs are git-ignored. They are evidence in
@@ -51,12 +54,13 @@ While the repository is temporarily public, hosted runners are
 available again and ci.yml runs the canonical exact suite on every
 pull request: the Python regression suite in four hosted shards
 and the Node app suite once, all checked out at the exact pull
-request head commit,
-followed by one aggregate job named canonical-gate that passes only
-when both suites pass. The cheap gates in ci-gates.yml keep running
-on every pull request as before. Merge on canonical-gate plus the
-cheap gates green at the exact head; a new commit needs a new run,
-and a newer push cancels the older run for the same branch.
+request head commit, followed by one aggregate job named
+canonical-gate that passes only when both suites pass. The cheap
+gates in ci-gates.yml keep running on every pull request as
+before, on the pull request merge commit. Merge on canonical-gate
+green at the exact head plus the cheap gates green; a new commit
+needs a new run, and a newer push cancels the older run for the
+same branch.
 
 Do not dispatch qa.yml or app-ci.yml for a head that ci.yml already
 ran during the drain. qa.yml runs the Python suite twice and

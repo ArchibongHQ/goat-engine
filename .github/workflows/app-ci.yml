@@ -1,7 +1,7 @@
 # GOAT AI app CI (P1-07). Code only: GitHub is never a release target.
 name: App CI
-# Manual dispatch, plus merge_group if a merge queue is ever enabled
-# in repository settings. No push, pull request or schedule trigger.
+# Manual dispatch only. No push, pull request, merge queue or
+# schedule trigger, so ci.yml stays the one canonical hosted route.
 # The canonical Node suite runs on pull requests inside ci.yml
 # during the temporary public window, with these same steps; do not
 # dispatch this workflow for a head ci.yml already ran. This file
@@ -9,7 +9,6 @@ name: App CI
 # the local gate (docs/local-ci-gate.md) is the merge road again.
 on:
   workflow_dispatch:
-  merge_group:
 concurrency:
   group: app-ci-${{ github.ref }}
   cancel-in-progress: true

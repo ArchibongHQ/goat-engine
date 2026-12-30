@@ -70,6 +70,13 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn(
             "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
             text)
+        self.assertEqual(
+            text.count(
+                "ref: ${{ github.event.pull_request.head.sha "
+                "|| github.sha }}"),
+            2,
+            "both suite jobs must check out the exact head",
+        )
 
     def test_ci_is_the_one_canonical_python_and_node_route(self):
         text = CI_YML.read_text(encoding="utf-8")
@@ -83,8 +90,33 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn(
             "github.event.pull_request.head.repo.full_name == "
             "github.repository", text)
+        self.assertEqual(
+            text.count(
+                "github.event.pull_request.head.repo.full_name == "
+                "github.repository"),
+            2,
+            "both expensive jobs must carry the fork guard",
+        )
+        self.assertIn("if: ${{ always() && !cancelled() }}", text)
+        for step in (
+            "node scripts/scan-fixture-codes.mjs",
+            "npm test",
+            "npm test && npm run scan",
+            "npm run check:openapi",
+            "npm run scan:bundle",
+            "npm run test:liveproof",
+            "npm run lint",
+            "npm run typecheck",
+            "npm audit --audit-level=high",
+        ):
+            self.assertIn(step, text)
         self.assertIn("permissions:\n  contents: read", text)
         self.assertNotIn("secrets.", text)
+        root = CI_YML.parent
+        for manual in ("app-ci.yml", "qa.yml"):
+            manual_text = (root / manual).read_text(encoding="utf-8")
+            self.assertNotIn("merge_group:", manual_text)
+            self.assertNotIn("pull_request:", manual_text)
 
     def test_ci_triggers_on_pull_requests_without_selection(self):
         text = CI_YML.read_text(encoding="utf-8")
