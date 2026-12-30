@@ -1893,7 +1893,14 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
         ms_txt = f" MSport comparison 1X2 {m1.get('Home')}/{m1.get('Draw')}/{m1.get('Away')} (retrieved {ms.get('retrieved_at','')})."
     fd_txt = ""
     if M["covered"]:
-        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {M['fd']['base_rates'].get('over_2_5_pct',0)*100:.0f}%."
+        # A covered division can still carry a missing Over 2.5 base
+        # rate (None, seen 30 Dec 2026). Name the gap in the rationale
+        # instead of crashing the whole batch or inventing a rate.
+        _over25 = (M['fd'].get('base_rates') or {}).get('over_2_5_pct')
+        _over25_txt = ("%.0f%%" % (_over25 * 100)
+                       if isinstance(_over25, (int, float))
+                       else "Not publicly available")
+        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {_over25_txt}."
     else:
         fd_txt = " football-data.co.uk: not covered for this fixture."
     w_txt = ""
