@@ -608,6 +608,101 @@ def ensure_lb_fields(leg, odds=None):
     return leg
 
 
+def stamp_lb_proof(leg):
+    """Stamp the atomic lower bound proof on one exact leg.
+
+    Producer proof stamp, 30 Dec 2026: Oracle chosen and engine
+    legs reached the arbiter record with no lb_ev, so every
+    Best 40 category emptied as lb_proof_missing. This is the
+    one producer stamp. It reads only this leg: its identity,
+    its probability (c_hat or confidence where the leg carries
+    no probability field), its odds, its fair implied chance
+    and its recorded push snapshot. Another leg number is
+    never borrowed, and point EV is never relabelled.
+
+    A complete recorded triple, one value in both spellings
+    with basis and push snapshot together, is kept as
+    recorded. Anything partial or inconsistent is recomputed
+    by compute_lb, the one lower bound definition, and both
+    spellings, lb_ev and lower_bound_ev, travel with lb_basis
+    and the push snapshot as one atomic stamp. Missing
+    identity, probability or odds fails closed: the whole
+    triple clears to None together, never a partial proof,
+    and lb_proof_fault names the missing input. Returns the
+    fault text, or None when the leg carries proof.
+    """
+    if not isinstance(leg, dict):
+        return "lb_proof_missing: leg record missing"
+    market = leg.get("market") or leg.get("market_name")
+    outcome = leg.get("outcome") or leg.get("selection_desc")
+    identity = "%s %s %s" % (
+        market, leg.get("specifier") or "", outcome)
+
+    def fail(reason):
+        fault = "lb_proof_missing: %s for exact leg %s" % (
+            reason, identity.strip())
+        for key in ("lb_ev", "lower_bound_ev", "lb_basis",
+                    "p_push", "p_push_pct", "lb_chance", "lb_sd",
+                    "lb_shrink_weight", "lb_rank_score"):
+            leg[key] = None
+        leg["lb_proof_fault"] = fault
+        return fault
+
+    if not (isinstance(market, str) and market.strip()
+            and isinstance(outcome, str) and outcome.strip()):
+        return fail("identity missing")
+    price = _num(leg.get("odds"))
+    if price is None or price <= 1.0:
+        return fail("odds missing or not above 1.0")
+    if leg.get("probability") is not None:
+        chance = _num(leg.get("probability"))
+        if chance is None or not 0.0 < chance <= 1.0:
+            return fail("probability missing or outside 0 to 1")
+    else:
+        chance = _pct(leg.get("c_hat"))
+        if chance is None:
+            chance = _pct(leg.get("confidence"))
+        if chance is None or not 0.0 < chance <= 1.0:
+            return fail("probability missing")
+    push = _push_frac(leg)
+    recorded = [_num(leg.get("lb_ev")),
+                _num(leg.get("lower_bound_ev"))]
+    recorded = [value for value in recorded if value is not None]
+    basis = leg.get("lb_basis")
+    if recorded and len(set(recorded)) == 1 \
+            and -1.0 <= recorded[0] <= price \
+            and isinstance(basis, str) and basis.strip() \
+            and push is not None and 0.0 <= push <= 1.0:
+        value = float(recorded[0])
+        leg["lb_ev"] = value
+        leg["lower_bound_ev"] = value
+        leg["lb_basis"] = basis.strip()
+        leg["p_push"] = float(push)
+        leg["p_push_pct"] = round(float(push) * 100.0, 4)
+        leg.pop("lb_proof_fault", None)
+        return None
+    probe = {"market": market, "c_hat": chance, "odds": price,
+             "p_push": push if push is not None else 0.0}
+    if _num(leg.get("implied_prob")) is not None:
+        probe["implied_prob"] = leg["implied_prob"]
+    if leg.get("xg_bucket") in XG_SD_MULT:
+        probe["xg_bucket"] = leg["xg_bucket"]
+    scored = compute_lb(probe)
+    if not scored:
+        return fail("probability or odds unpriceable")
+    snapshot = float(push) if push is not None else 0.0
+    leg["lb_ev"] = float(scored["lb_ev"])
+    leg["lower_bound_ev"] = float(scored["lb_ev"])
+    leg["lb_basis"] = scored["lb_basis"]
+    leg["p_push"] = snapshot
+    leg["p_push_pct"] = round(snapshot * 100.0, 4)
+    for key in ("lb_chance", "lb_sd", "lb_shrink_weight",
+                "lb_rank_score"):
+        leg[key] = scored[key]
+    leg.pop("lb_proof_fault", None)
+    return None
+
+
 def evidence_verdict_of(leg, verdict=None):
     # B3 closeout 18 Dec 2026: read every label location, direct
     # stamp, engine_selfcheck and goal_verifier, on leg and

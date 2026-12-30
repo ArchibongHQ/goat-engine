@@ -80,6 +80,7 @@ import board_generation
 import arbiter_judge
 import arbiter_live
 import claimed_probability
+import leg_parity
 import arbiter_producers
 from market_register import is_simulated_fixture
 
@@ -1396,14 +1397,20 @@ def _enrich_card(card, row, event, pick, now_ts):
                     and value == value
                     and abs(float(value)) != float("inf"))
         if pivoted or not same_leg:
-            core["lower_bound_ev"] = None
-            core["lb_basis"] = None
-            core["p_push"] = None
+            # The whole atomic triple clears together. The
+            # Arbiter live stamp recomputes it from the exact
+            # card leg probability and odds, never this row.
+            for _key in ("lower_bound_ev", "lb_ev", "lb_basis",
+                         "p_push", "p_push_pct", "lb_chance",
+                         "lb_sd", "lb_shrink_weight",
+                         "lb_rank_score"):
+                core[_key] = None
         elif not _num(core.get("lower_bound_ev")) and _num(
                 row.get("lb_ev")):
             basis = row.get("lb_basis")
             push = row.get("p_push")
             core["lower_bound_ev"] = row["lb_ev"]
+            core["lb_ev"] = row["lb_ev"]
             core["lb_basis"] = basis if isinstance(basis, str) else None
             core["p_push"] = push if _num(push) else None
     else:
@@ -2611,6 +2618,26 @@ def refresh_bound_audits(rows, now=None, ruling=None):
     return out, report
 
 
+def _stamp_engine_leg_proof(engine_legs):
+    """Atomic lower bound proof on each persisted engine leg.
+
+    Promotion proof stamp, 30 Dec 2026: a stale or replayed
+    Arbiter record can carry engine legs with no lb_ev, the
+    exact 30 Dec shape, and promotion copying them unchanged
+    emptied Best 40 as lb_proof_missing. Each leg stamps
+    from its own identity, probability and odds only. The
+    other engine leg number is never borrowed, and a leg
+    missing probability or odds fails closed with
+    lb_proof_fault named on that leg.
+    """
+    if isinstance(engine_legs, dict):
+        for name in ("goat", "oracle"):
+            leg = engine_legs.get(name)
+            if isinstance(leg, dict):
+                leg_parity.stamp_lb_proof(leg)
+    return engine_legs
+
+
 def apply_to_verdicts(result, rows, now=None):
     """Apply Arbiter finals to verdict rows as one final record.
 
@@ -2725,6 +2752,13 @@ def apply_to_verdicts(result, rows, now=None):
                 has_final = False
         if has_final:
             final = fixture["final_pick"]
+            # Promotion stamps proof before any slip build
+            # reads these verdicts: the signed final and both
+            # engine legs carry the atomic triple from their
+            # own exact leg, even when the record arrived
+            # stale with no lb_ev, as on 30 Dec 2026.
+            leg_parity.stamp_lb_proof(final)
+            _stamp_engine_leg_proof(fixture.get("engine_legs"))
             record = fixture["record"]
             chosen_card = (fixture["goat_card"]
                            if final["chosen_engine"] == "goat"
@@ -2894,7 +2928,17 @@ def apply_to_verdicts(result, rows, now=None):
                                       (int, float)) and isinstance(
                             final.get("lower_bound_ev"),
                             (int, float)):
+                        # Same exact leg, so the whole atomic
+                        # triple fills together, both
+                        # spellings with basis and push
+                        # snapshot, never the value alone.
                         new["lb_ev"] = final["lower_bound_ev"]
+                        new["lower_bound_ev"] = \
+                            final["lower_bound_ev"]
+                        new["lb_basis"] = final.get("lb_basis")
+                        new["p_push"] = final.get("p_push")
+                        new["p_push_pct"] = final.get(
+                            "p_push_pct")
                 else:
                     different_leg_ids.add(str(row.get("eventId")))
                     new["market"] = final["market"]
@@ -3109,19 +3153,21 @@ def apply_to_verdicts(result, rows, now=None):
                             100.0 - probability - push_pct, 4)
                     new["p_conditional_win_pct"] = probability
                     # Lower bound proof recomputed by the one
-                    # lower bound definition. The final lower
-                    # bound stamp is the point value fraction
-                    # on Oracle cards, and stamping it as
-                    # lb_ev beside a cleared lb_chance failed
-                    # slip proof on twenty one shipped legs.
+                    # lower bound definition on this row, whose
+                    # probability and odds now name the chosen
+                    # leg. Stamping a value beside a cleared
+                    # lb_chance failed slip proof on twenty
+                    # one shipped legs.
                     try:
-                        import leg_parity
                         scored = leg_parity.compute_lb(new)
                     except Exception:
                         scored = {}
                     for key, value in scored.items():
                         new[key] = value
                     if scored:
+                        # Both spellings, one stamp, with the
+                        # push snapshot already on the row.
+                        new["lower_bound_ev"] = scored["lb_ev"]
                         new["live_rank_score"] = scored.get(
                             "lb_rank_score")
                     new["thin_data"] = bool(final.get("thin_data"))
@@ -3745,6 +3791,33 @@ def repository_slips(result, applied, now, run_dir=None,
     finals = [copy.deepcopy(row) for row in applied
               if isinstance(row.get("arbiter"), dict)
               and row.get("verdict") == "SELECTION"]
+    # Promotion into the slip pool stamps engine legs onto
+    # the verdicts before the slip build, 30 Dec 2026. The
+    # Best 40 pool reads engine legs only from the verdict
+    # Arbiter stamp, so a row reaching here without them
+    # built slips with the pool absent while the Arbiter
+    # record held the legs. Stamp the exact fixture legs
+    # from the result, with atomic lower bound proof from
+    # each leg alone, before the builder runs. A fixture
+    # with no engine legs in the result stamps nothing and
+    # the builder names the absent pool, never a guess.
+    _fixtures_by_id = {
+        str(fixture.get("event_id")): fixture
+        for fixture in (result or {}).get("fixtures") or []
+        if isinstance(fixture, dict)}
+    for row in finals:
+        stamp = row.get("arbiter") or {}
+        if not isinstance(stamp.get("engine_legs"), dict):
+            fixture = _fixtures_by_id.get(
+                str(row.get("eventId") or row.get("event_id")))
+            if fixture is not None and isinstance(
+                    fixture.get("engine_legs"), dict):
+                stamp["engine_legs"] = copy.deepcopy(
+                    fixture["engine_legs"])
+        _stamp_engine_leg_proof(stamp.get("engine_legs"))
+        if isinstance(stamp.get("final_pick"), dict):
+            leg_parity.stamp_lb_proof(stamp["final_pick"])
+        row["arbiter"] = stamp
     try:
         import slip_builder
         cfg = slip_builder.load_config()
