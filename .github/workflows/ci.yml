@@ -10,8 +10,17 @@
 
 name: CI
 
-# Manual only: Actions minutes exhausted, local gate is the merge road.
+# The exact suite, sharded across four standard hosted runners
+# (30 Dec 2026). Every pull request to main, the merge queue and a
+# manual dispatch run all four shards: no documentation path ignore
+# and no draft skip, so nothing is selected away. Standard runners
+# only, never self-hosted, so fork pull requests stay on hosted
+# machines with read-only permissions.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
   workflow_dispatch:
 
 # Cancel a queued/running CI run when a newer push lands on the same
@@ -26,6 +35,12 @@ permissions:
 
 jobs:
   test:
+    strategy:
+      # Every shard reports, even when another shard fails, so one
+      # run shows the whole failure picture.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,7 +52,13 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run regression suite
+      - name: Run regression suite shard ${{ matrix.shard }}/4
+        env:
+          # One balanced shard per runner, two suite workers inside
+          # it, bound to the exact head under test.
+          GOAT_SUITE_SHARD: ${{ matrix.shard }}/4
+          GOAT_SUITE_JOBS: "2"
+          GOAT_EXPECTED_HEAD: ${{ github.sha }}
         run: |
           set +e
           python3 files/tests/run_tests.py > /tmp/suite.log 2>&1
