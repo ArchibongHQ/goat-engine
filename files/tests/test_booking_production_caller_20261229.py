@@ -363,8 +363,10 @@ class ProductionCallerCheckTest(unittest.TestCase):
         closure = manifest["import_closure"]
         self.assertIn("booking_production_caller.py", core)
         self.assertEqual(len(core), 61)
-        self.assertEqual(len(closure), 384)
-        self.assertEqual(len(set(core + closure)), 445)
+        # Test-change-reason: PR 1220 oracle_xg closure recount,
+        # 61 core plus 418 import closure equals 479 unique names.
+        self.assertEqual(len(closure), 418)
+        self.assertEqual(len(set(core + closure)), 479)
         self.assertTrue(any(
             "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))

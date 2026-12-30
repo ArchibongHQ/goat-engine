@@ -1681,8 +1681,10 @@ class ManifestWiringTest(unittest.TestCase):
         joined = " ".join(manifest["notes"])
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 384)
-        self.assertEqual(len(names), 445)
+        # Test-change-reason: PR 1220 oracle_xg closure recount,
+        # 61 core plus 418 import closure equals 479 unique names.
+        self.assertEqual(len(manifest["import_closure"]), 418)
+        self.assertEqual(len(names), 479)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 
