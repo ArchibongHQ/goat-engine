@@ -141,7 +141,7 @@ def missing_modules() -> dict:
     syntax_errors = []
     for path in FULL.rglob("*.py"):
         try:
-            tree = ast.parse(path.read_text(errors="ignore"))
+            tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="ignore"))
         except SyntaxError:
             syntax_errors.append(path.relative_to(FULL).as_posix())
             continue
@@ -160,7 +160,7 @@ def missing_modules() -> dict:
                     if (base / (name + ".py")).exists() or (base / name).is_dir():
                         continue
                     init = base / "__init__.py"
-                    if init.exists() and name in init.read_text(errors="ignore"):
+                    if init.exists() and name in init.read_text(encoding="utf-8-sig", errors="ignore"):
                         continue
                     relative_missing.add(name)
     missing = (imported - available) | relative_missing
@@ -240,7 +240,8 @@ def wire_hfpts_inputs(events) -> tuple[list, dict]:
             row["oracle_xg"] = pair
             census["xg_both_sides"] += 1
             for side in ("home", "away"):
-                src = pair[side].get("src") or "unknown"
+                src = pair[side].get("src")
+                src = src if isinstance(src, str) and src else "unknown"
                 census["by_src"][src] = census["by_src"].get(src, 0) + 1
         if isinstance(row.get("oracle_football_data"), dict):
             census["football_data"] += 1

@@ -31,6 +31,11 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         self.assertEqual(sorted(want - synced), [])
         self.assertEqual(len(gate["modules"]) + len(gate["import_closure"]),
                          len(synced))
+        xg_manifest = json.loads((FULL.parent / "oracle_xg" / "HASH_MANIFEST.json").read_text())
+        xg_want = {"oracle_xg/" + name for name in xg_manifest}
+        xg_want |= {"oracle_xg/HASH_MANIFEST.json",
+                    "oracle_xg/football_data_uk/team_map.json"}
+        self.assertEqual(sorted(xg_want - synced), [])
     def test_import_roots_anti_shadow_authoritative_first(self):
         from oracle_full_plumbing import import_roots, shadow_report
         roots = import_roots()
@@ -49,8 +54,7 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         for name in ("xg_source", "oracle_settlement", "test_render_ste",
                      "evidence_engine", "doctrine", "devig", "grid"):
             self.assertIn(name, report["fenced"])
-        self.assertEqual(report["syntax_errors"],
-                         ["tools/build_ste_inventory.py"])
+        self.assertEqual(report["syntax_errors"], [])
         from oracle_full_plumbing import load_explicit
         self.assertIsNotNone(load_explicit("intel_contract"))
         for name in ("core", "oracle_indep_hygiene", "intel_contract"):
@@ -105,8 +109,11 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
             {"eventId": "1", "xg": "bad"},
             {"eventId": "2", "xg": {"home": {}, "away": {"xgf": "x", "xga": 1}}},
             "not-a-dict",
+            {"eventId": "3", "xg": {"home": {"xgf": 1.2, "xga": 1.0, "src": ["bad"]},
+                                    "away": {"xgf": 1.0, "xga": 1.2, "src": {"bad": 1}}}},
         ])
-        self.assertEqual(census["xg_both_sides"], 0)
+        self.assertEqual(census["xg_both_sides"], 1)
+        self.assertEqual(census["by_src"], {"unknown": 2})
         self.assertNotIn("oracle_xg", wired[0])
         self.assertNotIn("oracle_xg", wired[1])
 

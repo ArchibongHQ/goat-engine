@@ -60,6 +60,7 @@ set would hide the break instead of fixing it.
 
 import argparse
 import hashlib
+import json
 import importlib.util
 import os
 import re
@@ -282,6 +283,39 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _tree_manifest_problems(src_root, tree):
+    """Verify tree contents against its HASH_MANIFEST, both shapes.
+
+    oracle_full manifest: {"files": [{"path", "bytes", "sha256"}]};
+    oracle_xg manifest: {path: sha256}. A fake test manifest
+    {"fake": true} carries no entries and verifies empty.
+    """
+    manifest_path = os.path.join(src_root, "HASH_MANIFEST.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except Exception as exc:
+        return ["%s/HASH_MANIFEST.json: unreadable (%s)" % (tree, type(exc).__name__)]
+    entries = []
+    if isinstance(manifest, dict) and isinstance(manifest.get("files"), list):
+        entries = [(e.get("path"), e.get("sha256"), e.get("bytes"))
+                   for e in manifest["files"] if isinstance(e, dict)]
+    elif isinstance(manifest, dict):
+        entries = [(path, digest, None) for path, digest in manifest.items()
+                   if isinstance(digest, str) and len(digest) == 64]
+    problems = []
+    for rel, digest, size in entries:
+        if not rel or not digest:
+            problems.append("%s: manifest entry without path/hash" % tree)
+            continue
+        path = os.path.join(src_root, rel)
+        if not os.path.isfile(path):
+            problems.append("%s/%s: missing against hash manifest" % (tree, rel))
+        elif _sha256(path) != digest or (size is not None and os.path.getsize(path) != size):
+            problems.append("%s/%s: hash mismatch against manifest" % (tree, rel))
+    return problems
+
+
 def stage_chain(run_dir, files_dir=None):
     """Copy the support files into run_dir, byte-identical.
 
@@ -311,6 +345,11 @@ def stage_chain(run_dir, files_dir=None):
     for tree in ("oracle_xg", "oracle_full"):
         if not os.path.isfile(os.path.join(files_dir, tree, "HASH_MANIFEST.json")):
             raise FileNotFoundError("%s tree missing from files dir %s" % (tree, files_dir))
+        tree_problems = _tree_manifest_problems(
+            os.path.join(files_dir, tree), tree)
+        if tree_problems:
+            raise ValueError("incomplete %s tree, refusing to stage: %s"
+                             % (tree, "; ".join(tree_problems[:5])))
     oracle_src = os.path.join(files_dir, "oracle_imported")
     if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
         raise FileNotFoundError(
@@ -446,6 +485,7 @@ def check_chain(run_dir, files_dir=None):
         if not os.path.isfile(os.path.join(tree_src, "HASH_MANIFEST.json")):
             problems.append("%s: missing from files dir %s" % (tree, files_dir))
             continue
+        problems.extend(_tree_manifest_problems(tree_src, tree))
         for dirpath, _d, filenames in os.walk(tree_src):
             for filename in filenames:
                 if filename.endswith(".pyc"): continue

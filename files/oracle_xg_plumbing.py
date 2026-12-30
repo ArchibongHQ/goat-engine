@@ -9,10 +9,19 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent / "oracle_xg"
 CAP = 25
 def _norm(name):
+    # Anti-shadow: load normalise by explicit path from the
+    # authoritative oracle_imported copy; never prepend oracle_xg
+    # to sys.path, which would shadow hfpts modules in-process.
     try:
-        sys.path.insert(0, str(TOOLS))
-        from scrape_fixtures import normalise
-        return normalise(str(name or ""))
+        import importlib.util
+        if not hasattr(_norm, "_fn"):
+            src = TOOLS.parent / "oracle_imported" / "tools" / "scrape_fixtures.py"
+            spec = importlib.util.spec_from_file_location(
+                "oracle_authoritative_scrape_fixtures", src)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _norm._fn = module.normalise
+        return _norm._fn(str(name or ""))
     except Exception:
         return None
 def _key(name):
@@ -191,8 +200,13 @@ def apply_football_data(events, payload):
         for side in ("home", "away"):
             fd_side = block.get("fd_" + side) or {}
             xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
-            pair = ev.setdefault("xg", {})
-            if side not in pair and isinstance(xgf, (int, float)) and isinstance(xga, (int, float)):
+            if not isinstance(ev.get("xg"), dict):
+                ev["xg"] = {}
+            pair = ev["xg"]
+            valid = all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                        and math.isfinite(v) and 0.05 <= v <= 3.75
+                        for v in (xgf, xga))
+            if side not in pair and valid:
                 pair[side] = {"xgf": float(xgf), "xga": float(xga), "src": "football-data",
                               "confidence": "measured", "elo": fd_side.get("elo")}
     return counts
