@@ -115,11 +115,22 @@ def _default_builder(events, board_date, run_dir):
 
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.
+    oracle_xg_plumbing.write_teams_file(events, run_dir)
+    if os.environ.get("ORACLE_XG_CHAIN") == "1":
+        oracle_xg_plumbing.run_oracle_chain(run_dir)
     table = oracle_xg_plumbing.load_table(run_dir)
     if table:
         oracle_xg_plumbing.apply_table(events, table)
-    return google_ai_mode.build_cloud_query_pack(
+        _write_json_atomic(
+            os.path.join(run_dir, "events_oracle_xg_applied.json"),
+            events)
+    pack = google_ai_mode.build_cloud_query_pack(
         events, board_date, run_dir, structured_xg=table or None)
+    # Bundle xG bypassed: Oracle funnel owns xG, AI Mode last cap25.
+    for tier in pack.get("tiers") or []:
+        if tier.get("tier") == "xg_all_fixtures":
+            tier["entries"] = []
+    return pack
 
 
 def produce_pack(run_dir, board_date, generation, events_path=None,
