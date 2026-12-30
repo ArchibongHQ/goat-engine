@@ -486,6 +486,31 @@ const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue',
 // happened and a silent revert would contradict that record.
 const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
+// Notification sweep timer (lane 4546 slice 4). Quiet release and
+// escalation run once at server start and on this named interval,
+// so they no longer depend on a console request. The interval is
+// named configuration: an unreadable value refuses by name in health
+// and starts no timer instead of falling back silently.
+export const NOTIFICATION_SWEEP_ENV = 'ADMIN_NOTIFICATION_SWEEP_MS';
+export const NOTIFICATION_SWEEP_DEFAULT_MS = 60_000;
+export const NOTIFICATION_SWEEP_MIN_MS = 10;
+export const NOTIFICATION_SWEEP_MAX_MS = 3_600_000;
+function parseSweepInterval(raw) {
+  if (raw === undefined || raw === null
+    || (typeof raw === 'string' && raw.trim() === '')) {
+    return { ok: true, ms: NOTIFICATION_SWEEP_DEFAULT_MS };
+  }
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
+    return { ok: false, error: 'invalid_sweep_interval' };
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < NOTIFICATION_SWEEP_MIN_MS
+    || value > NOTIFICATION_SWEEP_MAX_MS) {
+    return { ok: false, error: 'invalid_sweep_interval' };
+  }
+  return { ok: true, ms: value };
+}
+
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
   // Kill switches persist in the shared file the public app reads.
@@ -1307,15 +1332,81 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         (g.subject || g.requester) === account.id),
       soundSections: seed.soundPreferences?.[account.id]?.sections
         || [section] }));
-  const sweepNotifications = async () => {
+  // Sweep status is named in health. A failure is kept as the last
+  // failure with its source and time, never swallowed as a silent
+  // zero, and never presented as a clean sweep.
+  const notificationSweep = {
+    intervalMs: null, timerState: 'not_started', runs: 0,
+    lastSource: null, lastRunAt: null,
+    lastResult: { released: [], escalated: [], deadLettered: [], skipped: null },
+    lastFailure: null, failureCount: 0, configError: null,
+  };
+  const recordSweepFailure = (error, source) => {
+    // Health is unauthenticated, so the failure name is a bounded
+    // code token only, never an error message carrying a path.
+    const code = String(error?.code || error?.name || 'sweep_failed');
+    notificationSweep.lastFailure = {
+      name: /^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(code)
+        ? code : 'sweep_failed',
+      at: now().toISOString(), source,
+    };
+    notificationSweep.failureCount += 1;
+  };
+  let sweepInFlight = false;
+  const sweepNotifications = async (source = 'request') => {
     if (!effectiveRestrictions(godModeRestrictions, now().getTime())
-      .alert_routing.enabled) return { released: [], escalated: [] };
-    const released = await notificationRouter.releaseQuietQueue();
-    const escalated = await notificationRouter.escalateOverdue();
-    if (released.released.length || escalated.escalated.length) {
-      try { persistAccess(); } catch { /* health names corrupt store */ }
+      .alert_routing.enabled) {
+      return { released: [], escalated: [], deadLettered: [],
+        skipped: 'alert_routing_disabled' };
     }
-    return { released: released.released, escalated: escalated.escalated };
+    // One sweep at a time: a slow tool call must not let the timer
+    // and a request escalate or release the same alert twice.
+    if (sweepInFlight) {
+      return { released: [], escalated: [], deadLettered: [],
+        skipped: 'sweep_in_progress' };
+    }
+    sweepInFlight = true;
+    try {
+      const released = await notificationRouter.releaseQuietQueue();
+      const escalated = await notificationRouter.escalateOverdue();
+      const deadLettered = escalated.deadLettered || [];
+      // Any release, delivered escalation or dead-lettered escalation
+      // changed durable router state and must be persisted. A failure
+      // here is named in health and never silent.
+      if (released.released.length || escalated.escalated.length
+        || deadLettered.length) {
+        persistAccess();
+      }
+      return { released: released.released, escalated: escalated.escalated,
+        deadLettered, skipped: null };
+    } catch (error) {
+      // Named in health, never silent, and never a 500 on a plain
+      // console view that only asked to read notifications.
+      recordSweepFailure(error, source);
+      return { released: [], escalated: [], deadLettered: [],
+        skipped: null, failure: notificationSweep.lastFailure.name };
+    } finally {
+      sweepInFlight = false;
+    }
+  };
+  const runNotificationSweep = async (source) => {
+    notificationSweep.runs += 1;
+    notificationSweep.lastSource = source;
+    notificationSweep.lastRunAt = now().toISOString();
+    try {
+      const result = await sweepNotifications(source);
+      if (result.skipped === 'sweep_in_progress') return result;
+      notificationSweep.lastResult = {
+        released: [...result.released], escalated: [...result.escalated],
+        deadLettered: [...result.deadLettered], skipped: result.skipped,
+      };
+      return result.failure ? { ...result } : result;
+    } catch (error) {
+      notificationSweep.lastResult = { released: [], escalated: [],
+        deadLettered: [], skipped: null };
+      return { released: [], escalated: [], deadLettered: [], skipped: null,
+        failure: notificationSweep.lastFailure?.name || String(error) };
+    }
   };
   const alertDeniedAttempt = (session, permission) => {
     const section = String(permission || 'access').split(':')[0];
@@ -2523,6 +2614,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             openTasks: autonomousStore.tasks()
               .filter((task) => task.state === 'open').length,
             lastSweepState: autonomousStore.lastSweep()?.state || null },
+          notificationSweep: { ...notificationSweep,
+            lastResult: { ...notificationSweep.lastResult,
+              released: [...notificationSweep.lastResult.released],
+              escalated: [...notificationSweep.lastResult.escalated],
+              deadLettered: [...notificationSweep.lastResult.deadLettered] },
+            ...(notificationSweep.lastFailure
+              ? { lastFailure: { ...notificationSweep.lastFailure } } : {}) },
           repairControl: repairController.snapshot(),
           mcp: {
             state: typeof env.paperclipMcpAuthenticate === 'function'
@@ -5072,6 +5170,31 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       return fail(res, 500, 'internal_error', { detail: String(e && e.message || e) });
     }
   });
+  // Sweep timer. One sweep runs at server start and then on the named
+  // interval. The alert routing restriction is checked inside every
+  // sweep, so a disabled toggle sweeps nothing. The timer is unref'd
+  // so it never holds the process open, and it stops on close.
+  const sweepConfig = parseSweepInterval(env[NOTIFICATION_SWEEP_ENV]);
+  let notificationSweepTimer = null;
+  if (sweepConfig.ok) {
+    notificationSweep.intervalMs = sweepConfig.ms;
+    notificationSweep.timerState = 'scheduled';
+    notificationSweepTimer = setInterval(() => {
+      void runNotificationSweep('interval');
+    }, sweepConfig.ms);
+    if (typeof notificationSweepTimer.unref === 'function') {
+      notificationSweepTimer.unref();
+    }
+    server.on('close', () => {
+      if (notificationSweepTimer) clearInterval(notificationSweepTimer);
+      notificationSweepTimer = null;
+      notificationSweep.timerState = 'stopped';
+    });
+    queueMicrotask(() => { void runNotificationSweep('start'); });
+  } else {
+    notificationSweep.timerState = 'invalid_config';
+    notificationSweep.configError = sweepConfig.error;
+  }
   server.adminState = state;
   server.trinityDashboard = trinityDashboard;
   server.auditStore = auditLog;
