@@ -21,7 +21,10 @@ const REMINDER_JOB = 'lifecycle.reminder-dispatch';
 
 const CHANNELS = ['email', 'whatsapp', 'push', 'telegram'];
 
-export function createLifecycleAlerts({ now = () => Date.now(), expiryFor, pushConfig } = {}) {
+export function createLifecycleAlerts({ now = () => Date.now(), expiryFor, pushConfig, sendReminder = null } = {}) {
+  if (sendReminder !== null && typeof sendReminder !== 'function') {
+    throw new Error('sendReminder must be a function');
+  }
   if (typeof expiryFor !== 'function') throw new Error('expiryFor interface required');
   const accounts = new Map(); // userId -> { svc, outbox, consent, generation }
   const queue = new JobQueue({ now });
@@ -44,7 +47,37 @@ export function createLifecycleAlerts({ now = () => Date.now(), expiryFor, pushC
     };
   };
 
+  // Bounded drain. Each claimed job dispatches only its own named
+  // reminder, so a failing or dead-lettered reminder is never sent
+  // by a sibling job. A failure backs off alone; siblings continue.
+  const drainJobs = (filter, maxJobs = 100) => {
+    let processed = 0;
+    let job;
+    while (processed < maxJobs && (job = queue.claim(filter))) {
+      processed += 1;
+      try {
+        const owner = accounts.get(job.payload.userId);
+        if (owner) {
+          if (sendReminder) sendReminder(job.payload);
+          owner.svc.dispatchOne(job.payload, new Date(now()));
+        }
+        queue.complete(job.id);
+      } catch (err) {
+        queue.fail(job.id, err);
+      }
+    }
+    return processed;
+  };
+
   return {
+    // Explicit worker operation: drain due jobs across accounts,
+    // bounded. A status read never does this as a side effect.
+    drainDue(maxJobs = 100) {
+      if (!Number.isInteger(maxJobs) || maxJobs < 1) {
+        throw new Error('maxJobs must be a positive integer');
+      }
+      return { processed: drainJobs(null, maxJobs), queue: queueView() };
+    },
     consent(userId, { channel, consent, consentExpiresAt } = {}) {
       if (!CHANNELS.includes(channel)) return { status: 'unknown-channel', reminders: [], channels: CHANNELS };
       const a = account(userId);
@@ -83,17 +116,9 @@ export function createLifecycleAlerts({ now = () => Date.now(), expiryFor, pushC
       // jobs claim in lane order and land in the own outbox once.
       // Nothing is sent anywhere; see gate(). A job whose reminder
       // was cancelled by unsubscribe dispatches nothing.
-      let job;
-      while ((job = queue.claim())) {
-        try {
-          const owner = accounts.get(job.payload.userId);
-          if (owner) owner.svc.dispatchDue(new Date(now()));
-          queue.complete(job.id);
-        } catch (err) {
-          queue.fail(job.id, err);
-          break; // backoff or dead-letter holds the rest for a later read
-        }
-      }
+      // Own account only, bounded: another account reading status
+      // must never drain this account's reminder jobs.
+      drainJobs((job) => job.payload.userId === userId);
       return {
         consent: a.consent,
         channels: CHANNELS,

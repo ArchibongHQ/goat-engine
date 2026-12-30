@@ -73,7 +73,7 @@ export class JobQueue {
     }
     const id = `job-${++this.seq}`;
     const job = {
-      id, type, payload, idempotencyKey, lane,
+      id, seq: this.seq, type, payload, idempotencyKey, lane,
       state: "pending", attempts: 0, claimedAt: null,
       runAt: runAt ?? this.now(), lastError: null, createdAt: this.now(),
     };
@@ -86,7 +86,12 @@ export class JobQueue {
   // A running job past its visibility timeout means the worker died or
   // hung: the attempt it used still counts, and the job comes back for
   // another worker, or dead-letters when that was the last attempt.
-  claim() {
+  // Optional filter(job) scopes the claim, for example to one
+  // account, so a caller never drains another caller's jobs.
+  claim(filter = null) {
+    if (filter !== null && typeof filter !== "function") {
+      throw new Error("claim filter must be a function");
+    }
     const now = this.now();
     if (!Number.isFinite(now)) throw new Error("now must return a finite time");
     for (const job of this.jobs.values()) {
@@ -101,17 +106,21 @@ export class JobQueue {
         job.runAt = now;
       }
     }
+    const byAge = (a, b) => a.runAt - b.runAt
+      || a.createdAt - b.createdAt || a.seq - b.seq;
     const dueJobs = [...this.jobs.values()]
-      .filter((j) => j.state === "pending" && j.runAt <= now)
-      .sort((a, b) => LANE_RANK[a.lane] - LANE_RANK[b.lane]
-        || a.runAt - b.runAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+      .filter((j) => j.state === "pending" && j.runAt <= now
+        && (filter === null || filter(j)))
+      .sort((a, b) => LANE_RANK[a.lane] - LANE_RANK[b.lane] || byAge(a, b));
     if (!dueJobs.length) return null;
     let due = dueJobs[0];
     const lowestDueRank = Math.max(...dueJobs.map((j) => LANE_RANK[j.lane]));
     if (this.higherLaneStreak >= this.starvationCap && LANE_RANK[due.lane] < lowestDueRank) {
-      // Starvation cap hit: oldest due job in the lowest due lane next.
-      due = dueJobs.filter((j) => LANE_RANK[j.lane] === lowestDueRank)
-        .sort((a, b) => a.runAt - b.runAt || a.createdAt - b.createdAt)[0];
+      // Starvation cap hit: oldest due job below the top lane next,
+      // so every due lane progresses. Picking the lowest lane here
+      // starved the middle lane forever under replenishment.
+      due = dueJobs.filter((j) => LANE_RANK[j.lane] > LANE_RANK[dueJobs[0].lane])
+        .sort(byAge)[0];
       this.higherLaneStreak = 0;
     } else if (LANE_RANK[due.lane] < lowestDueRank) {
       this.higherLaneStreak += 1;

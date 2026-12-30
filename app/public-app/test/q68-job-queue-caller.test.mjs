@@ -88,3 +88,53 @@ test('Q68 caller: unsubscribe leaves queued jobs harmless, re-consent requeues',
   const s = alerts.status('user-2');
   assert.equal(s.outbox.length, 1, 're-consent after unsubscribe must dispatch again');
 });
+
+test('Q68 starvation cap: normal lane progresses under replenished critical and bulk', () => {
+  const q = new JobQueue({ now: () => 1000, starvationCap: 2 });
+  q.enqueue('normal-job', {}, { lane: 'normal' });
+  const order = [];
+  for (let round = 0; round < 6; round++) {
+    q.enqueue('critical-job', { round }, { lane: 'critical' });
+    q.enqueue('bulk-job', { round }, { lane: 'bulk' });
+    const job = q.claim();
+    order.push(job.type);
+    q.complete(job.id);
+  }
+  assert.ok(order.includes('normal-job'),
+    `normal lane must claim within the cap window, got ${order.join(',')}`);
+});
+
+test('Q68 caller: one account status read never drains another account', () => {
+  let clock = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const expiry = clock + 3 * DAY;
+  const alerts = createLifecycleAlerts({ now: () => clock, expiryFor: () => expiry });
+  alerts.consent('user-a', { channel: 'email', consent: true });
+  alerts.consent('user-b', { channel: 'email', consent: true });
+  clock = expiry + DAY;
+  const sa = alerts.status('user-a');
+  assert.equal(sa.outbox.length, 2);
+  assert.equal(sa.queue.done, 2, 'only user-a jobs may drain on user-a read');
+  const sb = alerts.status('user-b');
+  assert.equal(sb.outbox.length, 2);
+});
+
+test('Q68 caller: failing reminder retries alone, sibling still dispatches', () => {
+  let clock = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const expiry = clock + 3 * DAY;
+  let failFirst = true;
+  const alerts = createLifecycleAlerts({
+    now: () => clock, expiryFor: () => expiry,
+    sendReminder: (rem) => {
+      if (failFirst && rem.kind === 'expiry-minus-24h') throw new Error('send failed');
+    },
+  });
+  alerts.consent('user-c', { channel: 'email', consent: true });
+  clock = expiry + DAY;
+  const s1 = alerts.status('user-c');
+  assert.equal(s1.outbox.length, 1, 'sibling reminder dispatches despite the failure');
+  assert.equal(s1.outbox[0].kind, 'expiry');
+  failFirst = false;
+  clock += 60 * 1000; // past retry backoff
+  const s2 = alerts.status('user-c');
+  assert.equal(s2.outbox.length, 2, 'failed reminder retries on its own job');
+});
