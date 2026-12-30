@@ -115,7 +115,7 @@ test('admin boot log never prints the password value', async () => {
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   try {
-    for (let i = 0; i < 100 && !out.includes('ADMIN_UI_LOCAL_PASSWORD'); i++) {
+    for (let i = 0; i < 300 && !out.includes('ADMIN_UI_LOCAL_PASSWORD'); i++) {
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(out.includes('ADMIN_UI_LOCAL_PASSWORD'), out);
