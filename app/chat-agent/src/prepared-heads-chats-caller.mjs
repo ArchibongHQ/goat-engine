@@ -89,7 +89,15 @@ export async function observeChatsSource({
   const pick = bundle.picks[0];
   const groundedReply = `${pick.fixture} is priced at ${pick.odds} in the bundle.`;
   const message = `${pick.fixture.split(' vs ')[0]} outlook please`;
-  let clock = now();
+  // Anchor the scenario clock to midday Nigerian time on the
+  // bound bundle date. The quota sequence walks the tier delay
+  // (61 seconds a step, ten steps) on this clock; starting from
+  // the real time late at night crosses Lagos midnight, the
+  // daily quota resets mid-sequence, and the over-limit query
+  // succeeds, failing readiness for a reason that is only the
+  // time of day the check ran.
+  const midday = Date.parse(`${binding.bundle_date}T12:00:00+01:00`);
+  let clock = Number.isFinite(midday) ? midday : now();
   const tick = () => clock;
   const localSecret = randomUUID();
 
