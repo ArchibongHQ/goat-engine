@@ -94,7 +94,16 @@ class Best40Replay(unittest.TestCase):
         self.assertEqual(cats["oracle_best_40"]["legs"], 0)
         self.assertEqual(
             cats["oracle_best_40"]["census"]["unrankable"], 42)
-        self.assertIn("short", cats["oracle_best_40"]["shortfall"])
+        # Empty wording, fresh review block 2, 30 Dec 2026:
+        # missing Oracle rank proof is a defect exclusion, so
+        # the empty names the unrankable count as a defect
+        # and never borrows the lawful fence wording.
+        self.assertIn("empty: defect exclusions",
+                      cats["oracle_best_40"]["shortfall"])
+        self.assertIn("unrankable=42",
+                      cats["oracle_best_40"]["shortfall"])
+        self.assertNotIn("no eligible leg after admission fences",
+                         cats["oracle_best_40"]["shortfall"])
         self.assertEqual(cats["goat_best_40"]["legs"], 40)
         self.assertIsNone(cats["goat_best_40"]["shortfall"])
         self.assertEqual(cats["oracle_goat_best_40"]["legs"], 20)

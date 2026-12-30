@@ -122,13 +122,22 @@ class Producer(unittest.TestCase):
         self.assertIs(applied[0]["slip_eligible"], True)
         self.assertEqual(applied[0]["gate_labels"], ["clean"])
         self.assertIs(applied[0]["arbiter"]["record_slip_eligible"], False)
-        # The board row for the same exact leg is preserved whole.
-        # The Arbiter card thin flag, raw implied chance, and raw
-        # value must never overwrite the board fields.
+        # The board row for the same exact leg keeps its thin
+        # flag and gate labels; the Arbiter card thin flag must
+        # never overwrite them. The odds are the signed final
+        # odds, though, and the implied chance and value
+        # restamp from that price: preserving the row price
+        # shipped a Lottery leg at 2.88 beside the signed
+        # final at 2.94 on 30 Dec 2026 (St Johnstone against
+        # Hearts) and withheld the board.
         self.assertIs(applied[0]["thin_data"], False)
-        self.assertEqual(applied[0]["implied_prob"], 64.0)
-        self.assertEqual(applied[0]["ev_value"], -2.0)
-        self.assertEqual(applied[0]["odds"], 1.40)
+        self.assertAlmostEqual(
+            applied[0]["implied_prob"], 64.0 * 1.40 / 1.42,
+            places=4)
+        self.assertAlmostEqual(
+            applied[0]["ev_value"], 72.0 * 1.42 - 100.0,
+            places=4)
+        self.assertEqual(applied[0]["odds"], 1.42)
 
     def test_no_bet_keeps_reason_and_eligibility(self):
         r = row()
@@ -144,7 +153,12 @@ class Producer(unittest.TestCase):
         self.assertEqual(applied[0]["verdict"], "NO_BET")
         self.assertEqual(applied[0]["no_bet_reason_code"], "nonsenior_thin")
         self.assertEqual(applied[0]["no_bet_reason"], "thin youth fixture")
-        self.assertIsNone(applied[0]["slip_eligible"])
+        # Eligibility derives in one place for selection and
+        # No bet rows alike: a No bet row stamps not eligible,
+        # never undecided. The undecided stamp read as
+        # unstamped to the board verifier on Jordan against
+        # Lebanon, 30 Dec 2026, and withheld the board.
+        self.assertIs(applied[0]["slip_eligible"], False)
         self.assertEqual(applied[0]["gate_labels"], ["data_thin"])
         self.assertTrue(applied[0]["arbiter"]["chosen_engine"])
 

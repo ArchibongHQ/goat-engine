@@ -1268,6 +1268,12 @@ _LEG_FIELDS = (
     "claimed_raw_edge_pts", "board_pick", "slip_leg",
     "alt_reason", "is_alt", "speculative",
     "speculative_labels", "corners_lambda",
+    "arbiter_final", "lower_bound_ev",
+    "signed_final_lottery_only",
+    "signed_final_lottery_only_analysed_lb_ev",
+    "signed_final_lottery_only_identity",
+    "signed_final_lottery_only_lb_basis",
+    "signed_final_lottery_only_p_push",
 )
 
 

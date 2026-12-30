@@ -297,7 +297,25 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
             _parity = None
         if _parity is not None:
             def admit(category, leg):
+                # The probe carries the whole proof, 30 Dec
+                # 2026: exact identity, probability, odds and
+                # source beside confidence and implied percent.
+                # Admission reads the market name for the Draw
+                # No Bet and Double Chance push rules and the
+                # identity and source for signed final scope;
+                # a probe without them refused lawful legs and
+                # could not name missing proof.
                 probe = {
+                    "event_id": leg.get("event_id"),
+                    "eventId": leg.get("event_id"),
+                    "market": leg.get("market"),
+                    "specifier": leg.get("specifier") or "",
+                    "outcome": leg.get("outcome"),
+                    "market_id": leg.get("market_id"),
+                    "probability": leg.get("probability"),
+                    "odds": leg.get("odds"),
+                    "engine": leg.get("engine"),
+                    "source": leg.get("source"),
                     "confidence": round(
                         float(leg["probability"]) * 100.0, 4)}
                 if isinstance(leg.get("implied_prob"),
@@ -312,7 +330,12 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
                              "p_draw"):
                     if leg.get(_key) is not None:
                         probe[_key] = leg[_key]
-                return _parity.slip_admission_ok(category, probe)
+                allowed = _parity.slip_admission_ok(
+                    category, probe)
+                reasons = [] if allowed else \
+                    _parity.proof_admission_reasons(
+                        category, probe)
+                return allowed, reasons
         best40_rows = best40_builder.build_best40(
             engine_legs, final_picks, admit=admit)
     for definition in sorted(definitions(cfg), key=allocation_rank):
