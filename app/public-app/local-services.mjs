@@ -868,11 +868,12 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       const e = db.data.entitlements.find((x) => x.userId === userId);
       if (!e) return null;
       if (now() < e.expiresAt) return e;
-      // Grace: tier holds 7 days past expiry (the dunning window in
-      // money-data), flagged so callers can warn. Past grace the
-      // entitlement is gone and callers downgrade to free trial.
-      const graceEndsAt = e.expiresAt + 7 * 24 * 3600e3;
-      return now() < graceEndsAt ? { ...e, grace: true, graceEndsAt } : null;
+      // One grace authority: the tier policy. Premium holds 2 days
+      // past expiry (website benefits govern); other tiers hold none.
+      // Past grace the entitlement is gone and callers downgrade.
+      const state = this.premiumBenefits.entitlementState(userId);
+      return state.status === 'grace'
+        ? { ...e, grace: true, graceEndsAt: state.graceEndsAt } : null;
     },
   };
 }

@@ -125,7 +125,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         board51: board?.board51 || [],
         ads: (payments.premiumBenefits ?? createPremiumBenefits({ db, now })).adsFor(userId),
         teamSpecial: (payments.premiumBenefits ?? createPremiumBenefits({ db, now }))
-          .teamSpecial({ userId, board: board ? { status: board.status === 'published' || board.access === 'full' ? 'published' : board.status, date: board.date, slips: board.slips || [] } : null }),
+          .teamSpecial({ userId, board: board ? { status: board.access === 'full' ? 'published' : board.status, date: board.date, slips: board.slips || [] } : null }),
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
