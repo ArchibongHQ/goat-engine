@@ -784,11 +784,19 @@ def _fd_match_count(path):
 def verify_seed_hashes():
     """SEED_HASHES.json must match shipped football-data seed bytes."""
     seed_dir = TOOLS / "football_data_uk"
+    manifest = seed_dir / "SEED_HASHES.json"
+    if manifest.is_symlink() or not manifest.is_file():
+        return False
     try:
-        hashes = json.loads((seed_dir / "SEED_HASHES.json").read_text())
+        hashes = json.loads(manifest.read_text())
     except Exception:
         return False
-    if not isinstance(hashes, dict) or not hashes:
+    # A truncated hash file must not pass while unchecked seeds ride
+    # along: exactly the four shipped seed files, no more, no fewer.
+    if not isinstance(hashes, dict) or {
+            Path(str(rel)).name for rel in hashes} != {
+            "matches.jsonl.gz", "manifest.json", "last_run.json",
+            "team_map.json"} or len(hashes) != 4:
         return False
     for rel, want in hashes.items():
         name = Path(str(rel)).name

@@ -395,16 +395,11 @@ def _tree_extra_problems(tree, src_root, dst_root):
                 elif entry.is_dir(follow_symlinks=False):
                     stack.append(entry.path)
                 elif os.path.basename(os.path.dirname(entry.path)) == "__pycache__":
-                    mod = entry.name.split(".cpython-")[0] + ".py"
-                    parent = os.path.relpath(
-                        os.path.dirname(os.path.dirname(entry.path)), dst_root)
-                    want = mod if parent == "." else os.path.join(parent, mod)
                     # Unhashed bytecode is never clean: a planted
                     # pyc could shadow the staged source module.
-                    if True:
-                        problems.append(
-                            "%s/%s: unexpected extra file in run folder"
-                            % (tree, rel))
+                    problems.append(
+                        "%s/%s: unexpected extra file in run folder"
+                        % (tree, rel))
                 elif rel not in expected:
                     problems.append(
                         "%s/%s: unexpected extra file in run folder"
