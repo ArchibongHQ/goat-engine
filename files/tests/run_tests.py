@@ -8,6 +8,9 @@ Exit code is non-zero on any failure. The pipeline cron's validation
 step runs this before booking: a failure means the gate code changed
 behaviour and the run must stop.
 
+Hosted sharding (30 Dec 2026): GOAT_SUITE_SHARD=index/total runs
+one duration-balanced shard of the exact suite per hosted runner,
+so parallel matrix jobs together run every module exactly once.
 Parallelism (26 Dec 2026, owner approved sharding): shards are
 balanced by measured module duration from a local cache, falling
 back to test-count weight, across up to 8 workers. The exact-head
@@ -214,6 +217,29 @@ def shard_modules(modules, jobs):
                        slow=_slow_modules())
 
 
+def select_shard(modules, spec):
+    """Return shard index/total of the balanced partition.
+
+    Purpose: hosted continuous integration runs the exact suite as
+    parallel matrix jobs, one shard per standard runner. Inputs are
+    the full module list and a spec such as "2/4". Output is this
+    shard's modules from the same duration-balanced planner the
+    local workers use, so the shards together cover every module
+    exactly once and nothing is selected away. Failure behaviour:
+    a malformed spec, an out-of-range index, or more shards than
+    modules raises ValueError and the run refuses to start, rather
+    than silently running an empty or partial suite.
+    """
+    try:
+        index, total = (int(part) for part in spec.split("/", 1))
+    except ValueError:
+        raise ValueError("bad shard spec %r" % spec)
+    modules = sorted(set(modules))
+    if total < 1 or not 0 <= index < total or total > len(modules):
+        raise ValueError("bad shard spec %r" % spec)
+    return shard_modules(modules, total)[index]
+
+
 def _worker(modules, result_path):
     """Run one shard module by module, timing each module.
 
@@ -361,8 +387,20 @@ def main():
     if binding_error:
         print("FAIL: %s" % binding_error)
         return 1
-    modules = [os.path.splitext(os.path.basename(p))[0]
-               for p in glob.glob(os.path.join(HERE, "test_*.py"))]
+    modules = sorted(os.path.splitext(os.path.basename(p))[0]
+                     for p in glob.glob(os.path.join(HERE, "test_*.py")))
+    # Hosted matrix sharding (30 Dec 2026): GOAT_SUITE_SHARD=index/total
+    # runs one balanced shard per runner. Unset runs the whole suite
+    # exactly as before. The partition covers every module once.
+    shard_spec = os.environ.get("GOAT_SUITE_SHARD", "").strip()
+    if shard_spec:
+        try:
+            modules = select_shard(modules, shard_spec)
+        except ValueError:
+            print("FAIL: bad GOAT_SUITE_SHARD %r" % shard_spec)
+            return 1
+        print("suite shard %s: %d modules" % (shard_spec, len(modules)),
+              flush=True)
     jobs = _jobs()
     # Execution-start marker: acceptance.py starts its 900s clock here,
     # not while this run is still queued behind the suite lock.
@@ -445,7 +483,13 @@ def main():
 
     ok = (not totals["failures"] and not totals["errors"]
           and not totals["unexpectedSuccesses"])
-    if totals["testsRun"] < MIN_TESTS_RUN:
+    # The tests-run floor is an aggregate guard over the whole suite,
+    # so it applies only to an unsharded run. A sharded hosted run
+    # proves coverage through the partition contract test, which
+    # shows the shards cover every module exactly once, and each
+    # shard log prints its own tests-run count. The skipped ceiling
+    # below still applies inside every shard.
+    if not shard_spec and totals["testsRun"] < MIN_TESTS_RUN:
         print("FAIL: only %d tests ran (floor %d) -- "
               "discovery or guards may have skipped the suite"
               % (totals["testsRun"], MIN_TESTS_RUN))
