@@ -1,0 +1,18 @@
+import sys, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import oracle_xg_plumbing as o
+class T(unittest.TestCase):
+    def test_src_preserved_google_ai_low(self):
+        ev=[{"eventId":"1","home":"Arsenal","away":"Chelsea"}]
+        c=o.apply_table(ev,{"Arsenal":{"xgf":2.1,"xga":.9,"src":"understat"},
+                            "Chelsea":{"xgf":1.4,"xga":1.2,"src":"google_ai"}})
+        self.assertEqual(c["fixtures_both_sides"],1)
+        self.assertEqual(ev[0]["xg"]["away"]["confidence"],"low")
+        self.assertEqual(c["by_src"],{"understat":1,"google_ai":1})
+    def test_missing_named(self):
+        ev=[{"eventId":"2","home":"A","away":"B"}]
+        c=o.apply_table(ev,{})
+        self.assertEqual(len(c["missing"]),2)
+    def test_cap25(self): self.assertEqual(o.CAP,25)
+if __name__=="__main__": unittest.main()
