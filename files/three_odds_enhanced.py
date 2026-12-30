@@ -78,6 +78,7 @@ def enrich_pool(ranked, events_by_id, enrichment=None):
 
 def shadow_score(leg):
     pm, ch = leg.get("p_market_pct"), leg.get("c_hat")
+    # rule-map: D28 effect=reject lines=4
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) \
             or not isinstance(ch, (int, float)) \
             or isinstance(ch, bool) \
@@ -112,6 +113,7 @@ def rank_shadow(pool):
         if s is None:
             unscored.append(dict(
                 leg, blend=None, boost=0.0, disagree_excess=None,
+                # rule-map: D28 effect=rank
                 demoted=False, shadow_score=None))
             continue
         scored.append(dict(leg, **s))

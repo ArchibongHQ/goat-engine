@@ -495,6 +495,18 @@ class CallerShapes(unittest.TestCase):
                   '+{"per_league": 2}\n')
         self.assertTrue(audit.scan_diff(config, FULL_REGISTRY))
 
+    def test_registry_prose_skipped_other_json_still_judged(self):
+        # The pinned registry is authority input, not shipped code:
+        # scope prose naming a rule class must not block itself.
+        # Any other JSON config carrying a limit still judges.
+        registry = ("+++ b/docs/directive-registry.json\n"
+                    "@@ -1,1 +1,2 @@\n"
+                    '+{"scope": "no odds ceiling cap gate fence"}\n')
+        self.assertEqual(audit.scan_diff(registry, FULL_REGISTRY), [])
+        config = ("+++ b/files/config.json\n@@ -1,1 +1,2 @@\n"
+                  '+{"per_league_cap": 2}\n')
+        self.assertTrue(audit.scan_diff(config, FULL_REGISTRY))
+
     def test_trailing_annotation_and_replaced_mapping(self):
         findings = audit.scan_text(
             "files/x.py",
