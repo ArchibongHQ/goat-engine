@@ -201,33 +201,40 @@ def dated_chart(cal, ticker):
     counts and progress to each bar, with wins and losses together.
     """
     s = ticker["summary"]
-    days_pct = round(100 * cal["scored_days"] / cal["target_days"], 1)
-    clv_pct = cal["clv_coverage_pct"]
+    # Clamp bar widths to the chart and escape every text value, so a
+    # malformed aggregate can neither overflow the chart nor inject
+    # markup into the public page.
+    days_pct = min(100.0, max(0.0, round(
+        100 * cal["scored_days"] / cal["target_days"], 1))) \
+        if cal["target_days"] else 0.0
+    clv_pct = min(100.0, max(0.0, float(cal["clv_coverage_pct"])))
     updated = html.escape(cal["updated_at"][:10])
+    latest = html.escape(str(cal["latest_scored_date"]))
+    edition = html.escape(str(ticker["date"]))
     return f"""<h2 id="dated-chart">Dated chart: progress to the publishing bars</h2>
 <p>Chart data as at {updated}, latest scored date
-{cal["latest_scored_date"]}, from app/web-home/calibration.json and the
+{latest}, from app/web-home/calibration.json and the
 dated edition record in this repo. The chart shows counts and progress
 to each bar. It does not print a hit rate or a closing-line value
 figure, because those bars are not met yet.</p>
 <svg viewBox="0 0 640 150" width="100%" role="img"
 aria-label="Dated chart as at {updated}: {cal["scored_days"]} of {cal["target_days"]} scored days, closing-line coverage {clv_pct} percent against an 80 percent bar">
-<text x="0" y="18" font-size="14">Scored days to {cal["latest_scored_date"]}: {cal["scored_days"]} of {cal["target_days"]}</text>
+<text x="0" y="18" font-size="14">Scored days to {latest}: {cal["scored_days"]} of {cal["target_days"]}</text>
 <rect x="0" y="26" width="640" height="18" fill="#e3eae5"/>
 <rect x="0" y="26" width="{round(6.4 * days_pct, 1)}" height="18" fill="#0b6e3f"/>
 <text x="0" y="72" font-size="14">Closing-line coverage as at {updated}: {clv_pct} percent, bar 80 percent</text>
 <rect x="0" y="80" width="640" height="18" fill="#e3eae5"/>
 <rect x="0" y="80" width="{round(6.4 * clv_pct, 1)}" height="18" fill="#0b6e3f"/>
 <line x1="512" y1="76" x2="512" y2="102" stroke="#14201a" stroke-width="2"/>
-<text x="0" y="126" font-size="14">Edition {ticker["date"]}: {s["n_win"]} won, {s["n_loss"]} lost, {s["n_push"]} push</text>
-<text x="0" y="146" font-size="14">Cumulative to {cal["latest_scored_date"]}: {cal["wins"]:,} won, {cal["losses"]:,} lost</text>
+<text x="0" y="126" font-size="14">Edition {edition}: {s["n_win"]} won, {s["n_loss"]} lost, {s["n_push"]} push</text>
+<text x="0" y="146" font-size="14">Cumulative to {latest}: {cal["wins"]:,} won, {cal["losses"]:,} lost</text>
 </svg>
 <table>
 <tr><th>Date</th><th>Scope</th><th>Won</th><th>Lost</th><th>Other</th></tr>
-<tr><td>{ticker["date"]}</td><td>Edition, graded picks</td>
+<tr><td>{edition}</td><td>Edition, graded picks</td>
 <td>{s["n_win"]} won</td><td>{s["n_loss"]} lost</td>
 <td>{s["n_push"]} push, {s["n_graded"]} graded</td></tr>
-<tr><td>{cal["latest_scored_date"]}</td><td>Cumulative decisive picks</td>
+<tr><td>{latest}</td><td>Cumulative decisive picks</td>
 <td>{cal["wins"]:,} won</td><td>{cal["losses"]:,} lost</td>
 <td>{cal["decisive_picks"]:,} decisive, {cal["scored_days"]} of {cal["target_days"]} scored days</td></tr>
 </table>
@@ -245,12 +252,12 @@ def ledger_page():
     body = f"""<h1>Defter - Ledger Evidence</h1>
 <p>Dated aggregates from the scored records, generated from
 app/web-home/calibration.json in this repo. Updated {html.escape(cal["updated_at"][:10])}.
-Latest scored date {cal["latest_scored_date"]}. Wins and losses print
+Latest scored date {latest}. Wins and losses print
 together. No figure below its claims bar is printed: the bar and the
 current count print instead. See the
 <a href="claims-policy.html">Claims and Proof Policy</a>.</p>
 
-<h2 id="edition-{ticker["date"]}">Edition {ticker["date"]}</h2>
+<h2 id="edition-{edition}">Edition {edition}</h2>
 <p>{s["n_win"]} won, {s["n_loss"]} lost, {s["n_push"]} push, from
 {s["n_graded"]} graded picks that day.</p>
 

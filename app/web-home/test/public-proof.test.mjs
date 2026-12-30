@@ -97,3 +97,10 @@ test("ledger page carries a dated chart from repo calibration data, figures with
   assert.ok(!html.includes(String(cal.claimed_confidence_pct)), "claimed confidence figure must not print below bars");
   assert.ok(!html.includes(EM) && !BANNED.test(html));
 });
+
+test("dated chart generator escapes text values and clamps bar widths", () => {
+  const gen = read(join(web, "tools/generate_public_pages.py"));
+  assert.ok(gen.includes('latest = html.escape(str(cal["latest_scored_date"]))'), "latest date escaped");
+  assert.ok(gen.includes('edition = html.escape(str(ticker["date"]))'), "edition date escaped");
+  assert.ok(gen.includes("min(100.0, max(0.0"), "bar widths clamped");
+});
