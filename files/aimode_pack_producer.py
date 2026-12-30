@@ -111,6 +111,7 @@ def _default_builder(events, board_date, run_dir):
     module into a gate or test that only checks provenance.
     """
     import google_ai_mode
+    import oracle_full_plumbing
     import oracle_xg_plumbing
 
     # Oracle funnel first: structured table covers teams, bundle
@@ -133,6 +134,11 @@ def _default_builder(events, board_date, run_dir):
     final_ok = bool(chain_results) and chain_results[-1].get("returncode") == 0
     table = oracle_xg_plumbing.load_table(run_dir) if final_ok else {}
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
+    # Wire hfpts inputs: xG pair plus football-data block, src kept.
+    wired, hfpts_census = oracle_full_plumbing.wire_hfpts_inputs(events)
+    events[:] = wired
+    _write_json_atomic(os.path.join(run_dir, "hfpts_inputs.json"),
+                       {"census": hfpts_census, "xg_counts": counts})
     if table:
         pass
         _write_json_atomic(

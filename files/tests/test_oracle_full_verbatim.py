@@ -15,3 +15,66 @@ class OracleFullVerbatimTest(unittest.TestCase):
             self.assertTrue(pathlib.Path(root).exists(), root)
 if __name__ == "__main__":
     unittest.main()
+
+class Oracle409ReviewBlocksTest(unittest.TestCase):
+    def test_gate_manifest_syncs_oracle_full_and_plumbing(self):
+        import json
+        gate = json.loads((FULL.parent / "gate_modules_manifest.json").read_text())
+        synced = set(gate["modules"]) | set(gate["import_closure"])
+        manifest = json.loads((FULL / "HASH_MANIFEST.json").read_text())
+        want = {"oracle_full/" + e["path"] for e in manifest["files"]}
+        want |= {"oracle_full/HASH_MANIFEST.json", "oracle_full_plumbing.py",
+                 "oracle_full/package.json"}
+        self.assertEqual(sorted(want - synced), [])
+        self.assertEqual(len(gate["modules"]) + len(gate["import_closure"]),
+                         len(synced))
+    def test_import_roots_anti_shadow_authoritative_first(self):
+        from oracle_full_plumbing import import_roots, shadow_report
+        roots = import_roots()
+        self.assertTrue(roots[0].endswith("oracle_imported/tools"), roots)
+        self.assertTrue(roots[-1].endswith("files"), roots)
+        report = shadow_report()
+        # Duplicates are named and resolved to the authoritative root,
+        # never silently shadowed by oracle_xg copies.
+        self.assertEqual(report["football_data_features"]["winner"],
+                         "oracle_imported/tools")
+        self.assertIn("oracle_xg", report["football_data_features"]["shadowed"])
+    def test_missing_modules_fenced_or_supplied(self):
+        from oracle_full_plumbing import missing_modules
+        report = missing_modules()
+        self.assertEqual(report["unfenced"], [])
+        for name in ("xg_source", "oracle_settlement", "test_render_ste"):
+            self.assertIn(name, report["fenced"])
+        for name in ("core", "oracle_indep_hygiene", "intel_contract"):
+            self.assertIn(name, report["supplied_explicit_root"])
+    def test_ts_deps_declared(self):
+        import json
+        pkg = json.loads((FULL / "package.json").read_text())
+        deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+        for name in ("@google/genai", "@anthropic-ai/sdk", "playwright",
+                     "exceljs", "node-cron", "ajv", "pg",
+                     "@electric-sql/pglite", "@duckdb/node-api"):
+            self.assertIn(name, deps)
+            self.assertNotEqual(deps[name], "*")
+        for name in ("@oracle/engine", "@oracle/storage", "@oracle/runtime",
+                     "@oracle/notify", "@oracle/llm", "@oracle/booking",
+                     "@oracle/bot", "@oracle/research"):
+            self.assertIn(name, pkg["oracleWorkspacePackages"])
+    def test_import_smoke_hfpts_xg_football_data(self):
+        from oracle_full_plumbing import import_smoke
+        result = import_smoke()
+        self.assertEqual(result["failed"], {}, result)
+        for name in ("hfpts_engine_v6", "xg_funnel", "football_data_features",
+                     "stats_sidecar_features"):
+            self.assertIn(name, result["ok"])
+    def test_wire_hfpts_xg_football_data_plumbing(self):
+        from oracle_full_plumbing import wire_hfpts_inputs
+        events = [{"eventId": "sr:match:1", "home": "A", "away": "B",
+                   "xg": {"home": {"xgf": 1.4, "xga": 1.1, "src": "fotmob"},
+                          "away": {"xgf": 1.0, "xga": 1.3, "src": "google_ai"}},
+                   "oracle_football_data": {"fd_home": {"elo": 1500}}}]
+        wired, census = wire_hfpts_inputs(events)
+        self.assertEqual(wired[0]["oracle_xg"]["home"]["src"], "fotmob")
+        self.assertEqual(wired[0]["oracle_football_data"]["fd_home"]["elo"], 1500)
+        self.assertEqual(census, {"fixtures": 1, "xg_both_sides": 1,
+                                  "football_data": 1, "by_src": {"fotmob": 1, "google_ai": 1}})

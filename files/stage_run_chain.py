@@ -155,6 +155,7 @@ STAGE_FILES = (
     "aimode_gapfill.py",
     "aimode_xg.py",
     "oracle_xg_plumbing.py",
+    "oracle_full_plumbing.py",
     "aimode_consumption_census.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
@@ -333,10 +334,10 @@ def stage_chain(run_dir, files_dir=None):
     # Stage the imported Oracle tree byte for byte. Oracle works
     # exactly as imported, so every staged file must hash identical
     # to the imported copy or staging fails before any board runs.
-    for tree in ("oracle_xg",):
+    for tree in ("oracle_xg", "oracle_full"):
         src_root = os.path.join(files_dir, tree)
         if not os.path.isfile(os.path.join(src_root, "HASH_MANIFEST.json")):
-            raise FileNotFoundError("oracle_xg tree missing: %s" % src_root)
+            raise FileNotFoundError("%s tree missing: %s" % (tree, src_root))
         copied = False
         for dirpath, _d, filenames in os.walk(src_root):
             for filename in filenames:
@@ -349,7 +350,7 @@ def stage_chain(run_dir, files_dir=None):
                     continue
                 shutil.copyfile(src, dst); copied = True
                 if _sha256(dst) != _sha256(src):
-                    raise ValueError("staged oracle_xg mismatch: %s" % dst)
+                    raise ValueError("staged %s mismatch: %s" % (tree, dst))
         result["staged" if copied else "already"].append(tree + "/")
     oracle_dst = os.path.join(run_dir, "oracle_imported")
     oracle_copied = False
@@ -438,21 +439,22 @@ def check_chain(run_dir, files_dir=None):
                     problems.append(
                         "oracle_imported/%s: stale copy in run folder"
                         % relative)
-    xg_src = os.path.join(files_dir, "oracle_xg")
-    xg_dst = os.path.join(os.path.abspath(run_dir), "oracle_xg")
-    if not os.path.isfile(os.path.join(xg_src, "HASH_MANIFEST.json")):
-        problems.append("oracle_xg: missing from files dir %s" % files_dir)
-    else:
-        for dirpath, _d, filenames in os.walk(xg_src):
+    for tree in ("oracle_xg", "oracle_full"):
+        tree_src = os.path.join(files_dir, tree)
+        tree_dst = os.path.join(os.path.abspath(run_dir), tree)
+        if not os.path.isfile(os.path.join(tree_src, "HASH_MANIFEST.json")):
+            problems.append("%s: missing from files dir %s" % (tree, files_dir))
+            continue
+        for dirpath, _d, filenames in os.walk(tree_src):
             for filename in filenames:
                 if filename.endswith(".pyc"): continue
                 src = os.path.join(dirpath, filename)
-                rel = os.path.relpath(src, xg_src)
-                dst = os.path.join(xg_dst, rel)
+                rel = os.path.relpath(src, tree_src)
+                dst = os.path.join(tree_dst, rel)
                 if not os.path.isfile(dst):
-                    problems.append("oracle_xg/%s: missing from run folder" % rel)
+                    problems.append("%s/%s: missing from run folder" % (tree, rel))
                 elif _sha256(dst) != _sha256(src):
-                    problems.append("oracle_xg/%s: stale copy in run folder" % rel)
+                    problems.append("%s/%s: stale copy in run folder" % (tree, rel))
     return (not problems, problems)
 
 
