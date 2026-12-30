@@ -31,15 +31,16 @@ census and dispatch. No Google answer is fabricated. Structured
 evidence already present is validated, applied and consumed.
 Analysis proceeds only when the gate is ready; otherwise the
 gate-only check withholds by name, never silent.
-Hard gate, Peter 29 Dec 2026 1:54am Nigerian time: no analysis
-and no board without AI Mode enrichment for all acquired
-fixtures. Every missing field is queried. Each task ends
-reader-stamp consumed, or unavailable named with verbatim
-evidence. Pending, captcha, malformed evidence, expired and
-absent census block by name. No degraded proceed and no
-partial fixture set. Structured present fields are named not
-queried in the census. The analysis entry and the board entry
-both enforce hard_gate before any output.
+Gate, Peter corrected rule 29 Dec 2026: enrichment runs for
+every acquired fixture, then analysis proceeds with whatever
+data was acquired and the gaps named Not publicly available
+at weight zero, never invented. Unavailable and quarantined
+fields never block. Pending, expired and uncovered required
+fields are named gaps. Nobody may claim pending zero or
+consumed where the census says otherwise. Only universe
+misalignment blocks: absent or malformed census, identity
+disagreement, or pack tiers not covering the gate universe.
+Structured present fields are named not queried.
 Captcha and usage limit stop a shard with pending named. HMAC
 signing stays a named limit until Peter decides; no secret is
 created on silence. Oracle code is never edited here.
@@ -76,10 +77,17 @@ DEFAULT_PACE_SECONDS = 5
 DETERMINISTIC_AGENT = "deterministic-driver"
 JOB_NAME = "aimode_owner_job.json"
 ANSWERS_NAME = "aimode_owner_answers.json"
-# Hard gate terminal states. Expired is not terminal here: an
-# expired task was never answered and never named unavailable
-# with verbatim evidence, so it blocks analysis and board.
+# Gate terminal states. Peter corrected rule, 29 Dec 2026:
+# enrichment runs for every acquired fixture, then analysis
+# proceeds with whatever data was acquired and the gaps
+# named. Unavailable and quarantined fields never block;
+# they print Not publicly available at weight zero and are
+# never invented. Only universe misalignment blocks: a
+# fixture enrichment never ran for, or pack tiers that do
+# not cover the gate universe.
 HARD_TERMINAL_STATES = frozenset({"consumed", "unavailable_named"})
+GAP_DISPLAY = "Not publicly available"
+GAP_WEIGHT = 0
 # Recorded counts echo in blocker text only inside this range.
 # Anything outside it, however large, reads not_count, so a
 # recorded value can never stretch a blocker without bound.
@@ -588,9 +596,10 @@ def _census_view(census, refused, pack=None, tasks=None):
         "acquired_fixture_count": fixture_count,
         "acquired_fixture_coverage": coverage,
         "empty_pack_provenance": empty_provenance,
-        "hard_gate_rule": "no analysis or board without AI "
-                          "Mode enrichment for all acquired "
-                          "fixtures; no degraded proceed",
+        "hard_gate_rule": "enrichment runs for every "
+                          "acquired fixture, then analysis "
+                          "proceeds with gaps named Not "
+                          "publicly available at weight zero",
     }
 
 
@@ -1151,9 +1160,9 @@ def _required_universe_blockers(events, tasks, structured):
 
     The required field universe is independent of the pack:
     the canonical gap detector reads the current events
-    packet, and every gap must be covered by an owner task
-    or a structured present record. A field omitted
-    consistently from pack, job and census still blocks.
+    packet. A required field covered by no owner task and
+    no structured present record is a named gap under the
+    corrected rule, never a blocker and never invented.
     Side tasks also cover the same team in the same league
     and season on another fixture, because team queries are
     deduplicated across fixtures.
@@ -1163,7 +1172,7 @@ def _required_universe_blockers(events, tasks, structured):
         gaps = aimode_gapfill.detect_gaps(events)
     except Exception:
         return ["required_field_universe: canonical gap "
-                "detector unavailable count 1"]
+                "detector unavailable count 1"]  # named gap
     by_id = {}
     for event in events:
         if isinstance(event, dict):
@@ -1241,21 +1250,22 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     bounded label and count. Writes nothing.
     """
     if not run_dir:
-        return ["pack_provenance: run folder absent count 1"]
+        return ["pack_provenance: run folder absent count 1"], []
     path = os.path.join(run_dir, "aimode_cloud_query_pack.json")
     if not os.path.exists(path):
-        return ["pack_provenance: pack file absent count 1"]
+        return ["pack_provenance: pack file absent count 1"], []
     try:
         with open(path, encoding="utf-8") as handle:
             pack = json.load(handle)
     except (OSError, ValueError):
-        return ["pack_provenance: pack file malformed count 1"]
+        return ["pack_provenance: pack file malformed count 1"], []
     if not isinstance(pack, dict):
-        return ["pack_provenance: pack is not a record count 1"]
+        return ["pack_provenance: pack is not a record count 1"], []
     stamp = pack.get("producer")
     if not isinstance(stamp, dict):
-        return ["pack_provenance: producer stamp absent count 1"]
+        return ["pack_provenance: producer stamp absent count 1"], []
     blockers = []
+    pack_gaps = []
     if stamp.get("board_date") != census.get("board_date") \
             or stamp.get("generation") != census.get(
                 "generation_id"):
@@ -1289,7 +1299,7 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
         pack_tasks = tasks_from_tiers(pack)
     except (TypeError, ValueError, KeyError):
         return blockers + [
-            "pack_provenance: pack tasks malformed count 1"]
+            "pack_provenance: pack tasks malformed count 1"], []
     if stamp.get("task_count") != len(tasks) \
             or stamp.get("total_queries") != len(pack_tasks) \
             or len(pack_tasks) != len(tasks):
@@ -1326,7 +1336,7 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     if recorded_set != required \
             or not isinstance(coverage, dict) \
             or coverage.get("required_field_count") != len(required):
-        blockers.append(
+        pack_gaps.append(
             "pack_provenance: required fields differ "
             "recorded_count %d required_count %d"
             % (len(recorded_set) if recorded_set else 0,
@@ -1419,10 +1429,10 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
                 "events_packet: coverage identities differ "
                 "packet_count %d coverage_count %d"
                 % (len(packet_ids), len(coverage_ids)))
-        blockers.extend(_required_universe_blockers(
+        pack_gaps.extend(_required_universe_blockers(
             events, tasks,
             structured if isinstance(structured, list) else []))
-    return blockers
+    return blockers, pack_gaps
 
 
 def _coverage_blockers(census, job, tasks, run_dir=None):
@@ -1438,7 +1448,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     blockers = []
     if not isinstance(census, dict):
         return ["acquired_fixture_coverage: census absent, "
-                "no acquired fixture coverage recorded"]
+                "no acquired fixture coverage recorded"], []
     count = census.get("acquired_fixture_count")
     coverage = census.get("acquired_fixture_coverage")
     provenance = census.get("empty_pack_provenance")
@@ -1446,7 +1456,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     generation_id = census.get("generation_id")
     if not _is_bounded_count(count):
         return ["acquired_fixture_coverage: acquired fixture "
-                "count is not_count count 1"]
+                "count is not_count count 1"], []
     task_fixtures = {str(task.get("event_id")) for task in tasks
                      if task.get("event_id")}
     if len(task_fixtures) > count:
@@ -1480,8 +1490,9 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
                 blockers.append(
                     "acquired_fixture_coverage: coverage event "
                     "ids do not cover owner job fixtures")
-        blockers.extend(_pack_blockers(
-            run_dir, census, coverage, tasks, count))
+        pack_blockers, pack_gaps = _pack_blockers(
+            run_dir, census, coverage, tasks, count)
+        blockers.extend(pack_blockers)
         if not tasks:
             if not record_agrees(provenance, count) \
                     or provenance.get("proven_empty") is not True \
@@ -1491,7 +1502,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
                     "acquired_fixture_coverage: zero tasks with "
                     "positive fixtures needs named empty-pack "
                     "provenance proving no queries remaining")
-        return blockers
+        return blockers, pack_gaps
     # Zero acquired fixtures: opening removed lane 6035. The
     # pack producer refuses a zero fixture universe, and a
     # zero record beside a real events packet was the hole
@@ -1503,27 +1514,28 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     blockers.append(
         "acquired_fixture_coverage: zero acquired fixtures "
         "cannot open the gate count 1")
-    return blockers
+    return blockers, []
 
 def hard_gate(run_dir, expected_board_date=None,
               expected_generation_id=None):
-    """Hard AI Mode enrichment gate for analysis and board.
+    """AI Mode enrichment gate, Peter corrected rule.
 
-    Peter, 29 Dec 2026 1:54am Nigerian time: no analysis and
-    no board without AI Mode enrichment for all acquired
-    fixtures. Ready only when board date and generation are
-    present in the census and owner job and agree exactly,
-    positive acquired fixture coverage is recorded or a
-    named empty-pack provenance record proves zero acquired
-    fixtures, every task is reader-stamp consumed or
-    unavailable named with verbatim evidence, and no stop
-    reason stands.
-    Pending, claimed, answered, accepted, joined and expired
-    all block by fixture and field. Absent or malformed
-    census blocks. There is no degraded proceed and no
-    partial fixture set. Structured present fields stay
-    named not queried in the census and never block.
-    Returns ready, exit_code, blockers, census and
+    Peter, 29 Dec 2026: enrichment must run for every
+    acquired fixture, then analysis proceeds with whatever
+    data was acquired and the gaps named. Unavailable and
+    quarantined fields never block; they print Not
+    publicly available at weight zero, never invented.
+    Pending, claimed, answered, accepted, joined, expired
+    and uncovered required fields are named gaps, not
+    blockers. Nobody may claim pending zero or consumed
+    where the census says otherwise.
+    What still blocks is universe misalignment only:
+    absent or malformed census or owner job, board date or
+    generation disagreement, acquired fixture coverage
+    absent, pack tiers not covering the gate universe
+    (fixture identities, task identity, events packet),
+    or census counts disagreeing with the owner job.
+    Returns ready, exit_code, blockers, gaps, census and
     structured_present. Writes nothing.
     """
     blockers = []
@@ -1563,8 +1575,9 @@ def hard_gate(run_dir, expected_board_date=None,
         census, job, run_dir=run_dir,
         expected_board_date=expected_board_date,
         expected_generation_id=expected_generation_id))
-    blockers.extend(_coverage_blockers(
-        census, job, tasks, run_dir=run_dir))
+    coverage_blockers, gaps = _coverage_blockers(
+        census, job, tasks, run_dir=run_dir)
+    blockers.extend(coverage_blockers)
     # Blocker text is bounded labels and counts only. Recorded
     # event ids, reasons and values never echo, so a code-shaped
     # or secret-shaped recorded string cannot reach console or
@@ -1580,7 +1593,8 @@ def hard_gate(run_dir, expected_board_date=None,
         if state not in HARD_TERMINAL_STATES:
             state_label = state if state in (
                 "pending", "claimed", "answered", "accepted",
-                "joined", "expired") else "other_state"
+                "joined", "expired", "quarantined",
+                "unavailable") else "other_state"
             key = (state_label, field,
                    bool(task.get("reason")))
             incomplete[key] = incomplete.get(key, 0) + 1
@@ -1606,14 +1620,19 @@ def hard_gate(run_dir, expected_board_date=None,
                 proof_missing[key] = proof_missing.get(key, 0) + 1
     for (state_label, field, has_reason), amount in sorted(
             incomplete.items()):
-        blockers.append(
-            "enrichment_incomplete: state %s field %s "
+        if state_label == "other_state":
+            blockers.append(
+                "enrichment_state_misalignment: unknown task "
+                "state field %s count %d" % (field, amount))
+            continue
+        gaps.append(
+            "enrichment_gap: state %s field %s "
             "reason_recorded %s count %d"
             % (state_label, field,
                "yes" if has_reason else "no", amount))
     for (label, field), amount in sorted(proof_missing.items()):
-        blockers.append("%s: field %s count %d"
-                        % (label, field, amount))
+        gaps.append("%s: field %s count %d"
+                    % (label, field, amount))
     if census is not None:
         stop_reason = census.get("stop_reason")
         if stop_reason:
@@ -1625,7 +1644,7 @@ def hard_gate(run_dir, expected_board_date=None,
                     if stop_reason.startswith(prefix):
                         label = prefix
                         break
-            blockers.append(
+            gaps.append(
                 "enrichment_stop_reason: %s count 1" % label)
         counts = {
             "queried": len(tasks),
@@ -1636,10 +1655,12 @@ def hard_gate(run_dir, expected_board_date=None,
                 if t.get("state") == "unavailable_named"),
             "expired": sum(1 for t in tasks
                            if t.get("state") == "expired"),
+            # Mirror census writer: pending plus claimed
+            # only. Answered, accepted and joined are named
+            # gaps, never census mismatch blockers.
             "pending": sum(
                 1 for t in tasks
-                if t.get("state") not in HARD_TERMINAL_STATES
-                and t.get("state") != "expired"),
+                if t.get("state") in ("pending", "claimed")),
         }
         for key, expected in sorted(counts.items()):
             recorded = census.get(key)
@@ -1663,14 +1684,23 @@ def hard_gate(run_dir, expected_board_date=None,
         census.get("board_date") if census else None,
         census.get("generation_id") if census else None) \
         if ready else None
+    gaps = [
+        gap if len(gap) <= MAX_BLOCKER_CHARS
+        else gap[:MAX_BLOCKER_CHARS - 9] + " count 1"
+        for gap in gaps]
     return {"ready": ready, "proof": proof,
             "exit_code": 0 if ready else 2,
             "blockers": blockers,
+            "gaps": gaps,
+            "gap_display": GAP_DISPLAY,
+            "gap_weight": GAP_WEIGHT,
             "census": census,
             "structured_present": structured,
-            "rule": "no analysis or board without AI Mode "
-                    "enrichment for all acquired fixtures; "
-                    "no degraded proceed"}
+            "rule": "enrichment runs for every acquired "
+                    "fixture, then analysis proceeds with "
+                    "gaps named Not publicly available at "
+                    "weight zero; unavailable and "
+                    "quarantined never block"}
 
 
 def require_hard_gate(run_dir, stage, expected_board_date=None,
@@ -1872,9 +1902,13 @@ def main(argv=None):
             args.run_dir, expected_board_date=args.date,
             expected_generation_id=args.generation)
         if gate["ready"]:
-            print("hard AI Mode enrichment gate ready: every "
-                  "acquired fixture consumed or unavailable "
-                  "named with verbatim evidence")
+            print("AI Mode enrichment gate ready: enrichment "
+                  "ran for every acquired fixture, analysis "
+                  "proceeds with gaps named")
+            if gate.get("gaps"):
+                print("AI Mode gaps named, Not publicly "
+                      "available, weight zero: %s"
+                      % "; ".join(gate["gaps"][:20]))
         else:
             print("hard AI Mode enrichment gate blocks "
                   "analysis and board: %s"

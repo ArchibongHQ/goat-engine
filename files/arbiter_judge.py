@@ -154,6 +154,47 @@ _JUDGE_AUTHORITY = (
     "deterministic conductor keeps authority; the judge only "
     "fact-checks candidate A against candidate B and never "
     "invents a third pick, swaps a market or books")
+# Structured authority fields, one set per registry row. Code
+# must never invent a value for any of these fields. Peter
+# filled the Gemini testing row on 29 December 2026 for a
+# proof spin only, maximum 100 routed rows, booking off.
+# Every other route stays blank until Peter supplies values.
+AUTHORITY_FIELDS = (
+    "authorised_by", "authorised_on", "approval_reference")
+PETER_AUTHORITY_GATE = (
+    "Peter gate: authorised_by, authorised_on and "
+    "approval_reference are owed by Peter for every judge "
+    "route. The Gemini testing row is filled for a proof spin "
+    "only, maximum 100 routed rows, booking off. Blank fields "
+    "on every other route are named, never filled in by code, "
+    "and a route outside the known not enabled states refuses "
+    "until Peter supplies the values.")
+# Proof spin scope for the one authorised route. Booking stays
+# off under this authority, so a proof verdict never books.
+PROOF_SPIN_SCOPE = "proof_spin_only"
+PROOF_SPIN_MAX_ROUTED_ROWS = 100
+_GEMINI_PROOF_AUTHORITY_FIELDS = {
+    "authorised_by": "Peter Archibong",
+    "authorised_on": "2026-12-29",
+    "approval_reference": (
+        "Peter gates batch 2026-12-29, gate 1: "
+        "Approve all recommended Peter gates "
+        "(10:44 WAT 29 Dec 2026)"),
+}
+# States that may run, or refuse, with blank authority fields.
+# Any other state is an enabled claim and needs complete
+# authority fields, so an unknown state fails closed.
+_NOT_ENABLED_STATES = frozenset((
+    "testing_until_launch", "not_purchased",
+    "registered_connector_required",
+    "not_purchased_or_not_configured", "disabled"))
+
+
+def _blank_authority_fields():
+    """One blank authority field set. Values are Peter owed."""
+    return {field: None for field in AUTHORITY_FIELDS}
+
+
 # Agnostic adapter registry. One row per lawful judge route. State
 # is honest at code level: a route that needs a purchase or a
 # registered connector the operator has not named fails with an
@@ -166,38 +207,153 @@ ADAPTER_REGISTRY = {
         "state": "testing_until_launch",
         "connector_env": "GOAT_JUDGE_GEMINI_CONNECTOR",
         "model_env": "GOAT_JUDGE_GEMINI_MODEL",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_scope": PROOF_SPIN_SCOPE,
+        "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
+        "booking_allowed": False,
+        "authority_fields": dict(
+            _GEMINI_PROOF_AUTHORITY_FIELDS)},
     "kimi_token_pass": {
         "provider": "kimi_token_pass", "family": "kimi",
         "state": "not_purchased",
         "connector_env": None, "model_env": None,
         "intended_model": "Kimi K3.1 Pro",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "claude_connector": {
         "provider": "claude_connector", "family": "anthropic",
         "state": "registered_connector_required",
         "connector_env": "GOAT_JUDGE_CLAUDE_CONNECTOR",
         "model_env": "GOAT_JUDGE_CLAUDE_MODEL",
         "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "vercel_gateway": {
         "provider": "vercel_gateway", "family": None,
         "state": "not_purchased_or_not_configured",
         "connector_env": "GOAT_JUDGE_GATEWAY_CONNECTOR",
         "model_env": "GOAT_JUDGE_GATEWAY_MODEL",
         "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "deterministic": {
         "provider": "deterministic", "family": None,
         "state": "disabled",
         "connector_env": None, "model_env": None,
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
     "no_model": {
         "provider": "deterministic", "family": None,
         "state": "disabled",
         "connector_env": None, "model_env": None,
-        "authority": _JUDGE_AUTHORITY},
+        "authority": _JUDGE_AUTHORITY,
+        "authority_fields": _blank_authority_fields()},
 }
+
+
+def missing_authority_fields(route, registry=None):
+    """Name the blank authority fields for one route.
+
+    An unknown route, a malformed row, or a missing field names
+    every field it cannot prove. Blank means None or a string
+    with no visible characters.
+    """
+    registry = ADAPTER_REGISTRY if registry is None else registry
+    row = registry.get(route) if isinstance(registry, dict) else None
+    fields = row.get("authority_fields") if isinstance(row, dict) \
+        else None
+    if not isinstance(fields, dict):
+        return AUTHORITY_FIELDS
+    return tuple(
+        field for field in AUTHORITY_FIELDS
+        if not isinstance(fields.get(field), str)
+        or not fields[field].strip())
+
+
+def validate_adapter_registry(registry=None):
+    """Return named registry problems. Empty means valid shape.
+
+    Fail closed: a blank authority sentence, a missing or extra
+    authority field, a missing state, or an enabled claim with
+    blank Peter owed fields each names the exact route and
+    field. Current not enabled states may carry blank fields,
+    which missing_authority_fields names as owed. A row with
+    filled authority fields must carry the exact proof spin
+    scope, the 100 routed row cap and booking off, or each
+    widened scope value is named as a problem.
+    """
+    registry = ADAPTER_REGISTRY if registry is None else registry
+    if not isinstance(registry, dict) or not registry:
+        return ("adapter_registry",)
+    problems = []
+    for route in sorted(registry, key=str):
+        row = registry[route]
+        if not isinstance(row, dict):
+            problems.append(str(route))
+            continue
+        authority = row.get("authority")
+        if not isinstance(authority, str) or not authority.strip():
+            problems.append(str(route) + ".authority")
+        fields = row.get("authority_fields")
+        if not isinstance(fields, dict):
+            problems.append(str(route) + ".authority_fields")
+        else:
+            for field in AUTHORITY_FIELDS:
+                if field not in fields:
+                    problems.append(
+                        str(route) + ".authority_fields." + field)
+            for field in sorted(fields, key=str):
+                if field not in AUTHORITY_FIELDS:
+                    problems.append(
+                        str(route) + ".authority_fields."
+                        + str(field))
+        state = row.get("state")
+        if not isinstance(state, str) or not state.strip():
+            problems.append(str(route) + ".state")
+        elif state not in _NOT_ENABLED_STATES:
+            # No route holds live authority. Filled fields can
+            # never widen the one proof spin into an enabled
+            # claim, whatever values they carry.
+            problems.append(str(route) + ".state")
+            for field in missing_authority_fields(route, registry):
+                problems.append(
+                    str(route) + ".authority_fields." + field)
+        filled = isinstance(fields, dict) and any(
+            isinstance(fields.get(field), str)
+            and fields[field].strip()
+            for field in AUTHORITY_FIELDS)
+        if route == "gemini_testing":
+            # Exact recorded authority only. A forged, edited or
+            # partial value is named field by field.
+            if state != "testing_until_launch":
+                problems.append(str(route) + ".state")
+            if fields != _GEMINI_PROOF_AUTHORITY_FIELDS:
+                for field in AUTHORITY_FIELDS:
+                    if not isinstance(fields, dict) or \
+                            fields.get(field) != \
+                            _GEMINI_PROOF_AUTHORITY_FIELDS[field]:
+                        problems.append(
+                            str(route) + ".authority_fields."
+                            + field)
+            if row.get("authority_scope") != PROOF_SPIN_SCOPE:
+                problems.append(str(route) + ".authority_scope")
+            cap = row.get("max_routed_rows")
+            if isinstance(cap, bool) or cap != \
+                    PROOF_SPIN_MAX_ROUTED_ROWS:
+                problems.append(str(route) + ".max_routed_rows")
+            if row.get("booking_allowed") is not False:
+                problems.append(str(route) + ".booking_allowed")
+        elif filled:
+            # Only the Gemini proof row may carry filled fields.
+            for field in AUTHORITY_FIELDS:
+                if isinstance(fields.get(field), str) and \
+                        fields[field].strip():
+                    problems.append(
+                        str(route) + ".authority_fields." + field)
+        if route != "gemini_testing" and \
+                row.get("booking_allowed") is True:
+            problems.append(str(route) + ".booking_allowed")
+    return tuple(dict.fromkeys(problems))
 
 
 def _is_deepseek_text(value):
@@ -1204,6 +1360,14 @@ def _sender_checker(sender, provider, route_name, intended_model,
     # by arbiter_core from launch configuration, never copied
     # from this attribute.
     checker.intended_judge_model = intended_model
+    # Named registry problems, empty when valid.
+    # default_judge_checker overrides this on refusal. The
+    # attribute name stays outside the identity alias
+    # vocabulary in arbiter_core: an authority shaped name is
+    # read as a provider declaration, and a container value
+    # under it overflowed every checker into
+    # judge_route_misconfigured, blank authority or not.
+    checker.registry_problems = ()
     return checker
 
 
@@ -1352,9 +1516,9 @@ def make_judge_checker(transport=None, router=None, sender=None,
     return _trinity_checker(transport=transport, router=router)
 
 
-def _unavailable_sender(kind):
+def _unavailable_sender(kind, message=None):
     def sender(request):
-        raise JudgeUnavailable(kind)
+        raise JudgeUnavailable(kind, message=message)
     return sender
 
 
@@ -1416,6 +1580,214 @@ def _adapter_checker(environ, route, transport_class, host,
         intended_model=model)
 
 
+# The authorised cap is 100 routed rows for the whole proof
+# spin, not 100 per checker and not 100 per process. The count
+# therefore lives in a state file bound to this exact proof
+# spin identity, so a producer restart cannot reset it. The
+# operator may name the file with
+# GOAT_JUDGE_PROOF_SPIN_STATE; the default is under the user
+# state directory. A corrupt file, a file for another proof
+# spin, or an unwritable file refuses by name before any
+# model call, because an unprovable count must never widen
+# the authority. _PROOF_SPIN_ROUTED mirrors the persisted
+# count for records and tests; it is never the authority.
+PROOF_SPIN_ID = "gemini_testing:2026-12-29:gate-1"
+PROOF_SPIN_STATE_ENV = "GOAT_JUDGE_PROOF_SPIN_STATE"
+_PROOF_SPIN_ROUTED = {"rows": 0}
+_PROOF_SPIN_LOCK = threading.Lock()
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - non POSIX host
+    _fcntl = None
+
+
+def _proof_spin_state_path(environ=None):
+    """State file path for the persistent proof spin count."""
+    environ = os.environ if environ is None else environ
+    named = str(environ.get(PROOF_SPIN_STATE_ENV) or "").strip()
+    if named:
+        return os.path.expanduser(named)
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "state", "goat",
+        "judge_proof_spin.json")
+
+
+def _claim_proof_spin_row(state_path):
+    """Persist one routed row and return the new total.
+
+    The increment is written and synced under an exclusive
+    file lock before the wrapped checker runs, so a crash or
+    restart after the claim still counts the row. Any state
+    that cannot be read, proved to belong to this proof spin,
+    or written refuses with judge_route_misconfigured and no
+    model call is made.
+    """
+    def refuse(detail):
+        return JudgeUnavailable(
+            "judge_route_misconfigured",
+            "judge proof spin cap state unprovable: " + detail
+            + "; maximum 100 routed rows for the whole proof "
+              "spin, booking off",
+            transport_attempts=0, attempted=False)
+
+    with _PROOF_SPIN_LOCK:
+        try:
+            parent = os.path.dirname(os.path.abspath(state_path))
+            os.makedirs(parent, exist_ok=True)
+            handle = open(state_path, "a+", encoding="utf-8")
+        except OSError as exc:
+            raise refuse(
+                "state file cannot be opened (%s)"
+                % type(exc).__name__)
+        with handle:
+            try:
+                if _fcntl is not None:
+                    _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+                handle.seek(0)
+                raw = handle.read()
+                if raw.strip():
+                    try:
+                        state = json.loads(raw)
+                    except ValueError:
+                        raise refuse("state file is not valid JSON")
+                    if not isinstance(state, dict) \
+                            or state.get("proof_spin_id") \
+                            != PROOF_SPIN_ID:
+                        raise refuse(
+                            "state file belongs to another "
+                            "proof spin")
+                    rows = state.get("routed_rows")
+                    if isinstance(rows, bool) \
+                            or not isinstance(rows, int) \
+                            or rows < 0:
+                        raise refuse(
+                            "state file routed row count is "
+                            "not a non-negative integer")
+                else:
+                    rows = 0
+                rows += 1
+                handle.seek(0)
+                handle.truncate()
+                json.dump(
+                    {"proof_spin_id": PROOF_SPIN_ID,
+                     "routed_rows": rows,
+                     "max_routed_rows":
+                         PROOF_SPIN_MAX_ROUTED_ROWS},
+                    handle, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            except JudgeUnavailable:
+                raise
+            except OSError as exc:
+                raise refuse(
+                    "state file cannot be written (%s)"
+                    % type(exc).__name__)
+            finally:
+                if _fcntl is not None:
+                    try:
+                        _fcntl.flock(
+                            handle.fileno(), _fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+        _PROOF_SPIN_ROUTED["rows"] = rows
+        return rows
+
+
+def enforce_booking_authority(result, checker):
+    """Apply checker booking authority to one Arbiter result.
+
+    A proof spin checker, or any checker that declares booking
+    off, forces booking_allowed False and withheld True on the
+    result and its board verification, whatever earlier stages
+    computed. Returns True when booking was forced off.
+    """
+    if not isinstance(result, dict) or checker is None:
+        return False
+    if getattr(checker, "booking_allowed", None) is not False \
+            and getattr(checker, "proof_spin_only", None) \
+            is not True:
+        return False
+    result["booking_allowed"] = False
+    result["withheld"] = True
+    result["judge_booking_authority"] = {
+        "authority_scope": PROOF_SPIN_SCOPE,
+        "proof_spin_id": PROOF_SPIN_ID,
+        "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
+        "cap_scope": "persistent_proof_spin_total",
+        "booking_allowed": False,
+        "reason": "judge proof spin authority: booking off",
+    }
+    verdict = result.get("board_verification")
+    if isinstance(verdict, dict):
+        verdict["booking_allowed"] = False
+        verdict["withheld"] = True
+    return True
+
+
+def _proof_spin_checker(checker, environ=None):
+    """Bound one Gemini checker to the authorised proof spin.
+
+    Each call is one routed row, claimed in the persistent
+    proof spin state file before the wrapped checker runs.
+    Row 101 and later, in this process or any later one,
+    refuse by name before the wrapped checker runs, so no
+    model call is made past the cap. Booking stays off under
+    this authority and a proof verdict never books.
+    """
+    state_path = _proof_spin_state_path(environ)
+
+    def bounded(packet, feedback=None, route=None):
+        rows = _claim_proof_spin_row(state_path)
+        if rows > PROOF_SPIN_MAX_ROUTED_ROWS:
+            raise JudgeUnavailable(
+                "judge_route_misconfigured",
+                "judge proof spin row cap reached: maximum "
+                "100 routed rows, booking off",
+                transport_attempts=0, attempted=False)
+        return checker(packet, feedback=feedback, route=route)
+
+    _stamp_gate_metadata(bounded, checker)
+    return bounded
+
+
+def _stamp_gate_metadata(checker, source=None):
+    """Stamp proof spin gate metadata without claiming a row.
+
+    Unavailable Gemini checkers carry the booking off gate so
+    enforce_booking_authority still applies, but they never
+    route a row, so they must not burn the persistent cap:
+    one board run with no connector configured would
+    otherwise exhaust the 100 row authority with no model
+    call. Only the real configured checker is wrapped by
+    _proof_spin_checker and claims rows. Gate metadata names
+    avoid identity alias stems for the reason recorded in
+    _sender_checker; inner keys are short for the same
+    reason, authorised_by reads as a provider.
+    """
+    source = checker if source is None else source
+    checker.judge_route = getattr(
+        source, "judge_route", "gemini_testing")
+    checker.judge_provider = getattr(
+        source, "judge_provider", "gemini_testing")
+    checker.intended_judge_model = getattr(
+        source, "intended_judge_model", None)
+    checker.registry_problems = getattr(
+        source, "registry_problems", ())
+    checker.gate_fields = {
+        "by": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_by"],
+        "on": _GEMINI_PROOF_AUTHORITY_FIELDS["authorised_on"],
+        "reference": _GEMINI_PROOF_AUTHORITY_FIELDS[
+            "approval_reference"]}
+    checker.gate_scope = PROOF_SPIN_SCOPE
+    checker.proof_spin_id = PROOF_SPIN_ID
+    checker.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
+    checker.cap_scope = "persistent_proof_spin_total"
+    checker.booking_allowed = False
+    checker.proof_spin_only = True
+    return checker
+
+
 def default_judge_checker(environ=None):
     """The checker the live producer entrypoint always injects.
 
@@ -1431,6 +1803,24 @@ def default_judge_checker(environ=None):
     environ = os.environ if environ is None else environ
     route = str(environ.get("GOAT_JUDGE_ROUTE")
                 or "gemini_testing").strip()
+    problems = validate_adapter_registry()
+    if problems:
+        checker = _sender_checker(
+            _unavailable_sender(
+                "judge_route_misconfigured",
+                "judge authority registry invalid: "
+                + ", ".join(problems)),
+            "judge_route_misconfigured",
+            "judge_route_misconfigured",
+            None, max_transport_attempts=1)
+        checker.registry_problems = problems
+        checker.gate_scope = PROOF_SPIN_SCOPE
+        checker.proof_spin_id = PROOF_SPIN_ID
+        checker.row_cap = PROOF_SPIN_MAX_ROUTED_ROWS
+        checker.cap_scope = "persistent_proof_spin_total"
+        checker.booking_allowed = False
+        checker.proof_spin_only = True
+        return checker
     if route == "kimi_token_pass":
         return _sender_checker(
             _unavailable_sender("token_pass_not_purchased"),
@@ -1460,11 +1850,11 @@ def default_judge_checker(environ=None):
             timeout_s = 0
         if not math.isfinite(timeout_s) or timeout_s <= 0 \
                 or timeout_s > 180:
-            return _sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "judge_route_misconfigured",
                 "judge_route_misconfigured",
-                None, max_transport_attempts=1)
+                None, max_transport_attempts=1))
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
         model = str(environ.get("GOAT_JUDGE_GEMINI_MODEL")
@@ -1473,16 +1863,16 @@ def default_judge_checker(environ=None):
             safe_model = (model if _MODEL_RE.match(model)
                           and _model_in_family(model, "gemini")
                           else None)
-            return _sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
-                max_transport_attempts=1)
+                max_transport_attempts=1))
         if not _MODEL_RE.match(model) \
                 or not _model_in_family(model, "gemini"):
-            return _sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1)
+                max_transport_attempts=1))
         try:
             sender = GeminiTestingTransport(
                 model=model,
@@ -1492,13 +1882,14 @@ def default_judge_checker(environ=None):
                 thinking_level=str(environ.get(
                     "GOAT_JUDGE_GEMINI_THINKING_LEVEL") or "MINIMAL"))
         except ValueError:
-            return _sender_checker(
+            return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1)
-        return make_judge_checker(
+                max_transport_attempts=1))
+        return _proof_spin_checker(make_judge_checker(
             sender=sender, provider="gemini_testing",
-            route_name="gemini_testing", intended_model=model)
+            route_name="gemini_testing", intended_model=model),
+            environ=environ)
     return _sender_checker(
         _unavailable_sender("judge_route_misconfigured"),
         "judge_route_misconfigured", "judge_route_misconfigured",

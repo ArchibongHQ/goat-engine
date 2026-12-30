@@ -2202,6 +2202,16 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    else:
+        # Promotion requires booking_allowed exactly True, so a
+        # verified board stamps it explicitly. Judge authority
+        # and held mode below can still force it back off.
+        result["booking_allowed"] = True
+        result["withheld"] = False
+    # Judge booking authority is enforced, not merely carried:
+    # a proof spin checker forces booking off and withheld on
+    # the result and board verification before promotion.
+    arbiter_judge.enforce_booking_authority(result, checker)
     if held:
         # Held stamps last, over every earlier field: no
         # verification pass inside held mode may turn booking
@@ -3755,6 +3765,28 @@ def repository_slips(result, applied, now, run_dir=None,
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
+        # Identical-set alias marks must survive projection:
+        # the verifier judges actual code claims from these
+        # categories, and an alias dropped here reads as a
+        # second identical code claim under another name.
+        for field in ("alias_of", "canonical_category",
+                      "alias_categories", "alias_disclosure",
+                      "code_claim", "shared_identical_leg_set",
+                      "duplicate_of"):
+            if info.get(field) is not None:
+                categories[name][field] = info.get(field)
+        if info.get("aliased_legs"):
+            categories[name]["aliased_legs"] = [
+                {"leg": _repository_leg_projection(
+                    row.get("leg") or {}, finals_by_id),
+                 "alias_of": row.get("alias_of"),
+                 "canonical_category": row.get(
+                     "canonical_category"),
+                 "code_claim": row.get("code_claim"),
+                 "alias_disclosure": row.get(
+                     "alias_disclosure")}
+                for row in info.get("aliased_legs") or []
+                if isinstance(row, dict)]
     built_record = {"source": "repository_slip_builder",
                     "pool": "arbiter_final_picks_only",
                     "status": "built",
@@ -3863,6 +3895,24 @@ def _judge_environ_from_args(args, environ=None):
     return judge_environ
 
 
+def promotion_allowed(result, slips_built):
+    """Whether a built board may promote as bookable.
+
+    Promotion needs zero producer faults, built slips, and
+    booking_allowed exactly True. A judge proof spin result
+    carries booking_allowed False and withheld True after
+    enforce_booking_authority in build, so it can never
+    promote as a bookable board however clean the rest is.
+    """
+    if not isinstance(result, dict):
+        return False
+    summary = result.get("summary") or {}
+    return summary.get("producer_faults") == 0 \
+        and bool(slips_built) \
+        and result.get("booking_allowed") is True \
+        and result.get("withheld") is not True
+
+
 def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -3925,8 +3975,7 @@ def main(argv=None):
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))
-    will_promote = result["summary"]["producer_faults"] == 0 \
-        and slips_built
+    will_promote = promotion_allowed(result, slips_built)
     run_date = os.path.basename(os.path.abspath(args.run_dir))
     previous_generation = None
     generation_conflict = None

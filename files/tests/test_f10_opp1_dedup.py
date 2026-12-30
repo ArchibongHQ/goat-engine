@@ -424,6 +424,39 @@ class TestDedupUnit(unittest.TestCase):
         self.assertTrue(any("family product" in n
                             for n in built["corners_10"]["notes"]))
 
+    def test_single_basket_lottery_identical_alias_kept_code(self):
+        # One-leg board: Single Pick, Singles Basket and Lottery
+        # hold the same leg, which is one actual code claim
+        # under three names. Lottery allocates first and keeps
+        # the code; Single Pick and the basket leg alias it,
+        # minting no second or third code.
+        one = [leg("sr:match:1")]
+        built = built_from({"single_pick": list(one),
+                            "singles_basket": list(one),
+                            "lottery_ticket": list(one)})
+        dups = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(
+            sorted(dups),
+            [("single_pick", "lottery_ticket"),
+             ("singles_basket", "lottery_ticket")])
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 1)
+        self.assertTrue(built["lottery_ticket"]["code_claim"])
+        self.assertEqual(
+            sorted(built["lottery_ticket"]["alias_categories"]),
+            ["single_pick", "singles_basket"])
+        # Alias categories keep their legs for presentation;
+        # only the code claim aliases the kept Lottery code.
+        self.assertEqual(len(built["single_pick"]["legs"]), 1)
+        self.assertEqual(built["single_pick"]["alias_of"],
+                         "lottery_ticket")
+        self.assertFalse(built["single_pick"]["code_claim"])
+        self.assertEqual(len(built["singles_basket"]["legs"]), 1)
+        self.assertEqual(
+            built["singles_basket"]["aliased_legs"][0]["alias_of"],
+            "lottery_ticket")
+        self.assertFalse(
+            built["singles_basket"]["aliased_legs"][0]["code_claim"])
+
     def test_refilled_duplicate_clears_stale_markers(self):
         # A duplicate emptied by one pass can refill from its own
         # pool before the next pass. The refilled slip must not

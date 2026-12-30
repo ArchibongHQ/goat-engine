@@ -7,6 +7,8 @@ carry, pacing, zero-consumed gate, census states and cron timing.
 """
 
 import hashlib
+import contextlib
+import io
 import json
 import os
 import sys
@@ -601,45 +603,63 @@ def gate_task(state, milestones=None, reason=None):
 
 
 class HardEnrichmentGateTest(unittest.TestCase):
-    """Peter 29 Dec 2026: no analysis or board without enrichment
-    for all acquired fixtures. No degraded proceed."""
+    """Peter corrected rule 29 Dec 2026: enrichment runs for
+    every acquired fixture, analysis proceeds gaps named."""
 
-    def test_pending_one_fixture_blocks_analysis_entry(self):
-        """One pending fixture refuses the analysis entry by name."""
-        import one_engine
+    def test_pending_one_fixture_named_gap_analysis_proceeds(self):
+        """Pending field is a named gap, analysis proceeds."""
+        from aimode_enrichment_owner import hard_gate
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [gate_task("pending")])
-            events = os.path.join(run_dir, "events.json")
-            with open(events, "w") as h:
-                json.dump([{"eventId": "sr:match:1"}], h)
-            code = one_engine.main(
-                [events, "--out", run_dir, "--date", "2026-12-29"])
-            self.assertEqual(code, 2)
-            self.assertFalse(os.path.exists(
-                os.path.join(run_dir, "story_verdicts.json")))
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(gate["gap_display"],
+                             "Not publicly available")
+            self.assertEqual(gate["gap_weight"], 0)
+            self.assertTrue(any(
+                "state pending" in g and "field xg" in g
+                for g in gate["gaps"]))
 
-    def test_pending_blocks_board_entry_and_gate(self):
-        """Board entry refuses while any task is pending."""
-        import build_report
+    def test_answered_writer_census_named_gap(self):
+        """Answered task, writer-shaped census pending zero,
+        gate opens with gap named, no census mismatch."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(run_dir, [gate_task("answered")])
+            # Writer records pending as pending plus claimed.
+            _rewrite_json(
+                run_dir, "aimode_enrichment_census.json",
+                lambda c: c.update(pending=0))
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("state answered" in g
+                                for g in gate["gaps"]))
+
+    def test_quarantined_never_blocks(self):
+        """Quarantined field named gap, weight zero."""
+        from aimode_enrichment_owner import hard_gate
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir, [gate_task("quarantined",
+                                    reason="answer_not_json")])
+            gate = hard_gate(run_dir)
+            # Census pending count includes quarantined task.
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("state quarantined" in g
+                                for g in gate["gaps"]))
+
+    def test_claimed_named_gap_gate_opens(self):
+        """Claimed task is named gap; gate opens, no block."""
         from aimode_enrichment_owner import hard_gate, require_hard_gate
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [gate_task("claimed")])
             gate = hard_gate(run_dir)
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["exit_code"], 2)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertEqual(gate["exit_code"], 0)
             self.assertTrue(any(
-                "state claimed" in b and "field xg" in b
-                and "count 1" in b for b in gate["blockers"]))
-            with self.assertRaises(ValueError):
-                require_hard_gate(run_dir, "board")
-            old_base = build_report.BASE
-            build_report.BASE = run_dir
-            try:
-                self.assertEqual(build_report.main([]), 2)
-            finally:
-                build_report.BASE = old_base
-            self.assertFalse(os.path.exists(
-                os.path.join(run_dir, "report.html")))
+                "state claimed" in g and "field xg" in g
+                and "count 1" in g for g in gate["gaps"]))
+            require_hard_gate(run_dir, "board")
 
     def test_absent_census_blocks(self):
         """Absent census is a named defect, never a pass."""
@@ -650,17 +670,17 @@ class HardEnrichmentGateTest(unittest.TestCase):
             self.assertTrue(any("absent_census" in b
                                 for b in gate["blockers"]))
 
-    def test_expired_and_malformed_block(self):
-        """Expired is not answered. Malformed census blocks."""
+    def test_expired_gap_and_malformed_block(self):
+        """Expired is named gap. Malformed census blocks."""
         from aimode_enrichment_owner import hard_gate
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(
                 run_dir,
                 [gate_task("expired", reason="captcha")])
             gate = hard_gate(run_dir)
-            self.assertFalse(gate["ready"])
-            self.assertTrue(any("expired" in b
-                                for b in gate["blockers"]))
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("expired" in g
+                                for g in gate["gaps"]))
             with open(os.path.join(
                     run_dir, "aimode_enrichment_census.json"),
                     "w") as h:
@@ -671,14 +691,17 @@ class HardEnrichmentGateTest(unittest.TestCase):
                                 for b in gate["blockers"]))
 
     def test_unavailable_needs_verbatim_evidence(self):
-        """Unavailable without verbatim evidence blocks. With it,
-        the gate opens and structured present stays named."""
+        """Unavailable never blocks; missing evidence is a
+        named gap and structured present stays named."""
         from aimode_enrichment_owner import hard_gate
         with tempfile.TemporaryDirectory() as run_dir:
             task = gate_task("unavailable_named",
                              reason="not_publicly_available")
             write_gate_record(run_dir, [task], answers={})
-            self.assertFalse(hard_gate(run_dir)["ready"])
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("unavailable_without" in g
+                                for g in gate["gaps"]))
             write_gate_record(
                 run_dir, [task],
                 answers={"q1": "Not publicly available."})
@@ -703,17 +726,17 @@ class HardEnrichmentGateTest(unittest.TestCase):
             self.assertTrue(gate["ready"], gate["blockers"])
             self.assertEqual(gate["exit_code"], 0)
 
-    def test_consumed_without_reader_stamp_blocks(self):
-        """Consumed without accepted and joined proof blocks."""
+    def test_consumed_without_reader_stamp_named_gap(self):
+        """Unproven consumed is named gap, never claimed."""
         from aimode_enrichment_owner import hard_gate
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(
                 run_dir, [gate_task("consumed")],
                 answers={"q1": "Team A expected goals 1.50."})
             gate = hard_gate(run_dir)
-            self.assertFalse(gate["ready"])
-            self.assertTrue(any("reader_stamp" in b
-                                for b in gate["blockers"]))
+            self.assertTrue(gate["ready"], gate["blockers"])
+            self.assertTrue(any("reader_stamp" in g
+                                for g in gate["gaps"]))
 
     def test_empty_old_zero_record_blocks(self):
         """Old empty census and job prove no fixture coverage."""
@@ -933,14 +956,20 @@ class HardEnrichmentGateTest(unittest.TestCase):
                 source.index(marker), name)
 
     def test_gate_only_cli(self):
-        """Gate-only command line exits 2 pending, 0 ready."""
+        """Gate-only exits 0 pending named gap, 0 ready."""
         from aimode_enrichment_owner import main
         with tempfile.TemporaryDirectory() as run_dir:
             write_gate_record(run_dir, [gate_task("pending")])
-            self.assertEqual(
-                main(["--run-dir", run_dir, "--gate-only",
-                      "--date", "2026-12-29",
-                      "--generation", "gen1"]), 2)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["--run-dir", run_dir, "--gate-only",
+                             "--date", "2026-12-29",
+                             "--generation", "gen1"])
+            self.assertEqual(code, 0)
+            printed = out.getvalue()
+            self.assertIn("gaps named", printed)
+            self.assertIn("Not publicly available", printed)
+            self.assertNotIn("consumed or unavailable", printed)
             task = gate_task(
                 "consumed",
                 milestones=["answered", "accepted", "joined",
@@ -1043,8 +1072,8 @@ class Lane6035HardGateFreshBlockersTest(unittest.TestCase):
                 expected_generation_id="gen1")
             self.assertTrue(gate["ready"], gate["blockers"])
 
-    def test_field_omitted_consistently_blocks(self):
-        """Canonical gap omitted from pack, job, census blocks."""
+    def test_field_omitted_consistently_named_gap(self):
+        """Uncovered required field is named gap, never blocks."""
         from aimode_enrichment_owner import hard_gate
         sys.path.insert(0, os.path.dirname(__file__))
         from hard_gate_fixture import present_event
@@ -1073,11 +1102,11 @@ class Lane6035HardGateFreshBlockersTest(unittest.TestCase):
             gate = hard_gate(
                 run_dir, expected_board_date="2026-12-29",
                 expected_generation_id="gen1")
-            self.assertFalse(gate["ready"], gate["blockers"])
+            self.assertTrue(gate["ready"], gate["blockers"])
             self.assertTrue(any(
-                "required_field_universe" in b
-                and "corners_for_against" in b
-                for b in gate["blockers"]), gate["blockers"])
+                "required_field_universe" in g
+                and "corners_for_against" in g
+                for g in gate["gaps"]), gate["gaps"])
 
     def test_caller_checked_flag_and_direct_selector_refuse(self):
         """No caller flag and no direct selector analysis."""

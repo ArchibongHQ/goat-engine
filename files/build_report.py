@@ -7175,12 +7175,13 @@ def main(argv=None):
                          "sharp tier is an enhancement, never a reason "
                          "to fail the morning.")
     args = ap.parse_args(argv)
-    # Hard gate first, Peter 29 Dec 2026 1:54am Nigerian
-    # time: no board without AI Mode enrichment for all
-    # acquired fixtures. Pending, captcha, malformed,
-    # expired or absent census returns exit 2 with blockers
-    # named and writes no report or slips. No degraded
-    # proceed and no partial fixture set.
+    # Gate first, Peter corrected rule 29 Dec 2026:
+    # enrichment runs for every acquired fixture, then
+    # analysis proceeds with gaps named Not publicly
+    # available at weight zero. Unavailable and
+    # quarantined never block. Only universe misalignment
+    # (absent census, identity or pack coverage mismatch)
+    # returns exit 2 and writes no report or slips.
     from aimode_enrichment_owner import hard_gate
     _gate = hard_gate(
         BASE, expected_board_date=args.date,
@@ -7190,6 +7191,10 @@ def main(argv=None):
               "board production: %s"
               % "; ".join(_gate["blockers"][:20]))
         return 2
+    if _gate.get("gaps"):
+        print("AI Mode gaps named, Not publicly available, "
+              "weight zero: %s"
+              % "; ".join(_gate["gaps"][:20]))
     if args.old_code and not args.revised:
         ap.error("--old-code only makes sense with --revised")
     if args.revised and args.slips_only:

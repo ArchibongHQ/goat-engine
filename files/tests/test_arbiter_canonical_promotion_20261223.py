@@ -34,6 +34,10 @@ def selection_row():
         "outcome": "Over 1.5", "odds": 1.40, "confidence": 72.0,
         "slip_eligible": True, "gate_labels": ["clean"],
         "thin_data": False, "implied_prob": 64.0, "ev_value": -2.0,
+        # Real verdict rows carry the odds age stamp the
+        # slip contract requires; without it every kept
+        # slip empties on odds_age_missing.
+        "odds_age_hours": 0.1,
         "data_score_published": 65,
         "story_pick": {"family": "totals", "market": "Over/Under",
                        "outcome": "Over 1.5", "odds": 1.40,
