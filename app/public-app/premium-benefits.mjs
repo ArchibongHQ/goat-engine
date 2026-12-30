@@ -64,12 +64,19 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       if (s.status !== 'active')
         return { ok: false, reason: 'freeze_requires_active_entitlement' };
       if (isFrozen(userId)) return { ok: false, reason: 'already_frozen' };
-      const r = record(userId);
+      // Refusals must not create or reset a benefit record. Read the
+      // used days for this exact entitlement first, then create the
+      // record only after the freeze decision allows the change.
+      const existing = db.data.premiumBenefits.find((x) => x.userId === userId);
+      const freezeDaysUsed = existing
+        && existing.entitlementReference === s.entitlement.reference
+        ? existing.freezeDaysUsed || 0 : 0;
       const decision = freezeDecision({ tier: s.entitlement.tier,
-        requestedDays: (r.freezeDaysUsed || 0) + (Number.isInteger(days) ? days : 0) });
+        requestedDays: freezeDaysUsed + (Number.isInteger(days) ? days : 0) });
       if (!Number.isInteger(days) || days < 1 || !decision.allowed)
         return { ok: false, reason: 'freeze_not_in_tier_or_over_max',
-          maxDays: s.policy.benefits.freezeMaxDays, freezeDaysUsed: r.freezeDaysUsed || 0 };
+          maxDays: s.policy.benefits.freezeMaxDays, freezeDaysUsed };
+      const r = record(userId);
       // Pause, not extension: expiry moves by the frozen days and
       // access is suspended until frozenUntil, so active days bought
       // stay exactly the days paid for.
@@ -94,7 +101,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       db.save();
       return { ok: true, merch: r.merch };
     },
-    fulfilMerch({ userId, trackingRef } = {}) {
+    fulfilMerch({ userId, trackingRef, actorUserId = null } = {}) {
       const r = db.data.premiumBenefits.find((x) => x.userId === userId);
       if (!r?.merch) return { ok: false, reason: 'merch_not_claimed' };
       if (r.merch.status === 'fulfilled')
@@ -102,7 +109,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
       if (typeof trackingRef !== 'string' || !trackingRef || trackingRef.length > 128)
         return { ok: false, reason: 'tracking_ref_required' };
       r.merch = { ...r.merch, status: 'fulfilled', trackingRef, fulfilledAt: now() };
-      db.audit?.('premium.merch_fulfilled', { userId }, now());
+      db.audit?.('premium.merch_fulfilled', { userId, actorUserId }, now());
       db.save();
       return { ok: true, merch: r.merch };
     },
