@@ -30,6 +30,9 @@ import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
+import {
+  KILL_SWITCH_DEFAULTS, killSwitchPath, readKillSwitches, writeKillSwitch,
+} from '../support/src/kill-switches.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
@@ -219,12 +222,11 @@ export const TIERS = Object.freeze([
   { code: 'odogwu', label: 'Tier 3', days: 1, naira: 599, chatDelaySeconds: 0, note: '7 days: 3499. 30 days: 9999. Instant.' },
 ]);
 
-const KILL_DEFAULTS = {
-  'bundle:publish': false, 'bundle:serve': false,
-  'feature:conversion': true, 'feature:payments': true, 'feature:llm-chat': true,
-  'feature:challenge': true, 'feature:code-hub': true,
-  'provider:gemini': true, 'provider:deepseek': true,
-};
+// Names and defaults live in the shared store the public app reads.
+// Built surfaces default open, so this screen matches the running
+// app. Engaged still means stopped, and a corrupt store file reads
+// every switch engaged.
+const KILL_DEFAULTS = KILL_SWITCH_DEFAULTS;
 
 const FLAG_DEFAULTS = [
   'conversion', 'llm-chat', 'corners-shadow', 'challenge', 'code-hub',
@@ -481,6 +483,16 @@ const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
+  // Kill switches persist in the shared file the public app reads.
+  // Seed the screen from it at boot. No path configured means the
+  // old in-memory behaviour, named here rather than hidden.
+  const killPath = killSwitchPath(env);
+  if (killPath) {
+    const stored = readKillSwitches(killPath);
+    for (const name of Object.keys(KILL_DEFAULTS)) {
+      state.killSwitches.set(name, stored.switches[name].engaged);
+    }
+  }
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
   // run setup panel are local rehearsal only and stay unreachable
@@ -3841,6 +3853,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (!state.killSwitches.has(seg[2])) return fail(res, 404, 'unknown_switch');
           if (typeof body.engaged !== 'boolean') return fail(res, 422, 'engaged_must_be_boolean');
           const before = state.killSwitches.get(seg[2]);
+          if (killPath) {
+            try {
+              writeKillSwitch(killPath, seg[2], body.engaged,
+                { updatedBy: session.account.id, reason, now });
+            } catch {
+              return fail(res, 503, 'kill_switch_write_failed');
+            }
+          }
           state.killSwitches.set(seg[2], body.engaged);
           if (!commitControls(res, () => state.killSwitches.set(seg[2], before))) return;
           const entry = audit(session, 'kill_switch.toggle', seg[2], reason, { before, after: body.engaged });
