@@ -652,7 +652,7 @@ Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in sourc
 
 Verbatim sha256: 1c2a02fed6be3bfa85ba1e0ec8ac8d52c55bbeb7d29567dc596f647ca9d3927f
 
-Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population and feasibility proof, including proof code reading the same configured leg bounds, cap and floor names without selecting legs. Guard fence, filter, exclusion, reject, eligibility, admission and finality effects only. This row does not authorise optimizer parameters, which remain a separate pending decision.
+Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population: guard fence fields travel unchanged, dedupe keeps guard-differing options, one leg per fixture, duplicate alternatives stay visible and never combine, signed final finality, eligibility and exclusion of guard-blocked legs, reject counts naming the guard reason, and no probability copied into another field. Optimizer parameters are not in this row and remain a separate pending decision.
 
 Artefact field (D27): population trace, lawful pool sink, frozen record and signed final identity in slips
 
@@ -674,7 +674,7 @@ Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in sourc
 
 Verbatim sha256: 479212e0e07237a008e7f4439e30fd9b7d8e83917e939975b019a7b39a02c459
 
-Scope (non-authoritative summary): Invalid price or probability shape reject, fence, gate and threshold checks in Enhanced scoring and gate feasibility, plus rank and demotion ordering where unscored legs stay after scored legs. No invented value replaces a refused shape.
+Scope (non-authoritative summary): Invalid price or probability shape reject, fence, gate and threshold checks in Enhanced scoring and gate feasibility, plus rank ordering where unscored legs stay after scored legs. No invented value replaces a refused shape. Scored-leg disagreement ordering is not in this row.
 
 Artefact field (D28): Enhanced rank order, demoted flag and named refusal reasons
 
