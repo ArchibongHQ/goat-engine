@@ -536,10 +536,12 @@ def _bounded_wait_seconds(wait_seconds):
 
 
 def run(run_dir, run_date, source="footystats", n=5,
-        verdicts_name="verdicts.json", wait_prep_s=0,
+        verdicts_name="verdicts.json", wait_prep_s=None,
         wait_seconds=None):
     if wait_seconds is not None:
         wait_prep_s = _bounded_wait_seconds(wait_seconds)
+    elif wait_prep_s is None:
+        wait_prep_s = _bounded_wait_seconds(None)
     """Run the gate + join. Returns (exit_code, report dict).
 
     On gate failure the report is returned with status ``failed`` and
