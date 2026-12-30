@@ -185,8 +185,13 @@ test('SEC-015: delete and rejoin cannot reset the one-time trial', async () => {
   first.token = (await call('/api/auth/login', { method: 'POST',
     body: { email, password: 'password123' } })).body.token;
   const board = await call('/api/board', { token: first.token });
-  assert.deepEqual(board.body.slips, []);
-  assert.equal(board.body.freeTrialRevealState, 'awaiting_next_day');
+  // Test-change-reason: signup was the day before this board, so
+  // D24 next day reveal serves the one-time code here; the
+  // delete and rejoin assertions below then prove no second
+  // reveal. The old awaiting assertion contradicted the fixture.
+  assert.equal(board.body.slips.length, 1);
+  assert.equal(board.body.slips[0].code, 'TEST03');
+  assert.equal(board.body.freeTrialRevealState, 'revealed');
   const del = await call('/api/dashboard/account', { method: 'DELETE', token: first.token });
   assert.equal(del.status, 200, JSON.stringify(del.body));
   assert.equal(del.body.deleted, true);
