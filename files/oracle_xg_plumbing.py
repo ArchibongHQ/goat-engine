@@ -793,8 +793,14 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                      "error": "football_data_symlink_refused",
                      "returncode": 2}], {}
         if src.exists() and not (fd / n).exists():
-            fd_tmp = fd / (n + ".seed.tmp")
-            shutil.copyfile(src, fd_tmp); os.replace(fd_tmp, fd / n)
+            _fd, _tmp = tempfile.mkstemp(dir=str(fd), prefix=n + ".")
+            os.close(_fd)
+            try:
+                shutil.copyfile(src, _tmp); os.replace(_tmp, fd / n)
+            except BaseException:
+                try: os.unlink(_tmp)
+                except OSError: pass
+                raise
     stamp = {}
     try:
         stamp = json.loads((fd / "last_run.json").read_text())
@@ -827,10 +833,16 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
                                 "error": type(exc).__name__,
                                 "matches_before": before})
             after = _fd_match_count(matches) if matches.exists() else -1
-            if had_snapshot and (fetch_rc != 0 or after < before) and not matches.is_symlink():
-                _restore_tmp = fd / ".matches_restore.tmp"
-                shutil.copyfile(snapshot, _restore_tmp)
-                os.replace(_restore_tmp, matches)
+            if had_snapshot and (fetch_rc != 0 or after < before) and not matches.is_symlink() and not snapshot.is_symlink():
+                _fd, _restore_tmp = tempfile.mkstemp(dir=str(fd), prefix=".matches_restore.")
+                os.close(_fd)
+                try:
+                    shutil.copyfile(snapshot, _restore_tmp)
+                    os.replace(_restore_tmp, matches)
+                except BaseException:
+                    try: os.unlink(_restore_tmp)
+                    except OSError: pass
+                    raise
                 results.append({
                     "cmd": "fetch_football_data_uk.py",
                     "error": "restored_shrinking_football_data_matches",

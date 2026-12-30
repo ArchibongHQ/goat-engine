@@ -520,11 +520,13 @@ def check_chain(run_dir, files_dir=None):
                         problems.append(
                             "oracle_xg/%s: symlink refused in run folder" % rel)
                     elif entry.is_dir(follow_symlinks=False):
-                        if entry.name == "__pycache__":
-                            problems.append(
-                                "oracle_xg/%s: unexpected extra file in run folder" % rel)
-                        else:
-                            stack.append(entry.path)
+                        stack.append(entry.path)
+                    elif os.path.basename(os.path.dirname(entry.path)) == "__pycache__":
+                        _mod = entry.name.split(".cpython-")[0] + ".py"
+                        _parent = os.path.relpath(os.path.dirname(os.path.dirname(entry.path)), xg_dst)
+                        _want = _mod if _parent == "." else os.path.join(_parent, _mod)
+                        if not (entry.name.endswith(".pyc") and ".cpython-" in entry.name and _want in expected):
+                            problems.append("oracle_xg/%s: unexpected extra file in run folder" % rel)
                     elif rel not in expected:
                         problems.append(
                             "oracle_xg/%s: unexpected extra file in run folder" % rel)
