@@ -11,9 +11,10 @@
   "pushes": 1,
   "metrics": {
     "hit_rate_pct": {
-      "status": "available",
-      "value": 60.0,
-      "denominator": 20
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
     },
     "claimed_confidence_pct": {
       "status": "unavailable",
@@ -30,6 +31,12 @@
   },
   "signature": {
     "alg": "HMAC-SHA256",
-    "value": "74ec1e49765e276531d2ee5f42d23137f69359ce52177b300e8d03e7ee50ed2a"
+    "value": "a4103dfc974f825caab3409ddb462e1e84b61b23c32aa7ca72fb2a4fcb9efaec"
+  },
+  "claims_evidence": {
+    "per_bin_min_resolved": 0,
+    "hit_rate_ci95_pct": null,
+    "clv_coverage_pct": null,
+    "clv_close_source": null
   }
 }

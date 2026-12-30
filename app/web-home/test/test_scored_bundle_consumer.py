@@ -40,7 +40,8 @@ class TestConsumer(unittest.TestCase):
     def test_synthetic_fixture_loads_and_renders_bundle_numbers_only(self):
         bundle = load(fixture())
         html = render_section(bundle)
-        self.assertIn("60.0 percent", html)
+        self.assertIn("Hit rate: Not publicly available.", html)
+        self.assertNotIn("60.0 percent", html)
         self.assertIn("12 won", html)
         self.assertIn("8 lost", html)
         self.assertIn("2026-12-25", html)
@@ -195,6 +196,12 @@ class TestConsumer(unittest.TestCase):
 
     def test_denominator_labels_match_each_metric(self):
         data = fixture()
+        data["scored_days"] = 30
+        data["claims_evidence"] = {
+            "per_bin_min_resolved": 300,
+            "hit_rate_ci95_pct": [50.0, 70.0],
+            "clv_coverage_pct": 90.0,
+            "clv_close_source": "SportyBet close"}
         data["metrics"]["claimed_confidence_pct"] = {
             "status": "available", "value": 55.0, "denominator": 15}
         data["metrics"]["mean_clv_pct"] = {
@@ -246,6 +253,45 @@ class TestConsumer(unittest.TestCase):
         self.assertNotIn("<script>alert", html)
         self.assertIn("&lt;script&gt;", html)
 
+
+    def test_available_below_claims_bars_refused(self):
+        # Hit rate at 21 scored days, claimed without interval, and
+        # CLV at 80 percent coverage each refuse even when signed.
+        data = fixture()
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 60.0, "denominator": 20}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["scored_days"] = 30
+        data["claims_evidence"]["per_bin_min_resolved"] = 300
+        data["metrics"]["claimed_confidence_pct"] = {
+            "status": "available", "value": 55.0, "denominator": 15}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["claims_evidence"].update(
+            clv_coverage_pct=80.0, clv_close_source="SportyBet close")
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 2.5, "denominator": 18}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_available_above_claims_bars_renders(self):
+        data = fixture()
+        data.update(scored_days=30, wins=1800, losses=1200, pushes=0)
+        data["claims_evidence"] = {
+            "per_bin_min_resolved": 300,
+            "hit_rate_ci95_pct": [58.0, 62.0],
+            "clv_coverage_pct": 90.0,
+            "clv_close_source": "SportyBet close"}
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 60.0, "denominator": 3000}
+        data["signature"] = sign(data, KEY)
+        self.assertIn("60.0 percent", render_section(load(data)))
 
 if __name__ == "__main__":
     unittest.main()

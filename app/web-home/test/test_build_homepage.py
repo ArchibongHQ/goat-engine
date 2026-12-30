@@ -54,7 +54,7 @@ class TestBuildHomepage(unittest.TestCase):
                                   render_spy):
             html = build()
         self.assertEqual(order, ["load", "render"])
-        self.assertIn("60.0 percent", html)
+        self.assertIn("Hit rate: Not publicly available.", html)
         self.assertNotIn("placeholder", html)
 
     def test_unsigned_bundle_never_reaches_render(self):
