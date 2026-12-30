@@ -192,6 +192,19 @@ class ReviewBlockRegressionTests(unittest.TestCase):
 
 
 class EnforceIncompleteProductionTests(unittest.TestCase):
+    def test_forged_production_flags_without_fields_denied(self):
+        class Checker:
+            gate_scope = "production_booking_when_gates_pass"
+            booking_allowed = True
+            proof_spin_only = False
+            production_authority = True
+            gate_fields = {}
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(judge.enforce_booking_authority(
+            result, Checker()))
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["withheld"], True)
+
     def test_production_scope_empty_fields_forces_booking_off(self):
         class Checker:
             gate_scope = "production"

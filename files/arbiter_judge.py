@@ -1827,8 +1827,17 @@ def enforce_booking_authority(result, checker):
     """
     if not isinstance(result, dict):
         return False
+    _gate_fields = getattr(checker, "gate_fields", None) or {}
     if getattr(checker, "production_authority", None) is True \
-            and getattr(checker, "booking_allowed", None) is True:
+            and getattr(checker, "booking_allowed", None) is True \
+            and getattr(checker, "proof_spin_only", None) is not True \
+            and _gate_fields.get("by") == \
+            _GEMINI_PRODUCTION_AUTHORITY_FIELDS["authorised_by"] \
+            and _gate_fields.get("on") == \
+            _GEMINI_PRODUCTION_AUTHORITY_FIELDS["authorised_on"] \
+            and _gate_fields.get("reference") == \
+            _GEMINI_PRODUCTION_AUTHORITY_FIELDS[
+                "approval_reference"]:
         result["judge_booking_authority"] = {
             "authority_scope": PRODUCTION_SCOPE,
             "booking_allowed": True,
