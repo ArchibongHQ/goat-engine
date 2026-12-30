@@ -359,7 +359,8 @@ export function createLocalDb({
     try { raw = readFileSync(path, 'utf8'); } catch (e) {
       if (e.code !== 'ENOENT') throw corruptDb(`unreadable db file (${e.code || 'read_error'})`);
     }
-    if (raw !== null && raw.trim() !== '') {
+    if (raw !== null && raw.trim() === '') throw corruptDb('db file is empty');
+    if (raw !== null) {
       let parsed;
       try { parsed = JSON.parse(raw); } catch { throw corruptDb('db file is not valid JSON'); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))

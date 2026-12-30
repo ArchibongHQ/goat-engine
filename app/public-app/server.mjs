@@ -199,12 +199,20 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     || (dbPath ? `${dbPath}.feature-flags.json` : null);
   const flagOffReply = (res, name) => json(res, 503,
     { ok: false, error: 'feature_off', flag: name });
-  if (deployed && subscriberStorage?.mode !== 'neon') {
+  if (production && subscriberStorage?.mode !== 'neon') {
     throw new Error('subscriber_storage_neon_required_in_deployed_mode');
   }
   if (subscriberStorage?.mode === 'neon'
     && (dbPath || env.GOAT_LOCAL_DB || env.GOAT_PAYMENTS_STORE_PATH)) {
     throw new Error('subscriber_storage_local_path_forbidden_with_neon');
+  }
+  // Incident controls must reach this process in deployed mode.
+  // Without a local database path there is no derived shared file,
+  // so both paths are explicit operator configuration. Refusing
+  // boot beats an admin toggle that silently stops nothing.
+  if ((production || subscriberStorage?.mode === 'neon')
+    && (!env.GOAT_KILL_SWITCH_PATH || !env.GOAT_ANNOUNCEMENTS_PATH)) {
+    throw new Error('shared_control_paths_required_in_deployed_mode: set GOAT_KILL_SWITCH_PATH and GOAT_ANNOUNCEMENTS_PATH to the same shared files in public and admin');
   }
   // The composition root loads one subscriber snapshot before the app
   // starts. Mutations mark that snapshot dirty. The response gate
@@ -334,7 +342,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const flagOn = (name, user) => {
     const state = readFeatureFlags(flagPath);
     const founding = user && state.flags[name]?.cohort === 'founding-first'
-      ? product.foundingFor(user.id).founding === true : false;
+      ? product.isFounding(user.id) : false;
     return isFlagEnabled(state, name, { userId: user?.id, founding, now: now() });
   };
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });

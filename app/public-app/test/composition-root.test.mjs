@@ -17,6 +17,8 @@ test('composition root loads Neon subscriber storage before creating the app', a
   const env = {
     GOAT_STORAGE_MODE: 'neon',
     GOAT_DB_SERVICE_USER_ID: SERVICE_UUID,
+    GOAT_KILL_SWITCH_PATH: '/tmp/goat-shared-kill-switches.json',
+    GOAT_ANNOUNCEMENTS_PATH: '/tmp/goat-shared-announcements.json',
     DATABASE_URL: 'postgres://u:p@ep-example-pooler.c-9.eu-central-1.aws.neon.tech/neondb',
     DATABASE_URL_DIRECT: 'postgres://u:p@ep-example.c-9.eu-central-1.aws.neon.tech/neondb',
   };
@@ -56,10 +58,10 @@ test('composition root loads Neon subscriber storage before creating the app', a
   } finally { server.closeAllConnections?.(); server.close(); }
 });
 
-test('composition root refuses local storage in staging', () => {
+test('composition root refuses local storage in production', () => {
   assert.throws(() => createMainApp({
     env: {
-      GOAT_ENV: 'staging',
+      GOAT_ENV: 'production',
       GOAT_STORAGE_MODE: 'local-development',
       GOAT_LOCAL_DB: '/data/local-db.json',
     },

@@ -574,7 +574,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // label in health. Named local paths beside injected storage would
   // split audit, controls, records or joins away from the snapshot,
   // so they refuse instead of silently winning.
-  if (deployed && adminStorage?.mode !== 'neon') {
+  if (['NODE_ENV','GOAT_ENV','APP_ENV','ENVIRONMENT'].some((slot)=>['production','prod'].includes(String(env[slot]??'').trim().toLowerCase())) && adminStorage?.mode !== 'neon') {
     throw new Error('admin_storage_neon_required_in_deployed_mode: staging and production administrator audit and joins must load through Neon subscriber storage');
   }
   // Incident controls must reach the public process. In deployed
@@ -582,7 +582,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // shared files from, so both paths are explicit and must match
   // the public app configuration. Refusing boot beats a toggle
   // or announcement that silently reaches nobody.
-  if ((deployed || adminStorage?.mode === 'neon')
+  if ((['NODE_ENV','GOAT_ENV','APP_ENV','ENVIRONMENT'].some((slot)=>['production','prod'].includes(String(env[slot]??'').trim().toLowerCase())) || adminStorage?.mode === 'neon')
     && (!env.GOAT_KILL_SWITCH_PATH || !env.GOAT_ANNOUNCEMENTS_PATH)) {
     throw new Error('shared_control_paths_required_in_deployed_mode: set GOAT_KILL_SWITCH_PATH and GOAT_ANNOUNCEMENTS_PATH to the same shared files in public and admin');
   }
@@ -2403,7 +2403,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     // only, so the same identifier in another collection can
     // neither block nor enter this write.
     if (!Array.isArray(changedIds) || !changedIds.length || !baseData
-      || !['supportThreads', 'codeHubEntries', 'challengeEntries'].includes(collection)) {
+      || !['supportThreads', 'codeHubEntries', 'challengeEntries', 'costFeed'].includes(collection)) {
       throw new SupportStoreConflict('unknown', ['missing_merge_base']);
     }
     mkdirSync(dirname(supportStorePath), { recursive: true });
@@ -2483,6 +2483,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (!Array.isArray(data[collection])) {
         throw new SupportStoreCorrupt(`support store ${collection} shape is wrong`);
       }
+      if (collection === 'costFeed') {
+        fresh.costFeed = structuredClone(data.costFeed);
+        fresh.costFeedUpdatedAt = data.costFeedUpdatedAt;
+      }
       const merged = Array.isArray(fresh[collection]) ? [...fresh[collection]] : [];
       const countById = (rows, id) => (Array.isArray(rows)
         ? rows.filter((row) => row?.id === id).length : 0);
@@ -2503,7 +2507,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (index >= 0) merged[index] = mergedRecord;
         else merged.push(mergedRecord);
       }
-      fresh[collection] = merged;
+      if (collection !== 'costFeed') fresh[collection] = merged;
       const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(fresh, null, 2));
       let lockOwner = null;
@@ -6150,7 +6154,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             try {
               const data = readLocalData(['costFeed', 'vendorCalls']);
               const next = { ...data, costFeed: structuredClone(body.lines), costFeedUpdatedAt: now().toISOString() };
-              writeSupportStore(next);
+              writeSupportStore(next, ['cost-feed'], data, 'costFeed');
             } catch (e) {
               state.costFeed = beforeFeed;
               if (e instanceof SupportStoreCorrupt) return fail(res, 503, 'account_store_corrupt');

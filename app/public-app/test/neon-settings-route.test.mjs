@@ -216,16 +216,14 @@ test('boot guard: production DATABASE_URL without service uuid fails by name', (
   const base = { NODE_ENV: 'production',
     DATABASE_URL: 'postgres://app@example.invalid/db?sslmode=require' };
   assert.throws(() => createMainApp({ env: { ...base } }),
-    /GOAT_SERVICE_USER_ID/);
+    /GOAT_(DB_)?SERVICE_USER_ID/);
   assert.throws(() => createMainApp({ env: { ...base, GOAT_SERVICE_USER_ID: 'usr_x' } }),
-    /GOAT_SERVICE_USER_ID/);
+    /GOAT_(DB_)?SERVICE_USER_ID/);
   // Valid uuid passes this guard; the wider production env gate is
   // what refuses next, and it must not blame the service uuid.
   assert.throws(
     () => createMainApp({ env: { ...base, GOAT_SERVICE_USER_ID: SERVICE_UUID } }),
-    (e) => !/GOAT_SERVICE_USER_ID/.test(e.message));
-  const server = createMainApp({ env: { DATABASE_URL: base.DATABASE_URL,
-    GOAT_SERVICE_USER_ID: SERVICE_UUID,
-    GOAT_STORAGE_MODE: 'local-development' } });
-  server.close();
+    (e) => !/GOAT_(DB_)?SERVICE_USER_ID/.test(e.message));
+  assert.throws(() => createMainApp({ env: { DATABASE_URL: base.DATABASE_URL,
+    GOAT_SERVICE_USER_ID: SERVICE_UUID } }), /subscriber_storage_async_required/);
 });

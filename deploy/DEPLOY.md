@@ -191,13 +191,7 @@ migration, backup, rollback and alert steps live in
 deploy/OPS-RUNBOOK-W0-06.md.
 
 Board identity producer: GOAT_BOARD_IDENTITY_URL (internal publish endpoint), GOAT_BOARD_IDENTITY_SECRET (shared secret, secret env only, never in repo or chat).
-Subscriber storage: GOAT_STORAGE_MODE (neon in staging and
-production, local-development only for labelled local work),
-GOAT_DB_SERVICE_USER_ID (uuid service context for Neon subscriber
-storage, a config name and not a secret), and
-GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH (local development file only,
-refused beside Neon and in deployed mode).
-State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
+Storage: GOAT_STORAGE_MODE (neon or local-development), GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH (local development snapshot file only), GOAT_DB_SERVICE_USER_ID (service owner identifier for Neon rows). Production requires Neon mode plus GOAT_KILL_SWITCH_PATH and GOAT_ANNOUNCEMENTS_PATH set to the same shared files in public and admin. State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
 GOAT_RUNS_DIR (daily-runs folder the public record reads scores
 from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private
 path to the delivery ledger the admin operations wall reads for
