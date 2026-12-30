@@ -1,8 +1,9 @@
 """Judge authority registry shape and fail closed validation.
 
-Lane 6075a, 29 December 2026. Peter filled the Gemini testing
-row for a proof spin only, maximum 100 routed rows, booking
-off. Every other route stays blank. Blank must be named, never
+Lane 6075a, 29 December 2026. Peter first filled the Gemini
+row for a proof spin only, then approved production judge
+authority on 30 December 2026, booking allowed when all
+gates pass. Every other route stays blank. Blank must be named, never
 filled in by code, and a route that claims a state outside the
 known not enabled states must refuse until Peter supplies the
 values. The deterministic fallback stays degraded.
@@ -49,7 +50,7 @@ class _ProofSpinStateIsolation:
 class JudgeAuthorityRegistryTests(
         _ProofSpinStateIsolation, unittest.TestCase):
 
-    def test_gemini_proof_authority_filled_others_blank(self):
+    def test_gemini_production_authority_filled_others_blank(self):
         self.assertEqual(
             judge.AUTHORITY_FIELDS,
             ("authorised_by", "authorised_on",
@@ -61,17 +62,18 @@ class JudgeAuthorityRegistryTests(
             "Peter Archibong")
         self.assertEqual(
             gemini["authority_fields"]["authorised_on"],
-            "2026-12-29")
+            "2026-12-30")
         self.assertIn(
-            "Peter gates batch 2026-12-29, gate 1",
+            "Approve production judge authority",
             gemini["authority_fields"]["approval_reference"])
         self.assertIn(
-            "Approve all recommended Peter gates",
+            "booking allowed when all gates pass",
             gemini["authority_fields"]["approval_reference"])
         self.assertEqual(
-            gemini["authority_scope"], "proof_spin_only")
-        self.assertEqual(gemini["max_routed_rows"], 100)
-        self.assertIs(gemini["booking_allowed"], False)
+            gemini["authority_scope"],
+            "production_booking_when_gates_pass")
+        self.assertIsNone(gemini["max_routed_rows"])
+        self.assertIs(gemini["booking_allowed"], True)
         self.assertEqual(
             judge.missing_authority_fields("gemini_testing"), ())
         for route, row in judge.ADAPTER_REGISTRY.items():
@@ -127,9 +129,10 @@ class JudgeAuthorityRegistryTests(
         row["state"] = "live"
         row["authority_fields"] = {
             field: "recorded" for field in judge.AUTHORITY_FIELDS}
-        row["authority_scope"] = "proof_spin_only"
-        row["max_routed_rows"] = 100
-        row["booking_allowed"] = False
+        row["authority_scope"] = \
+            "production_booking_when_gates_pass"
+        row["max_routed_rows"] = None
+        row["booking_allowed"] = True
         problems = judge.validate_adapter_registry(registry)
         self.assertIn("kimi_token_pass.state", problems)
         for field in judge.AUTHORITY_FIELDS:
@@ -137,11 +140,11 @@ class JudgeAuthorityRegistryTests(
                 "kimi_token_pass.authority_fields." + field,
                 problems)
 
-    def test_filled_fields_without_proof_scope_fail_closed(self):
+    def test_widened_production_fields_fail_closed(self):
         for key, widened in (
                 ("authority_scope", "live"),
                 ("max_routed_rows", 101),
-                ("booking_allowed", True)):
+                ("booking_allowed", False)):
             registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
             registry["gemini_testing"][key] = widened
             problems = judge.validate_adapter_registry(registry)
@@ -174,10 +177,13 @@ class JudgeAuthorityRegistryTests(
         checker = judge.default_judge_checker(environ=self.environ)
         self.assertEqual(checker.registry_problems, ())
         self.assertEqual(
-            checker.gate_scope, "proof_spin_only")
-        self.assertEqual(checker.row_cap, 100)
+            checker.gate_scope,
+            "production_booking_when_gates_pass")
+        self.assertIsNone(checker.row_cap)
+        # Unconfigured production route still fails closed.
         self.assertIs(checker.booking_allowed, False)
-        self.assertIs(checker.proof_spin_only, True)
+        self.assertIs(checker.proof_spin_only, False)
+        self.assertIs(checker.production_authority, True)
         self.assertEqual(
             checker.gate_fields["by"],
             "Peter Archibong")
@@ -227,7 +233,7 @@ class JudgeAuthorityRegistryTests(
             checker = judge.default_judge_checker(
                 environ=environ)
             self.assertIs(checker.booking_allowed, False)
-            self.assertIs(checker.proof_spin_only, True)
+            self.assertIs(checker.proof_spin_only, False)
             with self.assertRaises(
                     judge.JudgeUnavailable) as caught:
                 checker(_packet())
@@ -235,6 +241,60 @@ class JudgeAuthorityRegistryTests(
             self.assertFalse(
                 os.path.exists(self.state_path),
                 "unavailable checker claimed a cap row")
+
+    def test_configured_production_checker_books_when_gates_pass(self):
+        checker = judge.default_judge_checker(environ={
+            "GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini-defter3",
+            "GOAT_JUDGE_GEMINI_MODEL": "gemini-3.6-flash"})
+        self.assertIs(checker.booking_allowed, True)
+        self.assertIs(checker.production_authority, True)
+        self.assertIs(checker.proof_spin_only, False)
+        result = {"booking_allowed": True, "withheld": False,
+                  "board_verification": {"ok": True,
+                                         "booking_allowed": True,
+                                         "withheld": False}}
+        self.assertFalse(
+            judge.enforce_booking_authority(result, checker))
+        self.assertIs(result["booking_allowed"], True)
+        self.assertIs(result["withheld"], False)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "production_booking_when_gates_pass")
+        # No proof spin row is claimed by production authority.
+        self.assertFalse(os.path.exists(self.state_path))
+
+    def test_blank_and_unknown_routes_never_book(self):
+        for route in ("kimi_token_pass", "claude_connector",
+                      "vercel_gateway", "deterministic",
+                      "no_model", "bogus_route"):
+            checker = judge.default_judge_checker(
+                environ={"GOAT_JUDGE_ROUTE": route})
+            result = {"booking_allowed": True, "withheld": False,
+                      "board_verification": {
+                          "ok": True, "booking_allowed": True,
+                          "withheld": False}}
+            self.assertTrue(
+                judge.enforce_booking_authority(result, checker),
+                route)
+            self.assertIs(result["booking_allowed"], False, route)
+            self.assertIs(result["withheld"], True, route)
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(
+            judge.enforce_booking_authority(result, None))
+        self.assertIs(result["booking_allowed"], False)
+
+    def test_missing_gemini_row_is_named(self):
+        registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
+        del registry["gemini_testing"]
+        self.assertIn(
+            "gemini_testing.missing",
+            judge.validate_adapter_registry(registry))
+
+    def test_no_bet_candidate_never_stands_in_prompt(self):
+        request = judge.judge_request(_packet())
+        self.assertIn(
+            "no_bet never stands",
+            request["packet"]["evidence_note"])
 
     def test_proof_spin_cap_refuses_row_101_by_name(self):
         calls = []

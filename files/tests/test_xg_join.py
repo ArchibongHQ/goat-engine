@@ -106,6 +106,39 @@ class TestFreshnessGate(JoinTestBase):
         self.assertEqual(report["coverage"]["verdicts_with_xg"], 1)
         self.assertEqual(report["coverage"]["selections_with_xg"], 1)
 
+    def test_started_prep_waits_for_terminal_status(self):
+        # Regression 31 Dec 2026: join raced a running prep and
+        # read started as failed data. Bounded wait must let
+        # the prep finish, then join fresh rows.
+        import threading, time
+        self.write(f"xg_prep_{RUN_DATE}.json",
+                   manifest(status="started"))
+        self.write("verdicts.json", {"date": RUN_DATE,
+                                     "verdicts": [verdict()]})
+        def finish():
+            time.sleep(0.2)
+            self.write(f"xg_rows_{RUN_DATE}.json",
+                       {"mode": "teams", "rows": rows_for()})
+            self.write(f"xg_prep_{RUN_DATE}.json", manifest())
+        threading.Thread(target=finish).start()
+        code, report = xg_join.run(
+            self.run, RUN_DATE, wait_prep_s=5)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(
+            report["coverage"]["verdicts_with_xg"], 1)
+
+    def test_started_prep_timeout_still_fails_closed(self):
+        self.write(f"xg_prep_{RUN_DATE}.json",
+                   manifest(status="started"))
+        self.write("verdicts.json", {"date": RUN_DATE,
+                                     "verdicts": [verdict()]})
+        code, report = xg_join.run(
+            self.run, RUN_DATE, wait_prep_s=0.1)
+        self.assertEqual(code, 1)
+        self.assertIn("started",
+                      " ".join(report["freshness"]["failures"]))
+
     def test_stale_run_date_fails_loudly_and_writes_nothing(self):
         self.write(f"xg_prep_{RUN_DATE}.json",
                    manifest(run_date="2026-12-08", date="2026-12-08"))
