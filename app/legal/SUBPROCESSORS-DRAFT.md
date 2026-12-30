@@ -14,8 +14,8 @@ words: sign-in (Clerk), database (Neon), hosting (planned, named here
 when bought), network and access (Cloudflare), email (Resend), rate
 limits (Upstash), aggregate analytics with session recording off, error reports
 (Sentry), storage (Cloudflare R2), assistant models (Gemini), and
-board delivery (Telegram), and payments, with the payment provider
-named on the payment page before you pay.
+board delivery (Telegram), and payments (Paystack, and Bachs as
+second rail), named again at checkout.
 
 When this list changes, this page changes first, with the date. Questions
 go to your in-app support thread (reference shape SUP-YYYYMMDD-0000). Retention is 2 years, then delete or anonymise,

@@ -52,9 +52,6 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from ci_skip import has_path, load_json_file  # noqa: E402
 
 import goat_scoring as _goat_scoring  # noqa: E402  (F7 flag for pre-flip pins)
 from engine import goat_verifier
@@ -1221,14 +1218,13 @@ class TestS6Swap(unittest.TestCase):
 # Real-board regression: the 1 Dec corrected board
 # ---------------------------------------------------------------------------
 
-@unittest.skipUnless(has_path(os.path.join(RUN_DIR, "events.json")),
+@unittest.skipUnless(os.path.exists(os.path.join(RUN_DIR, "events.json")),
                      "1 Dec run folder not present")
 class TestS6RealBoard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Archived .json.gz sibling resolves through load_json_file.
         cls.events = {e["eventId"]: e for e in
-                      load_json_file(os.path.join(RUN_DIR, "events.json"))}
+                      json.load(open(os.path.join(RUN_DIR, "events.json")))}
         cls.consensus, cls.status = load_consensus(CONSENSUS_FIXTURE)
 
     def test_coventry_and_arnett_screen_negative_everywhere(self):

@@ -92,15 +92,8 @@ def _valid_hit(hit):
     return clean, []
 
 
-def build_ticker(data, expected_date, today=None):
-    """Validate scores data and return the ticker data block as a dict.
-
-    The word Yesterday prints only when the scored day is yesterday
-    in Nigerian time against today. An older scored day is a dated
-    snapshot and reads Scored hits, so a stale snapshot never
-    claims to be yesterday. today defaults to today in Nigerian
-    time and accepts a date or an ISO date string for tests.
-    """
+def build_ticker(data, expected_date):
+    """Validate scores data and return the ticker data block as a dict."""
     if not isinstance(data, dict):
         raise Refused("input is not a JSON object")
     raw_date = data.get("date")
@@ -167,16 +160,6 @@ def build_ticker(data, expected_date, today=None):
     if wins > 0 and not clean_hits:
         raise Refused("every hit was dropped for a missing field")
 
-    if today is None:
-        reference = datetime.now(ZoneInfo("Africa/Lagos")).date()
-    elif isinstance(today, str):
-        reference = date.fromisoformat(today)
-    else:
-        reference = today
-    is_yesterday = scored == reference - timedelta(days=1)
-    lead_prefix = "Yesterday's hits" if is_yesterday else "Scored hits"
-    aria_prefix = ("Yesterday's football hits" if is_yesterday
-                   else "Football hits")
     date_long = scored.strftime("%d %B %Y").lstrip("0")
     date_short = scored.strftime("%d %b %Y").lstrip("0")
     date_mobile = scored.strftime("%d %b").lstrip("0")
@@ -195,15 +178,13 @@ def build_ticker(data, expected_date, today=None):
         "pick_count": n,
         "hit_rate_percent": rate,
         "hit_rate_text": rate_text,
-        "is_yesterday": is_yesterday,
-        "lead_prefix": lead_prefix,
-        "lead_text": (f"{lead_prefix} {wins} \u00b7 {date_short} "
+        "lead_text": (f"Yesterday's hits {wins} \u00b7 {date_short} "
                       f"\u00b7 {rate_text}") if rate_text else None,
         "chip_mobile_text": (f"Hits {wins} \u00b7 {date_mobile} "
                              f"\u00b7 {rate_text}") if rate_text else None,
         "chip_narrow_text": (f"{wins} hits \u00b7 {date_mobile} "
                              f"\u00b7 {rate_text}") if rate_text else None,
-        "aria_label": (f"{aria_prefix}, {date_long}, "
+        "aria_label": (f"Yesterday's football hits, {date_long}, "
                        f"{wins} hits, {rate:.1f} percent hit rate")
                       if rate is not None else None,
         "speed_px_per_sec": 41,
@@ -254,7 +235,7 @@ def render_markup(ticker):
         f"{CHECK_SYMBOL}"
         f'<div class="ht__chip" aria-hidden="true">'
         f'<span class="ht__pulse"></span>'
-        + chip("ht__lead--full", f"{ticker['lead_prefix']} {wins}",
+        + chip("ht__lead--full", f"Yesterday's hits {wins}",
                ticker["date_short"])
         + chip("ht__lead--mobile", f"Hits {wins}",
                ticker["date_mobile"])

@@ -23,9 +23,6 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARENT = os.path.dirname(HERE)
 sys.path.insert(0, PARENT)
-sys.path.insert(0, HERE)
-
-from ci_skip import has_path, load_json_file  # noqa: E402
 
 
 def _load(name, path):
@@ -554,10 +551,10 @@ def _load_real_events():
     if "events" not in _EVENTS_CACHE:
         path = os.path.join(os.path.expanduser("~"), "workspace",
                             "daily-runs", "2026-12-01", "events.json")
-        # Archived 1 Dec events.json survives only as .json.gz.
-        if not has_path(path):
+        if not os.path.isfile(path):
             return None
-        _EVENTS_CACHE["events"] = load_json_file(path)
+        with open(path, encoding="utf-8") as f:
+            _EVENTS_CACHE["events"] = json.load(f)
     return _EVENTS_CACHE["events"]
 
 

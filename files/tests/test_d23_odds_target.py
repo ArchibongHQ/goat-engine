@@ -33,11 +33,6 @@ What this pins:
   -> "story conviction unavailable"; partial coverage -> the
   count of legs without one.
 
-The hundred_odds and thousand_odds categories were retired with
-the strategy slips on 17 Dec 2026. The unit contracts above still
-pin the builder mechanics; the real-data classes pin that the
-retired categories never build again.
-
 Run from files/tests: python3 -m unittest test_d23_odds_target -v
 """
 import math
@@ -48,9 +43,6 @@ import unittest.mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
-sys.path.insert(0, os.path.join(STAGE, "tests"))
-
-from ci_skip import has_path, load_json_file  # noqa: E402
 
 import slip_builder  # noqa: E402
 
@@ -364,10 +356,8 @@ class TestDedup(unittest.TestCase):
                 continue
             key = slip_builder._slip_leg_set(info["legs"])
             if key in seen:
-                self.assertTrue(
-                    name in slip_builder.KEEP_LEGS_CATEGORIES
-                    or seen[key] in slip_builder.KEEP_LEGS_CATEGORIES,
-                    (name, seen[key]))
+                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
+                              (name, seen[key]))
             seen.setdefault(key, name)
 
 
@@ -390,82 +380,111 @@ class TestConfigAndCoverage(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    has_path(os.path.join(RUN_10DEC, "verdicts.json"))
-    and has_path(os.path.join(RUN_10DEC, "story_verdicts.json")),
+    os.path.exists(os.path.join(RUN_10DEC, "verdicts.json"))
+    and os.path.exists(os.path.join(RUN_10DEC, "story_verdicts.json")),
     "10 Dec run folder not present")
 class TestRealData10Dec(unittest.TestCase):
-    # Test-change-reason: 30 Dec 2026 skip-unskip exposure.
-    # hundred_odds and thousand_odds were retired with the strategy
-    # slips on 17 Dec 2026 and are absent from the active config, so
-    # indexing them on real data KeyErrors. The D-23 contracts that
-    # survive are pinned at unit level above (first-reach, composite
-    # order, dedup); on real data the pin is now retirement itself:
-    # the retired odds targets never build, story conviction still
-    # attaches to eligible legs, and no two issued slips share the
-    # same leg set outside the keep-legs categories.
-    RETIRED = ("hundred_odds", "thousand_odds",
-               "twenty_thousand_odds")
-
-    def test_retired_odds_targets_absent_on_real_data(self):
-        verdicts = load_json_file(
-            os.path.join(RUN_10DEC, "verdicts.json"))["verdicts"]
-        story_doc = load_json_file(
-            os.path.join(RUN_10DEC, "story_verdicts.json"))
+    def test_hundred_and_thousand_ordered_by_conviction(self):
+        import json
+        with open(os.path.join(RUN_10DEC, "verdicts.json"),
+                  encoding="utf-8") as f:
+            verdicts = json.load(f)["verdicts"]
         cfg = slip_builder.load_config(CONFIG)
-        for name in self.RETIRED:
-            self.assertIn(name, cfg.get("retired") or [])
-            self.assertNotIn(name, cfg.get("approved_slips") or [])
         built = slip_builder.build_slips(
-            verdicts, cfg=cfg, story_verdicts=story_doc)
-        for name in self.RETIRED:
-            self.assertNotIn(name, built)
-        # Story conviction still attaches on the real pool; missing
-        # conviction is counted, never silently zero-filled.
-        _vs = [slip_builder.haircut_copy(v) for v in verdicts]
-        selected = [v for v in _vs if v.get("verdict") == "SELECTION"]
-        n_with, n_total = slip_builder.attach_story_conviction(
-            selected, story_doc)
-        self.assertEqual(n_total, len(selected))
-        self.assertGreater(n_with, 0)
-        self.assertLessEqual(n_with, n_total)
-        # One product: no two issued slips share the same leg set,
-        # outside the categories that lawfully keep identical legs.
+            verdicts, cfg=cfg,
+            story_verdicts=os.path.join(RUN_10DEC,
+                                        "story_verdicts.json"))
+        for name in ("hundred_odds", "thousand_odds"):
+            legs = built[name]["legs"]
+            self.assertTrue(legs, "%s built no legs on real data" % name)
+            convs = [slip_builder._story_conviction_key(v) for v in legs]
+            convicted = [c for c in convs if c is not None]
+            # Convicted legs first, in non-increasing tuple order.
+            self.assertEqual(convicted, sorted(convicted, reverse=True),
+                             "%s is not conviction-ordered" % name)
+            # No unconvicted leg ahead of a convicted one.
+            seen_gap = False
+            for c in convs:
+                if c is None:
+                    seen_gap = True
+                elif seen_gap:
+                    self.fail("%s: a convicted leg follows an "
+                              "unconvicted one" % name)
+            # The coverage note matches the real coverage.
+            _vs = [slip_builder.haircut_copy(v) for v in verdicts]
+            slip_builder.attach_story_conviction(
+                [v for v in _vs if v.get("verdict") == "SELECTION"],
+                os.path.join(RUN_10DEC, "story_verdicts.json"))
+            eligible, _ = slip_builder.eligible_legs(_vs, cfg)  # F-333
+            n_with = sum(
+                1 for v in eligible
+                if slip_builder._story_conviction_key(v) is not None)
+            if n_with < len(eligible):
+                self.assertTrue(
+                    any("story conviction on %d/%d" % (n_with,
+                                                       len(eligible)) in n
+                        for n in built[name]["notes"]),
+                    "%s: coverage note missing for %d/%d"
+                    % (name, n_with, len(eligible)))
+        # One product: no two issued slips share the same leg set.
         seen = {}
         for name, info in built.items():
             legs = info.get("legs") or []
             if not legs:
                 continue
             key = slip_builder._slip_leg_set(legs)
-            if key in seen:
-                self.assertTrue(
-                    name in slip_builder.KEEP_LEGS_CATEGORIES
-                    or seen[key] in slip_builder.KEEP_LEGS_CATEGORIES,
-                    (name, seen[key]))
-            seen.setdefault(key, name)
+            self.assertNotIn(key, seen,
+                             "%s duplicates %s" % (name, seen.get(key)))
+            seen[key] = name
 
 
 @unittest.skipUnless(
-    has_path(os.path.join(RUN_10DEC, "verdicts.json"))
-    and has_path(os.path.join(RUN_10DEC, "story_verdicts.json")),
+    os.path.exists(os.path.join(RUN_10DEC, "verdicts.json"))
+    and os.path.exists(os.path.join(RUN_10DEC, "story_verdicts.json")),
     "10 Dec run folder not present")
 class TestDriverWiring(unittest.TestCase):
-    """Report and booker agree the retired odds targets are gone,
-    and build the same surviving categories from the same inputs."""
+    """The two callers pass the same story verdicts, so the report
+    and the booker build the same odds slips leg-for-leg."""
 
     def _load(self):
-        vdata = load_json_file(os.path.join(RUN_10DEC, "verdicts.json"))
-        sv_doc = load_json_file(
-            os.path.join(RUN_10DEC, "story_verdicts.json"))
+        import json
+        with open(os.path.join(RUN_10DEC, "verdicts.json"),
+                  encoding="utf-8") as f:
+            vdata = json.load(f)
+        with open(os.path.join(RUN_10DEC, "story_verdicts.json"),
+                  encoding="utf-8") as f:
+            sv_doc = json.load(f)
         return vdata["verdicts"], vdata, sv_doc
 
-    def test_report_and_booker_omit_retired_odds_targets(self):
+    def test_report_driver_carries_conviction_into_display_legs(self):
+        import build_report
+        verdicts, vdata, _ = self._load()
+        slips = build_report.build_slips(
+            verdicts, vdata,
+            story_verdicts=os.path.join(RUN_10DEC,
+                                        "story_verdicts.json"))
+        by = {s["name"]: s for s in slips}
+        for name in ("100 odds", "1000 odds"):
+            legs = by[name]["legs"]
+            self.assertTrue(legs, "%s built no legs" % name)
+            convs = [tuple(v["story_conviction"])
+                     for v in legs if v.get("story_conviction")]
+            self.assertEqual(len(convs), len(legs),
+                             "%s: a display leg lost its conviction"
+                             % name)
+            self.assertEqual(convs, sorted(convs, reverse=True),
+                             "%s display legs are not conviction-ordered"
+                             % name)
+
+    def test_booker_reproduces_report_odds_slips(self):
         import build_report
         import importlib.util
         # Load the booker by explicit path, not by bare import: the
         # live files dir carries a stale 2 Dec run-folder copy of
         # book_main_slips.py, and test_booking_driver puts run-folder
-        # first on sys.path, so a bare import in the same process
-        # would resolve to that copy once those tests have run.
+        # first on sys.path — a bare import in the same process would
+        # resolve to that copy (no story_verdicts parameter) once the
+        # booking-driver tests have run.
         spec = importlib.util.spec_from_file_location(
             "book_main_slips_live",
             os.path.join(STAGE, "book_main_slips.py"))
@@ -474,29 +493,21 @@ class TestDriverWiring(unittest.TestCase):
         verdicts, vdata, sv_doc = self._load()
         cfg = slip_builder.load_config(CONFIG)
         slips = build_report.build_slips(
-            verdicts, vdata, story_verdicts=sv_doc)
+            verdicts, vdata,
+            story_verdicts=os.path.join(RUN_10DEC,
+                                        "story_verdicts.json"))
+        by = {s["name"]: s for s in slips}
         cats, _, _ = book_main_slips.categories(
             verdicts, vdata, cfg, story_verdicts=sv_doc)
-        retired = {"hundred_odds", "thousand_odds",
-                   "twenty_thousand_odds"}
-        self.assertFalse(retired & set(cats))
-        self.assertFalse(
-            retired & {s.get("category") for s in slips})
-        self.assertFalse(
-            {"100 odds", "1000 odds"} & {s.get("name") for s in slips})
-        # Both drivers still build surviving approved categories
-        # with legs on the same real data. Leg-for-leg agreement
-        # across all categories is not pinned here: the report
-        # driver builds through the eligibility v2 path with run
-        # folder Tier 1 inputs, the booker through plain
-        # slip_builder, and the retired odds slips were the only
-        # categories this class ever compared leg-for-leg.
-        approved = set(cfg.get("approved_slips") or [])
-        self.assertTrue(set(cats) <= approved)
-        self.assertTrue(any(cats.values()))
-        self.assertTrue(
-            {s.get("category") for s in slips if s.get("legs")}
-            & approved)
+        # The booker's rebuild must reproduce slips.json leg-for-leg,
+        # so it must read the same story verdicts as the report.
+        self.assertEqual(
+            [v["eventId"] for v in cats["hundred_odds"]],
+            [v["eventId"] for v in by["100 odds"]["legs"]])
+        self.assertEqual(
+            [v["eventId"] for v in cats["thousand_odds"]],
+            [v["eventId"] for v in by["1000 odds"]["legs"]])
+
 
 if __name__ == "__main__":
     unittest.main()

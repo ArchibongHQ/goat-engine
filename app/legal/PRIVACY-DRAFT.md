@@ -24,7 +24,7 @@ Assistant models are provided through Gemini. Never send secrets or payment deta
 
 ## 5. Processors
 
-Service providers are listed on the Subprocessors page, including payment providers, who are named on the payment page before you pay. Each one gets only the data its job needs, and personal data is never sold. Regions and data processing terms per provider are blocked legal facts to confirm at contract time.
+Service providers are listed on the Subprocessors page, including payment providers Paystack and Bachs. Each one gets only the data its job needs, and personal data is never sold. Regions and data processing terms per provider are blocked legal facts to confirm at contract time.
 
 ## 6. Retention
 

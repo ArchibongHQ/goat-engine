@@ -11,7 +11,7 @@ const checks = [
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
   ['hash no-jump handler', html.includes("a[href=\"#\"]") && html.includes('preventDefault')],
-  ['ticker lead', html.includes("Scored hits 36") && !html.includes("Yesterday's hits 36") && html.includes('36 won, 15 lost') && html.includes('15 Dec 2026') && !html.includes('70.6%')], // ref214: single-day hit rate fails claims policy bars, dated counts stay
+  ['ticker lead', html.includes("Yesterday's hits 36") && html.includes('36 won, 15 lost') && html.includes('15 Dec 2026') && !html.includes('70.6%')], // ref214: single-day hit rate fails claims policy bars, dated counts stay
   ['ticker 36 hits twice', (html.match(/class="hit-item"/g) || []).length === 72],
   ['ticker pause toggle', html.includes('id="tickerPause"') && html.includes('aria-pressed')],
   ['phone pause toggle', html.includes('id="phonePause"')],

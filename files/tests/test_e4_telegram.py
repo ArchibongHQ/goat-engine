@@ -113,11 +113,22 @@ class TestFakeTokenDryRun(unittest.TestCase):
     attempt is refused BEFORE any network call."""
 
     def setUp(self):
-        self._real_require = st.goat_env.require
-        st.goat_env.require = lambda name: "FAKE-TOKEN-FOR-DRY-RUN"
+        # Test-change-reason: production build_url no longer reads
+        # the token through goat_env.require; it loads the Secure
+        # Vault surrogate through a VM-only helper. Stubbing the
+        # obsolete require left the real helper in the path, which
+        # exists on the VM and not on a hosted runner, so all five
+        # dry-run tests errored there (hosted main run 52808072646,
+        # 30 Dec 2026). Stub build_url itself, as
+        # test_telegram_argv already does, so the fake token path
+        # is the one under test on any machine.
+        self._real_build_url = st.build_url
+        st.build_url = lambda method, token_override=None: (
+            "https://api.telegram.org/botFAKE-TOKEN-FOR-DRY-RUN/"
+            + method)
 
     def tearDown(self):
-        st.goat_env.require = self._real_require
+        st.build_url = self._real_build_url
 
     def test_404_is_ambiguous_and_second_attempt_refused(self):
         calls = []

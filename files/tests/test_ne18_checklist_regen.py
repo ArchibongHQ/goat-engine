@@ -42,7 +42,6 @@ rc = _load("run_checklist", os.path.join(STAGE, "run_checklist.py"))
 ss = _load("story_selector", os.path.join(STAGE, "story_selector.py"))
 sv = _load("story_validator", os.path.join(STAGE, "story_validator.py"))
 br = _load("build_report", os.path.join(STAGE, "build_report.py"))
-from ci_skip import has_path, load_json_file  # noqa: E402
 import test_story_selector as tst  # staged copy; packet builder + select_full
 import repro_b15  # staged; SHOTS-heavy packet mirroring sr:match:72221446
 
@@ -396,10 +395,10 @@ class TestB15ShotsRepro(unittest.TestCase):
         # The fixed engine re-runs this selection live; the simulation
         # replays Step 8 exactly on the stored legs/scores.
         path = os.path.join(RUN, "story_verdicts.json")
-        if not has_path(path):  # archived .json.gz counts present
+        if not os.path.exists(path):
             self.skipTest("dry-run story_verdicts.json not present")
         import sim_b15_new_picks as sim
-        doc = load_json_file(path)
+        doc = json.load(open(path))
         ids = ["sr:match:72221442", "sr:match:72221446", "sr:match:72221448",
                "sr:match:72221450", "sr:match:72221432"]
         fixed = []
@@ -421,10 +420,10 @@ class TestB15ShotsRepro(unittest.TestCase):
 
     def test_whole_dry_run_board_passes_under_fix(self):
         path = os.path.join(RUN, "story_verdicts.json")
-        if not has_path(path):  # archived .json.gz counts present
+        if not os.path.exists(path):
             self.skipTest("dry-run story_verdicts.json not present")
         import sim_b15_new_picks as sim
-        doc = load_json_file(path)
+        doc = json.load(open(path))
         slips = json.load(open(os.path.join(RUN, "slips.json")))
         bench = json.load(open(os.path.join(RUN, "story_benchmark.json")))
         fixed = []

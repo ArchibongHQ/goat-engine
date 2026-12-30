@@ -20,11 +20,11 @@ One account per person; do not share credentials or resell access.
 
 ## 4. Tiers, prices and quotas
 
-Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Daily quotas: Free Trial 0 queries per day and 0 conversions per day; JJC 10 queries per day and 1 conversion per day; Ọbọñg Owo (Pro) 50 queries per day and 10 conversions per day; Òdógwú (Premium) 200 queries per day and 50 conversions per day. The JJC pass can be bought once per identity per 7 days. No tier is unlimited.
+Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. JJC, Ọbọñg Owo (Pro) and Òdógwú (Premium) as described on the pricing page. Quotas are stated per tier; no tier is unlimited.
 
 ## 5. Payment and activation
 
-Payment is taken on the payment provider's own hosted checkout for Naira card, bank and USSD, or stablecoin checkout where offered. The provider is named on the payment page before you pay. No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree.
+Payment is taken on the provider's own hosted checkout (Paystack for naira card, bank and USSD; Bachs for supported crypto), named again at checkout. No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree.
 
 ## 6. No guarantee
 
