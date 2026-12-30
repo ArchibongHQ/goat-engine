@@ -40,7 +40,9 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import sys
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +52,33 @@ TARGET_DAYS = 30
 DECISIVE = ("W", "L")
 SETTLED = ("W", "L", "P", "V", "U")
 SYNTHETIC_MARKERS = ("synthetic", "fixture only", "test bundle")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SECRET_RE = re.compile(
+    r"(secret|password|passwd|credential|cookie|api[-_]?key|"
+    r"access[-_]?token|bearer\s+\S+|sk-[A-Za-z0-9]{8,}|"
+    r"ghp_[A-Za-z0-9]{8,}|-----BEGIN)", re.IGNORECASE)
+
+
+def _check_clean(value, what):
+    """Refuse synthetic or secret-shaped operator-supplied strings."""
+    text = str(value or "")
+    for marker in SYNTHETIC_MARKERS:
+        if marker in text.lower():
+            raise ProducerRefusal(
+                "%s carries synthetic marker %r; refusing" % (what, marker))
+    if SECRET_RE.search(text):
+        raise ProducerRefusal("%s is secret-shaped; refusing" % what)
+
+
+def _check_date(value, what):
+    """Validate a real YYYY-MM-DD date; traversal never reaches a path."""
+    if not isinstance(value, str) or not DATE_RE.match(value):
+        raise ProducerRefusal("%s %r is not a YYYY-MM-DD date" % (what, value))
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ProducerRefusal("%s %r is not a real calendar date" % (what, value))
+    return value
 
 DENOMINATORS = {
     "edition_graded": (
@@ -115,16 +144,29 @@ def _read_scores(runs_dir, date_iso):
     (document, raw_bytes) where raw_bytes are the decompressed
     record bytes, so the source hash names the record itself.
     """
-    folder = os.path.join(runs_dir, date_iso)
+    _check_date(date_iso, "scores date")
+    runs_root = os.path.realpath(runs_dir)
+    folder = os.path.realpath(os.path.join(runs_root, date_iso))
+    if os.path.commonpath([runs_root, folder]) != runs_root:
+        raise ProducerRefusal(
+            "scores folder for %s resolves outside the runs directory"
+            % date_iso)
     plain = os.path.join(folder, "scores.json")
     packed = plain + ".gz"
+    plain_raw = packed_raw = None
     if os.path.isfile(plain):
         with open(plain, "rb") as fh:
-            raw = fh.read()
-    elif os.path.isfile(packed):
+            plain_raw = fh.read()
+    if os.path.isfile(packed):
         with gzip.open(packed, "rb") as fh:
-            raw = fh.read()
-    else:
+            packed_raw = fh.read()
+    if plain_raw is not None and packed_raw is not None \
+            and plain_raw != packed_raw:
+        raise ProducerRefusal(
+            "scores.json and scores.json.gz for %s disagree; "
+            "refusing both records" % date_iso)
+    raw = plain_raw if plain_raw is not None else packed_raw
+    if raw is None:
         raise ProducerRefusal(
             "missing real scores record for %s: neither %s nor %s "
             "exists; the bundle producer refuses instead of "
@@ -190,10 +232,15 @@ def _day_counts(date_iso, doc):
     conf = [float(p["confidence"]) for p in head
             if _outcome(p) in DECISIVE and _is_number(p.get("confidence"))
             and 0 <= p["confidence"] <= 100]
+    # Headline closing-line value is the SportyBet tier only, mean
+    # recomputed from clv_log; sharp and soft closes never pool
+    # into it and never earn the SportyBet close source name.
     clv_rows = [p["clv"] for p in head
                 if isinstance(p.get("clv"), dict)
+                and p["clv"].get("clv") == "available"
                 and p["clv"].get("usable") is True
-                and _is_number(p["clv"].get("clv_pct"))]
+                and p["clv"].get("closing_source_tier") == "sportybet"
+                and _is_number(p["clv"].get("clv_log"))]
     # Per-bin resolved counts decisive rows only, in the same
     # 10-point confidence bands the scorecard prints. Recomputed
     # from rows because by_confidence_band win and loss counts
@@ -213,7 +260,7 @@ def _day_counts(date_iso, doc):
         "counts": counts, "head": head,
         "conf_sum": sum(conf), "conf_n": len(conf),
         "clv_n": len(clv_rows),
-        "clv_pct_sum": sum(float(r["clv_pct"]) for r in clv_rows),
+        "clv_pct_sum": sum(float(r["clv_log"]) * 100 for r in clv_rows),
         "bands": bands,
     }
 
@@ -245,10 +292,22 @@ def build_bundle(tracker_path, runs_dir, edition_date, generation_ids,
         tracker = json.loads(tracker_raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
         raise ProducerRefusal("tracker does not parse: %s" % exc)
-    dates = [day.get("date") for day in tracker.get("days") or []
-             if isinstance(day, dict)]
-    if not dates or any(not d for d in dates):
+    _check_clean(tracker_raw.decode("utf-8", "ignore"), "tracker record")
+    entries = tracker.get("days")
+    if not isinstance(entries, list) or not entries:
         raise ProducerRefusal("tracker carries no dated scored days")
+    dates = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("date"):
+            raise ProducerRefusal(
+                "tracker carries a malformed day entry %r; refusing "
+                "to undercount scored days" % (entry,))
+        dates.append(_check_date(entry["date"], "tracker date"))
+    _check_date(edition_date, "edition date")
+    for generation_id in generation_ids or []:
+        _check_clean(generation_id, "generation identifier")
+    _check_clean(scoring_owner_role, "scoring owner role")
+    _check_clean(evaluator_role, "evaluator role")
     if len(set(dates)) != len(dates):
         raise ProducerRefusal(
             "tracker carries a duplicate scored date; refusing to "
@@ -256,9 +315,11 @@ def build_bundle(tracker_path, runs_dir, edition_date, generation_ids,
     scored_dates = sorted(set(dates) | {edition_date})
     if scored_dates[-1] != edition_date:
         raise ProducerRefusal(
-            "edition date %s is not the latest scored date %s; the "
-            "bundle latest_scored_date must name the edition"
-            % (edition_date, scored_dates[-1]))
+            "tracker already holds scored day %s after edition %s; "
+            "a bundle naming %s as latest would misstate the "
+            "record and its scored_days could not reconcile to "
+            "the tracker after one insertion"
+            % (scored_dates[-1], edition_date, edition_date))
 
     days = {}
     scores_hash = hashlib.sha256()
@@ -301,6 +362,9 @@ def build_bundle(tracker_path, runs_dir, edition_date, generation_ids,
             raise ProducerRefusal(
                 "edition win for %s lacks fixture, market or outcome; "
                 "refusing an unnamed hit row" % edition_date)
+        for value in (home, away, pick.get("league"),
+                       pick["market"], pick["outcome"]):
+            _check_clean(value, "edition hit row")
         hits.append({
             "fixture": "%s v %s" % (home, away),
             "league": pick.get("league") or None,

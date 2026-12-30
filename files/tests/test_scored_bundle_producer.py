@@ -175,3 +175,63 @@ class ProducerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProducerReviewBlockTests(ProducerTests):
+    def test_clv_soft_tier_never_pools_or_names_sportybet(self):
+        self.write_tracker(["2026-12-23"])
+        rows = [pick("W") for _ in range(5)] + [pick("L")]
+        for row in rows[:5]:
+            row["clv"] = {"clv": "not_available", "usable": True,
+                          "clv_pct": 2.0, "clv_log": 0.02,
+                          "closing_source_tier": "soft"}
+        self.write_day("2026-12-23", [pick("W")])
+        self.write_day("2026-12-24", rows)
+        bundle = self.build()
+        self.assertEqual(bundle["calibration"]["clv_n"], 0)
+        self.assertIsNone(bundle["calibration"]["mean_clv_pct"])
+        self.assertIsNone(bundle["claims_policy"]["close_source"])
+
+    def test_traversal_tracker_date_refuses(self):
+        self.write_tracker(["../outside"])
+        self.write_day("2026-12-24", [pick("W")])
+        with self.assertRaises(producer.ProducerRefusal):
+            self.build()
+
+    def test_malformed_tracker_entry_refuses(self):
+        with open(self.tracker, "w") as fh:
+            json.dump({"days": [{"date": "2026-12-23"}, "junk", None]}, fh)
+        self.write_day("2026-12-23", [pick("W")])
+        self.write_day("2026-12-24", [pick("W")])
+        with self.assertRaises(producer.ProducerRefusal):
+            self.build()
+
+    def test_synthetic_generation_id_refuses(self):
+        self.seed()
+        with self.assertRaises(producer.ProducerRefusal):
+            producer.build_bundle(
+                tracker_path=self.tracker, runs_dir=self.runs,
+                edition_date="2026-12-24",
+                generation_ids=["synthetic-fixture-1"],
+                generated_at_wat="2026-12-30T08:00:00+01:00",
+                signed_at_wat="2026-12-30T08:05:00+01:00",
+                scoring_owner_role="Scoring Owner",
+                evaluator_role="Independent Evaluator")
+
+    def test_plain_and_gz_divergence_refuses(self):
+        self.seed()
+        folder = os.path.join(self.runs, "2026-12-24")
+        doc = scores_doc("2026-12-24", [pick("L")])
+        with gzip.open(os.path.join(folder, "scores.json.gz"),
+                       "wb") as fh:
+            fh.write(json.dumps(doc).encode())
+        with self.assertRaises(producer.ProducerRefusal):
+            self.build()
+
+    def test_tracker_later_than_edition_refuses_by_name(self):
+        self.write_tracker(["2026-12-27"])
+        self.write_day("2026-12-27", [pick("W")])
+        self.write_day("2026-12-24", [pick("W")])
+        with self.assertRaises(producer.ProducerRefusal) as ctx:
+            self.build()
+        self.assertIn("2026-12-27", str(ctx.exception))
