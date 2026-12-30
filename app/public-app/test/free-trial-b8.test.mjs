@@ -9,6 +9,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { createProduct } from '../product.mjs';
 import { createApp } from '../server.mjs';
@@ -192,12 +193,23 @@ test('Trial two processes send once against one disposable store', async () => {
   const db = createLocalDb({ path });
   const r = rig(empty('2026-12-26'), db);
   r.start();
-  const here = new URL('.', import.meta.url).pathname;
+  // Single-writer law: the parent releases the writer lock before
+  // the claim processes race. One claim is journaled; a second
+  // opener either shows the same 24-hour dashboard code or is
+  // refused at open with local_db_locked. Never two journal rows.
+  db.close();
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'claim.mjs');
   writeFileSync(child, `
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
-const db = createLocalDb({ path: process.env.B8_DB });
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
+let db;
+try { db = createLocalDb({ path: process.env.B8_DB }); }
+catch (e) {
+  console.log(JSON.stringify({ state: 'error', reason: e.code || 'error',
+    slipPresent: false }));
+  process.exit(0);
+}
 const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
@@ -216,7 +228,12 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   });
   const results = await Promise.all([run(), run()]);
   // Both dashboards may show it inside 24 hours; sent once only.
-  assert.deepEqual(results.map((x) => x.state).sort(), ['revealed','revealed']);
+  assert.ok(results.some((x) => x.state === 'revealed'), JSON.stringify(results));
+  for (const x of results) {
+    assert.ok(x.state === 'revealed'
+      || (x.state === 'error' && x.reason === 'local_db_locked'),
+    JSON.stringify(x));
+  }
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
   assert.equal(after.data.audit
@@ -306,10 +323,56 @@ const deadPid = async () => {
   return pid;
 };
 const transactChild = (dir, path, lockWaitMs) => new Promise((resolve) => {
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
+  // Module hook swaps node:fs for local-services only and counts
+  // each exact sidecar append and lock read attempt before the
+  // real call throws. The retry count is the bound under test,
+  // not wall time, which also carries child startup and
+  // scheduling delay on a busy machine.
+  writeFileSync(join(dir, 'fs-wrapper.mjs'), `
+import * as real from 'fs';
+export const appendFileSync = (p, ...rest) => {
+  if (String(p) === process.env.B8_DB + '.lock-steals.log')
+    real.appendFileSync(process.env.B8_ATTEMPTS, 'append\\n');
+  return real.appendFileSync(p, ...rest);
+};
+export const closeSync = real.closeSync;
+export const existsSync = real.existsSync;
+export const fsyncSync = real.fsyncSync;
+export const fstatSync = real.fstatSync;
+export const linkSync = real.linkSync;
+export const lstatSync = real.lstatSync;
+export const mkdirSync = real.mkdirSync;
+export const openSync = real.openSync;
+export const readFileSync = (p, ...rest) => {
+  if (String(p) === process.env.B8_DB + '.lock')
+    real.appendFileSync(process.env.B8_ATTEMPTS, 'read\\n');
+  return real.readFileSync(p, ...rest);
+};
+export const readlinkSync = real.readlinkSync;
+export const realpathSync = real.realpathSync;
+export const renameSync = real.renameSync;
+export const statSync = real.statSync;
+export const utimesSync = real.utimesSync;
+export const writeSync = real.writeSync;
+export const unlinkSync = real.unlinkSync;
+`);
+  writeFileSync(join(dir, 'hooks.mjs'), `
+export async function resolve(specifier, context, next) {
+  if (specifier === 'node:fs'
+    && context.parentURL?.includes('local-services')) {
+    return { url: new URL('./fs-wrapper.mjs', import.meta.url).href,
+      shortCircuit: true };
+  }
+  return next(specifier, context);
+}
+`);
   const child = join(dir, 'transact.mjs');
   writeFileSync(child, `
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { register } from 'node:module';
+register('./hooks.mjs', import.meta.url);
+const { createLocalDb } = await import(
+  ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)});
 const db = createLocalDb({ path: process.env.B8_DB,
   lockWaitMs: Number(process.env.B8_WAIT) });
 try {
@@ -323,12 +386,26 @@ try {
     detail: e.detail || null }));
 }
 `);
-  const started = Date.now();
+  const attemptsPath = join(dir, 'attempts.log');
   execFile(process.execPath, [child],
-    { timeout: 5000, killSignal: 'SIGKILL',
-      env: { ...process.env, B8_DB: path, B8_WAIT: String(lockWaitMs) } },
-    (err, stdout) => resolve({ err, elapsedMs: Date.now() - started,
-      out: stdout ? JSON.parse(stdout) : null }));
+    // The hard timeout only stops a true hang. It is generous
+    // because child startup on a loaded machine is not part of
+    // the lock wait bound asserted by attempt count below.
+    { timeout: 30000, killSignal: 'SIGKILL',
+      env: { ...process.env, B8_DB: path, B8_WAIT: String(lockWaitMs),
+        B8_ATTEMPTS: attemptsPath } },
+    (err, stdout) => {
+      const lines = existsSync(attemptsPath)
+        ? readFileSync(attemptsPath, 'utf8').trim().split('\n')
+          .filter(Boolean)
+        : [];
+      resolve({ err,
+        attempts: {
+          append: lines.filter((line) => line === 'append').length,
+          read: lines.filter((line) => line === 'read').length,
+        },
+        out: stdout ? JSON.parse(stdout) : null });
+    });
 });
 
 test('Trial store unwritable steal sidecar fails by name inside the wait bound', async () => {
@@ -338,9 +415,14 @@ test('Trial store unwritable steal sidecar fails by name inside the wait bound',
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
   // A directory at the sidecar path makes every steal append throw.
   mkdirSync(`${path}.lock-steals.log`);
-  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  const { err, attempts, out } = await transactChild(dir, path, 300);
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  // A 300ms wait with a 25ms pause between retries allows about
+  // thirteen attempts. Starvation can only lower the count, since
+  // the deadline is checked before each pause. Twenty is a safe
+  // ceiling that still catches a spin or an ignored deadline.
+  assert.ok(attempts.append >= 1 && attempts.append <= 20,
+    `append attempts ${attempts.append} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.sidecar, 'append_failed');
@@ -354,9 +436,10 @@ test('Trial store unreadable lock path fails by name inside the wait bound', asy
   const path = join(dir, 'db.json');
   // A directory at the lock path makes every lock read throw.
   mkdirSync(`${path}.lock`);
-  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  const { err, attempts, out } = await transactChild(dir, path, 300);
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  assert.ok(attempts.read >= 1 && attempts.read <= 20,
+    `read attempts ${attempts.read} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.lock, 'unreadable');
@@ -369,8 +452,11 @@ test('Trial store steal unlink failure after recorded append fails inside bound'
   writeFileSync(`${path}.lock`, JSON.stringify(
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
   // Module hook swaps node:fs for local-services only, so the
-  // sidecar append succeeds and only the lock unlink throws.
-  // Permission bits cannot simulate this because tests run as root.
+  // sidecar append succeeds and only the exact claim lock unlink
+  // throws. Permission bits cannot simulate this because tests
+  // run as root. Each blocked unlink is counted: the retry count
+  // is the bound under test, not wall time, which also carries
+  // child startup and scheduling delay on a busy machine.
   writeFileSync(join(dir, 'fs-wrapper.mjs'), `
 import * as real from 'fs';
 export const appendFileSync = real.appendFileSync;
@@ -378,14 +464,20 @@ export const closeSync = real.closeSync;
 export const existsSync = real.existsSync;
 export const fsyncSync = real.fsyncSync;
 export const fstatSync = real.fstatSync;
+export const linkSync = real.linkSync;
+export const lstatSync = real.lstatSync;
 export const mkdirSync = real.mkdirSync;
 export const openSync = real.openSync;
 export const readFileSync = real.readFileSync;
+export const readlinkSync = real.readlinkSync;
+export const realpathSync = real.realpathSync;
 export const renameSync = real.renameSync;
 export const statSync = real.statSync;
+export const utimesSync = real.utimesSync;
 export const writeSync = real.writeSync;
 export const unlinkSync = (p) => {
-  if (String(p).endsWith('.lock')) {
+  if (String(p) === process.env.B8_DB + '.lock') {
+    real.appendFileSync(process.env.B8_UNLINK_ATTEMPTS, 'x\\n');
     const e = new Error('unlink blocked by probe'); e.code = 'EPERM';
     throw e;
   }
@@ -402,13 +494,13 @@ export async function resolve(specifier, context, next) {
   return next(specifier, context);
 }
 `);
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'transact-unlink.mjs');
   writeFileSync(child, `
 import { register } from 'node:module';
 register('./hooks.mjs', import.meta.url);
 const { createLocalDb } = await import(
-  ${JSON.stringify(join(here, '..', 'local-services.mjs'))});
+  ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)});
 const db = createLocalDb({ path: process.env.B8_DB, lockWaitMs: 300 });
 try {
   db.transact((data) => {
@@ -421,16 +513,27 @@ try {
     detail: e.detail || null }));
 }
 `);
-  const started = Date.now();
+  const attemptsPath = join(dir, 'unlink-attempts.log');
   const { err, out } = await new Promise((resolve) => {
     execFile(process.execPath, [child],
-      { timeout: 5000, killSignal: 'SIGKILL',
-        env: { ...process.env, B8_DB: path } },
+      // The hard timeout only stops a true hang. It is generous
+      // because child startup on a loaded machine is not part of
+      // the 300ms lock wait bound asserted by attempt count below.
+      { timeout: 30000, killSignal: 'SIGKILL',
+        env: { ...process.env, B8_DB: path,
+          B8_UNLINK_ATTEMPTS: attemptsPath } },
       (error, stdout) => resolve({ err: error,
         out: stdout ? JSON.parse(stdout) : null }));
   });
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(Date.now() - started < 4000, 'elapsed inside hard bound');
+  // A 300ms wait with a 25ms pause between retries allows about
+  // thirteen attempts. Starvation can only lower the count, since
+  // the deadline is checked before each pause. Twenty is a safe
+  // ceiling that still catches a spin or an ignored deadline.
+  const attempts = readFileSync(attemptsPath, 'utf8')
+    .trim().split('\n').filter(Boolean).length;
+  assert.ok(attempts >= 1 && attempts <= 20,
+    `unlink attempts ${attempts} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.sidecar, 'unlink_failed');
@@ -449,15 +552,25 @@ test('Trial two stealers on a dead lock send once, never twice', async () => {
   const db = createLocalDb({ path });
   const r = rig(empty('2026-12-26'), db);
   r.start();
-  // Both claim processes must first steal this dead-owner lock.
+  // Single-writer law: the parent releases the writer lock before
+  // the claim processes race. Both must first steal this
+  // dead-owner lock. One claim is journaled; a second opener either
+  // shows the same 24-hour dashboard code or is refused at open.
+  db.close();
   writeFileSync(`${path}.lock`, JSON.stringify(
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
-  const here = new URL('.', import.meta.url).pathname;
+  const here = fileURLToPath(new URL('.', import.meta.url));
   const child = join(dir, 'claim.mjs');
   writeFileSync(child, `
-import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
-const db = createLocalDb({ path: process.env.B8_DB });
+import { createProduct } from ${JSON.stringify(pathToFileURL(join(here, '..', 'product.mjs')).href)};
+import { createLocalDb } from ${JSON.stringify(pathToFileURL(join(here, '..', 'local-services.mjs')).href)};
+let db;
+try { db = createLocalDb({ path: process.env.B8_DB }); }
+catch (e) {
+  console.log(JSON.stringify({ state: 'error', reason: e.code || 'error',
+    slipPresent: false }));
+  process.exit(0);
+}
 const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
@@ -475,8 +588,12 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
       (err, stdout) => err ? reject(err) : resolve(JSON.parse(stdout)));
   });
   const results = await Promise.all([run(), run()]);
-  assert.deepEqual(results.map((x) => x.state).sort(),
-    ['revealed', 'revealed']);
+  assert.ok(results.some((x) => x.state === 'revealed'), JSON.stringify(results));
+  for (const x of results) {
+    assert.ok(x.state === 'revealed'
+      || (x.state === 'error' && x.reason === 'local_db_locked'),
+    JSON.stringify(x));
+  }
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
   assert.equal(after.data.audit

@@ -48,7 +48,7 @@ test('adv: webhook replay across restart dedupes, cross-provider refund is refus
   assert.equal(b.snapshot('u1').expiresAtMs, expiry);
   // A Bachs-signed refund must not revoke a Paystack checkout, and the
   // refused delivery must not burn the event id for the real rail.
-  const refund = JSON.stringify({ id: 'evt_xrail', event: 'refund.processed', data: { reference: c.reference } });
+  const refund = JSON.stringify({ id: 'evt_xrail', event: 'refund.processed', data: { reference: c.reference, currency: 'NGN' } });
   assert.equal(b.handleWebhook(refund, sign256(refund), { provider: 'bachs' }).reason, 'provider_mismatch');
   assert.equal(b.snapshot('u1').tier, 'obong-owo');
   assert.equal(b.handleWebhook(refund, sign512(refund), { provider: 'paystack' }).revoked, true);
@@ -134,7 +134,7 @@ test('adv: refunding the main pass promotes the queued paid pass, success never 
   await paid(pay, { tier: 'jjc', days: 1 }); // queued after Odogwu
   assert.equal(pay.snapshot('u1').tier, 'odogwu');
   clock.t = T0 + DAY;
-  const refund = JSON.stringify({ id: 'evt_ref_main', event: 'refund.processed', data: { reference: main.c.reference } });
+  const refund = JSON.stringify({ id: 'evt_ref_main', event: 'refund.processed', data: { reference: main.c.reference, currency: 'NGN' } });
   assert.equal(pay.handleWebhook(refund, sign512(refund)).ok, true);
   const snap = pay.snapshot('u1');
   assert.equal(snap.tier, 'jjc', 'queued paid pass must not die with the refunded main pass');
@@ -150,7 +150,7 @@ test('adv: refund of a stacked earlier pass claws back only its days', async () 
   const first = await paid(pay, { tier: 'obong-owo', days: 7 });
   await paid(pay, { tier: 'obong-owo', days: 7 });
   assert.equal(pay.snapshot('u1').expiresAtMs, T0 + 14 * DAY);
-  const refund = JSON.stringify({ id: 'evt_ref_stack', event: 'refund.processed', data: { reference: first.c.reference } });
+  const refund = JSON.stringify({ id: 'evt_ref_stack', event: 'refund.processed', data: { reference: first.c.reference, currency: 'NGN' } });
   const r = pay.handleWebhook(refund, sign512(refund));
   assert.equal(r.ok, true);
   assert.equal(pay.snapshot('u1').tier, 'obong-owo');
@@ -178,7 +178,7 @@ test('adv: refund before success is terminal for webhook and poller', async () =
   const clock = { t: T0 };
   const pay = boot(null, clock);
   const c = await checkout(pay, { tier: 'odogwu', days: 1 });
-  const refund = JSON.stringify({ id: 'evt_ref_early', event: 'refund.processed', data: { reference: c.reference } });
+  const refund = JSON.stringify({ id: 'evt_ref_early', event: 'refund.processed', data: { reference: c.reference, currency: 'NGN' } });
   pay.handleWebhook(refund, sign512(refund));
   const raw = evt('evt_late_success', c.reference, c.amountMinor);
   assert.equal(pay.handleWebhook(raw, sign512(raw)).entitlementGranted, false);

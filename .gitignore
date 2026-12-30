@@ -54,6 +54,7 @@ scratch/
 
 # --- generated test scratch & bytecode ---
 **/tests/tmp/
+.tmp-test/
 **/tmp/
 __pycache__/
 *.pyc

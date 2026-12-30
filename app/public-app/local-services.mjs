@@ -5,8 +5,9 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, utimesSync, writeSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createPremiumBenefits } from './premium-benefits.mjs';
 
 export const VENDOR_SLOTS = Object.freeze({
@@ -150,7 +151,7 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 export const LOCAL_DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
   'bankrollEntries', 'canaryRecords', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
-  'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'referralEmails', 'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
@@ -160,11 +161,190 @@ const corruptDb = (detail) => {
   e.code = 'local_db_corrupt';
   return e;
 };
+const localDbWriters = new Map();
+export function canonicalLocalDbPath(path) {
+  if (!path) return null;
+  try { return realpathSync(path); } catch { /* file may not exist yet */ }
+  try {
+    const link = lstatSync(path);
+    if (link.isSymbolicLink()) {
+      const target = readlinkSync(path);
+      return canonicalLocalDbPath(resolve(dirname(resolve(path)), target));
+    }
+  } catch { /* not a link */ }
+  try { return join(realpathSync(dirname(resolve(path))), basename(path)); }
+  catch { return resolve(path); }
+}
+const lockedDb = () => {
+  const e = new Error('local_db_locked: another writer process owns this local database file');
+  e.code = 'local_db_locked';
+  return e;
+};
+function acquireLocalDbWriter(path) {
+  if (!path) return null;
+  const resolved = canonicalLocalDbPath(path);
+  mkdirSync(dirname(resolved), { recursive: true });
+  // No empty database file is created at open: a missing file
+  // starts empty and the first save creates it atomically, so a
+  // refused transaction leaves no file behind.
+  try {
+    if (statSync(resolved).nlink > 1) throw lockedDb();
+  } catch (e) { if (e.code === 'local_db_locked') throw e; }
+  const held = localDbWriters.get(resolved);
+  if (held) { held.count += 1; return held; }
+  // Distinct from the B8 claim transaction lock at `${path}.lock`:
+  // this writer lock excludes a second writer process for the life
+  // of the handle, the claim lock serialises one claim transaction,
+  // and the save lock serialises one atomic replace. Lock order is
+  // writer, then claim, then save, never reverse.
+  const lockPath = `${resolved}.writer.lock`;
+  const token = randomBytes(16).toString('hex');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const fd = openSync(lockPath, 'wx', 0o600);
+      try {
+        writeSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(), token,
+          createdAt: new Date().toISOString() }));
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      const writer = { path: resolved, key: resolved, lockPath, token, count: 1, api: null,
+        heartbeat: setInterval(() => {
+          try {
+            const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+            if (owner.token !== token) { clearInterval(writer.heartbeat); return; }
+            const t = new Date(); utimesSync(lockPath, t, t);
+          } catch { /* released */ }
+        }, 5000) };
+      writer.heartbeat.unref?.();
+      localDbWriters.set(resolved, writer);
+      return writer;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let owner = null;
+      let ageMs = 0;
+      try {
+        owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+        ageMs = Date.now() - statSync(lockPath).mtimeMs;
+      } catch { /* malformed lock is handled by age below */ }
+      const pid = Number(owner?.pid);
+      let alive = false;
+      if (owner?.hostname === hostname()
+        && Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        try { process.kill(pid, 0); alive = true; } catch (err) { alive = err.code === 'EPERM'; }
+      }
+      const sameHostAlive = owner?.hostname === hostname() && alive;
+      const stale = !sameHostAlive && ((pid === process.pid && ageMs > 30000)
+        || (pid !== process.pid && ageMs > 30000)
+        || (owner?.hostname === hostname()
+          && Number.isInteger(pid) && pid > 0 && pid !== process.pid && !alive));
+      if (!stale) throw lockedDb();
+      const stalePath = `${lockPath}.stale-${token}`;
+      try { renameSync(lockPath, stalePath); }
+      catch (err) { if (err.code === 'ENOENT') continue; throw lockedDb(); }
+      let moved = null;
+      try { moved = JSON.parse(readFileSync(stalePath, 'utf8')); } catch { /* malformed */ }
+      let movedAgeMs = Infinity;
+      try { movedAgeMs = Date.now() - statSync(stalePath).mtimeMs; } catch { /* gone */ }
+      if ((owner?.token && moved?.token !== owner.token)
+        || (!moved?.token && movedAgeMs <= 10000)) {
+        try { linkSync(stalePath, lockPath); } catch { /* another owner won */ }
+        try { unlinkSync(stalePath); } catch { /* already gone */ }
+        throw lockedDb();
+      }
+      try { unlinkSync(stalePath); } catch { /* already gone */ }
+    }
+  }
+  throw lockedDb();
+}
+function releaseLocalDbWriter(writer) {
+  if (!writer) return;
+  writer.count -= 1;
+  if (writer.count > 0) return;
+  clearInterval(writer.heartbeat);
+  localDbWriters.delete(writer.key || writer.path);
+  try {
+    const owner = JSON.parse(readFileSync(writer.lockPath, 'utf8'));
+    if (owner.token === writer.token) unlinkSync(writer.lockPath);
+  } catch { /* a missing or replaced lock is not ours to remove */ }
+}
+export function withLocalDbSaveLock(path, fn) {
+  if (!path) return fn();
+  const resolved = canonicalLocalDbPath(path);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const lockPath = `${resolved}.save.lock`;
+  const token = randomBytes(16).toString('hex');
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, 'wx', 0o600);
+      try {
+        writeSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(), token,
+          createdAt: new Date().toISOString() }));
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let ageMs = 0;
+      let owner = null;
+      try {
+        owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+        ageMs = Date.now() - statSync(lockPath).mtimeMs;
+      } catch { /* malformed lock handled by age */ }
+      const ownerPid = Number(owner?.pid);
+      let ownerAlive = false;
+      if (owner?.hostname === hostname() && Number.isInteger(ownerPid)
+        && ownerPid > 0 && ownerPid !== process.pid) {
+        try { process.kill(ownerPid, 0); ownerAlive = true; }
+        catch (err) { ownerAlive = err.code === 'EPERM'; }
+      }
+      if (ageMs > 10000 && !ownerAlive
+        && !(ownerPid === process.pid && ageMs <= 30000)) {
+        const stalePath = `${lockPath}.stale-${token}`;
+        try {
+          renameSync(lockPath, stalePath);
+          const moved = JSON.parse(readFileSync(stalePath, 'utf8').toString());
+          let movedAgeMs = Infinity;
+      try { movedAgeMs = Date.now() - statSync(stalePath).mtimeMs; } catch { /* gone */ }
+      if ((owner?.token && moved?.token !== owner.token)
+        || (!moved?.token && movedAgeMs <= 10000)) {
+            try { linkSync(stalePath, lockPath); } catch { /* another owner won */ }
+          }
+          try { unlinkSync(stalePath); } catch { /* gone */ }
+          continue;
+        } catch { /* another contender won */ }
+      }
+      if (Date.now() >= deadline) throw lockedDb();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+      if (owner.token === token) unlinkSync(lockPath);
+    } catch { /* missing or replaced lock is not ours */ }
+  }
+}
 export function createLocalDb({
-  path = null, initialData = null, onSave = null, mode = null,
+  path: inputPath = null, initialData = null, onSave = null, mode = null,
   lockWaitMs = 10000, lockStaleMs = 30000,
 } = {}) {
+  const path = canonicalLocalDbPath(inputPath);
+  const writer = acquireLocalDbWriter(path);
+  if (writer?.api) {
+    const handle = Object.create(writer.api);
+    let handleClosed = false;
+    handle.close = () => {
+      if (handleClosed) return;
+      handleClosed = true;
+      releaseLocalDbWriter(writer);
+    };
+    return handle;
+  }
   let data = emptyDb();
+  try {
   if (initialData !== null) {
     if (!initialData || typeof initialData !== 'object' || Array.isArray(initialData))
       throw corruptDb('initial database shape is not an object');
@@ -179,6 +359,8 @@ export function createLocalDb({
     try { raw = readFileSync(path, 'utf8'); } catch (e) {
       if (e.code !== 'ENOENT') throw corruptDb(`unreadable db file (${e.code || 'read_error'})`);
     }
+    if (raw !== null && raw.trim() === '')
+      throw corruptDb('db file is empty');
     if (raw !== null) {
       let parsed;
       try { parsed = JSON.parse(raw); } catch { throw corruptDb('db file is not valid JSON'); }
@@ -190,6 +372,10 @@ export function createLocalDb({
       }
       data = { ...emptyDb(), ...parsed };
     }
+  }
+  } catch (e) {
+    releaseLocalDbWriter(writer);
+    throw e;
   }
   // CP-18 join: admin writes staff replies and queue state into
   // this same file. A save here (even a session touch) must never
@@ -306,11 +492,20 @@ export function createLocalDb({
       }
     }
   };
+  let transactionDepth = 0;
+  const writerOwnsLock = () => {
+    if (!writer) return true;
+    try {
+      return JSON.parse(readFileSync(writer.lockPath, 'utf8'))?.token
+        === writer.token;
+    } catch { return false; }
+  };
   // Returns true once the rename has landed. A failure after that
   // point is an unknown commit outcome, never a clean rollback.
   const saveInternal = (onRenamed = null) => {
     if (!path) return false;
     mergeAdminCollections();
+    if (!writerOwnsLock()) throw lockedDb();
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
@@ -324,6 +519,14 @@ export function createLocalDb({
       writeSync(fd, JSON.stringify(data, null, 2));
       fsyncSync(fd);
     } finally { closeSync(fd); }
+    if (writer) {
+      let hardlinked = false;
+      try { hardlinked = statSync(path).nlink > 1; } catch { /* replaced */ }
+      if (!writerOwnsLock() || hardlinked) {
+        try { unlinkSync(tmp); } catch { /* gone */ }
+        throw lockedDb();
+      }
+    }
     renameSync(tmp, path);
     if (onRenamed) onRenamed();
     // Directory fsync is best effort: Windows returns EPERM or EINVAL
@@ -344,7 +547,8 @@ export function createLocalDb({
     return true;
   };
   const save = ({ transient = false } = {}) => {
-    saveInternal();
+    if (transactionDepth > 0) return;
+    if (path) withLocalDbSaveLock(path, () => saveInternal());
     // Production storage is asynchronous. The composition root marks
     // the snapshot dirty here and the HTTP response gate waits for the
     // Neon transaction before it sends a success response. A transient
@@ -565,11 +769,41 @@ export function createLocalDb({
       try { closeSync(lockFd); } catch { /* already closed */ }
     }
   };
-  return {
+  let closed = false;
+  const api = {
     get data() { return data; },
     mode: mode || (path ? 'local-development-file' : 'local-development-memory'),
     save,
     transact,
+    // One in-memory mutation and one atomic file replace. A failed
+    // commit restores the pre-transaction snapshot in memory and the
+    // file still holds that same state, so retry is idempotent.
+    transaction(fn) {
+      if (transactionDepth > 0) return fn();
+      const snapshot = structuredClone(data);
+      transactionDepth += 1;
+      let result;
+      try {
+        result = fn();
+      } catch (e) {
+        transactionDepth -= 1;
+        data = snapshot;
+        throw e;
+      }
+      transactionDepth -= 1;
+      try {
+        api.save();
+      } catch (e) {
+        data = snapshot;
+        throw e;
+      }
+      return result;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      releaseLocalDbWriter(writer);
+    },
     // The admin support queue writes staff replies into this same
     // file (CP-18 join). Reload one collection from disk before a
     // support read or write, so a staff reply shows in the user
@@ -613,12 +847,14 @@ export function createLocalDb({
     },
     audit(action, detail = {}, nowMs = Date.now()) {
       data.audit.push({ id: data.audit.length + 1, action, detail, at: new Date(nowMs).toISOString() });
-      save();
+      api.save();
     },
     counts() {
-      return { users: data.users.length, sessions: data.sessions.length, checkouts: data.checkouts.length, entitlements: data.entitlements.length, audit: data.audit.length };
+      return { users: data.users.length, sessions: data.sessions.length, checkouts: data.checkouts.length, entitlements: data.entitlements.length, audit: data.audit.length, referralEmailDead: (data.referralEmails || []).filter((row) => row.status === 'failed').length };
     },
   };
+  if (writer) writer.api = api;
+  return api;
 }
 
 const hashToken = (t) => createHash('sha256').update(t).digest('hex');
@@ -635,17 +871,28 @@ export function tombstoneFor(db, kind, value) {
   const hash = identityHash(kind, value);
   return (db.data.identityTombstones || []).find((t) => t.hash === hash) || null;
 }
-export function recordTombstone(db, kind, value, { trialUsed = false, excluded = false } = {}, at) {
+export function recordTombstone(db, kind, value, { trialUsed = false, excluded = false,
+  referralClaimUsed = false, referralRewardedCount = 0,
+  referralRewardedAt = [], foundingSeq = null } = {}, at) {
   if (value === null || value === undefined || String(value) === '') return null;
   db.data.identityTombstones = db.data.identityTombstones || [];
   const hash = identityHash(kind, value);
   let row = db.data.identityTombstones.find((t) => t.hash === hash);
   if (!row) {
-    row = { hash, kind, trialUsed: false, excluded: false, deletedAt: at || null };
+    row = { hash, kind, trialUsed: false, excluded: false,
+      referralClaimUsed: false, referralRewardedCount: 0,
+      referralRewardedAt: [], foundingSeq: null, deletedAt: at || null };
     db.data.identityTombstones.push(row);
   }
   row.trialUsed = row.trialUsed || trialUsed;
   row.excluded = row.excluded || excluded;
+  row.referralClaimUsed = row.referralClaimUsed || referralClaimUsed;
+  row.referralRewardedCount = Math.max(row.referralRewardedCount || 0,
+    referralRewardedCount || 0);
+  row.referralRewardedAt = [...new Set([
+    ...(row.referralRewardedAt || []), ...(referralRewardedAt || []),
+  ])].sort((a, b) => a - b).slice(-3);
+  if (foundingSeq && !row.foundingSeq) row.foundingSeq = foundingSeq;
   if (at) row.deletedAt = at;
   return row;
 }
@@ -702,6 +949,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
         telegramId: null, emailConfirmedAt: null,
         trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
+        referralClaimUsedBeforeDeletion: Boolean(tomb?.referralClaimUsed),
+        referralRewardedBeforeDeletion: tomb?.referralRewardedCount || 0,
+        referralRewardedAtBeforeDeletion: tomb?.referralRewardedAt || [],
+        foundingSeqBeforeDeletion: tomb?.foundingSeq || null,
         legalVersion: legalVersion || null, legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
       db.data.users.push(user);
       db.audit('auth.register', { userId: user.id }, now());
@@ -755,6 +1006,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
           createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
           telegramId: null, emailConfirmedAt: null,
           trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
+          referralClaimUsedBeforeDeletion: Boolean(tomb?.referralClaimUsed),
+          referralRewardedBeforeDeletion: tomb?.referralRewardedCount || 0,
+          referralRewardedAtBeforeDeletion: tomb?.referralRewardedAt || [],
+          foundingSeqBeforeDeletion: tomb?.foundingSeq || null,
           legalVersion: legalVersion || null,
           legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
         db.data.users.push(user);
@@ -861,6 +1116,177 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
 // placeholder, at deploy it is PAYSTACK_SECRET_KEY / BACHS_WEBHOOK_SECRET.
 export function createLocalPayments({ db, prices, now = () => Date.now(), bachsEnabled = false, webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
   const sign = (rawBody) => createHmac('sha512', webhookSecret).update(rawBody).digest('hex');
+  const entitlementView = (e, extra = {}) => e && ({
+    userId: e.userId, tier: e.tier, reference: e.reference,
+    provider: e.provider, grantedAt: e.grantedAt, expiresAt: e.expiresAt,
+    source: e.source, ...extra,
+  });
+  const transact = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn());
+  const reverseCheckout = (checkout, action, detail = {}) => transact(() => {
+    // Each dispute transition gets a cycle unique event identity.
+    // The verified status route carries no provider event id, so
+    // without the cycle a second dispute reuses the first event
+    // key and referral clawback dedupes instead of clawing back.
+    if (action === 'payment.disputed' && checkout.status !== 'disputed') {
+      checkout.disputeCycle = (checkout.disputeCycle || 0) + 1;
+    }
+    if (!detail.eventId && action === 'payment.disputed') {
+      detail = { ...detail,
+        eventId: `verified:${checkout.reference}:dispute:${checkout.disputeCycle || 1}` };
+    }
+    if (!detail.eventId && action === 'payment.dispute_won') {
+      detail = { ...detail,
+        eventId: `verified:${checkout.reference}:dispute-won:${checkout.disputeCycle || 1}` };
+    }
+    if (action === 'payment.dispute_won') {
+      if (checkout.status === 'disputed' && checkout.preSuccessReversal) {
+        checkout.preSuccessReversal = false;
+        checkout.paidClawedMs = (checkout.refundedMinor || 0) > 0
+          ? checkout.days * 24 * 3600e3 : 0;
+        checkout.disputeClawedMs = 0;
+        checkout.status = 'pending';
+        checkout.reversedAt = null;
+        db.audit(action, { userId: checkout.userId, reference: checkout.reference,
+          heldBeforeSuccess: true }, now());
+        return { ok: true, deduped: false, restored: false, restoredMs: 0,
+          heldBeforeSuccess: true, entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId, action,
+          checkoutStatus: checkout.status, amountMinor: checkout.amountMinor,
+          cumulativeRefundMinor: checkout.refundedMinor || 0,
+          eventId: detail.eventId || null, checkoutStatus: checkout.status };
+      }
+      if (checkout.status !== 'disputed') {
+        return { ok: true, deduped: true, restored: false, restoredMs: 0,
+          entitlementGranted: false, reference: checkout.reference,
+          userId: checkout.userId, action, amountMinor: checkout.amountMinor,
+          cumulativeRefundMinor: checkout.refundedMinor || 0,
+          eventId: detail.eventId || null, checkoutStatus: checkout.status };
+      }
+      const restoredMs = checkout.disputeClawedMs || 0;
+      checkout.paidClawedMs = Math.max(0, (checkout.paidClawedMs || 0) - restoredMs);
+      checkout.disputeClawedMs = 0;
+      checkout.status = (checkout.refundedMinor || 0) > 0 ? 'partially_refunded' : 'paid';
+      checkout.reversedAt = null;
+      const entitlement = db.data.entitlements.find((e) => e.userId === checkout.userId
+        && e.reference === checkout.reference);
+      if (entitlement) {
+        entitlement.expiresAt += restoredMs;
+        entitlement.revoked = false;
+        entitlement.noGrace = false;
+      }
+      db.audit(action, { userId: checkout.userId, reference: checkout.reference, restoredMs }, now());
+      return { ok: true, restored: Boolean(entitlement), restoredMs,
+        entitlementGranted: false, reference: checkout.reference,
+        userId: checkout.userId, action, amountMinor: checkout.amountMinor,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    if (checkout.status === 'refunded'
+      || (action === 'payment.disputed' && checkout.status === 'disputed')) {
+      return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+        reference: checkout.reference, userId: checkout.userId, action,
+        amountMinor: checkout.amountMinor,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    if (!['paid', 'partially_refunded', 'disputed'].includes(checkout.status)) {
+      const heldRefundMinor = action === 'payment.refunded'
+        ? (detail.refundMinor ?? checkout.amountMinor) : null;
+      if (action === 'payment.refunded'
+        && (!Number.isInteger(heldRefundMinor) || heldRefundMinor <= 0
+          || heldRefundMinor > checkout.amountMinor - (checkout.refundedMinor || 0))) {
+        return { ok: false, reason: 'refund_amount_invalid', entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId, action: null,
+          checkoutStatus: checkout.status };
+      }
+      if (action === 'payment.refunded' && heldRefundMinor < checkout.amountMinor) {
+        checkout.refundedMinor = (checkout.refundedMinor || 0) + heldRefundMinor;
+        checkout.paidClawedMs = checkout.days * 24 * 3600e3;
+        db.audit('payment.partially_refunded', { userId: checkout.userId,
+          reference: checkout.reference, heldBeforeSuccess: true,
+          refundMinor: heldRefundMinor }, now());
+        return { ok: true, revoked: false, clawedBackMs: 0, heldBeforeSuccess: true,
+          entitlementGranted: false, reference: checkout.reference,
+          userId: checkout.userId, action: 'payment.partially_refunded',
+          checkoutStatus: checkout.status, amountMinor: checkout.amountMinor,
+          refundMinor: heldRefundMinor,
+          cumulativeRefundMinor: checkout.refundedMinor,
+          eventId: detail.eventId || null, checkoutStatus: checkout.status };
+      }
+      checkout.preSuccessReversal = true;
+      checkout.refundedMinor = action === 'payment.refunded'
+        ? checkout.amountMinor : (checkout.refundedMinor || 0);
+      checkout.paidClawedMs = checkout.days * 24 * 3600e3;
+      checkout.disputeClawedMs = action === 'payment.disputed'
+        ? Math.max(0, checkout.days * 24 * 3600e3
+          - Math.round(checkout.days * 24 * 3600e3
+            * (checkout.refundedMinor || 0) / checkout.amountMinor)) : 0;
+      checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
+      checkout.reversedAt = now();
+      db.audit(action, { userId: checkout.userId, reference: checkout.reference,
+        preSuccessReversal: true }, now());
+      return { ok: true, revoked: false, clawedBackMs: 0,
+        entitlementGranted: false, reference: checkout.reference,
+        userId: checkout.userId, action, amountMinor: checkout.amountMinor,
+        refundMinor: detail.refundMinor || null,
+        cumulativeRefundMinor: checkout.refundedMinor || 0,
+        eventId: detail.eventId || null, checkoutStatus: checkout.status };
+    }
+    const originalMs = checkout.days * 24 * 3600e3;
+    let deltaMs = 0;
+    let resultAction = action;
+    if (action === 'payment.refunded') {
+      const alreadyRefunded = checkout.refundedMinor || 0;
+      const remainingMinor = checkout.amountMinor - alreadyRefunded;
+      const refundMinor = detail.refundMinor === undefined || detail.refundMinor === null
+        ? remainingMinor : detail.refundMinor;
+      if (!Number.isInteger(refundMinor) || refundMinor <= 0 || refundMinor > remainingMinor) {
+        return { ok: false, reason: 'refund_amount_invalid', entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId, action: null,
+          checkoutStatus: checkout.status };
+      }
+      const wasDisputed = checkout.status === 'disputed';
+      checkout.refundedMinor = alreadyRefunded + refundMinor;
+      const targetClawedMs = Math.round(originalMs * checkout.refundedMinor / checkout.amountMinor);
+      if (wasDisputed) {
+        deltaMs = 0;
+        checkout.disputeClawedMs = Math.max(0, originalMs - targetClawedMs);
+        checkout.paidClawedMs = originalMs;
+      } else {
+        deltaMs = Math.max(0, targetClawedMs - (checkout.paidClawedMs || 0));
+        checkout.paidClawedMs = (checkout.paidClawedMs || 0) + deltaMs;
+      }
+      resultAction = checkout.refundedMinor >= checkout.amountMinor
+        ? 'payment.refunded' : 'payment.partially_refunded';
+      checkout.status = checkout.refundedMinor >= checkout.amountMinor
+        ? 'refunded' : (wasDisputed ? 'disputed' : 'partially_refunded');
+      detail = { ...detail, refundMinor, cumulativeRefundMinor: checkout.refundedMinor };
+    } else {
+      deltaMs = Math.max(0, originalMs - (checkout.paidClawedMs || 0));
+      checkout.disputeClawedMs = deltaMs;
+      checkout.paidClawedMs = originalMs;
+      checkout.status = 'disputed';
+    }
+    checkout.reversedAt = now();
+    const entitlement = db.data.entitlements.find((e) => e.userId === checkout.userId
+      && e.reference === checkout.reference);
+    if (entitlement) {
+      entitlement.expiresAt -= deltaMs;
+      entitlement.revoked = !['partially_refunded'].includes(checkout.status) || deltaMs === 0 && checkout.status === 'disputed';
+      entitlement.noGrace = checkout.status !== 'partially_refunded'
+        || entitlement.expiresAt <= now();
+    }
+    db.audit(resultAction, { userId: checkout.userId, reference: checkout.reference,
+      clawedBackMs: deltaMs, refundMinor: detail.refundMinor || null,
+      cumulativeRefundMinor: checkout.refundedMinor || 0 }, now());
+    return { ok: true, revoked: Boolean(entitlement), clawedBackMs: deltaMs,
+      entitlementGranted: false, reference: checkout.reference,
+      userId: checkout.userId, action: resultAction,
+      amountMinor: checkout.amountMinor, refundMinor: detail.refundMinor || null,
+      cumulativeRefundMinor: checkout.refundedMinor || 0,
+      eventId: detail.eventId || null, checkoutStatus: checkout.status };
+  });
+
   return {
     sign,
     startCheckout({ userId, tier, days, provider = 'paystack' } = {}) {
@@ -889,21 +1315,83 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     // Paystack webhook verified through the Secure Vault helper verify
     // API (secret never in this process, so HMAC cannot be computed
     // here; provider verify plus amount/currency/reference match is
-    // the proof). Entitlement only through this path.
-    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status } = {}) {
+    // the proof). Entitlement only through this path. The verified
+    // currency must be present and match the original checkout for
+    // every status, including refunded, disputed and dispute won.
+    // A missing currency is never assumed to be naira.
+    grantVerifiedPaystack({ reference, amountMinor, currency, status, paidAt } = {}) {
       const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
-      if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
+      if (currency !== checkout.currency
+        || !Number.isInteger(amountMinor) || amountMinor <= 0
+        || amountMinor > checkout.amountMinor
+        || (status === 'success' && amountMinor !== checkout.amountMinor)) return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      if (['reversed', 'refunded'].includes(status)) {
+        // The verified amount is the cumulative refunded total, so a
+        // repeated verify of the same partial refund adds nothing.
+        const refundMinor = amountMinor - (checkout.refundedMinor || 0);
+        if (refundMinor <= 0) {
+          return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+            reference: checkout.reference, userId: checkout.userId,
+            action: checkout.status === 'refunded' ? 'payment.refunded' : 'payment.partially_refunded',
+            checkoutStatus: checkout.status, amountMinor: checkout.amountMinor,
+            refundMinor: 0, cumulativeRefundMinor: checkout.refundedMinor || 0,
+            eventId: `verified:${reference}:${amountMinor}` };
+        }
+        return reverseCheckout(checkout, 'payment.refunded',
+          { refundMinor, eventId: `verified:${reference}:${amountMinor}` });
+      }
+      if (status === 'disputed') return reverseCheckout(checkout, 'payment.disputed');
+      if (['dispute_won', 'dispute_resolved'].includes(status)) return reverseCheckout(checkout, 'payment.dispute_won');
+      if (['paid', 'partially_refunded'].includes(checkout.status)) return { ok: true, deduped: true, entitlementGranted: false };
+      const heldDispute = Boolean(checkout.preSuccessReversal
+        && (checkout.disputeClawedMs || 0) > 0);
+      if (checkout.status === 'refunded' || (checkout.status === 'disputed' && !heldDispute)) {
+        return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId,
+          action: checkout.status === 'refunded' ? 'payment.refunded' : 'payment.disputed',
+          checkoutStatus: checkout.status };
+      }
       if (status !== 'success') return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
-      if (amountMinor !== checkout.amountMinor || currency !== checkout.currency) return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      const heldPartialRefundMinor = (checkout.refundedMinor || 0) > 0
+        && (checkout.paidClawedMs || 0) >= checkout.days * 24 * 3600e3
+        ? checkout.refundedMinor : 0;
       const t = now();
       checkout.status = 'paid';
+      checkout.paidAt = Number.isFinite(paidAt) && paidAt <= t + 5 * 60e3 ? paidAt : t;
       const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: 'paystack', grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'paystack_webhook_verified' };
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
       db.save();
-      return { ok: true, entitlementGranted: true, entitlement };
+      let heldPartialReversal = null;
+      if (heldPartialRefundMinor > 0) {
+        checkout.refundedMinor = 0;
+        checkout.paidClawedMs = 0;
+        heldPartialReversal = reverseCheckout(checkout, 'payment.refunded',
+          { refundMinor: heldPartialRefundMinor,
+            eventId: `held-partial:${reference}:${heldPartialRefundMinor}` });
+        if (!heldPartialReversal.ok) {
+          return { ...heldPartialReversal, entitlementGranted: false,
+            entitlement: entitlementView(entitlement) };
+        }
+      }
+      if (heldDispute) {
+        checkout.preSuccessReversal = false;
+        checkout.paidClawedMs = Math.round(checkout.days * 24 * 3600e3
+          * (checkout.refundedMinor || 0) / checkout.amountMinor);
+        checkout.disputeClawedMs = 0;
+        const reversal = reverseCheckout(checkout, 'payment.disputed',
+          { eventId: `held-dispute:${reference}` });
+        return { ...reversal, entitlementGranted: false,
+          entitlement: entitlementView(entitlement), heldDispute: true,
+          heldPartialRefund: heldPartialRefundMinor > 0 };
+      }
+      if (heldPartialReversal) {
+        return { ...heldPartialReversal, entitlementGranted: true,
+          entitlement: entitlementView(entitlement), heldPartialRefund: true };
+      }
+      return { ok: true, entitlementGranted: true, entitlement: entitlementView(entitlement) };
     },
     handleWebhook(rawBody, signature) {
       if (!webhookSecret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
@@ -913,32 +1401,127 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       let event;
       try { event = JSON.parse(rawBody); } catch { return { ok: false, reason: 'invalid_json', entitlementGranted: false }; }
       if (!event.id) return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
-      if (db.data.webhookEvents.includes(event.id)) return { ok: true, deduped: true, entitlementGranted: false };
-      const checkout = db.data.checkouts.find((c) => c.reference === event.reference);
+      const reference = event.reference || event.data?.reference;
+      const type = event.type || event.event;
+      const amountMinor = event.amountMinor ?? event.data?.amount;
+      const reversalType = ['refund.processed', 'refund.success',
+        'charge.dispute.create', 'charge.dispute.resolve',
+        'charge.dispute.won', 'dispute.won'].includes(type);
+      // A signed reversal must name the original currency. Only a
+      // success event keeps the historical naira default. The
+      // refusal below happens before the event id is recorded, so
+      // a corrected event with the same id can still be processed.
+      const currency = event.currency ?? event.data?.currency
+        ?? (reversalType ? null : 'NGN');
+      const mappedAction = ['refund.processed', 'refund.success'].includes(type)
+        ? 'payment.refunded'
+        : type === 'charge.dispute.create' ? 'payment.disputed'
+        : ['charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type)
+          ? 'payment.dispute_won' : null;
+      if (db.data.webhookEvents.includes(event.id)) {
+        const known = db.data.checkouts.find((c) => c.reference === reference);
+        return { ok: true, deduped: true, entitlementGranted: false,
+          reference: reference || null, userId: known?.userId || null,
+          action: mappedAction === 'payment.refunded' && (known?.status === 'partially_refunded'
+            || (known?.status === 'disputed' && (known?.refundedMinor || 0) < (known?.amountMinor || 0)))
+            ? 'payment.partially_refunded' : mappedAction,
+          amountMinor: known?.amountMinor || null,
+          refundMinor: mappedAction === 'payment.refunded' ? amountMinor : null,
+          cumulativeRefundMinor: known?.refundedMinor || 0, eventId: event.id,
+          checkoutStatus: known?.status || null };
+      }
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
-      // Paid is terminal. A replay under a fresh event id, or a
-      // late failure event for a paid checkout, grants nothing and
-      // moves nothing: entitlement is granted once per checkout.
-      if (checkout.status === 'paid') {
+      if (currency !== checkout.currency
+        || !Number.isInteger(amountMinor) || amountMinor <= 0
+        || amountMinor > checkout.amountMinor
+        || (!reversalType && amountMinor !== checkout.amountMinor)) {
+        return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      }
+      if (['refund.processed', 'refund.success'].includes(type)) {
+        if (amountMinor > checkout.amountMinor - (checkout.refundedMinor || 0)) {
+          return { ok: false, reason: 'refund_amount_invalid', entitlementGranted: false,
+            reference, userId: checkout.userId, action: null, eventId: event.id };
+        }
+        return transact(() => {
+          db.data.webhookEvents.push(event.id);
+          return reverseCheckout(checkout, 'payment.refunded',
+            { refundMinor: amountMinor, eventId: event.id });
+        });
+      }
+      if (type === 'charge.dispute.create') {
+        return transact(() => {
+          db.data.webhookEvents.push(event.id);
+          return reverseCheckout(checkout, 'payment.disputed', { eventId: event.id });
+        });
+      }
+      if (['charge.dispute.resolve', 'charge.dispute.won', 'dispute.won'].includes(type)) {
+        return transact(() => {
+          db.data.webhookEvents.push(event.id);
+          return reverseCheckout(checkout, 'payment.dispute_won', { eventId: event.id });
+        });
+      }
+      // Paid is terminal for success and failure events. A replay
+      // under a fresh event id grants nothing twice. Refund and
+      // dispute events above are the only later events that move a
+      // paid checkout, and they remove the paid slice.
+      if (['paid', 'partially_refunded'].includes(checkout.status)) {
         db.data.webhookEvents.push(event.id); db.save();
         return { ok: true, deduped: true, entitlementGranted: false };
       }
-      if (event.type !== 'charge.success' || event.status !== 'success') {
+      const heldDispute = Boolean(checkout.preSuccessReversal
+        && (checkout.disputeClawedMs || 0) > 0);
+      if (checkout.status === 'refunded' || (checkout.status === 'disputed' && !heldDispute)) {
+        db.data.webhookEvents.push(event.id); db.save();
+        return { ok: true, deduped: true, revoked: true, entitlementGranted: false,
+          reference: checkout.reference, userId: checkout.userId,
+          action: checkout.status === 'refunded' ? 'payment.refunded' : 'payment.disputed',
+          checkoutStatus: checkout.status };
+      }
+      if (type !== 'charge.success' || (event.status || event.data?.status) !== 'success') {
         db.data.webhookEvents.push(event.id); checkout.status = 'failed'; db.save();
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
       }
-      if (event.amountMinor !== checkout.amountMinor || (event.currency || 'NGN') !== checkout.currency) {
-        return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
-      }
+      const heldPartialRefundMinor = (checkout.refundedMinor || 0) > 0
+        && (checkout.paidClawedMs || 0) >= checkout.days * 24 * 3600e3
+        ? checkout.refundedMinor : 0;
       const t = Number.isFinite(event.occurredAt) ? event.occurredAt : now();
       db.data.webhookEvents.push(event.id);
       checkout.status = 'paid';
+      checkout.paidAt = t;
       const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: checkout.provider, grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'webhook' };
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
       db.save();
-      return { ok: true, entitlementGranted: true, entitlement };
+      let heldPartialReversal = null;
+      if (heldPartialRefundMinor > 0) {
+        checkout.refundedMinor = 0;
+        checkout.paidClawedMs = 0;
+        heldPartialReversal = reverseCheckout(checkout, 'payment.refunded',
+          { refundMinor: heldPartialRefundMinor,
+            eventId: `held-partial:${reference}:${heldPartialRefundMinor}` });
+        if (!heldPartialReversal.ok) {
+          return { ...heldPartialReversal, entitlementGranted: false,
+            entitlement: entitlementView(entitlement) };
+        }
+      }
+      if (heldDispute) {
+        checkout.preSuccessReversal = false;
+        checkout.paidClawedMs = Math.round(checkout.days * 24 * 3600e3
+          * (checkout.refundedMinor || 0) / checkout.amountMinor);
+        checkout.disputeClawedMs = 0;
+        const reversal = reverseCheckout(checkout, 'payment.disputed',
+          { eventId: `held-dispute:${reference}` });
+        return { ...reversal, entitlementGranted: false,
+          entitlement: entitlementView(entitlement), heldDispute: true,
+          heldPartialRefund: heldPartialRefundMinor > 0 };
+      }
+      if (heldPartialReversal) {
+        return { ...heldPartialReversal, entitlementGranted: true,
+          entitlement: entitlementView(entitlement), heldPartialRefund: true };
+      }
+      return { ok: true, entitlementGranted: true, entitlement: entitlementView(entitlement) };
     },
     // Reference lookup for the webhook fence: does this server know
     // the checkout at all, before any outbound provider verify.
@@ -958,17 +1541,36 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
     premiumBenefits: createPremiumBenefits({ db, now }),
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
-      if (!e) return null;
+      if (!e || e.revoked) return null;
       // Frozen means paused: no tier, board or benefit access until
       // the freeze window ends. Expiry already moved by those days.
       if (this.premiumBenefits.isFrozen(userId)) return null;
-      if (now() < e.expiresAt) return e;
-      // One grace authority: the tier policy. Premium holds 2 days
-      // past expiry (website benefits govern); other tiers hold none.
-      // Past grace the entitlement is gone and callers downgrade.
+      if (now() < e.expiresAt) return entitlementView(e);
+      // Referral days and no-grace passes end at expiry. Paid
+      // passes keep one grace authority: the tier policy. Premium
+      // holds 2 days past expiry (website benefits govern); other
+      // tiers hold none. Past grace the entitlement is gone and
+      // callers downgrade.
+      if (e.source === 'referral' || e.noGrace) return null;
       const state = this.premiumBenefits.entitlementState(userId);
-      return state.status === 'grace'
-        ? { ...e, grace: true, graceEndsAt: state.graceEndsAt } : null;
+      if (state.status === 'grace') {
+        return entitlementView(e, { grace: true, graceEndsAt: state.graceEndsAt });
+      }
+      // A referral grant applied inside grace recorded the grace
+      // window it interrupted. Clawing that grant back restores the
+      // recorded window, so the member keeps the grace they had.
+      const clawedBack = (e.referralRevokedKeys || []).length > 0
+        || Object.values(e.referralPartialRevokedByKey || {})
+          .some((state) => (state?.ms || 0) > 0);
+      // Cap any recorded restore window at the D34 grace end:
+      // Premium only, expiry plus two days. Older records written
+      // with a longer window must not outlive the policy.
+      const restoreCap = e.tier === 'odogwu' ? e.expiresAt + 2 * 86_400_000 : e.expiresAt;
+      const restoreUntil = clawedBack ? Math.min(restoreCap, Math.max(0,
+        ...Object.values(e.referralGraceRestoreByKey || {}),
+        e.referralGraceRestoreUntil || 0)) : 0;
+      return restoreUntil > now()
+        ? entitlementView(e, { grace: true, graceEndsAt: restoreUntil }) : null;
     },
   };
 }

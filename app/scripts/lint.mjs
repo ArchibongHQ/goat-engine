@@ -40,7 +40,11 @@ export function scanLint(root) {
       return;
     }
     for (const e of entries) {
-      if (e === 'node_modules' || e === '__pycache__') continue;
+      // Test temp output is generated scratch, never shipped code.
+      // The admin real records suite writes its disposable store
+      // under .tmp-test, including writer lock files that are not
+      // source and must not fail the secret and forbidden term gate.
+      if (e === 'node_modules' || e === '__pycache__' || e === '.tmp-test') continue;
       const p = join(dir, e);
       const rel = relative(root, p);
       let st;
