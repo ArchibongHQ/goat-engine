@@ -1232,12 +1232,12 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "evidence_ids": evidence_ids,
         # Point EV is never lb_ev: only an explicit lower
         # bound travels, otherwise missing fails closed.
-        "lower_bound_ev": None if pivot_from is not None else
+        "lower_bound_ev": None if recorded_pivot is not None else
         verdict.get("lower_bound_ev")
         if _is_number(verdict.get("lower_bound_ev"))
         else verdict.get("lb_ev")
         if _is_number(verdict.get("lb_ev")) else None,
-        "lb_basis": None if pivot_from is not None else
+        "lb_basis": None if recorded_pivot is not None else
         verdict.get("lb_basis")
         if isinstance(verdict.get("lb_basis"), str) else None,
         "slip_score": slip_score if _is_number(slip_score) else None,
@@ -1247,7 +1247,7 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "no_bet_reason_code": verdict.get("no_bet_reason_code"),
         "slip_eligible": slip_eligible,
         "probability_source": probability_source,
-        "p_push": None if pivot_from is not None else
+        "p_push": None if recorded_pivot is not None else
         verdict.get("p_push")
         if _is_number(verdict.get("p_push")) else None,
         "verdict_odds": pick.get("odds"),

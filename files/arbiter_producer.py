@@ -1367,9 +1367,19 @@ def _enrich_card(card, row, event, pick, now_ts):
             score = row.get("combined_score")
             if isinstance(score, (int, float)):
                 core["slip_score"] = score
-        pivoted = bool((card.get("leg") or {}).get("pivoted")
-                       or core.get("pivot_record"))
-        if not pivoted and not isinstance(
+        leg = card.get("leg") or {}
+        book = row.get("bookAs") if isinstance(
+            row.get("bookAs"), dict) else {}
+        same_leg = (
+            str(leg.get("market_name") or leg.get("market") or "")
+            == str(row.get("market") or book.get("market") or "")
+            and str(leg.get("specifier") or "")
+            == str(row.get("specifier") or book.get("specifier") or "")
+            and str(leg.get("outcome") or "")
+            == str(row.get("outcome") or book.get("outcome") or ""))
+        pivoted = bool(leg.get("pivoted") or core.get("pivot_record")
+                       or card.get("pivot_from"))
+        if same_leg and not pivoted and not isinstance(
                 core.get("lower_bound_ev"), (int, float)):
             if isinstance(row.get("lb_ev"), (int, float)):
                 core["lower_bound_ev"] = row["lb_ev"]
