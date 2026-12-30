@@ -6,13 +6,14 @@ import { doraMetrics } from '../src/ops-security.mjs';
 
 const path = process.argv[2];
 if (!path) { console.error('usage: node scripts/dora-monthly.mjs <inputs.json>'); process.exit(2); }
-const input = JSON.parse(readFileSync(path, 'utf8'));
+const parsed = JSON.parse(readFileSync(path, 'utf8'));
+const input = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 const m = doraMetrics(input);
 const show = (v, unit) => (v === null || v === undefined ? 'not measured' : `${v}${unit}`);
 const month = input.month || 'unspecified month';
 console.log(`# DORA-lite, ${month}`);
 console.log('');
-// doraMetrics defaults missing deploys to 0; absence is not a measurement.
+// Absence is not a measurement; doraMetrics reads it as null.
 const hasDeploys = Number.isFinite(input.deploys);
 console.log(`- Deploy frequency: ${hasDeploys ? show(m.deployFrequencyPerWeek, ' per week') : 'not measured'}`);
 console.log(`- Lead time for changes: ${show(m.leadTimeHoursAvg, ' hours average')}`);

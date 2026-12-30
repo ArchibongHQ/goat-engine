@@ -79,9 +79,14 @@ export function buildSlip({ board, strategy, risk, legs, targetOdds = null }) {
   for (const f of pool) {
     if (chosen.length >= legs) break;
     if (targetOdds !== null && chosen.length > 0 && combined >= targetOdds) break;
+    // Board prices are the bundle prices at the source book, captured
+    // when the bundle was generated. No generated time, no price claim.
     chosen.push({
       eventId: f.eventId, home: f.home, away: f.away, league: f.league,
       kickoffWat: f.kickoffWat, pick: f.pick, odds: f.odds,
+      market: f.market || null, selection: f.selection || null,
+      bookmaker: 'SportyBet', source: 'bundle',
+      capturedAt: board?.generatedAt || null,
       confidencePct: f.confidencePct, lbEv: f.lbEv, rationale: f.rationale,
     });
     combined *= f.odds;
