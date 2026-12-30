@@ -11,9 +11,11 @@ import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
-  country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
+  country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard',
+  bankrollNaira: null, guardrailUnitPct: null, guardrailDailyLossLimitPct: null });
 const SETTINGS_FIELDS = ['displayName', 'notifications', 'dailySpendLimitNaira', 'country',
-  'defaultBookmaker', 'language', 'thinkingDepth', 'mode'];
+  'defaultBookmaker', 'language', 'thinkingDepth', 'mode',
+  'bankrollNaira', 'guardrailUnitPct', 'guardrailDailyLossLimitPct'];
 
 // Lagos is UTC+1 year round. Next midnight Lagos as ISO string.
 export function nextLagosMidnight(nowMs) {
@@ -159,7 +161,19 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
       if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
       const { displayName, notifications, dailySpendLimitNaira, country,
-        defaultBookmaker, language, thinkingDepth, mode } = input;
+        defaultBookmaker, language, thinkingDepth, mode,
+        bankrollNaira, guardrailUnitPct, guardrailDailyLossLimitPct } = input;
+      // BG-01 saved limits, checked before any field is written so
+      // a bad limit never leaves a half saved settings row. Null
+      // clears a limit back to unset.
+      const limitOk = (v, min, max) => v === undefined || v === null
+        || (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
+      if (!limitOk(bankrollNaira, 1, 1000000000))
+        return { ok: false, reason: 'invalid_bankroll' };
+      if (!limitOk(guardrailUnitPct, 0.1, 10))
+        return { ok: false, reason: 'invalid_guardrail_unit_pct' };
+      if (!limitOk(guardrailDailyLossLimitPct, 0.1, 100))
+        return { ok: false, reason: 'invalid_guardrail_daily_loss_limit_pct' };
       const tier = payments.entitlementFor(userId)?.tier || 'free-trial';
       if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
         || (mode !== undefined && mode !== 'standard')) {
@@ -200,6 +214,10 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
         user.settings.mode = mode;
       }
+      if (bankrollNaira !== undefined) user.settings.bankrollNaira = bankrollNaira;
+      if (guardrailUnitPct !== undefined) user.settings.guardrailUnitPct = guardrailUnitPct;
+      if (guardrailDailyLossLimitPct !== undefined)
+        user.settings.guardrailDailyLossLimitPct = guardrailDailyLossLimitPct;
       db.audit('dashboard.settings_updated', { userId }, now());
       db.save();
       return { ok: true, settings: user.settings, displayName: user.displayName || '' };

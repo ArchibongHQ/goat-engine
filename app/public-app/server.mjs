@@ -1430,6 +1430,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
             to: url.searchParams.get('to') });
           return json(res, r.ok ? 200 : 422, r);
         }
+        // BG-01 and BG-06 signed-in guardrails. Today loss, losing
+        // run and recent bets come from the own ledger and saved
+        // limits. Only a planned stake may be supplied, so typed
+        // history refuses as an unknown field.
+        if (path === '/api/dashboard/guardrails' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const extra = unknownFields(body, ['plannedStakeNaira']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          const r = ledger.guardrails(user.id, body);
+          return json(res, r.ok ? 200 : 422, r);
+        }
         if (path === '/api/dashboard/bankroll' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const extra = unknownFields(body, ['code', 'bookmaker', 'stakeNaira', 'combinedOdds', 'idempotencyKey', 'market', 'closingOdds']);
