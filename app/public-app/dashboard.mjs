@@ -9,6 +9,7 @@ import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
+import { createPremiumBenefits } from './premium-benefits.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -119,6 +120,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
+        ads: (payments.premiumBenefits ?? createPremiumBenefits({ db, now })).adsFor(userId),
+        teamSpecial: (payments.premiumBenefits ?? createPremiumBenefits({ db, now }))
+          .teamSpecial({ userId, board: board ? { status: board.status === 'published' || board.access === 'full' ? 'published' : board.status, date: board.date, slips: board.slips || [] } : null }),
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
