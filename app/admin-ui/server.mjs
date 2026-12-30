@@ -273,8 +273,8 @@ export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
   { tier: 'obong-owo', window: 'within 4 hours', route: 'standard queue' },
-  { tier: 'jjc', window: 'within 24 hours', route: 'standard queue' },
-  { tier: 'free-trial', window: 'within 24 hours', route: 'help articles first' },
+  { tier: 'jjc', window: 'no support', route: 'help articles only' },
+  { tier: 'free-trial', window: 'no support', route: 'help articles only' },
 ].map((r) => Object.freeze(r)));
 // Support windows rota shape. Staff are unassigned until beta staffing is
 // real. An unassigned slot is shown as unassigned, never filled with a name.

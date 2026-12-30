@@ -7,7 +7,7 @@ Phase 1 foundations structure for P1-33. Local only. **No live sending**.
 - Instant acknowledgement for every tier (fixed template; ticket content is
   never interpolated into it).
 - Response windows (Peter, 13 Dec 2026): Òdógwú instant, Ọbọñg Owo within
-  4 hours, JJC within 24 hours. Acknowledgement confirms receipt only; it
+  4 hours. JJC and Free Trial have no support (website benefits govern, Peter 30 Dec 2026). Acknowledgement confirms receipt only; it
   is not a resolution promise.
 - Queue order: tier priority, then FIFO. SLA breach listing by due time.
 - Reply clock: each thread records its created time and, once staff

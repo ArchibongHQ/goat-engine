@@ -11,13 +11,25 @@ import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
 import { resolveBuildIdentity } from '../build-identity.mjs';
+import { allowlistLog } from '../qqueue/infra-obs/src/observability.mjs';
 
 const json = (res, code, body) => {
   res.writeHead(code, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body, null, 2));
 };
 
-export function createApp({ env = process.env, buildIdentityRoot = undefined } = {}) {
+// Q79: one allowlisted record per request. The route is a matched
+// label, never the raw path or query, so codes and secrets in a URL
+// or header cannot reach the log.
+const ROUTE_LABELS = new Set([
+  '/', '/health', '/api/tiers', '/api/chat-delay',
+  '/api/challenge/categories', '/api/reports/today',
+  '/api/reports/today/report', '/api/reports/today/all-fixtures',
+  '/api/loyalty',
+]);
+const defaultLog = (record) => console.log(JSON.stringify(record));
+
+export function createApp({ env = process.env, buildIdentityRoot = undefined, log = defaultLog } = {}) {
   // Data routes have no sign-in yet, so a production start would expose
   // them unauthenticated. Fail closed until real auth is wired; local
   // development is unchanged.
@@ -28,7 +40,20 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined } =
   const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
   const buildId = buildIdentity.buildId;
   return createServer((req, res) => {
+  const startedAtMs = Date.now();
   const url = new URL(req.url, 'http://localhost');
+  res.on('finish', () => {
+    try {
+      log(allowlistLog({
+        ts: new Date().toISOString(),
+        level: res.statusCode >= 500 ? 'error' : 'info',
+        service: 'backend',
+        route: ROUTE_LABELS.has(url.pathname) ? url.pathname : 'unmatched',
+        status: res.statusCode,
+        latencyMs: Date.now() - startedAtMs,
+      }));
+    } catch { /* logging must never break a request */ }
+  });
   if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId, buildSource: buildIdentity.source });
   if (url.pathname === '/api/tiers') return json(res, 200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
   if (url.pathname === '/api/chat-delay') {

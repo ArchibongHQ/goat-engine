@@ -170,12 +170,63 @@ export function finopsReport(spendUsd, { dayOfMonth, daysInMonth, caps = FINOPS_
 // logs, quota events and job records join on one value.
 export function referenceId(span) { return span.traceId; }
 
-// Q79 structured logging allowlist: only approved fields survive. This is
-// an allowlist, not denylist scrubbing of raw logs.
+// Q79 structured logging allowlist: only approved fields survive, and
+// each approved field must match its shape. A secret, prompt, answer,
+// phone number or booking code planted inside an approved field is
+// dropped, not logged. Drops are named in droppedFields (field names
+// only, never values), counted by its length, never silent.
+// Debug log retention target on the live host: 14 to 30 days.
+// Interface for callers and PR 848:
+//   allowlistLog(entry) -> allowlisted fields that pass shape checks
+//   plus droppedFields: string[] of dropped field names or markers.
+export const LOG_RETENTION_DAYS = 30;
 export const LOG_ALLOWLIST = ["ts", "level", "service", "traceId", "route", "status", "latencyMs", "tier", "outcome", "promptHash"];
+
+const LOG_FIELD_SHAPES = {
+  ts: (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) && v.length <= 40, // rule-map: D34 effect=cap
+  level: (v) => ["debug", "info", "warn", "error"].includes(v),
+  service: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
+  traceId: (v) => typeof v === "string" && /^[0-9a-f]{32}$/.test(v),
+  // Route labels only: no query string, no long token segment, no
+  // phone-shaped digit run. Callers pass a matched route label, so a
+  // raw path carrying a code never reaches the log. The bare root
+  // label "/" is a matched label too and must survive.
+  route: (v) => typeof v === "string" && v.length <= 80 // rule-map: D34 effect=cap
+    && /^\/$|^(\/[A-Za-z0-9._~-]+)+$|^unmatched$/.test(v)
+    && !/\d{7,}/.test(v)
+    && v.split("/").every((segment) => segment.length <= 24), // rule-map: D34 effect=cap
+  status: (v) => Number.isInteger(v) && v >= 100 && v <= 599, // rule-map: D34 effect=cap
+  latencyMs: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0, // rule-map: D34 effect=cap
+  tier: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
+  outcome: (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v),
+  // Prompt hashes only, never prompt text.
+  promptHash: (v) => typeof v === "string" && /^[0-9a-f]{16,64}$/.test(v),
+};
+
+// Dropped field names are reported only when the key itself is a plain
+// identifier: an arbitrary or hostile key can carry data, so it is
+// replaced by a marker and never echoed.
+const SAFE_FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+
 export function allowlistLog(entry) {
   const out = {};
-  for (const k of LOG_ALLOWLIST) if (k in entry) out[k] = entry[k];
+  const droppedFields = [];
+  let source = entry;
+  if (entry !== null && typeof entry === "object"
+      && !Array.isArray(entry)
+      && Object.getPrototypeOf(entry) === Object.prototype) {
+    source = entry;
+  } else if (entry !== null && entry !== undefined) {
+    source = {};
+    droppedFields.push("<non-object>");
+  } else {
+    source = {};
+  }
+  for (const [k, v] of Object.entries(source)) {
+    if (LOG_ALLOWLIST.includes(k) && LOG_FIELD_SHAPES[k](v)) out[k] = v;
+    else droppedFields.push(SAFE_FIELD_NAME.test(k) ? k : "<unnamed>");
+  }
+  out.droppedFields = droppedFields;
   return out;
 }
 

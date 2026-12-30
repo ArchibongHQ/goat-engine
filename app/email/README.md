@@ -13,7 +13,7 @@ Rules:
 - Support replies stay in the in-app support thread, reference shape
   `SUP-YYYYMMDD-0000`. Email only says a reply is waiting.
 - Instant acknowledgement for all tiers: Odogwu instant, Obong Owo
-  within 4 hours, JJC and Free Trial within 24 hours. The legal mailbox
+  within 4 hours. JJC and Free Trial have no support. The legal mailbox
   is owner only and never auto-acknowledged.
 - Sender domain proof is blocked: the domain is not bought yet, so no
   sender address is claimed in code. The caller supplies `from` only

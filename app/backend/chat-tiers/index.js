@@ -4,9 +4,13 @@
 // Time only enters through an injected clock (`now`) or explicit
 // millisecond timestamps, so every decision is reproducible in tests.
 //
+// This TIERS table is the one governing quota table for every public quota
+// statement. Web copy, the dashboard table and tests read or agree with it
+// tier for tier; no number changes without Peter exact words at the slot.
+//
 // Policy (15 Dec 2026):
 //   Free Trial  no chat, next day 3 odds code once, visible 24 hours
-//   JJC         chat after a 60 second delay, support within 24 hours
+//   JJC         chat after a 60 second delay, no support (website benefits govern, Peter 30 Dec 2026)
 //   Obong Owo   analyse / convert / book, 10 second chat delay,
 //               support within 4 hours
 //   Odogwu      analyse / convert / book, instant chat, instant support
@@ -22,7 +26,7 @@ export const ACTIONS = Object.freeze(['chat', 'analyse', 'convert', 'book']);
 function freezePolicy(policy) {
   Object.freeze(policy.chat);
   Object.freeze(policy.capabilities);
-  Object.freeze(policy.support); Object.freeze(policy.quotas);
+  Object.freeze(policy.support); Object.freeze(policy.quotas); Object.freeze(policy.benefits);
   return Object.freeze(policy);
 }
 
@@ -32,7 +36,7 @@ export const TIERS = Object.freeze({
     displayName: 'Free Trial',
     chat: { enabled: false, delayMs: null },
     capabilities: { chat: false, analyse: false, convert: false, book: false },
-    support: { acknowledgementMs: null, responseWindowMs: null }, quotas:{queriesPerDay:0,conversionsPerDay:0},
+    support: { acknowledgementMs: null, responseWindowMs: null }, quotas:{queriesPerDay:0,conversionsPerDay:0}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   jjc: freezePolicy({
     id: 'jjc',
@@ -42,21 +46,21 @@ export const TIERS = Object.freeze({
     // Analyse stays available in chat. Change this one line if the ladder
     // is ever re-cut, the queue reads only this table.
     capabilities: { chat: true, analyse: true, convert: true, book: false }, quotas:{queriesPerDay:10,conversionsPerDay:1},
-    support: { acknowledgementMs: 0, responseWindowMs: 24 * HOUR_MS },
+    support: { acknowledgementMs: null, responseWindowMs: null }, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   'obong-owo': freezePolicy({
     id: 'obong-owo',
     displayName: 'Ọbọñg Owo',
     chat: { enabled: true, delayMs: 10 * SECOND_MS },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS }, quotas:{queriesPerDay:50,conversionsPerDay:10},
+    support: { acknowledgementMs: 0, responseWindowMs: 4 * HOUR_MS }, quotas:{queriesPerDay:50,conversionsPerDay:10}, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
   odogwu: freezePolicy({
     id: 'odogwu',
     displayName: 'Òdógwú',
     chat: { enabled: true, delayMs: 0 },
     capabilities: { chat: true, analyse: true, convert: true, book: true },
-    support: { acknowledgementMs: 0, responseWindowMs: 0 }, quotas:{queriesPerDay:200,conversionsPerDay:50},
+    support: { acknowledgementMs: 0, responseWindowMs: 0 }, quotas:{queriesPerDay:200,conversionsPerDay:50}, benefits:{graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true}, // rule-map: D35 effect=quota
   }),
 });
 
@@ -166,6 +170,20 @@ export function supportDeadline({ tier, receivedAtMs } = {}) {
   });
 }
 
+// Premium benefit windows (website benefits govern). Grace extends access
+// after expiry; freeze pauses the clock up to the tier maximum. Pure maths:
+// callers persist the result, this module never writes entitlement state.
+export function graceEndsAtMs({ tier, expiresAtMs } = {}) {
+  const policy = getTierPolicy(tier); requireFiniteMs(expiresAtMs, 'expiresAtMs');
+  return expiresAtMs + policy.benefits.graceDays * 24 * HOUR_MS;
+}
+export function freezeDecision({ tier, requestedDays } = {}) {
+  const policy = getTierPolicy(tier);
+  if (!Number.isInteger(requestedDays) || requestedDays < 1) return Object.freeze({allowed:false,reason:'freeze_days_invalid',maxDays:policy.benefits.freezeMaxDays});
+  if (requestedDays > policy.benefits.freezeMaxDays) return Object.freeze({allowed:false,reason:'freeze_not_in_tier_or_over_max',maxDays:policy.benefits.freezeMaxDays});
+  return Object.freeze({allowed:true,reason:'freeze_within_tier_max',days:requestedDays,maxDays:policy.benefits.freezeMaxDays});
+}
+
 // Billing-before-LLM check (STUB).
 //
 // This is the gate that must pass before any LLM call is made. It is a
@@ -206,7 +224,7 @@ export function checkBillingBeforeLlm({ tier, subscription = null, nowMs } = {})
     if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) {
       return Object.freeze({ ...base, allowed: false, reason: 'billing_not_verified' });
     }
-    if (expiresAtMs <= nowMs) {
+    if (graceEndsAtMs({ tier: policy.id, expiresAtMs }) <= nowMs) {
       return Object.freeze({ ...base, allowed: false, reason: 'subscription_expired' });
     }
   }

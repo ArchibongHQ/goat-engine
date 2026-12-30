@@ -478,8 +478,8 @@ export function boundOdds(value) {
     && value <= MAX_SERVED_ODDS ? value : null;
 }
 
-// Bounded trimmer passthrough (PR1216): served allowlist must not
-// drop the BG-02 warning, but raw trimmer never rides through.
+// Bounded trimmer passthrough: served allowlist must not
+// drop the trimmer warning, but raw trimmer never rides through.
 // Numbers bounded, text through boundLabel, legs capped.
 function cleanTrimmer(t) {
   if (!t || typeof t !== 'object' || Array.isArray(t)) return null;

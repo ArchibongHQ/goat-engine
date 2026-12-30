@@ -240,25 +240,25 @@ class TestCleanLbEv(unittest.TestCase):
                     legs = [dict(l, market="Over/Under",
                                  outcome="Over 1.5") for l in legs]
                 if category == "three_odds":
-                    # Test-change-reason: the rollover guard
-                    # (20 Dec 2026) empties a three_odds slip
-                    # below the [3.00, 4.00) band or under 2 legs,
-                    # so the clean claim needs two clean legs in
-                    # band (1.75 x 1.75 = 3.06) beside the same
+                    # Test-change-reason: D31 booked minimum is
+                    # 3 legs in the [3.00, 4.00) band, so the
+                    # clean claim needs three clean legs in band
+                    # (1.45 x 1.45 x 1.45 = 3.05) beside the same
                     # negative and missing-lb legs, which must
                     # still drop as negative_lb_ev.
-                    legs = [dict(legs[0], odds=1.75),
-                            dict(legs[0], eventId="a2", odds=1.75),
+                    legs = [dict(legs[0], odds=1.45),
+                            dict(legs[0], eventId="a2", odds=1.45),
+                            dict(legs[0], eventId="a3", odds=1.45),
                             legs[1], legs[2]]
-                    want = ["a", "a2"]
+                    want = ["a", "a2", "a3"]
                 kept, removed, rec = \
                     slip_gate.enforce_post_backfill(
                         category, legs, 3, {})
                 # Test-change-reason: Peter 29 Dec 2026. Below
                 # floor and missing-value legs drop from clean
                 # slips as negative_lb_ev and route to Lottery
-                # only. The two clean three-odds legs stay in
-                # band at 1.75 x 1.75 = 3.06.
+                # only. The three clean three-odds legs stay in
+                # band at 1.45 x 1.45 x 1.45 = 3.05.
                 self.assertEqual(
                     [l["eventId"] for l, _s in kept], want)
                 self.assertEqual(

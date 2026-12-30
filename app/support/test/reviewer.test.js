@@ -79,7 +79,7 @@ test('reviewer: mutating get()/pending() results cannot alter tier, dueAt, or st
   q.get(t.id).status = 'approved';
   const after = q.get(t.id);
   assert.equal(after.tier, 'jjc');
-  assert.equal(after.dueAt, T0 + 24 * H);
+  assert.equal(after.dueAt, null);
   assert.equal(after.status, 'awaiting-draft');
 });
 
@@ -89,7 +89,7 @@ test('reviewer: extra submit fields cannot preset id, status, ownerOnly, or dueA
   assert.equal(t.id, 'sup-1');
   assert.equal(t.status, 'awaiting-draft');
   assert.equal(t.ownerOnly, false);
-  assert.equal(t.dueAt, T0 + 24 * H);
+  assert.equal(t.dueAt, null);
   assert.equal(t.draft, null);
 });
 
@@ -174,7 +174,7 @@ test('reviewer: legal ticket cannot be approved or queued without a draft', () =
 
 // ---------- Tier windows / edges / breach ----------
 
-test('reviewer: breach boundary is exact at dueAt for 4h and 24h tiers', () => {
+test('reviewer: breach boundary is exact at dueAt; JJC has no support window', () => {
   const { q } = mk();
   const a = submit(q, 'obong-owo');
   const b = submit(q, 'jjc');
@@ -182,7 +182,7 @@ test('reviewer: breach boundary is exact at dueAt for 4h and 24h tiers', () => {
   assert.deepEqual(q.breached(T0 + 4 * H).map((t) => t.id), []);
   assert.deepEqual(q.breached(T0 + 4 * H + 1).map((t) => t.id), [a.id]);
   assert.deepEqual(q.breached(T0 + 24 * H).map((t) => t.id), [a.id]);
-  assert.deepEqual(q.breached(T0 + 24 * H + 1).map((t) => t.id), [a.id, b.id]);
+  assert.deepEqual(q.breached(T0 + 24 * H + 1).map((t) => t.id), [a.id]); // JJC no window
 });
 
 test('reviewer: odogwu dueAt is creation time and breaches 1ms later', () => {
@@ -231,10 +231,10 @@ test('reviewer: unknown tier case/whitespace/type variants rejected in ack and s
 test('reviewer: TIER_WINDOWS cannot be mutated to widen a window', () => {
   try { TIER_WINDOWS.jjc.windowMs = 0; } catch { /* frozen: strict-mode throw is fine */ }
   try { TIER_WINDOWS.odogwu = { windowMs: 99 * H, priority: 9, label: 'never' }; } catch { /* ditto */ }
-  assert.equal(TIER_WINDOWS.jjc.windowMs, 24 * H);
+  assert.equal(TIER_WINDOWS.jjc.windowMs, null);
   assert.equal(TIER_WINDOWS.odogwu.windowMs, 0);
   const { q } = mk();
-  assert.equal(submit(q, 'jjc').dueAt, T0 + 24 * H);
+  assert.equal(submit(q, 'jjc').dueAt, null);
 });
 
 test('reviewer: body length boundary 20000 accepted, 20001 rejected', () => {
@@ -315,7 +315,7 @@ test('reviewer: failed submits do not consume ticket ids', () => {
 // ---------- Acknowledgement wording honesty ----------
 
 test('reviewer: ack is receipt-only for every tier, no guarantee/resolution/sent claim', () => {
-  const windows = { odogwu: /instant/i, 'obong-owo': /4 hours/, jjc: /24 hours/, 'free-trial': /24 hours/ };
+  const windows = { odogwu: /instant/i, 'obong-owo': /4 hours/, jjc: /no support/, 'free-trial': /no support/ };
   for (const [tier, windowRe] of Object.entries(windows)) {
     const ack = acknowledgementFor(tier);
     assert.equal(ack.instant, true, tier);

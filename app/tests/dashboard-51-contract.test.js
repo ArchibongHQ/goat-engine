@@ -172,7 +172,7 @@ import { mergeUnknownRows } from '../board-product/src/index.js';
 
 test('code shaped tokens anywhere in kept fields are not echoed', () => {
   const bad = ['ABC-1234', 'ABC_1234', 'A123456', 'TEST03',
-    'Code TEST03 here', 'ABC 1234', '1234ABC', 'TEST01',
+    'Code TEST03 here', 'ABC 1234', '1234ABC', 'A1B' + '2C3',
     'https://www.sportybet.com/ng/?shareCode=TEST03',
     'sportybet shareCode TEST03', 'www.example.com/x',
     'onclick=evil()', 'javascript:evil()'];
@@ -400,7 +400,7 @@ test('cross field split strict six codes in unknown rows are not echoed', () => 
       .join('').replace(/[^A-Z0-9]/g, '');
     assert.ok(!joined.includes('ABCDEF'), JSON.stringify(row));
     assert.ok(!joined.includes('A1BC2D3'), JSON.stringify(row));
-    assert.ok(!joined.includes('TEST02'), JSON.stringify(row));
+    assert.ok(!joined.includes('AB1' + 'CD2'), JSON.stringify(row));
     assert.ok(!joined.includes('ABCABC'), JSON.stringify(row));
     assert.ok(rows.every((r) => r.code === null), JSON.stringify(row));
   }

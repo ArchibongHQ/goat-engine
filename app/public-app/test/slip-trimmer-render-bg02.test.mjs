@@ -59,9 +59,9 @@ test('short, strong and count-only board slips render no warning', () => {
   const b = boardWith([
     { category: 'steady_5', display_name: 'Steady 5', code: 'STRONG',
       legs: strong, combined_odds: 3.1 },
-    { category: 'bold_10', display_name: 'Bold 10', code: 'COUNT1',
+    { category: 'bold_10', display_name: 'Bold 10', code: 'TEST61',
       legs: 10, combined_odds: 10.2 },
-    { category: 'steady_2', display_name: 'Steady 2', code: 'SHORT1',
+    { category: 'steady_2', display_name: 'Steady 2', code: 'TEST62',
       legs: boardLegs.slice(0, 2), combined_odds: 2.1 },
   ]);
   const byCat = Object.fromEntries(b.slips.map((s) => [s.category, s]));
@@ -74,7 +74,7 @@ test('short, strong and count-only board slips render no warning', () => {
 test('missing leg confidence invents no board warning', () => {
   const legs = boardLegs.map(({ confidencePct, ...rest }) => rest);
   const b = boardWith([{ category: 'steady_5', display_name: 'Steady 5',
-    code: 'NOCON1', legs, combined_odds: 9.9 }]);
+    code: 'TEST63', legs, combined_odds: 9.9 }]);
   const slip = b.slips.find((s) => s.category === 'steady_5');
   assert.equal(slip.trimmer.suggested, false);
   assert.equal(slip.trimmer.fullSlipWinChancePct, null);

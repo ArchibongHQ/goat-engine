@@ -38,7 +38,7 @@ export const COMMANDS = {
     : 'Not linked yet. Open the web dashboard, get a Telegram link code, then send /link CODE. No payment is taken here.',
   support: async () =>
     'Support is in beta setup. Response windows when live: instant acknowledgement for all plans; ' +
-    'Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours.',
+    'Òdógwú instant, Ọbọñg Owo within 4 hours. JJC and Free Trial have no support.',
 };
 
 export async function dispatchCommand(text, ctx = {}) {

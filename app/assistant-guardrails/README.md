@@ -33,5 +33,6 @@ subscriber data.** The model is an injected function; tests pass fakes.
 ## Not in this slice
 Live Gemini/DeepSeek adapters, Clerk identity, Neon persistence for
 quota, conversion tool itself — all gated on accounts/counsel/Phase 2+.
-Quota numbers are foundations placeholders to be confirmed against the
-locked tier spec before launch.
+Quota numbers in `src/quota.js` are legacy foundations scratch. They are
+not wired to any user path and must not be quoted in copy. The governing
+quota table is `app/backend/chat-tiers/index.js`.

@@ -1,3 +1,8 @@
+// FENCE: this legacy foundations table is not wired to any user path.
+// No user path imports this quota module. Chat quota enforcement and the
+// public numbers come from app/backend/chat-tiers/index.js. The numbers
+// below are not a public promise and must never be quoted in copy.
+//
 // Quota enforcement in code, checked before any model call.
 // No "unlimited" anywhere (plan rule): every tier has hard daily caps.
 // Conversion quota is charged on ANY attempt (Peter, 13 Dec 2026) and
