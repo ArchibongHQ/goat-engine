@@ -137,8 +137,17 @@ def _default_builder(events, board_date, run_dir):
         _write_json_atomic(
             os.path.join(run_dir, "events_oracle_xg_applied.json"),
             events)
+    valid = {k: v for k, v in table.items() if isinstance(v, dict)
+             and isinstance(v.get("xgf"), (int, float)) and not isinstance(v.get("xgf"), bool)
+             and isinstance(v.get("xga"), (int, float)) and not isinstance(v.get("xga"), bool)
+             and 0.05 <= v["xgf"] <= 3.75 and 0.05 <= v["xga"] <= 3.75}
+    for e in events:
+        for side in ("home", "away"):
+            x = (e.get("xg") or {}).get(side) or {}
+            if x.get("src") == "football-data" and e.get(side):
+                valid.setdefault(e[side], {"xgf": x["xgf"], "xga": x["xga"], "src": "football-data"})
     pack = google_ai_mode.build_cloud_query_pack(
-        events, board_date, run_dir, structured_xg=table or None)
+        events, board_date, run_dir, structured_xg=valid or None)
     # Residual bundle entries retained for uncovered teams.
     return pack
 

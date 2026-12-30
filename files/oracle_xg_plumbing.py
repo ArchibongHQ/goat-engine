@@ -63,7 +63,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None):
         if Path(cmd[1]).name == "fetch_xg_fallback.py":
             # Cap 25 AFTER residual filter, Oracle order: missing first.
             table = load_table(run_dir)
-            valid = [k for k, v in table.items() if isinstance(v, dict) and isinstance(v.get("xgf"), (int, float)) and isinstance(v.get("xga"), (int, float)) and 0.05 <= v["xgf"] <= 3.75 and 0.05 <= v["xga"] <= 3.75]
+            valid = [k for k, v in table.items() if isinstance(v, dict) and isinstance(v.get("xgf"), (int, float)) and not isinstance(v.get("xgf"), bool) and isinstance(v.get("xga"), (int, float)) and not isinstance(v.get("xga"), bool) and 0.05 <= v["xgf"] <= 3.75 and 0.05 <= v["xga"] <= 3.75]
             covered = {_key(k) for k in valid} | {_key(_norm(k) or "") for k in valid}
             all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
             residual = [x for x in all_teams if _key(x) not in covered and _key(_norm(x) or "") not in covered]
@@ -147,7 +147,10 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     try: stamp = json.loads((fd / "last_run.json").read_text())
     except Exception: pass
     results = []
-    if fd_needs_fetch(stamp, time.time() * 1000):
+    raw = fd / "raw"
+    if fd_needs_fetch(stamp, time.time() * 1000) and not any(raw.rglob("*.csv")):
+        results.append({"cmd": "fetch_football_data_uk.py", "skipped": "raw_seed_missing_rebuild_would_shrink"})
+    elif fd_needs_fetch(stamp, time.time() * 1000):
         try:
             r = runner([sys.executable, str(TOOLS / "fetch_football_data_uk.py"),
                         "--data-root", str(root), "--budget-s", "540"],
@@ -174,8 +177,9 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     except Exception as exc:
         results.append({"cmd": "football_data_features.py", "error": type(exc).__name__})
     payload = {}
-    try: payload = json.loads(out.read_text())
-    except Exception: pass
+    if results and results[-1].get("returncode") == 0:
+        try: payload = json.loads(out.read_text())
+        except Exception: pass
     return results, payload
 
 def apply_football_data(events, payload):
@@ -192,7 +196,7 @@ def apply_football_data(events, payload):
             fd_side = block.get("fd_" + side) or {}
             xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
             pair = ev.setdefault("xg", {})
-            if side not in pair and isinstance(xgf, (int, float)) and isinstance(xga, (int, float)):
+            if side not in pair and isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75:
                 pair[side] = {"xgf": float(xgf), "xga": float(xga), "src": "football-data",
                               "confidence": "measured", "elo": fd_side.get("elo")}
     return counts
