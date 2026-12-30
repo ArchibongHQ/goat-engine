@@ -90,6 +90,7 @@ class PopulationSearchTests(unittest.TestCase):
         for name in BAND_CATEGORIES:
             build = CATS[name]["build"]
             self.assertEqual(build["optimizer"]["search_pool"], 24, name)
+            # rule-map: D31 effect=floor
             self.assertEqual(build["optimizer"]["booked_min_legs"], 3, name)
             result = opt.optimize(pool, build)
             self.assertFalse(result["book"], (name, result))

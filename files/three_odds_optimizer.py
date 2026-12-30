@@ -187,6 +187,7 @@ def _split_form_bonus(leg):
                 "team_over15_rate"):
         rate = _num(leg.get(key))
         if rate is not None and 0 < rate <= 100.0:
+            # rule-map: D32 effect=rank
             rate = rate * 100.0 if rate <= 1 else rate
             # rule-map: D32 effect=rank
             if rate >= 75.0:
@@ -388,6 +389,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     # the whole admitted clean pool beyond that prefix.
     # rule-map: D31 effect=cap
     search_pool = int(cfg["search_pool"])
+    # rule-map: D31 effect=cap
     search = clean[:search_pool] if search_pool > 0 else []
     target, ceiling = float(cfg["target"]), float(cfg["ceiling"])
     cap = min(int(cfg["cap"]), 5)
@@ -544,6 +546,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         min_add = None
         max_add = None
         for add in range(1, slots + 1):
+            # rule-map: D31 effect=floor
             if size + add < min_legs:
                 continue
             top = bounds["odds_top"][add]
@@ -668,6 +671,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 1 if leg["_opt_agreement"] else 0)
             new_priority = priority_sum + leg["_opt_pclass"]
             new_score = score_sum + leg["_opt_score"]
+            # rule-map: D31 effect=floor
             if new_size >= min_legs and new_prod >= target:
                 key = (new_objective, -new_size,
                        -abs(new_prod - target), new_agreement,
@@ -753,6 +757,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         chosen = best[1]
     elif best_in_band is not None:
         chosen = best_in_band[1]
+        # rule-map: D31 effect=floor
         if len(chosen["legs"]) < booked_min_legs:
             failed.append(
                 "below booked minimum %d legs: best searched "
@@ -854,6 +859,7 @@ def recheck_drop(legs, dropped_ids, build=None):
     failed = []
     # rule-map: D31 effect=floor
     booked_min_legs = max(2, int(cfg["booked_min_legs"]))
+    # rule-map: D31 effect=floor
     if len(kept) < booked_min_legs:
         failed.append("recheck left %d leg(s), below booked "
                       "minimum %d; no replacement, no code"

@@ -762,7 +762,7 @@ Verbatim source: Peter message 30 Dec 2026 08:03 Nigerian time, recorded in sour
 
 Verbatim sha256: 26f988ec750ce21fdb81e718117e4117ef1ad7d2708595ef20f40dad3ea9ccf9
 
-Scope (non-authoritative summary): Three Odds and Enhanced optimizer leg ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus capped at 2 points. Agreement bonus plus split/form bonus combined capped at 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.
+Scope (non-authoritative summary): Three Odds and Enhanced optimizer leg ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus cap is 2 points. Agreement bonus plus split/form bonus combined cap is 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.
 
 Artefact field (D32): optimizer leg ranking score and chosen legs, with probability, odds, product and joint fields unchanged by bonus
 
