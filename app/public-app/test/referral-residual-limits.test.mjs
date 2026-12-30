@@ -202,7 +202,7 @@ test('admin moderation merge keeps a public field change and refuses a same-fiel
     // write must refuse instead of deciding over an unseen report.
     mutateDb(dbPath, (data) => {
       data.codeHubEntries.push({
-        id: 'hub-2', code: 'XYZ789', bookmaker: 'seeded', status: 'pending',
+        id: 'hub-2', code: 'TEST66', bookmaker: 'seeded', status: 'pending',
         legs: 2, totalOdds: 3.1, submitterId: 'user-2',
         reports: [{ reason: 'first report', reportedAt: '2026-12-24T10:04:00.000Z', active: true }],
         activeReportCount: 1, moderationHistory: [],

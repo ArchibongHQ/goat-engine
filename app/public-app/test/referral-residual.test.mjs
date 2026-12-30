@@ -618,7 +618,7 @@ test('second review regressions: FIFO failure, lock handles, email net retry', a
       expiresAt: t + 30 * DAY, source: 'webhook' });
   }
   db.data.referrals = [
-    { userId: 'owner2', code: 'REF-FIFO2', claimedBy: ['a', 'b'],
+    { userId: 'owner2', code: 'REF-T69', claimedBy: ['a', 'b'],
       pendingBy: [
         { userId: 'older2', claimedAt: t - DAY, expiresAt: t + 29 * DAY,
           idempotencyKey: 'older2-key', claimSeq: 1, paidPassStartedAt: t,
@@ -627,11 +627,11 @@ test('second review regressions: FIFO failure, lock handles, email net retry', a
           idempotencyKey: 'newer2-key', claimSeq: 2, paidPassStartedAt: t,
           paidReference: 'paid-newer2' },
       ], claimLog: [{ userId: 'a', at: t }, { userId: 'b', at: t }], claimStatus: null },
-    { userId: 'older2', code: 'REF-OLDER2', claimedBy: [], pendingBy: [],
-      claimLog: [], claimedCode: 'REF-FIFO2', claimedReferrerId: 'owner2',
+    { userId: 'older2', code: 'REF-T67', claimedBy: [], pendingBy: [],
+      claimLog: [], claimedCode: 'REF-T69', claimedReferrerId: 'owner2',
       claimedAt: t - DAY, claimExpiresAt: t + 29 * DAY, claimStatus: 'pending' },
-    { userId: 'newer2', code: 'REF-NEWER2', claimedBy: [], pendingBy: [],
-      claimLog: [], claimedCode: 'REF-FIFO2', claimedReferrerId: 'owner2',
+    { userId: 'newer2', code: 'REF-T68', claimedBy: [], pendingBy: [],
+      claimLog: [], claimedCode: 'REF-T69', claimedReferrerId: 'owner2',
       claimedAt: t - DAY, claimExpiresAt: t + 29 * DAY, claimStatus: 'pending' },
   ];
   const product = createProduct({ db, prices: {}, now: () => t,

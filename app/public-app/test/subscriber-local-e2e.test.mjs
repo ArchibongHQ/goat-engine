@@ -29,9 +29,9 @@ const fakePrivateKey = fakeKeys.privateKey.export({ type: 'pkcs8', format: 'pem'
 function fakeSignedEnvelope({ date = DATE, sequence = 53,
   issuedAt = '2026-12-24T04:30:00Z', expiresAt = '2026-12-25T00:00:00Z' } = {}) {
   const slips = [
-    { category: 'three_odds', display_name: '3 odds', code: 'FAKE03', legs: 3, combined_odds: 3.12 },
-    { category: 'steady_5', display_name: 'Steady 5', code: 'FAKE55', legs: 5, combined_odds: 5.25 },
-    { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'FAKE33', legs: 3, combined_odds: 3.3 },
+    { category: 'three_odds', display_name: '3 odds', code: 'TEST61', legs: 3, combined_odds: 3.12 },
+    { category: 'steady_5', display_name: 'Steady 5', code: 'TEST62', legs: 5, combined_odds: 5.25 },
+    { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST63', legs: 3, combined_odds: 3.3 },
   ];
   return signBundle({
     privateKeyPem: fakePrivateKey,
@@ -47,12 +47,12 @@ function fakeSignedEnvelope({ date = DATE, sequence = 53,
         category: c.category,
         name: c.name,
         status: c.category === 'steady_5' ? 'booked' : 'empty',
-        code: c.category === 'steady_5' ? 'FAKE55' : null,
+        code: c.category === 'steady_5' ? 'TEST62' : null,
         legs: c.category === 'steady_5' ? 5 : 0,
       })),
       codes: {
         date,
-        codes: { three_odds: 'FAKE03', steady_5: 'FAKE55', three_odds_enhanced: 'FAKE33' },
+        codes: { three_odds: 'TEST61', steady_5: 'TEST62', three_odds_enhanced: 'TEST63' },
         slips,
       },
       verdicts: {
@@ -76,8 +76,8 @@ function fakeSignedBoardDir() {
   // requirement must ignore these forged local rows.
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: DATE,
-    codes: { steady_5: 'FORGED5', three_odds: 'FORGED3' },
-    slips: [{ category: 'steady_5', code: 'FORGED5', legs: 5, combined_odds: 5 }],
+    codes: { steady_5: 'TEST64', three_odds: 'TEST65' },
+    slips: [{ category: 'steady_5', code: 'TEST64', legs: 5, combined_odds: 5 }],
   }));
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: DATE, verdicts: [] }));
   return { dir, envelope };
@@ -162,7 +162,7 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(trial.status, 201, JSON.stringify(trial.body));
     assert.equal(trial.body.trial.cardRequired, false);
     assert.equal(trial.body.trial.fullBoard, false);
-    assert.ok(!JSON.stringify(trial.body).includes('FAKE03'), 'trial start must not reveal the code');
+    assert.ok(!JSON.stringify(trial.body).includes('TEST61'), 'trial start must not reveal the code');
     const trialAgain = await call('/api/trial/start', { method: 'POST', token: friend.token, body: {} });
     assert.equal(trialAgain.status, 422);
     assert.equal(trialAgain.body.reason, 'trial_already_used');
@@ -172,21 +172,21 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     await login(referrer);
     const anonymousBoard = await call('/api/board');
     assert.equal(anonymousBoard.body.access, 'summary');
-    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE03'));
-    assert.ok(!JSON.stringify(anonymousBoard.body).includes('FAKE55'));
+    assert.ok(!JSON.stringify(anonymousBoard.body).includes('TEST61'));
+    assert.ok(!JSON.stringify(anonymousBoard.body).includes('TEST62'));
     assert.ok(!JSON.stringify(anonymousBoard.body).includes('FORGED'));
     const revealed = await call('/api/board', { token: friend.token });
     assert.equal(revealed.body.access, 'summary');
-    assert.deepEqual(revealed.body.slips.map((s) => s.code), ['FAKE03']);
-    assert.ok(!JSON.stringify(revealed.body).includes('FAKE55'));
-    assert.ok(!JSON.stringify(revealed.body).includes('FAKE33'));
+    assert.deepEqual(revealed.body.slips.map((s) => s.code), ['TEST61']);
+    assert.ok(!JSON.stringify(revealed.body).includes('TEST62'));
+    assert.ok(!JSON.stringify(revealed.body).includes('TEST63'));
     // The code stays visible for 24 hours on the signed-in board and
     // dashboard, then disappears for good.
     const revealedAgain = await call('/api/board', { token: friend.token });
-    assert.deepEqual(revealedAgain.body.slips.map((s) => s.code), ['FAKE03']);
+    assert.deepEqual(revealedAgain.body.slips.map((s) => s.code), ['TEST61']);
     assert.equal(revealedAgain.body.freeTrialRevealState, 'revealed');
     const trialDashboard = await call('/api/dashboard', { token: friend.token });
-    assert.ok(JSON.stringify(trialDashboard.body).includes('FAKE03'));
+    assert.ok(JSON.stringify(trialDashboard.body).includes('TEST61'));
 
     const mine = await call('/api/referral', { token: referrer.token });
     assert.equal(mine.status, 200, JSON.stringify(mine.body));
@@ -246,28 +246,28 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(paidBoard.body.source, 'signed-bundle');
     assert.equal(paidBoard.body.bundleSequence, 53);
     assert.equal(paidBoard.body.bundleKeyId, 'fake-board-key');
-    assert.ok(paidBoard.body.slips.some((s) => s.category === 'steady_5' && s.code === 'FAKE55'));
-    assert.ok(paidBoard.body.slips.some((s) => s.category === 'three_odds' && s.code === 'FAKE03'));
-    assert.deepEqual(paidBoard.body.slips.filter((s) => s.code).map((s) => s.code).sort(), ['FAKE03', 'FAKE55']);
+    assert.ok(paidBoard.body.slips.some((s) => s.category === 'steady_5' && s.code === 'TEST62'));
+    assert.ok(paidBoard.body.slips.some((s) => s.category === 'three_odds' && s.code === 'TEST61'));
+    assert.deepEqual(paidBoard.body.slips.filter((s) => s.code).map((s) => s.code).sort(), ['TEST61', 'TEST62']);
     assert.ok(!JSON.stringify(paidBoard.body).includes('FORGED'));
     assert.equal(paidBoard.body.fixtures[0].home, 'Fake Home');
     const dashboard = await call('/api/dashboard', { token: friend.token });
-    assert.ok(JSON.stringify(dashboard.body).includes('FAKE55'));
+    assert.ok(JSON.stringify(dashboard.body).includes('TEST62'));
 
     const forged = structuredClone(envelope);
-    forged.payload.codes.codes.steady_5 = 'FORGED5';
-    forged.payload.codes.slips[1].code = 'FORGED5';
+    forged.payload.codes.codes.steady_5 = 'TEST64';
+    forged.payload.codes.slips[1].code = 'TEST64';
     const forgedDir = mkdtempSync(join(tmpdir(), 'goat-lane53-forged-'));
     writeFileSync(join(forgedDir, 'signed-bundle.json'), JSON.stringify(forged));
     const forgedBoard = loadBoard({ dir: forgedDir, env, now: new Date(clock) });
     assert.equal(forgedBoard.status, 'unknown');
     assert.deepEqual(forgedBoard.slips, []);
-    assert.ok(!JSON.stringify(forgedBoard).includes('FORGED5'));
+    assert.ok(!JSON.stringify(forgedBoard).includes('TEST64'));
     writeFileSync(join(boardDir, 'signed-bundle.json'), JSON.stringify(forged));
     const forgedRouteBoard = await call('/api/board', { token: friend.token });
     assert.equal(forgedRouteBoard.body.status, 'unknown');
-    assert.ok(!JSON.stringify(forgedRouteBoard.body).includes('FORGED5'));
-    assert.ok(!JSON.stringify(forgedRouteBoard.body).includes('FAKE55'));
+    assert.ok(!JSON.stringify(forgedRouteBoard.body).includes('TEST64'));
+    assert.ok(!JSON.stringify(forgedRouteBoard.body).includes('TEST62'));
     writeFileSync(join(boardDir, 'signed-bundle.json'), JSON.stringify(envelope));
 
     const support = await call('/api/support/report-problem', {
@@ -317,7 +317,7 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     const restartedBoard = await call('/api/board', { token: friend.token });
     assert.equal(restartedBoard.body.access, 'full');
     assert.equal(restartedBoard.body.source, 'signed-bundle');
-    assert.ok(restartedBoard.body.slips.some((s) => s.code === 'FAKE55'));
+    assert.ok(restartedBoard.body.slips.some((s) => s.code === 'TEST62'));
     const restartedSupport = await call('/api/support/threads', { token: friend.token });
     assert.equal(restartedSupport.body.threads.length, 1);
     assert.equal(restartedSupport.body.threads[0].reference, supportReference);
@@ -342,8 +342,8 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
       'paid pass plus referral days plus D34 grace must read expired after 36 days');
     const expiredBoard = await call('/api/board', { token: friend.token });
     assert.notEqual(expiredBoard.body.access, 'full');
-    assert.ok(!JSON.stringify(expiredBoard.body).includes('FAKE55'));
-    assert.ok(!JSON.stringify(expiredBoard.body).includes('FAKE03'),
+    assert.ok(!JSON.stringify(expiredBoard.body).includes('TEST62'));
+    assert.ok(!JSON.stringify(expiredBoard.body).includes('TEST61'),
       'fresh signed board must still refuse paid and trial codes after expiry and reveal');
     const expiredExport = await call('/api/dashboard/export', { token: friend.token });
     assert.equal(expiredExport.status, 200);
