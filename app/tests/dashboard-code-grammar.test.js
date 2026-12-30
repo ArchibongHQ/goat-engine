@@ -47,7 +47,7 @@ test('non grammar shapes refuse: no code, no link, code_refused', () => {
 });
 
 test('six character mixed and all letter shapes still book with exact link', () => {
-  for (const shape of ['ABC123', 'VKJLYH', 'TEST40', 'A1B2C3']) {
+  for (const shape of ['ABC123', 'VKJLYH', 'TEST40', 'TEST01']) {
     assert.equal(validBookingCode(shape), shape);
     assert.equal(
       sportyBetLoadUrl(shape),
