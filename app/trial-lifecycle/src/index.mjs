@@ -128,6 +128,23 @@ export function createLifecycleReminders({ outbox } = {}) {
     pending() {
       return [...reminders.values()].filter((r) => r.state === 'pending');
     },
+    // Dispatch exactly one named reminder when it is pending and
+    // due. Queue callers use this so one job can never dispatch a
+    // sibling reminder past its own retry or dead-letter state.
+    dispatchOne({ userId, kind, channel, scheduledFor } = {}, now = new Date()) {
+      const at = new Date(now).getTime();
+      const r = [...reminders.values()].find((x) => x.userId === userId
+        && x.kind === kind && x.channel === channel
+        && x.scheduledFor === scheduledFor && x.state === 'pending'
+        && new Date(x.scheduledFor).getTime() <= at);
+      if (!r) return { sent: 0 };
+      r.state = 'sent';
+      outbox.push({
+        userId: r.userId, kind: r.kind, channel: r.channel,
+        template: r.template, scheduledFor: r.scheduledFor,
+      });
+      return { sent: 1 };
+    },
     // Mock send: appends to outbox, marks sent, so a repeat dispatch is a no-op.
     dispatchDue(now = new Date()) {
       const at = new Date(now).getTime();
