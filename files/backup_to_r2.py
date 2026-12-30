@@ -140,10 +140,30 @@ UPLOAD_BACKOFF = (5, 20)
 
 
 def log(m):
+    """Print one log line and append it to the backup log.
+
+    Appending is best effort: a missing log folder (clean hosted
+    runner, moved hidden folder) must never mask the result being
+    logged, for example turning a hostile archive refusal into a
+    crash. The printed line still reaches the caller either way.
+    """
     line = f"{datetime.now(timezone.utc).isoformat()} {m}"
     print(line, flush=True)
-    with open(LOG, "a") as f:
-        f.write(line + "\n")
+    try:
+        with open(LOG, "a") as f:
+            f.write(line + "\n")
+    except OSError as exc:
+        print(f"could not append to log: {exc}", file=sys.stderr)
+
+
+def _safe_label(text):
+    """Archive name or key safe to put in a log line.
+
+    Anything outside a plain name charset becomes an underscore,
+    so a crafted name cannot forge a second log line or a clean
+    done marker the age check would trust.
+    """
+    return re.sub(r"[^A-Za-z0-9._/-]+", "_", str(text))[:120]
 
 
 def _safe_error(e):
@@ -550,7 +570,7 @@ def restore_download(key, out_dir):
                  for p in parts]
     for path in [joined, *downloads]:
         if path.exists() or path.is_symlink():
-            log(f"restore-download FAIL {key}: target {path.name!r:.120} "
+            log(f"restore-download FAIL {key}: target {_safe_label(path.name)!r:.120} "
                 "already exists, restore refused, nothing overwritten")
             return 1
     tokens = mint([p["key"] for p in parts])
@@ -649,6 +669,7 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
     """
     import lzma
     import tarfile
+    label = _safe_label(label)
     # Judge every member before extracting any, so a hostile
     # member refuses the whole restore cleanly by name with
     # nothing partial extracted. The data filter alone raises
@@ -709,7 +730,7 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                     break
             if hostile is not None:
                 log(f"{prefix} FAIL {label}: hostile "
-                    f"archive member {hostile!r:.120} refused, "
+                    f"archive member {_safe_label(hostile)!r:.120} refused, "
                     "nothing extracted")
                 return None
             # Simulate the member sequence before extracting
@@ -770,7 +791,7 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                     regular.add(parts)
             if sequence is not None:
                 log(f"{prefix} FAIL {label}: hostile "
-                    f"archive member {sequence[0]!r:.120} refused, "
+                    f"archive member {_safe_label(sequence[0])!r:.120} refused, "
                     f"{sequence[1]}, nothing extracted")
                 return None
             targets = [out_dir / m.name for m in members]
@@ -800,7 +821,7 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                     break
             if clash is not None:
                 log(f"{prefix} FAIL {label}: target "
-                    f"{clash!r:.120} already exists, restore "
+                    f"{_safe_label(clash)!r:.120} already exists, restore "
                     "refused, nothing extracted")
                 return None
             for member in members:
@@ -811,7 +832,7 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                     break
             if hostile is not None:
                 log(f"{prefix} FAIL {label}: hostile "
-                    f"archive member {hostile!r:.120} refused, "
+                    f"archive member {_safe_label(hostile)!r:.120} refused, "
                     "nothing extracted")
                 return None
             preexisting = {t for t in targets
@@ -876,11 +897,11 @@ def restore_drill_local(archive, out_dir, expected_sha256=""):
     """
     archive = Path(archive)
     out_dir = Path(out_dir)
-    label = archive.name
+    label = _safe_label(archive.name)
     if not archive.is_file() or archive.is_symlink():
         log(f"restore-drill-local FAIL {label}: no such archive file")
         return 1
-    if not label.endswith(".tar.xz"):
+    if not archive.name.endswith(".tar.xz"):
         log(f"restore-drill-local FAIL {label}: not a .tar.xz archive")
         return 1
     if expected_sha256 and not re.fullmatch(

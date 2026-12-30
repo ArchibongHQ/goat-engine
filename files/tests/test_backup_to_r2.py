@@ -1371,6 +1371,17 @@ class RestoreDrillLocal(unittest.TestCase):
     """Local restore drill: a downloaded archive drills with no
     credential, no mint, no object list, and no manifest."""
 
+    def setUp(self):
+        # The drill logs through the module LOG path. Point it at a
+        # temp file so tests never read or write the real backup
+        # log, and never depend on its folder existing (it does not
+        # exist on a clean hosted runner).
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(r2, "LOG", Path(tmp.name) / "log")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _archive(self, td, members):
         import io, tarfile
         buf = io.BytesIO()
@@ -1586,6 +1597,41 @@ class RestoreDrillLocal(unittest.TestCase):
             archive = self._good(td)
             self.assertEqual(
                 r2.restore_drill_local(archive, td / "out", "zz"), 1)
+
+    def test_missing_log_folder_does_not_mask_drill_result(self):
+        # A log path whose folder does not exist (clean runner, or
+        # the hidden folder was moved) must not turn a refusal or
+        # a success into a crash. Logging is best effort; the
+        # printed line still reaches the caller.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            missing = td / "no-such-folder" / "r2_backup.log"
+            with mock.patch.object(r2, "LOG", missing):
+                self.assertEqual(
+                    r2.restore_drill_local(td / "nope.tar.xz",
+                                           td / "out"), 1)
+                self.assertEqual(
+                    r2.restore_drill_local(archive, td / "out2"), 0)
+
+    def test_archive_name_cannot_forge_a_log_line(self):
+        # A newline in the archive name must not shape the log:
+        # the age check trusts a clean done line, so a forged one
+        # could make a stale backup look fresh.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            forged = ("x\n2026-12-30T00:00:00+00:00 done "
+                      "uploaded=[] failed=[]\n.tar.xz")
+            rc = r2.restore_drill_local(td / forged, td / "out")
+            self.assertEqual(rc, 1)
+            lines = Path(r2.LOG).read_text().splitlines()
+            self.assertEqual(len(lines), 1)
+            # The age check fallback trusts any line holding a
+            # clean done marker, so the forged marker must not
+            # survive into the log in any form.
+            self.assertFalse(any(
+                " done " in line and "failed=[]" in line
+                for line in lines))
 
 if __name__ == "__main__":
     unittest.main()
