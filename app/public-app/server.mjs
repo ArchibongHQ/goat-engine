@@ -13,7 +13,8 @@ import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../b
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION, identityHash } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
-import { createDashboard } from './dashboard.mjs';
+import { createDashboard, validateSettings } from './dashboard.mjs';
+import { createNeonSettings } from './remote-settings.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
@@ -134,7 +135,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, serviceUserId = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -217,6 +218,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
+  const neonSettings = createNeonSettings({ database: vendors.database,
+    serviceUserId: serviceUserId ?? env.GOAT_SERVICE_USER_ID });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
@@ -1468,9 +1471,35 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const r = dashboard.buildStrategy(user.id, body);
           return json(res, r.ok ? 201 : r.reason === 'insufficient_research_balance' ? 402 : 422, r);
         }
+        if (path === '/api/dashboard/settings' && req.method === 'GET') {
+          if (!vendors.databaseConfigured) {
+            const d = dashboard.get(user.id);
+            return json(res, 200, { ok: true, settings: d.settings,
+              displayName: d.profile.displayName });
+          }
+          const identity = auth.identityFor(user.id);
+          if (!identity?.clerkId)
+            return json(res, 503, { ok: false, reason: 'neon_identity_unmapped' });
+          const r = await neonSettings.get(identity.clerkId);
+          return json(res, r.ok ? 200 : 503, r);
+        }
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
+          if (!vendors.databaseConfigured) {
+            const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
+          }
+          // Neon is authoritative when a client is injected: no
+          // silent local fallback, no dual write. Validation and
+          // the identity check run before any database call, so a
+          // body userId is refused with zero calls.
+          const tier = payments.entitlementFor(user.id)?.tier || 'free-trial';
+          const v = validateSettings(body, tier);
+          if (!v.ok) return json(res, 422, v);
+          const identity = auth.identityFor(user.id);
+          if (!identity?.clerkId)
+            return json(res, 503, { ok: false, reason: 'neon_identity_unmapped' });
+          const r = await neonSettings.update(identity.clerkId, v);
+          return json(res, r.ok ? 200 : 503, r);
         }
         if (path === '/api/dashboard/pause' && req.method === 'POST') return json(res, 200, dashboard.pause(user.id));
         if (path === '/api/dashboard/self-exclude' && req.method === 'POST') return json(res, 200, dashboard.selfExclude(user.id));

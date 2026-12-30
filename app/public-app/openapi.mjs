@@ -80,6 +80,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/dashboard/personal-records', 'user', 'Personal records from own settled history: profit, return on stakes, best and worst markets, closing line value, sample size, honest empty state (BG-04)'],
   ['POST', '/api/dashboard/guardrails', 'user', 'Ledger-fed bankroll and tilt guardrails from own settled history and saved limits, caller sends only a planned stake (BG-01, BG-06)'],
   ['POST', '/api/dashboard/strategy-builder', 'user', 'Build strategy slip, charged on research ledger'],
+  ['GET', '/api/dashboard/settings', 'user', 'Read settings'],
   ['POST', '/api/dashboard/settings', 'user', 'Update settings'],
   ['POST', '/api/dashboard/pause', 'user', 'Pause account'],
   ['POST', '/api/dashboard/self-exclude', 'user', 'Self-exclude, cannot be reversed early'],

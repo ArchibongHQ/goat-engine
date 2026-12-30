@@ -169,6 +169,9 @@ TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
 ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
 GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED,
+GOAT_SERVICE_USER_ID
+(service context uuid for Neon provisioning, not a secret;
+production with DATABASE_URL set refuses to boot without it),
 GOAT_BOARD_IDENTITY_URL, GOAT_BOARD_IDENTITY_SECRET (board
 identity publish route, secret through vault env only).
 SUPPORT_RESPONSE_WINDOW_HOURS is optional: set it only when the
