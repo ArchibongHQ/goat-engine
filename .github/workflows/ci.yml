@@ -83,6 +83,10 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # Failure tracebacks, prefixed detail: by run_tests.py.
+          # Without this a hosted failure is a name with no cause,
+          # because worker logs are discarded with the runner.
+          grep '^detail: ' /tmp/suite.log || true
           tail -5 /tmp/suite.log
           # Q104: any failure not recorded in files/tests/baseline.json
           # is new and blocks, even if the suite exit code is masked.

@@ -470,12 +470,16 @@ def main():
             # Surface failure headers for CI grep, then the full
             # tracebacks: hosted CI discards worker logs, so the
             # aggregate log is the only place a cause can be read.
-            with open(log_path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if line.startswith(("FAIL: ", "ERROR: ")):
-                        print(line, end="")
+            # Headers come from the payload, never a worker-log scan:
+            # a nested probe failure inside a passing test prints an
+            # ERROR header in its worker log and must not count.
+            for name in payload["failures"]:
+                print("FAIL: " + name)
+            for name in payload["errors"]:
+                print("ERROR: " + name)
             for detail in payload.get("details") or []:
-                print(detail)
+                for line in detail.splitlines():
+                    print("detail: " + line)
         elapsed = time.time() - started
         if measured:
             cache_path = os.environ.get("GOAT_SUITE_DURATIONS") or \
