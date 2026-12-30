@@ -27,7 +27,7 @@ from pathlib import Path
 TOP_KEYS = {
     "schema_version", "synthetic", "bundle_id", "generated_at",
     "latest_scored_date", "scored_days", "target_days", "wins",
-    "losses", "pushes", "metrics", "signature",
+    "losses", "pushes", "metrics", "claims_evidence", "signature",
 }
 METRICS = ("hit_rate_pct", "claimed_confidence_pct", "mean_clv_pct")
 LABELS = {
@@ -190,6 +190,54 @@ def _validate_shape(data):
     if clv["status"] == "available" and clv["denominator"] > graded:
         raise Refused(
             "closing line value denominator is above graded picks")
+    # Claims bars are enforced here, not trusted to the signer: an
+    # available figure below its bar refuses the whole bundle.
+    evidence = data["claims_evidence"]
+    if not isinstance(evidence, dict) or set(evidence) != {
+            "per_bin_min_resolved", "hit_rate_ci95_pct",
+            "clv_coverage_pct", "clv_close_source"}:
+        raise Refused("claims evidence fields outside the schema")
+    per_bin = evidence["per_bin_min_resolved"]
+    if not _is_int(per_bin) or not 0 <= per_bin <= MAX_COUNT:
+        raise Refused("per-bin minimum is not a count")
+    ci = evidence["hit_rate_ci95_pct"]
+    if ci is not None:
+        if (not isinstance(ci, list) or len(ci) != 2 or any(
+                not isinstance(v, (int, float)) or isinstance(v, bool)
+                or not math.isfinite(v) or not 0 <= v <= 100
+                for v in ci) or ci[0] > ci[1]):
+            raise Refused("hit rate confidence interval is malformed")
+    coverage = evidence["clv_coverage_pct"]
+    if coverage is not None and (
+            not isinstance(coverage, (int, float))
+            or isinstance(coverage, bool)
+            or not math.isfinite(coverage)
+            or not 0 <= coverage <= 100):
+        raise Refused("closing line value coverage is malformed")
+    if evidence["clv_close_source"] not in (None, "SportyBet close"):
+        raise Refused("closing line value close source is not named")
+    for name in ("hit_rate_pct", "claimed_confidence_pct"):
+        if metrics[name]["status"] == "available":
+            if data["scored_days"] < 30:
+                raise Refused(
+                    f"{name} available below 30 scored days")
+            if per_bin < 300:
+                raise Refused(
+                    f"{name} available below 300 resolved per bin")
+            if ci is None:
+                raise Refused(
+                    f"{name} available without a confidence interval")
+    if hit["status"] == "available" and not ci[0] <= hit["value"] <= ci[1]:
+        raise Refused("hit rate outside its confidence interval")
+    if clv["status"] == "available":
+        if coverage is None or coverage <= 80:
+            raise Refused(
+                "mean closing line value available at or below "
+                "80 percent coverage")
+        if evidence["clv_close_source"] != "SportyBet close":
+            raise Refused(
+                "mean closing line value available without the "
+                "SportyBet close source")
     return generated
 
 
