@@ -106,6 +106,7 @@ class CountRule(unittest.TestCase):
             ({"legs": 3}, 3),
             ({"legs": DETAIL, "booked_legs": 4}, 4),
             ({"legs": DETAIL}, 2),
+            ({"leg_detail": DETAIL}, 2),
             ({"legs": 3, "leg_detail": []}, 3),
             ({"leg_count": True, "booked_legs": False, "legs": True,
              "leg_detail": DETAIL[:1]}, 1),
