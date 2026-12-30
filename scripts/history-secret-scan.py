@@ -42,50 +42,64 @@ PLACEHOLDER = re.compile(
     r"your[-_]|replace[-_]?me|dummy|fake|todo|xxx+|<[^>]+>|\$\{[^}]+\})")
 
 
-def is_placeholder(line):
-    # Judge the secret-shaped assignment value itself, not the
-    # first quoted string on the line: a line such as
-    # url: '...', secret: 'test-placeholder-one' carries the
-    # marker in the secret value, while an earlier url value
-    # must neither excuse nor condemn it.
-    match = re.search(
-        r"(?i)\b(?:api[_-]?key|secret|password|passwd|"
-        r"access[_-]?token)\s*[:=]\s*['\"]([^'\"]+)['\"]", line)
-    if match:
-        return bool(PLACEHOLDER.search(match.group(1)))
-    match = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", line)
-    return bool(match and PLACEHOLDER.search(match.group(1)))
-
-
-def _value_hash(rule, match):
-    """Short hash of the matched value, never the value itself.
-
-    Baseline entries may carry this hash as a fourth field, so an
-    entry covers exactly the classified fixture value in that
-    commit and file, not any other secret shape added beside it.
-    """
+def _match_value(rule, match):
+    """The secret value inside one match, for placeholder and hash."""
     value = match.group(0)
     if rule == "generic-assignment":
         quoted = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", value)
         if quoted:
             value = quoted.group(1)
+    return value
+
+
+def _is_placeholder_match(rule, match):
+    # Placeholder is judged per match, and only a generic
+    # assignment can carry the marker: a placeholder secret on a
+    # line must never excuse a real key shape beside it.
+    return (rule == "generic-assignment"
+            and bool(PLACEHOLDER.search(_match_value(rule, match))))
+
+
+def _value_hash(rule, match, following=""):
+    """Short hash of the matched value, never the value itself.
+
+    Baseline entries may carry this hash as a fourth field, so an
+    entry covers exactly the classified fixture value in that
+    commit and file, not any other secret shape added beside it.
+    The private-key match is only the header, identical for every
+    key, so its hash also binds the following added line.
+    """
+    value = _match_value(rule, match)
+    if rule == "private-key":
+        value = value + "\n" + following.strip()
     return hashlib.sha256(value.encode()).hexdigest()[:12]
 
 
 def scan_patch(lines, commit="unknown"):
-    """Yield (commit, file, rule, value_hash) for added lines."""
+    """Yield (commit, file, rule, value_hash) for added lines.
+
+    Every match on a line is judged: a second secret of the same
+    rule beside a baselined one is its own finding.
+    """
     path = "unknown"
-    for line in lines:
+    buffered = list(lines)
+    for index, line in enumerate(buffered):
         if line.startswith("commit "):
             commit = line.split()[1][:12]
         elif line.startswith("+++ b/"):
             path = line[6:].strip()
         elif line.startswith("+") and not line.startswith("+++"):
             added = line[1:]
+            following = ""
+            if index + 1 < len(buffered):
+                nxt = buffered[index + 1]
+                if nxt.startswith("+") and not nxt.startswith("+++"):
+                    following = nxt[1:]
             for rule, pattern in RULES:
-                match = pattern.search(added)
-                if match and not is_placeholder(added):
-                    yield commit, path, rule, _value_hash(rule, match)
+                for match in pattern.finditer(added):
+                    if not _is_placeholder_match(rule, match):
+                        yield (commit, path, rule,
+                               _value_hash(rule, match, following))
 
 
 def main(argv=None):

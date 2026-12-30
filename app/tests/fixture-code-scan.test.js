@@ -10,6 +10,8 @@ const realLooking = 'Q7X' + '2KP';
 
 test('synthetic and technical tokens are allowed', () => {
   assert.deepEqual(findBookingCodes('Lottery TEST40, NONSENIOR TEST01, demo ABC123, SHA256, LADDER_OVER15, LADDER_OVER25'), []);
+  assert.equal(findBookingCodes('code ' + 'OVER' + '15 here').length, 1);
+  assert.equal(findBookingCodes('code ' + 'OVER' + '25 here').length, 1);
 });
 
 test('real-looking booking code is rejected in fixture, test and README text', () => {
