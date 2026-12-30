@@ -725,3 +725,25 @@ Artefact field (D30): dashboard codes refusal naming too many codes
 Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
 
 Superseded by: none. Supersedes: none.
+
+## D31
+
+Summary (non-authoritative): Option A 3 odds and Enhanced optimizer parameters, league base rate label and penalty rank only
+
+> [D31 exact] "Yes, that was my directive. Record Option A with league label and penalty-rank"
+
+Date: 2026-12-30 07:36 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter confirmed in this chat that the setup handed to DeepSeek in the reference and version 23 packet was his directive, and ordered Option A recorded with league label and penalty-rank.
+
+Verbatim source: Peter message 30 Dec 2026 07:36 Nigerian time, recorded in source field
+
+Verbatim sha256: ead583f4c2ecf724a8ffc2cfd58c487355d1a875896fd572a1f945988017f884
+
+Scope (non-authoritative summary): Option A optimizer eligibility, cap, ceiling, floor, rank, label, demotion and booking rules for 3 odds and 3.0 Odds Enhanced: Tier 1 Over 1.5 pool; search 2 to 5 leg combinations from search pool 24, highest joint hit probability inside the band wins; booked slip 3 to 5 legs; combined odds at least 3.00 and below 4.00; joint model probability at least 25 percent; fifth leg model probability at least 70 percent; agreement bonus 2 points; maximum price gap 25 points; no separate positive expected value gate; outside the band, below 3 booked legs, or joint below 25 percent means no slip and no code, never padded and never renamed short. Enhanced rank blends 65 percent market probability and 35 percent estimated chance; Both Teams To Score implied at least 50 percent soft boost; first half Over 0.5 implied at least 65 percent soft boost; model over market disagreement above 5 points demoted; band fit swap capped to top half of pool. League base rate is label and penalty rank only, never exclusion. Old target 2.50, ceiling 3.50, fifth leg 75 percent and book product 2.00 are retired.
+
+Artefact field (D31): slips.json three_odds and three_odds_enhanced legs, optimizer proof fields, rejected counts and booking code
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot with rows 2 to 5 lane.
+
+Superseded by: none. Supersedes: none.
