@@ -311,6 +311,8 @@ test('double click sends exactly one post while the request is in flight', async
     ui.setReason('rehearsal');
     ui.confirmResult = true;
     await ui.loadScreen('kill');
+    const initial = await world.call('/api/kill-switches', { token: world.token });
+    assert.equal(initial.body.switches.find((s) => s.name === 'provider:gemini').engaged, false);
     const before = await world.audit('kill_switch.toggle', 'provider:gemini');
     const button = ui.findButton('kill', (b) => b.dataset.kill === 'provider:gemini');
     ui.click(button);
@@ -322,7 +324,7 @@ test('double click sends exactly one post while the request is in flight', async
     const after = await world.audit('kill_switch.toggle', 'provider:gemini');
     assert.equal(after.length, before.length + 1, 'double click writes one audit row');
     const switches = await world.call('/api/kill-switches', { token: world.token });
-    assert.equal(switches.body.switches.find((s) => s.name === 'provider:gemini').engaged, false);
+    assert.equal(switches.body.switches.find((s) => s.name === 'provider:gemini').engaged, true);
   } finally {
     await world.close();
   }
