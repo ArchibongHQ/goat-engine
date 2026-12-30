@@ -129,6 +129,26 @@ class HistorySecretScanTests(unittest.TestCase):
         self.assertNotIn(first, result.stdout + result.stderr)
         self.assertNotIn(second, result.stdout + result.stderr)
 
+    def test_placeholder_marker_judged_in_secret_value_not_line(self):
+        # A url value earlier on the line must not hide the
+        # placeholder marker in the secret value, and a marker
+        # elsewhere must not excuse a real-looking secret value.
+        name = "sec" + "ret"
+        clean = "url: 'https://example.invalid/x', " + name + \
+            ": 'test-placeholder-one'\n"
+        repo = self.make_repo({"a.txt": clean})
+        result = scan(repo, "--all")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        dirty = "url: 'https://placeholder.example.invalid/x', " + \
+            name + ": 'fixture-" + "c" * 20 + "'\n"
+        with open(os.path.join(repo, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write(dirty)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "two")
+        result = scan(repo, "--all")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("findings=1", result.stdout)
+
     def test_bad_ref_fails_closed(self):
         repo = self.make_repo({"a.txt": "hello\n"})
         result = scan(repo, "--range", "no-such-ref..HEAD")

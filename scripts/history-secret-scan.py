@@ -43,6 +43,16 @@ PLACEHOLDER = re.compile(
 
 
 def is_placeholder(line):
+    # Judge the secret-shaped assignment value itself, not the
+    # first quoted string on the line: a line such as
+    # url: '...', secret: 'test-placeholder-one' carries the
+    # marker in the secret value, while an earlier url value
+    # must neither excuse nor condemn it.
+    match = re.search(
+        r"(?i)\b(?:api[_-]?key|secret|password|passwd|"
+        r"access[_-]?token)\s*[:=]\s*['\"]([^'\"]+)['\"]", line)
+    if match:
+        return bool(PLACEHOLDER.search(match.group(1)))
     match = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", line)
     return bool(match and PLACEHOLDER.search(match.group(1)))
 
