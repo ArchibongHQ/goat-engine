@@ -156,8 +156,11 @@ test('queued job rechecks at release: switch engaged after queueing cancels, no 
     assert.equal(st.cancelReason, 'surface_stopped');
     assert.equal(st.aiMode, 'not-called');
     assert.equal(st.reply, null);
-    // Charged at enqueue; the refund ledger is a separate parked slice.
-    assert.equal(st.quota.queries.used, 1);
+    // Charged at enqueue, refunded once when the kill switch
+    // cancels at release, so effective use returns to zero.
+    assert.equal(st.quota.queries.used, 0);
+    assert.equal(st.quotaRefund.refunded, true);
+    assert.equal(st.quotaRefund.reason, 'surface_stopped');
   } finally { h.server.close(); }
 });
 

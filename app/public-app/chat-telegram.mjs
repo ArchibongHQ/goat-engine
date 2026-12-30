@@ -137,8 +137,9 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       }
       if (owner.paused || job.releaseAt > now()) continue;
       // Kill switch rechecked at release: engaged after queueing
-      // still stops the AI call. Quota was charged at enqueue; the
-      // refund ledger is a separate parked slice.
+      // still stops the AI call. Quota was charged at enqueue, so
+      // the charged query is refunded once, the same refundOnce
+      // path every other no-answer outcome uses.
       if (switchEngaged(killSwitchPath, 'feature:llm-chat')) {
         job.status = 'cancelled'; job.reply = null;
         job.cancelReason = 'surface_stopped';
@@ -146,6 +147,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.aiModel = null; job.aiStatus = null; job.aiError = null;
         job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
         job.cancelledAt = now();
+        refundOnce(job, 'surface_stopped');
         db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel, reason: 'surface_stopped' }, now());
         continue;
       }
