@@ -518,8 +518,28 @@ def _wait_for_prep(manifest_path, rows_path, wait_s,
         sleep(min(poll_s, max(0.0, deadline - clock())))
 
 
+MAX_WAIT_SECONDS = 3600.0
+
+
+def _bounded_wait_seconds(wait_seconds):
+    """Clamp a prep wait finite, non-negative, capped."""
+    if wait_seconds is None:
+        wait_seconds = os.environ.get(
+            "GOAT_XG_JOIN_WAIT_SECONDS") or 1200
+    try:
+        value = float(wait_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return 1200.0
+    if not math.isfinite(value):
+        return 1200.0
+    return min(max(value, 0.0), MAX_WAIT_SECONDS)
+
+
 def run(run_dir, run_date, source="footystats", n=5,
-        verdicts_name="verdicts.json", wait_prep_s=0):
+        verdicts_name="verdicts.json", wait_prep_s=0,
+        wait_seconds=None):
+    if wait_seconds is not None:
+        wait_prep_s = _bounded_wait_seconds(wait_seconds)
     """Run the gate + join. Returns (exit_code, report dict).
 
     On gate failure the report is returned with status ``failed`` and

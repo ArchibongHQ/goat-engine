@@ -76,20 +76,24 @@ class ProductionAuthorityTests(unittest.TestCase):
         environ.update(extra)
         return environ
 
-    def test_default_stays_proof_spin_booking_off(self):
+    def test_default_is_production_booking_when_gates_pass(self):
+        # Peter approved production authority 30 Dec 2026.
+        # Registry exact values govern, no operator fields.
         checker = judge.default_judge_checker(self._environ())
-        self.assertIs(checker.proof_spin_only, True)
-        self.assertIs(checker.booking_allowed, False)
+        self.assertIs(checker.proof_spin_only, False)
+        self.assertIs(checker.production_authority, True)
+        self.assertIs(checker.booking_allowed, True)
 
-    def test_production_scope_without_fields_refuses_named(self):
+    def test_operator_scope_cannot_change_registry_authority(self):
         checker = judge.default_judge_checker(self._environ(
             GOAT_JUDGE_AUTHORITY_SCOPE="production"))
         result = {"booking_allowed": True, "withheld": False}
-        self.assertTrue(judge.enforce_booking_authority(
+        self.assertFalse(judge.enforce_booking_authority(
             result, checker))
-        self.assertIs(result["booking_allowed"], False)
-        self.assertIn("authorised_by",
-                      result["judge_booking_authority"]["reason"])
+        self.assertIs(result["booking_allowed"], True)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "production_booking_when_gates_pass")
 
     def test_complete_production_fields_allow_booking(self):
         checker = judge.default_judge_checker(self._environ(
@@ -105,7 +109,7 @@ class ProductionAuthorityTests(unittest.TestCase):
         self.assertIs(result["booking_allowed"], True)
         self.assertEqual(
             result["judge_booking_authority"]["authority_scope"],
-            "production")
+            "production_booking_when_gates_pass")
 
 
 class XgJoinWaitTests(unittest.TestCase):
@@ -170,7 +174,7 @@ class ReviewBlockRegressionTests(unittest.TestCase):
             result, checker))
         self.assertIs(result["booking_allowed"], False)
 
-    def test_production_wrong_authoriser_refused(self):
+    def test_operator_wrong_authoriser_cannot_widen_or_narrow(self):
         environ = {
             "GOAT_JUDGE_ROUTE": "gemini_testing",
             "GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini",
@@ -180,7 +184,11 @@ class ReviewBlockRegressionTests(unittest.TestCase):
             "GOAT_JUDGE_APPROVAL_REFERENCE": "approval",
         }
         checker = judge.default_judge_checker(environ)
-        self.assertIs(checker.booking_allowed, False)
+        # Registry exact Peter authority governs. Operator
+        # environment fields are ignored, never authority.
+        self.assertIs(checker.booking_allowed, True)
+        self.assertEqual(checker.gate_fields["by"],
+                         "Peter Archibong")
 
 
 class EnforceIncompleteProductionTests(unittest.TestCase):
