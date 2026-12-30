@@ -17,9 +17,26 @@ The goat-dropbox-backup job stays disabled. Never run the Dropbox
 backup, never re-enable it.
 
 Run (after the 10:00 compression job, so run folders are already
-gzipped in place):
+gzipped in place), in this order:
+
+1. Age check before the backup, so a stale previous backup is
+recorded loud in r2_backup.log even when this run then heals it:
+`nice -n 10 python3 ~/workspace/goat-engine/files/backup_age_check.py`
+Exit 2 means the newest backup is over 25 hours old and an ALERT
+line was appended. Exit 3 means the age could not be read and an
+ERROR line was appended. Either way, still run the backup next and
+name the alert in the report.
+2. The backup itself:
 `nice -n 10 ionice -c 3 python3 ~/workspace/goals/daily-oracle-report-pipeline/files/backup_to_r2.py`
 with its defaults.
+3. Age check again after the backup:
+`nice -n 10 python3 ~/workspace/goat-engine/files/backup_age_check.py`
+If it still exits 2 or 3, the backup did not heal the age. Report
+that plainly as a failure. Do not retry in a loop.
+
+A job that never runs cannot check itself, so this wiring does not
+replace an alert channel for a missed job. That decision is still
+owed.
 
 What it does: archives each settled run day (strictly older than today
 in Africa/Lagos time, unmodified for 6+ hours) once as
