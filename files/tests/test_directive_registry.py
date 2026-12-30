@@ -657,7 +657,7 @@ class RegistryValidatorStrictTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in REGISTRY["rows"]],
                          [f"D{n:02d}" for n in range(1, 32)])
         self.assertTrue(self.mutated(lambda r: r["rows"].pop(6)))
-        extra = lambda r: r["rows"].append(dict(r["rows"][-1], id="D27"))
+        extra = lambda r: r["rows"].append(dict(r["rows"][-1], id="D32"))
         self.assertTrue(self.mutated(extra))
         swapped = lambda r: r["rows"].__setitem__(
             slice(0, 2), [r["rows"][1], r["rows"][0]])

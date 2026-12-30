@@ -40,14 +40,22 @@ from a different probability field.
 import math
 
 DEFAULTS = {
+    # rule-map: D31 effect=floor
     "target": 3.0,
+    # rule-map: D31 effect=ceiling
     "ceiling": 4.0,
+    # rule-map: D31 effect=cap
     "cap": 5,
     "min_legs": 2,
+    # rule-map: D31 effect=floor
     "joint_floor": 0.25,
+    # rule-map: D31 effect=cap
     "search_pool": 24,
+    # rule-map: D31 effect=reject
     "price_gap_max_pts": 25.0,
+    # rule-map: D31 effect=rank
     "agreement_bonus_pts": 2.0,
+    # rule-map: D31 effect=floor
     "fifth_min": 70.0,
     "fifth_key": "p_model_pct",
     # Percent field whose product is maximised. None means c_hat.
@@ -78,7 +86,7 @@ def _prob(leg, *keys):
     for key in keys:
         if key in leg and leg.get(key) is not None:
             value = _num(leg.get(key))
-            # rule-map: D31 effect=eligibility
+            # rule-map: D28 effect=reject
             if value is None or not 0.0 < value <= 100.0:
                 return None, True
             return value, False
@@ -135,7 +143,7 @@ def leg_reject_reason(leg, cfg):
     if odds is None or odds <= 1.0:
         return "no_odds"
     c_hat, bad = _prob(leg, "c_hat", "confidence")
-    # rule-map: D31 effect=eligibility
+    # rule-map: D28 effect=reject
     if bad or c_hat is None or not 0 < c_hat < 100:
         return "no_probability"
     _p_model, bad = _prob(leg, "p_model_pct", "p_model", "raw_prob")
@@ -147,6 +155,7 @@ def leg_reject_reason(leg, cfg):
         return "invalid_probability"
     if p_market is not None:
         gap = c_hat - p_market
+        # rule-map: D31 effect=reject
         if gap > cfg["price_gap_max_pts"]:
             # Coherence quarantine: claimed chance far above the
             # fair price usually means our number is wrong.
@@ -166,7 +175,7 @@ def _split_form_bonus(leg):
                 "team_over15_rate"):
         rate = _num(leg.get(key))
         if rate is not None and 0 < rate <= 100.0:
-            # rule-map: D31 effect=eligibility
+            # rule-map: none-not-a-rule effect=rank reviewer=registry-option-a reason=split form ranking bonus only
             rate = rate * 100.0 if rate <= 1 else rate
             if rate >= 75.0:
                 bonus += 1.0
@@ -209,6 +218,7 @@ def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
         except Exception:  # noqa: BLE001 ranking never crashes build
             pass
     if agreement_ids and str(leg.get("eventId")) in agreement_ids:
+        # rule-map: D31 effect=rank
         score += cfg["agreement_bonus_pts"]
     p_market = _pct(leg, "p_market_pct", "p_implied",
                     "implied_prob")
@@ -301,9 +311,8 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             continue
         eid = str(leg["eventId"])
         if eid in signed_fixtures and not _signed_final(leg):
-            # rule-map: D31 effect=eligibility
+            # rule-map: D27 effect=finality
             rejected["signed_final_alternative"] = \
-                # rule-map: D31 effect=eligibility
                 rejected.get("signed_final_alternative", 0) + 1
             continue
         if eid in seen:
@@ -357,7 +366,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     target, ceiling = float(cfg["target"]), float(cfg["ceiling"])
     cap = min(int(cfg["cap"]), 5)
     min_legs = max(2, int(cfg["min_legs"]))
-    # rule-map: D31 effect=eligibility
+    # rule-map: D31 effect=floor
     joint_floor = float(cfg["joint_floor"])
     fifth_key = cfg["fifth_key"]
     fifth_min = float(cfg["fifth_min"])
@@ -373,23 +382,23 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     # can never contain a combination that beats the incumbent
     # key. That is what keeps the best exact on a large pool.
     def _products(values, reverse):
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         picked = sorted(values, reverse=reverse)[:cap]
         out = [1.0]
         for value in picked:
             out.append(out[-1] * value)
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         while len(out) <= cap:
             out.append(None)
         return out
 
     def _sums(values, reverse):
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         picked = sorted(values, reverse=reverse)[:cap]
         out = [0.0]
         for value in picked:
             out.append(out[-1] + value)
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         while len(out) <= cap:
             out.append(None)
         return out
@@ -430,7 +439,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 kind: [_sums(values, True) for values in per_weight]
                 for kind, per_weight in weighted.items()},
         }
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         if i == 0:
             break
         leg = search[i - 1]
@@ -446,32 +455,32 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 weighted[kind][index] = sorted(
                     weighted[kind][index]
                     + [log_chance + weight * log_odds],
-                    # rule-map: D31 effect=eligibility
+                    # rule-map: D31 effect=cap
                     reverse=True)[:cap]
         top_objective = sorted(
             top_objective + [leg["_opt_objective"] / 100.0],
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             reverse=True)[:cap]
         top_c_hat = sorted(
             top_c_hat + [leg["_opt_c_hat"] / 100.0],
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             reverse=True)[:cap]
         if leg["_opt_p_model"] is not None:
             top_p_model = sorted(
                 top_p_model + [leg["_opt_p_model"] / 100.0],
-                # rule-map: D31 effect=eligibility
+                # rule-map: D31 effect=cap
                 reverse=True)[:cap]
         top_odds = sorted(
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             top_odds + [leg["_opt_odds"]], reverse=True)[:cap]
         bottom_odds = sorted(
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             bottom_odds + [leg["_opt_odds"]])[:cap]
         top_score = sorted(
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             top_score + [leg["_opt_score"]], reverse=True)[:cap]
         bottom_pclass = sorted(
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             bottom_pclass + [leg["_opt_pclass"]])[:cap]
         agreement_suffix += 1 if leg["_opt_agreement"] else 0
         if leg["_opt_p_model"] is None:
@@ -497,7 +506,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         """
         bounds = suffix[start]
         slots = cap - size
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=floor
         if min_fifth < fifth_min and size < 5:
             # Any five-leg completion containing a leg below the
             # fifth floor is invalid, so four is the real cap.
@@ -506,22 +515,21 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         min_add = None
         max_add = None
         for add in range(1, slots + 1):
-            # rule-map: D31 effect=eligibility
             if size + add < min_legs:
                 continue
             top = bounds["odds_top"][add]
             bottom = bounds["odds_bottom"][add]
             if top is None or bottom is None:
                 continue
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=ceiling
             if prod * bottom >= ceiling:
                 break
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             max_add = add
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             if min_add is None and prod * top >= target:
                 min_add = add
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=floor
         if min_add is None or max_add is None or min_add > max_add:
             return None
         distance = None
@@ -562,7 +570,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             _joint_bound("objective", joint_objective),
             -(size + min_add),
             -distance,
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=rank
             agreement_count + min(max_add, bounds["agreement"]),
             -priority_bound,
             score_bound,
@@ -573,17 +581,17 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         if have_p_model and not bounds["p_model_missing"]:
             # Every completion carries p_model on every leg, so
             # the floor joint is the p_model product alone.
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             floor_bound = _joint_bound("p_model", joint_p_model)
         elif have_p_model:
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             floor_bound = max(
                 _joint_bound("c_hat", joint_c_hat),
                 _joint_bound("p_model", joint_p_model))
         else:
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             floor_bound = _joint_bound("c_hat", joint_c_hat)
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=floor
         return key, floor_bound
 
     def _pruned(bound_key, incumbent):
@@ -592,14 +600,14 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         if bound_key[0] < incumbent[0] - eps:
             return True
         return (bound_key[0] <= incumbent[0] + eps
-                # rule-map: D31 effect=eligibility
+                # rule-map: D31 effect=rank
                 and bound_key[1:] <= incumbent[1:])
 
     def visit(start, prod, size, min_fifth, joint_objective,
               joint_c_hat, joint_p_model, have_p_model,
               agreement_count, priority_sum, score_sum):
         nonlocal best, best_in_band
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=cap
         if start >= n or size >= cap:
             return
         for idx in range(start, n):
@@ -608,16 +616,16 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             if eid in used_events:
                 continue
             new_prod = prod * leg["_opt_odds"]
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=ceiling
             if new_prod >= ceiling:
                 continue
             new_size = size + 1
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             new_min_fifth = (
                 leg["_opt_fifth"] if size == 0
-                # rule-map: D31 effect=eligibility
+                # rule-map: D31 effect=floor
                 else min(min_fifth, leg["_opt_fifth"]))
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             if new_size == 5 and new_min_fifth < fifth_min:
                 continue
             new_objective = joint_objective * (
@@ -631,7 +639,6 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 1 if leg["_opt_agreement"] else 0)
             new_priority = priority_sum + leg["_opt_pclass"]
             new_score = score_sum + leg["_opt_score"]
-            # rule-map: D31 effect=eligibility
             if new_size >= min_legs and new_prod >= target:
                 key = (new_objective, -new_size,
                        -abs(new_prod - target), new_agreement,
@@ -645,6 +652,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                         best_in_band is None
                         or key > best_in_band[0]):
                     best_in_band = (key, stats)
+                # rule-map: D31 effect=floor
                 if stats["joint"] >= joint_floor and (
                         best is None or key > best[0]):
                     best = (key, stats)
@@ -652,7 +660,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 # ties it with more legs, so no extension of an
                 # in-band combination can win the key.
                 continue
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=cap
             if new_size >= cap:
                 continue
             bound = _bound(
@@ -661,14 +669,14 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 new_agreement, new_priority, new_score)
             if bound is None:
                 continue
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             bound_key, floor_bound = bound
+            # rule-map: D31 effect=floor
             if best is not None:
                 if _pruned(bound_key, best[0]):
                     continue
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=floor
             elif best_in_band is not None and \
-                    # rule-map: D31 effect=eligibility
                     floor_bound < joint_floor - eps and \
                     _pruned(bound_key, best_in_band[0]):
                 # No floor-passing combination lives in this
@@ -680,18 +688,18 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                   new_objective, new_c_hat, new_p_model,
                   new_have_pm, new_agreement, new_priority,
                   new_score)
-            # rule-map: D31 effect=eligibility
+            # rule-map: none-not-a-rule effect=rank reviewer=registry-option-a reason=search backtrack bookkeeping only
             used_events.remove(eid)
             chosen_legs.pop()
 
     visit(0, 1.0, 0, 100.0, 1.0, 1.0, 1.0, True, 0, 0, 0.0)
     notes = []
-    # rule-map: D31 effect=eligibility
+    # rule-map: D31 effect=log
     guard_rejected = {
-        # rule-map: D31 effect=eligibility
+        # rule-map: D31 effect=log
         reason: count for reason, count in rejected.items()
         if reason != "duplicate_fixture"}
-    # rule-map: D31 effect=eligibility
+    # rule-map: D31 effect=log
     if guard_rejected:
         notes.append(
             "optimizer guard rejected %d leg(s): %s (no thin, "
@@ -700,7 +708,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                ", ".join("%s=%d" % item
                          for item in sorted(
                              guard_rejected.items()))))
-    # rule-map: D31 effect=eligibility
+    # rule-map: D27 effect=finality
     if rejected.get("duplicate_fixture"):
         notes.append(
             "duplicate fixture alternative(s) kept searchable and "
@@ -714,9 +722,9 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         chosen = best_in_band[1]
         failed.append(
             "weak day skipped: best in-band combination joint "
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=log
             "%.1f%% below %.0f%% floor; no code"
-            # rule-map: D31 effect=eligibility
+            # rule-map: D31 effect=log
             % (chosen["joint"] * 100.0, joint_floor * 100.0))
     else:
         failed.append(

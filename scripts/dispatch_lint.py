@@ -30,9 +30,9 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-head ab0cf020 registry slot, registry hash beginning  and checker hash
+combined registry head 0d06cc5d, registry hash beginning 23ce351e and checker hash
 beginning f0a181d3, Peter D31 Option A confirmation 30 Dec 2026. A different production registry is stale and
-refuses. A checker hash beginning 18aba4ac or f4413348 is superseded
+refuses. A checker hash beginning 18aba4ac, f4413348, bedea786 or 23cefd3f is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
 verbatim hash for a partial row, and null for an unknown row. An
@@ -140,10 +140,10 @@ PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
 # Pair re-pinned 30 Dec 2026 for Peter D31 Option A confirmation.
 PINNED_REGISTRY_SHA256 = (
-    "f6f997deaff32ace7082fbd04f754ddaf36e8ab0483837ceb1dc2bcdf1ed0e7b")
+    "23ce351ea7d4e23b74839a10bf737a81dbbd337cdb0242a9b4f3610f6d52b791")
 PINNED_REGISTRY_CHECKER_SHA256 = (
     "f0a181d3734393ebb058153c6e8a8a6ac50a287a4526dc739a407a6fbcce3991")
-SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348")
+SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786", "23cefd3f")
 # Backwards-compatible names for importers; values are the pinned paths.
 DEFAULT_REGISTRY_LINT = PINNED_REGISTRY_LINT
 DEFAULT_REGISTRY_JSON = PINNED_REGISTRY_JSON
