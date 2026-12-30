@@ -1037,9 +1037,10 @@ function functionRanges(code) {
       }
       const before = code.slice(Math.max(0, match.index - 90),
         match.index);
-      const assigned = new RegExp(
+      const declaredAssigned = new RegExp(
         '(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)'
-        + '\\s*=\\s*(?:async\\s*)?$').exec(before)
+        + '\\s*=\\s*(?:async\\s*)?$').exec(before);
+      const assigned = declaredAssigned
         || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?$/
           .exec(before);
       const stored = new RegExp(
@@ -1077,6 +1078,10 @@ function functionRanges(code) {
             '(?:^|[{,;}\\n])\\s*(?:static[ \\t]+)?(?:async[ \\t]*)?\\*\\s*'
             + "(?:[A-Za-z_$#\\['\"])").test(headText)),
         declared,
+        // A const, let or var binding shadows its whole scope,
+        // unlike a plain reassignment, which only replaces the
+        // binding for references after it.
+        lexical: Boolean(declaredAssigned),
         staticMethod: kind === 2
           && new RegExp(
             '(?:^|[{,;}\\n])\\s*static[ \\t]+'
@@ -1182,10 +1187,12 @@ function reachableRanges(code, ranges) {
     const ownSize = parent ? parent.end - parent.start : Infinity;
     const shadowed = (index) => rivals.some(({ candidate, scope, size }) =>
       (!scope || (index >= scope.start && index < scope.end))
-      // A hoisted declaration shadows its whole scope; an
-      // assigned replacement shadows only references after it,
-      // so a call before the assignment still runs this body.
-      && (candidate.declared || index >= candidate.start)
+      // A hoisted declaration, a const, let or var binding and
+      // a method shadow their whole scope; a plain assigned
+      // replacement shadows only references after it, so a call
+      // before the assignment still runs this body.
+      && (candidate.declared || candidate.lexical || candidate.method
+        || index >= candidate.start)
       && (size < ownSize
         || (size === ownSize && candidate.start > range.start)));
     const innermostAt = (index) => {

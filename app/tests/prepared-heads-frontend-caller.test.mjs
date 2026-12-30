@@ -582,6 +582,20 @@ test('router tie, dead scope and tied rows refuse', () => {
     + ' load();'), false);
   assert.equal(featuredRendererBound(
     `function load() { ${good} } load();`), true);
+  // A plain reassignment after an earlier call leaves that call
+  // running the original body. A let, const or var rival in the
+  // nested scope shadows the whole scope, so the earlier call
+  // hits the temporal dead zone or an undefined hoisted binding
+  // and never runs the outer body.
+  assert.equal(featuredRendererBound(
+    `function load() { ${good} }`
+    + ' function boot() { load(); load = () => {}; } boot();'), true);
+  for (const decl of ['let', 'const', 'var']) {
+    assert.equal(featuredRendererBound(
+      `function load() { ${good} }`
+      + ` function boot() { load(); ${decl} load = () => {}; } boot();`),
+    false, decl);
+  }
   assert.equal(adoptedRendererBound(
     "function dead() { $('boardSlips').innerHTML"
     + ' = slipCards(b.board51); }'
