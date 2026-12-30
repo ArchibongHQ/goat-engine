@@ -813,7 +813,7 @@
       "summary_authoritative": false,
       "verbatim_note": "Exact approval words 30 Dec 2026 08:03 WAT. Quote them character for character. Recommendation substance approved is recorded in source and scope, not as Peter words.",
       "scope_source": "Approved recommendation substance. The exact approval quote governs.",
-      "board_reflection_evidence": "Implemented branch only on registry head 1fa23917: _leg_score caps agreement plus split/form at combined_rank_bonus_cap_pts 2.0, _split_form_bonus thresholds annotated D32. Fresh board reflection proof still owed.",
+      "board_reflection_evidence": "Implemented branch only after registry head 1fa23917: _leg_score caps agreement plus split/form at combined_rank_bonus_cap_pts 2.0, _split_form_bonus thresholds annotated D32. Fresh board reflection proof still owed.",
       "acceptance_test_replay": "Acceptance: maximum split/form plus agreement receives 2 ranking points total not 4; probability, odds, product and joint unchanged; ineligible leg remains rejected despite maximum bonus; orphan audit maps thresholds and caps to D32.",
       "quote_covers": "whole recorded directive",
       "recovery_priority": null,
