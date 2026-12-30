@@ -407,3 +407,49 @@ test('every settled payment status shows Record credit and successful records th
     await world.close();
   }
 });
+
+test('releasing an engaged kill switch confirms, and a missing reason asks first', async () => {
+  const world = await startWorld();
+  try {
+    const ui = makeUi(world);
+    ui.setReason('rehearsal');
+    ui.confirmResult = true;
+    await ui.loadScreen('kill');
+    const engageBtn = ui.findButton('kill', (b) => b.dataset.kill === 'bundle:publish');
+    ui.click(engageBtn);
+    await ui.waitIdle();
+    assert.equal(ui.posts.length, 1);
+    let switches = await world.call('/api/kill-switches', { token: world.token });
+    assert.equal(switches.body.switches.find((s) => s.name === 'bundle:publish').engaged, true);
+
+    // The Release button carries data-confirm but not the danger
+    // class. Cancelling its confirmation must send nothing and
+    // leave the switch engaged.
+    await ui.loadScreen('kill');
+    const releaseBtn = ui.findButton('kill', (b) => b.dataset.kill === 'bundle:publish');
+    assert.equal(releaseBtn.textContent, 'Release');
+    assert.equal(releaseBtn.classList.contains('danger'), false);
+    ui.confirmResult = false;
+    const confirmsBefore = ui.confirmCalls.length;
+    ui.click(releaseBtn);
+    await ui.waitIdle();
+    assert.equal(ui.confirmCalls.length, confirmsBefore + 1, 'release must ask for confirmation');
+    assert.match(ui.confirmCalls.at(-1), /Release kill switch bundle:publish/);
+    assert.equal(ui.posts.length, 1, 'cancelled release sends no post');
+    switches = await world.call('/api/kill-switches', { token: world.token });
+    assert.equal(switches.body.switches.find((s) => s.name === 'bundle:publish').engaged, true);
+
+    // With no reason written, the reason prompt comes before any
+    // confirmation, so nobody confirms an action that cannot run.
+    ui.setReason('');
+    ui.confirmResult = true;
+    const confirmsBeforeReason = ui.confirmCalls.length;
+    ui.click(releaseBtn);
+    await ui.waitIdle();
+    assert.equal(ui.confirmCalls.length, confirmsBeforeReason, 'no confirmation before the reason check');
+    assert.equal(ui.posts.length, 1, 'missing reason sends no post');
+    assert.match(ui.msgEl.textContent, /Write a reason first/);
+  } finally {
+    await world.close();
+  }
+});

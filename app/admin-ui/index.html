@@ -946,9 +946,16 @@ async function act(fn, okText, screen, button) {
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.disabled) return;
-  if (b.classList.contains('danger') && !window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {
-    msg('Cancelled. Nothing was sent.');
-    return;
+  // Danger buttons and any button carrying data-confirm (kill-switch
+  // Release is the one non-danger case) confirm before posting. The
+  // reason check runs first, so nobody confirms an action that the
+  // missing reason would then refuse.
+  if (b.classList.contains('danger') || b.dataset.confirm) {
+    if (!needReason()) return;
+    if (!window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {
+      msg('Cancelled. Nothing was sent.');
+      return;
+    }
   }
   const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
   if (b.dataset.screen) show(b.dataset.screen);
