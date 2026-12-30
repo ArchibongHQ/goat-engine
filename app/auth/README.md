@@ -85,8 +85,10 @@ flow over HTTP with the local store.
 
 The web app has dedicated routes for browser proof: `/sign-in` and
 `/sign-up` in `app/apps/web/app/`, wired through `ClerkProvider`
-`signInUrl` and `signUpUrl` in the root layout. Env names, values in
-local env or the vault only: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+`signInUrl` and `signUpUrl` in the root layout. The provider and
+middleware run only when Clerk is configured; unconfigured pages
+render plainly and the routes refuse by missing slot name.
+Env names, values in local env or the vault only: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
 `CLERK_SECRET_KEY` (required), `CLERK_WEBHOOK_SECRET` (webhooks),
 `CLERK_ISSUER_URL` (optional when the publishable key is set, the
 issuer host decodes from it), and `CLERK_AUTHORIZED_PARTIES` (comma
