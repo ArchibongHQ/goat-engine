@@ -1367,9 +1367,14 @@ def _enrich_card(card, row, event, pick, now_ts):
             score = row.get("combined_score")
             if isinstance(score, (int, float)):
                 core["slip_score"] = score
-        if not isinstance(core.get("lower_bound_ev"), (int, float)):
+        pivoted = bool((card.get("leg") or {}).get("pivoted")
+                       or core.get("pivot_record"))
+        if not pivoted and not isinstance(
+                core.get("lower_bound_ev"), (int, float)):
             if isinstance(row.get("lb_ev"), (int, float)):
                 core["lower_bound_ev"] = row["lb_ev"]
+                core["lb_basis"] = row.get("lb_basis")
+                core["p_push"] = row.get("p_push")
     else:
         # Oracle story codes (RESULT_HANDICAP, TEAM_GOALS) are not
         # canonical market families. Stamping one as market_family
