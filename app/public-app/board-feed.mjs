@@ -8,7 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+
+export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -37,7 +39,9 @@ import { slipTrimmer } from './slip-tools.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
-// the thirteen category rows, and the codes and verdicts documents.
+// the thirteen category rows, the codes and verdicts documents,
+// and featured 12, at the top level or inside either document,
+// rebuilt through the shared featured allowlist before signing.
 // Anything else reads unknown and serves no codes.
 export const BOARD_CATEGORY_VERSION = 'approved-13-v1';
 export const SIGNED_BUNDLE_FILE = 'signed-bundle.json';
@@ -78,6 +82,35 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
 
+// Promise 25: research coverage label from bundle fields only. Form,
+// head-to-head and injuries each read present or not publicly
+// available. A gap is named, never filled in. Only presence is
+// reported, raw research text never ships in the label.
+const RESEARCH_FIELDS = [
+  ['form', 'form', ['form', 'recentForm', 'recent_form', 'formGuide']],
+  ['h2h', 'head-to-head', ['h2h', 'headToHead', 'head_to_head']],
+  ['injuries', 'injuries', ['injuries', 'injuryNews', 'absentees']],
+];
+const hasValue = (v) => (typeof v === 'string' && v.trim().length > 0)
+  || (Array.isArray(v) && v.length > 0)
+  || (typeof v === 'number' && Number.isFinite(v))
+  || (v !== null && typeof v === 'object' && Object.keys(v).length > 0);
+export function researchCoverage(f) {
+  const sources = [f, f?.research, f?.coverage].filter(
+    (s) => s && typeof s === 'object');
+  const present = [];
+  const gaps = [];
+  const parts = [];
+  for (const [key, label, aliases] of RESEARCH_FIELDS) {
+    const found = sources.some((s) => aliases.some(
+      (a) => s[a] === true || hasValue(s[a])));
+    (found ? present : gaps).push(key);
+    parts.push(`${label} ${found ? 'present' : 'not publicly available'}`);
+  }
+  return { present, gaps,
+    label: `Research coverage: ${parts.join(', ')}. Gaps are stated, never filled in.` };
+}
+
 // Promise 4: pick explanation from bundle fields only. Probability is the
 // bundle confidence, value is the bundle lower-bound EV, story is the
 // bundle rationale. Absent fields stay null and are named, never filled.
@@ -97,9 +130,10 @@ export function explainPick(f) {
     ...(lowerBoundEv === null ? ['lowerBoundEv'] : []),
     ...(story ? [] : ['story']),
   ];
+  const coverage = researchCoverage(f);
   return {
     probabilityPct, lowerBoundEv, story, alternative,
-    odds: num(f?.odds), missing,
+    odds: num(f?.odds), missing, coverage, coverageLabel: coverage.label,
     note: missing.length
       ? `Not publicly available in today's bundle: ${missing.join(', ')}. Nothing is estimated to fill the gap.`
       : 'Probability, value and story come from today bundle fields only.',
@@ -251,7 +285,8 @@ export function runFolderUniverse(dir) {
   return universe.length ? universe : null;
 }
 
-function buildBoard(codes, verdictsDoc, dir, source) {
+
+function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
@@ -391,6 +426,9 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
+    // Promise 25: presence only, raw research text stays in the bundle.
+    research: Object.fromEntries(RESEARCH_FIELDS.map(([key]) => [key,
+      researchCoverage(v).present.includes(key)])),
   })).map((f) => ({ ...f, explanation: explainPick(f) }));
   const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, linkStatus: 'no_code', totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
@@ -402,8 +440,18 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // bound, never the raw codes or verdicts value.
     generatedAt: boundTimestamp(codes.generated_at_utc)
       ?? boundTimestamp(verdictsDoc.generated_at_utc),
+    // Generation identity for closeout binding. A board without a
+    // recorded generation stays null and readiness callers refuse
+    // it by name instead of binding date and source alone.
+    generationId: generationId ? String(generationId) : null,
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
+    // Same canonical precedence as the signed allowlist: top
+    // level, then codes, then verdicts, empty never shadowing
+    // a booked copy.
+    featured12: canonicalFeatured12(featuredRaw,
+      field(codes, 'featured12'),
+      field(verdictsDoc, 'featured12')),
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.
@@ -485,7 +533,8 @@ function loadSignedBoard(dir, env, now) {
       Buffer.from(signature, 'base64'));
   } catch { verified = false; }
   if (!verified) return unknownBoard('signed_bundle_unverified');
-  return { ...buildBoard(payload.codes, payload.verdicts, null, 'signed-bundle'),
+  return { ...buildBoard(payload.codes, payload.verdicts, null,
+      'signed-bundle', field(payload, 'featured12')),
     bundleSequence: envelope.sequence, bundleKeyId: envelope.keyId ?? null };
 }
 
@@ -571,6 +620,11 @@ const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
   && !scriptScheme(value) ? value : null;
+// Exact shape researchCoverage generates: three named fields, each
+// present or not publicly available, fixed closing sentence.
+const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
+const coverageLabelShape = (value) => typeof value === 'string'
+  && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !scriptScheme(value) ? value : null;
@@ -604,6 +658,10 @@ function cleanFixture(f) {
       missing: snapshotRows(field(explanation, 'missing'), 20)
         .map((v) => boundFeedText(v, 60)).filter(Boolean),
       note: boundFeedText(field(explanation, 'note')),
+      // Promise 25: only the exact generated coverage label shape
+      // survives the fence. Arbitrary text planted in that field
+      // is refused, so raw research can never ride in as a label.
+      coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
 }
@@ -700,6 +758,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       freeTrialSlip: null, earlyOvernight: null,
       unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
       shadowStripped: [], retiredStripped: [],
+      featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
       dailyReport: { tier: knownTier,
         date: boundDate(field(safe, 'date')), access: 'none',
@@ -756,6 +815,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
+    featured12: cleanFeatured12(field(safe, 'featured12')),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
@@ -788,6 +848,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
+    featured12: emptyFeatured12('free_trial_summary'),
     slips: revealed ? [revealed] : [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: null,

@@ -147,4 +147,38 @@ class Wiring(unittest.TestCase):
   self.assertEqual(len(board["featured12"]["slips"]),12)
   self.assertGreaterEqual(len(board["slips"]),26)
 
+
+
+class LiteralFramework(unittest.TestCase):
+ def test_literal_tier_exact_bounds(self):
+  self.assertEqual(f.literal_tier(.60,1.67),"A")
+  self.assertIsNone(f.literal_tier(.60,1.66))
+  self.assertEqual(f.literal_tier(.65,1.54),"B")
+  self.assertIsNone(f.literal_tier(.65,1.55))
+  self.assertIsNone(f.literal_tier(.80,1.25))  # ev exactly zero, not positive
+  self.assertEqual(f.literal_tier(.80,1.26),"B")
+  self.assertIsNone(f.literal_tier(.62,1.80))  # between tiers
+  self.assertIsNone(f.literal_tier(.55,1.70))  # negative ev
+ def test_single_pick_hard_gate_and_priced_in(self):
+  # Option B leg can be single pick
+  r=f.build_featured12([leg3(i,.72,1.45,league=f"L{i}") for i in range(10)],NOW)
+  sp=[x for x in r["slips"] if x["key"]=="single_pick"][0]
+  self.assertEqual(sp["legs_count"],1)
+  self.assertIn(sp["legs"][0]["literal_tier"],("A","B"))
+  # Between tiers: prob .62 odds 1.80 ev positive but no literal tier
+  r=f.build_featured12([leg3(i,.62,1.80,league=f"L{i}") for i in range(10)],NOW)
+  sp=[x for x in r["slips"] if x["key"]=="single_pick"][0]
+  self.assertEqual(sp["status"],"EMPTY")
+  self.assertIn("LITERAL_TIER_A_B_REQUIRED",[x["rejection_code"] for x in r["rejected_audit_log"]])
+  # Priced-in streak rejected in Featured
+  r=f.build_featured12([leg3(i,.72,1.45,league=f"L{i}",streak_priced_in=True) for i in range(10)],NOW)
+  self.assertTrue(all(x["status"]=="EMPTY" for x in r["slips"]))
+  self.assertIn("STREAK_PRICED_IN",[x["rejection_code"] for x in r["rejected_audit_log"]])
+ def test_motivation_named_unavailable(self):
+  n=f.normalize(leg(1))
+  self.assertEqual(n["motivation_signal"],"Not publicly available")
+  n=f.normalize(leg(1,motivation_signal="title race",historical_repetition_frequency=.8))
+  self.assertEqual(n["motivation_signal"],"title race")
+  self.assertEqual(n["historical_repetition_frequency"],.8)
+
 if __name__=="__main__": unittest.main()

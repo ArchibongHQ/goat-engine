@@ -63,6 +63,8 @@ test('normalizeTier accepts display names, case, separators, diacritics', () => 
   assert.equal(normalizeTier('Òdógwú'), 'odogwu');
   assert.equal(getTierPolicy('Odogwu').displayName, 'Òdógwú');
   assert.throws(() => normalizeTier('platinum'), RangeError);
+  // Inherited Object property names are not tiers.
+  assert.throws(() => normalizeTier('constructor'), RangeError);
   assert.throws(() => normalizeTier(''), TypeError);
   assert.throws(() => normalizeTier(null), TypeError);
   assert.throws(() => canPerform('jjc', 'teleport'), RangeError);

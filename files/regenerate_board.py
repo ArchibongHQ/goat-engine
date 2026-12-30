@@ -109,8 +109,10 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -170,6 +172,39 @@ STEPS = [
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
 
+
+
+def _atomic_write_json(path, data, indent=None):
+    """Write JSON to path through an exclusive temp inode plus replace.
+
+    Why: a fixed temp name such as path + ".tmp" can be planted as a
+    hardlink or symlink, and opening it for writing truncates the
+    outside file it points at. mkstemp creates a fresh inode nobody
+    else can pre-plant, and os.replace swaps it over the target name
+    itself, so a planted link at either name is never written through.
+    Existing target permission bits are preserved; a new file gets
+    0o644. On failure the temp is unlinked and the error re-raised.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=folder, prefix=".regen.",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=indent)
+        try:
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 class RegenError(RuntimeError):
     pass
@@ -494,10 +529,7 @@ def merge_missing_story_verdicts(run_dir):
             known.add(row["eventId"])
     if appended:
         rows.extend(appended)
-        tmp_path = verdicts_path + ".lane207.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(verdicts, fh)
-        os.replace(tmp_path, verdicts_path)
+        _atomic_write_json(verdicts_path, verdicts)
     print("[regen] story verdict merge: %d universe refresh "
           "fixture verdicts appended to the board"
           % len(appended))
@@ -597,10 +629,7 @@ def join_backfill_into_events(run_dir):
                 counts["footymetrics_quarantined"] += 1
     counts["backfill_rows_unmatched"] = len(
         [event_id for event_id in by_id if event_id not in matched])
-    tmp_path = events_path + ".lane207.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(events, fh)
-    os.replace(tmp_path, events_path)
+    _atomic_write_json(events_path, events)
     print("[regen] backfill join: %d fixtures joined, %d keys "
           "filled, %d backfill rows unmatched, %d unproven "
           "FootyMetrics league pages quarantined"
@@ -763,10 +792,7 @@ def build_manifest(run_dir, regen_time, out_dir=None,
                            "events file never loaded whole",
     }
     path = os.path.join(out_dir or run_dir, "regen_manifest.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-    os.replace(tmp, path)
+    _atomic_write_json(path, manifest, indent=2)
     return manifest, path
 
 
@@ -859,10 +885,7 @@ def place_regen_codes(run_dir, regen_dir, date):
             n += 1
         os.replace(root_codes, archive)
         print(f"[regen] archived previous run-root codes.json -> {archive}")
-    tmp = root_codes + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(regen_data, f, indent=2)
-    os.replace(tmp, root_codes)
+    _atomic_write_json(root_codes, regen_data, indent=2)
     print(f"[regen] placed regen codes at run root: {root_codes}")
     return archive, root_codes
 
@@ -1129,10 +1152,7 @@ def write_pool_lists(run_dir, cfg, regen_time):
             verdicts, cfg, regen_time=regen_time)
     pools = slip_builder.pool_lists(eligible, cfg)
     data.update(pools)
-    tmp = verdicts_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, verdicts_path)
+    _atomic_write_json(verdicts_path, data, indent=2)
     print("[regen] pool lists written into verdicts: " +
           ", ".join(f"{k}={len(v)}" for k, v in pools.items()))
     return pools
@@ -1275,10 +1295,7 @@ def apply_bound_audit_refresh(run_dir, env_extra=None):
         out = doc
     else:
         out = refreshed
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(out, fh, indent=2)
-    os.replace(tmp, path)
+    _atomic_write_json(path, out, indent=2)
     print("[regen] bound audit refresh: %d bound, %d stale, "
           "%d ruled%s" % (
               len(report["bound"]), len(report["stale"]),
@@ -1897,10 +1914,7 @@ def _main(argv=None):
                     if key in data:
                         data[key] = [e for e in data[key]
                                      if e not in dropped_ids]
-                tmp = verdicts_path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
-                os.replace(tmp, verdicts_path)
+                _atomic_write_json(verdicts_path, data, indent=2)
             # M4 (review, 2 Dec 2026): rebuild slips.json from the new
             # builder on the regen verdicts, BEFORE verify — see
             # build_slips_file. Runs whether or not the gate dropped

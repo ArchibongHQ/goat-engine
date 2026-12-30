@@ -190,7 +190,8 @@ class Featured12RenderedFirstTest(unittest.TestCase):
 
     def test_hostile_featured_fields_escaped(self):
         verdicts = [
-            f12_leg(i, fixture="<script>alert(1)</script> A v B")
+            # Test-change-reason: literal Option B single pick (prob .72, odds 1.45) 30 Dec 2026; assertions unchanged.
+            f12_leg(i, odds=1.45, fixture="<script>alert(1)</script> A v B")
             for i in range(10)]
         board = build_report._featured12_report_safe(
             verdicts, regen_time=NOW)

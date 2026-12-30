@@ -1,38 +1,11 @@
 // Q56: security headers plus the no-secrets CI check.
-export function securityHeaders({ cspReportOnly = false } = {}) {
-  const csp = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "img-src 'self' data: https:",
-    "connect-src 'self'",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "object-src 'none'",
-  ].join("; ");
-  return {
-    [cspReportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy"]: csp,
-    "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-    "Cross-Origin-Opener-Policy": "same-origin",
-  };
-}
-export function validateHeaders(headers) {
-  const required = ["Strict-Transport-Security", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy"];
-  const missing = required.filter((h) => !headers[h]);
-  const hasCsp = Boolean(headers["Content-Security-Policy"] || headers["Content-Security-Policy-Report-Only"]);
-  if (!hasCsp) missing.push("Content-Security-Policy");
-  const csp = headers["Content-Security-Policy"] ?? "";
-  const unsafe = [];
-  if (csp.includes("'unsafe-eval'")) unsafe.push("unsafe-eval");
-  if (csp.includes("'unsafe-inline'")) unsafe.push("unsafe-inline");
-  if (/script-src[^;]*\*/.test(csp)) unsafe.push("script-src wildcard");
-  return { ok: missing.length === 0 && unsafe.length === 0, missing, unsafe };
-}
+// Headers have one source of truth, beta-ops security-headers.mjs.
+// This module re-exports it so band imports keep working; the old
+// copy here was weaker (report-only option, img-src https:, no
+// Cross-Origin-Resource-Policy, presence-only validation), so
+// delegating strengthens every caller. The secret scanner below is
+// this band's own and stays.
+export { securityHeaders, validateHeaders } from "../../../beta-ops/src/security-headers.mjs";
 
 // Secret patterns for CI. Fixtures in tests build fake values at runtime so
 // this file and the tests stay clean under their own scan.

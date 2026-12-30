@@ -96,9 +96,13 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
+  const severity = SEVERITIES.includes(alert.severity)
+    ? alert.severity : null;
+  const safe = { severity, title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id, at: alert.at };
+    alertId: typeof alert.id === 'string'
+      && /^alert-\d{1,12}$/.test(alert.id) ? alert.id : null,
+    at: Number.isFinite(Date.parse(alert.at)) ? alert.at : null };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
   return safe;
 }
@@ -110,6 +114,20 @@ export function inQuietHours(now = Date.now()) {
 const dedupeKey = (alert) => createHash('sha256')
   .update([alert.severity, alert.source, alert.section || '', alert.title]
     .join('|')).digest('hex').slice(0, 16);
+// Incident identity and state change (lane 4546 slice 2). One
+// alert per incident state change: deduplication keys on the
+// incident identity plus the state change, so distinct incidents
+// from one source never collapse into each other. Identity is a
+// plain bounded token from the detector, never caller prose.
+export const INCIDENT_STATE_CHANGES = Object.freeze(['opened', 'updated',
+  'worsened', 'acknowledged', 'escalated', 'resolved', 'healed', 'drill']);
+const OPENING_STATE_CHANGES = Object.freeze(['opened', 'updated', 'worsened']);
+const CLOSING_STATE_CHANGES = Object.freeze(['resolved', 'healed']);
+const validIncidentId = (value) => typeof value === 'string'
+  && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+const incidentDedupeKey = (incidentId, stateChange) => createHash('sha256')
+  .update(['incident', incidentId, stateChange].join('|'))
+  .digest('hex').slice(0, 16);
 // Alert titles are fixed server words by severity. A caller title or
 // detail never reaches Slack, sound, a lock screen or the audit
 // summary, so identity, a slip code or a pick cannot ride an alert.
@@ -121,11 +139,79 @@ export const ALERT_TITLES = Object.freeze({
   cosmetic: 'Cosmetic alert',
 });
 export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
+// Word label beside colour for every severity, so a card never
+// depends on colour alone. Unknown severities keep the neutral word.
+export const SEVERITY_WORDS = Object.freeze({
+  board_blocking: 'Board blocking',
+  money_or_account: 'Money or account',
+  data_corrupting: 'Data corrupting',
+  degraded_quality: 'Degraded quality',
+  cosmetic: 'Cosmetic',
+});
+export const severityWord = (severity) => SEVERITY_WORDS[severity] || 'Operations';
 const safeSource = (source) => {
   const value = String(source || 'operations').trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return value || 'operations';
 };
+// Stage is the pipeline stage named by the detector, bounded to a
+// plain token. Null when the caller gave none, never caller prose.
+const safeStage = (stage) => {
+  if (stage === null || stage === undefined) return null;
+  const value = String(stage).trim().toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return value || null;
+};
+// Nigerian time stamp for the payload. WAT is UTC plus one with no
+// daylight shift, written with its explicit offset. Null if the alert
+// time cannot be read, never a fabricated clock reading.
+function watStamp(at) {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + 3600000).toISOString().replace(/\.\d{3}Z$/, '+01:00');
+}
+const SECRET_SHAPED_KEY = /secret|token|password|passwd|credential|webhook|api[-_]?key/i;
+// Payload an operator can act on from the card alone (lane 4546
+// slice 3). Slack gets section, stage, state change, severity word
+// label, Nigerian time, occurrence count and a sign-in deep link
+// path with no query string. Built from a whitelist of server known
+// alert fields, so caller title, detail, identity, slip code, pick
+// and secret shaped keys can never ride along. The final strip runs
+// on the built object as a second fence, not as the only fence.
+export function slackPayload(alert) {
+  // Every field is whitelisted, not copied: a persisted or hand
+  // built alert carrying hostile severity, state change or id text
+  // must not ride to Slack. Unknown values read null, never prose.
+  const severity = SEVERITIES.includes(alert.severity)
+    ? alert.severity : null;
+  const alertId = typeof alert.id === 'string'
+    && /^alert-\d{1,12}$/.test(alert.id) ? alert.id : null;
+  const at = watStamp(alert.at) ? alert.at : null;
+  const payload = {
+    severity,
+    severityLabel: severityWord(severity),
+    title: fixedAlertTitle(severity),
+    summary: 'Open the operations console for detail.',
+    alertId,
+    at,
+    atWat: watStamp(alert.at),
+    section: alert.section ? canonicalSection(alert.section) : null,
+    stage: safeStage(alert.stage),
+    stateChange: INCIDENT_STATE_CHANGES.includes(alert.stateChange)
+      ? alert.stateChange : null,
+    occurrences: Number.isFinite(alert.occurrences)
+      ? Math.min(1000000, Math.max(1, Math.floor(alert.occurrences))) : 1,
+    deepLink: alertId
+      ? `/#notifications/${encodeURIComponent(alertId)}`
+      : '/#notifications',
+  };
+  for (const key of Object.keys(payload)) {
+    if (FORBIDDEN_PAYLOAD_KEYS.includes(key) || SECRET_SHAPED_KEY.test(key)) {
+      delete payload[key];
+    }
+  }
+  return payload;
+}
 function quietReleaseAt(at) {
   // Next 06:00 West Africa Time. WAT is UTC plus one, no daylight shift.
   const wat = new Date(at + 3600000);
@@ -171,21 +257,52 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const receipts = [...(initialState?.receipts || [])];
   const deadLetters = [...(initialState?.deadLetters || [])];
   const quietQueue = [...(initialState?.quietQueue || [])];
+  const suppressedEvents = [...(initialState?.suppressedEvents || [])];
   let seq = [...alerts.keys()].reduce((max, id) =>
     Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
-  async function route({ severity, source, section = null,
-    soundUsers = [], force = false, existingAlert = null }) {
+  async function route({ severity, source, section = null, stage = null,
+    soundUsers = [], force = false, existingAlert = null,
+    incidentId = null, stateChange = 'opened' }) {
     const title = fixedAlertTitle(severity);
     source = safeSource(source);
     if (!SEVERITIES.includes(severity)) return { ok: false, error: 'unknown_severity' };
+    if (incidentId !== null && !validIncidentId(incidentId)) {
+      return { ok: false, error: 'invalid_incident_identity' };
+    }
+    if (!INCIDENT_STATE_CHANGES.includes(stateChange)) {
+      return { ok: false, error: 'unknown_state_change' };
+    }
     const at = now();
     const canonical = canonicalSection(section);
-    const key = dedupeKey({ severity, source, section: canonical, title });
+    // A resolved or healed notice routes only where an opening
+    // alert for the same incident was delivered or dead-lettered
+    // by name. Otherwise nothing sends and the reason is recorded,
+    // so a closing notice can never invent an incident.
+    if (CLOSING_STATE_CHANGES.includes(stateChange) && !existingAlert) {
+      const opening = incidentId ? [...alerts.values()].find((a) =>
+        a.incidentId === incidentId
+        && OPENING_STATE_CHANGES.includes(a.stateChange)) : null;
+      const openingRouted = opening && (receipts.some((r) =>
+        r.alertId === opening.id)
+        || deadLetters.some((d) => d.alertId === opening.id));
+      if (!openingRouted) {
+        const suppressed = { incidentId, stateChange, source,
+          section: canonical || null,
+          reason: 'no_delivered_or_dead_lettered_opening',
+          at: new Date(at).toISOString() };
+        suppressedEvents.push(suppressed);
+        return { ok: true, delivered: false, state: 'suppressed_no_opening',
+          deduplicated: false, alert: null, receipts: [], suppressed };
+      }
+    }
+    const key = incidentId ? incidentDedupeKey(incidentId, stateChange)
+      : dedupeKey({ severity, source, section: canonical, title });
     const existing = [...alerts.values()].find((a) => a.dedupeKey === key
       && !a.acknowledgedAt && at - a.createdMs < 3600000);
     if (existing) {
       existing.occurrences += 1;
-      return { ok: true, deduplicated: true, alert: existing, receipts: [] };
+      existing.lastSeenAt = new Date(at).toISOString();
+      return { ok: true, delivered: false, state: 'deduplicated', deduplicated: true, alert: existing, receipts: [] };
     }
     if (existingAlert) {
       const alert = existingAlert;
@@ -196,7 +313,10 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const alert = { id: `alert-${seq}`, severity, source,
       title, detail: null,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
-      occurrences: 1, section: canonical || null,
+      occurrences: 1, section: canonical || null, stage: safeStage(stage),
+      incidentId, stateChange,
+      firstSeenAt: new Date(at).toISOString(),
+      lastSeenAt: new Date(at).toISOString(),
       soundUsers: Array.isArray(soundUsers) ? soundUsers : [],
       acknowledgedAt: null, acknowledgedBy: null,
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
@@ -219,7 +339,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const sent = [];
     for (const channel of channels) {
       const entry = registry[channel];
-      const payload = lockScreenPayload(alert);
+      const payload = slackPayload(alert);
       if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
         const dead = { alertId: alert.id, channel, at: alert.at,
           reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
@@ -276,7 +396,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         }
       }
     }
-    return { ok: true, deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
+    const delivered = sent.some((r) => r.state === 'delivered');
+    return { ok: true, delivered, state: quiet ? 'quiet_hours_held'
+      : delivered ? 'delivered' : 'dead_letter',
+      deadLetterReasons: sent.filter((r) => r.state === 'dead_letter')
+        .map((r) => r.reason),
+      deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
   }
   async function releaseQuietQueue() {
     const at = now();
@@ -304,52 +429,70 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   // escalation for good. Inactive channels are never called.
   async function escalateOverdue() {
     const at = now();
-    const escalated = [];
+    const escalated = []; const deadLettered = []; const held = [];
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
+      // Quiet hours hold escalation exactly like first delivery for
+      // non board blocking severities, sound included.
+      if (alert.severity !== 'board_blocking' && inQuietHours(at)) {
+        held.push(alert.id); continue;
+      }
       alert.escalations += 1;
       alert.ackDeadlineAt = new Date(at + ACK_DEADLINE_MINUTES[alert.severity] * 60000).toISOString();
+      let delivered = false; let dead = false;
       for (const channel of SEVERITY_ROUTES.board_blocking
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
         const entry = registry[channel];
-        if (entry?.state === 'wired' && typeof tools[channel] === 'function') {
-          try {
-            const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
-              credentialRef: entry.credentialRef, payload: lockScreenPayload(alert),
-              escalation: alert.escalations });
-            receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
-              receiptId: result?.receiptId || null, state: 'escalated' });
-          } catch { deadLetters.push({ alertId: alert.id, channel,
-            at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
-            payload: lockScreenPayload(alert) }); }
+        if (!entry || entry.state !== 'wired' || typeof tools[channel] !== 'function') {
+          deadLetters.push({ alertId: alert.id, channel,
+            at: new Date(at).toISOString(), escalation: alert.escalations,
+            reason: !entry || entry.state !== 'wired' ? 'channel_not_wired' : 'tool_not_injected',
+            payload: slackPayload(alert) }); dead = true; continue;
         }
+        try {
+          const result = await tools[channel]({ tool: entry.tool, scope: entry.scope,
+            credentialRef: entry.credentialRef, payload: slackPayload(alert),
+            escalation: alert.escalations });
+          receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
+            receiptId: result?.receiptId || null, state: 'escalated' });
+          delivered = true;
+        } catch { deadLetters.push({ alertId: alert.id, channel,
+          at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
+          payload: slackPayload(alert) }); dead = true; }
       }
-      if (typeof tools.sound === 'function') {
-        for (const user of soundEligibleUsers(alert.section,
-          alert.soundUsers || [], at)) {
-          const recipient = user.id || user.userId;
-          try {
-            const result = await tools.sound({ tool: 'notify_sound',
-              scope: 'notify:sound:send', recipient,
-              section: alert.section,
-              payload: { ...lockScreenPayload(alert), section: alert.section },
-              escalation: alert.escalations });
-            receipts.push({ alertId: alert.id, channel: 'sound', recipient,
-              section: alert.section, at: new Date(now()).toISOString(),
-              receiptId: result?.receiptId || null, state: 'escalated' });
-          } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
-            recipient, section: alert.section,
-            at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
-            payload: lockScreenPayload(alert) }); }
+      for (const user of soundEligibleUsers(alert.section,
+        alert.soundUsers || [], at)) {
+        const recipient = user.id || user.userId;
+        if (typeof tools.sound !== 'function') {
+          deadLetters.push({ alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: new Date(at).toISOString(),
+            escalation: alert.escalations, reason: 'tool_not_injected',
+            payload: lockScreenPayload(alert) }); dead = true; continue;
         }
+        try {
+          const result = await tools.sound({ tool: 'notify_sound',
+            scope: 'notify:sound:send', recipient,
+            section: alert.section,
+            payload: { ...lockScreenPayload(alert), section: alert.section },
+            escalation: alert.escalations });
+          receipts.push({ alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: new Date(now()).toISOString(),
+            receiptId: result?.receiptId || null, state: 'escalated' });
+          delivered = true;
+        } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
+          recipient, section: alert.section,
+          at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
+          payload: lockScreenPayload(alert) }); dead = true; }
       }
-      escalated.push(alert.id);
+      if (delivered) escalated.push(alert.id);
+      if (dead) deadLettered.push(alert.id);
     }
-    return { ok: true, escalated };
+    return { ok: true, delivered: escalated.length > 0, escalated, deadLettered, held };
   }
   return { route, acknowledge, escalateOverdue, releaseQuietQueue,
     state: () => ({ alerts: [...alerts.values()], receipts: [...receipts],
-      deadLetters: [...deadLetters], quietQueue: [...quietQueue], registry }) };
+      deadLetters: [...deadLetters], quietQueue: [...quietQueue],
+      suppressedEvents: [...suppressedEvents], registry }) };
 }
 
 // Role based access control for every dashboard section and

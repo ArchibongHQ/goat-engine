@@ -108,8 +108,8 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
     mismatch fails the gate closed by name, never passes silently.
     """
 
-    PIN = ("e71262289dc4271178371f6e947cdee969d15926dab086818d3b9b6e"
-           "85df009e")
+    PIN = ("3715ab3667a84ed44412eaa03efd529b79eefc7c74052a31ba5d358f31e0"
+           "8aab")
 
     def caller_lines(self):
         # rule-map: D23 effect=gate

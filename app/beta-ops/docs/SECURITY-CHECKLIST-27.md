@@ -58,9 +58,10 @@ are named, not smoothed over.
     built; any real leak is his revocation step, flagged at once.
 26. Full review across auth, secrets, data, inputs, files, payments,
     headers, packages: Verified for this pack scope, gaps named above.
-27. Test every fix and report: Verified locally. 31 ops-security tests
-    plus the package suite, this file is the report. CI on the exact
-    head is blocked by GitHub billing, so CI green is not claimed.
+27. Test every fix and report: Verified locally. 32 ops-security tests
+    plus the package suite, this file is the report. Hosted CI must
+    pass on the exact head before merge, so CI green is not claimed
+    from local proof alone.
 
 Critical open locally: 0. Open: Peter items are deploy, domain, keys and
 settings steps, listed in OPS-SECURITY.md gated section.

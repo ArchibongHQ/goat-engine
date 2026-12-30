@@ -85,7 +85,10 @@ export function normalizeTier(tier) {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
-  const id = TIER_ALIASES[key];
+  // Own-property lookup only: a plain object lookup would resolve
+  // inherited names such as "constructor" through the prototype
+  // chain and return a function instead of refusing the tier.
+  const id = Object.hasOwn(TIER_ALIASES, key) ? TIER_ALIASES[key] : undefined;
   if (!id) {
     throw new RangeError(`unknown tier: ${tier}`);
   }

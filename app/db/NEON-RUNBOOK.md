@@ -99,3 +99,48 @@ Secure Vault connector only, never chat, files or logs.
    wait for his explicit approval to apply 0002 to main, with a fresh
    branch snapshot of main taken first as the rollback. Seed nothing
    on main.
+
+## Per-migration routine (branch, staging, main)
+
+Every migration, 0004 onward included, follows the same routine.
+No step is skipped because a migration looks small.
+
+1. Write the expand migration and its compensating script in
+   `migrations/compensating/` in the same change. A migration
+   without a compensating script does not merge.
+2. Prove it locally first: the zero-dependency db tests plus the
+   PGlite harness (`app/db/pglite-harness/`), which applies every
+   migration, runs the per-table cross-user matrix for all tables
+   including bundle_embeddings, then rehearses the compensating
+   chain in reverse order and re-applies.
+3. Branch: apply on a fresh Neon branch from main, seed the branch
+   only with fake data, run the per-table cross-user checks as the
+   app role, then run the compensating script and re-apply to prove
+   the pair round-trips on a real branch database. Peter approval
+   comes before this live branch write, per write, not as a
+   blanket yes.
+4. Staging: apply on the staging branch or staging project next,
+   with the shipped app build pointed at it, and run one real app
+   route read and write through the app role with a cross-user
+   refusal in the same run. Record the run before main is touched.
+   Peter approval comes before this live staging write too, per
+   write, not as a blanket yes.
+5. Main: fresh branch snapshot of main as the rollback, then apply
+   with the direct string only after Peter approves that exact
+   write. Seed nothing on main. Verify RLS flags, policy count and
+   row counts after, and record the result the same day.
+6. If any step fails, stop. Fix forward on the branch, or run the
+   compensating script on the branch and start the routine again.
+   Main is never the place a migration is debugged.
+
+Compensating order for a full teardown is reverse apply order:
+`compensating/0004_clerk_email_nullable.down.sql`, then
+`compensating/0003_durable_collections.down.sql`, then
+`compensating/0002_auth_data_expand.down.sql`, then
+`compensating/0001_schema_v1.down.sql`. Before 0004 runs, resolve
+any NULL Clerk email from the real Clerk record, or remove the fake
+branch rows that carry one. Never invent a placeholder email for a
+real database: the 0004 guard refuses for exactly that reason, and
+if a real email cannot be resolved, stop instead of writing one.
+The 0001 script drops every 0001 table and both enum types, so it runs
+last and only on a branch unless Peter approves the exact main write.

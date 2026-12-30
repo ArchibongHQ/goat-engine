@@ -121,7 +121,7 @@
 
 <section id="dashboard"><h2 tabindex="-1">My Dashboard</h2>
 <p><small>Your reports, slip codes, subscription meters, history, settings and help in one place. Sign in under Account first.</small></p>
-<div class="card"><button data-action="loadDashboard">Load my dashboard</button><pre id="dashOut" role="status" aria-live="polite">Not loaded yet.</pre><div id="dashSlips"></div></div>
+<div class="card"><button data-action="loadDashboard">Load my dashboard</button><pre id="dashOut" role="status" aria-live="polite">Not loaded yet.</pre><div id="dashFeatured" data-section="dash-featured12" aria-label="Featured 12"></div><div id="dashSlips"></div></div>
 <div class="card"><h3>Strategy builder</h3>
 <p><small>Pick a strategy, risk, leg count and target total odds. The slip is built from today board picks and charged to your research balance, one unit per leg at low or balanced risk, two at high risk. If your balance cannot cover it, nothing is built and nothing is charged. Your tier sets your daily balance, leg cap and unlocked strategies.</small></p>
 <label class="field-label" for="sbStrategy">Strategy</label><small class="field-help" id="sbStrategyHelp">The way the slip is built from today board picks.</small><select id="sbStrategy" aria-describedby="sbStrategyHelp sbStrategyError">
@@ -186,7 +186,7 @@
 
 <section id="board"><h2 tabindex="-1">Daily Board</h2>
 <div class="card"><p class="status-line" id="boardStatus" role="status" aria-live="polite">Board status: not loaded yet. Tap Load today board. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.</p><button data-action="loadDailyBoard">Load today board</button>
-<div id="boardExplainer"></div><div id="boardSlips"></div><div id="boardPick"></div><pre id="dailyBoardOut" role="status" aria-live="polite">Not loaded yet. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Paid tiers see codes and all fixtures.</pre></div></section>
+<div id="boardExplainer"></div><div id="featured12" data-section="featured12" aria-label="Featured 12"></div><div id="boardSlips"></div><div id="boardPick"></div><pre id="dailyBoardOut" role="status" aria-live="polite">Not loaded yet. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Paid tiers see codes and all fixtures.</pre></div></section>
 <section id="challenge"><h2 tabindex="-1">Weekly Challenge</h2>
 <p>Make your own picks from the Daily All Fixtures Report, submit them from your personal dashboard, and climb the daily, weekly and monthly leaderboards for amazing gifts. Open to JJC, Ọbọñg Owo and Òdógwú subscribers.</p>
 <div class="card"><h3>Submit a slip</h3>

@@ -4,9 +4,9 @@
 // by entitlement. Feeling Lucky is WhatsApp only, never served here.
 // No invented picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
-import { getTierPolicy } from '../backend/chat-tiers/index.js';
+import { getTierPolicy, normalizeTier } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
-import { loadBoard, boardForTier } from './board-feed.mjs';
+import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
@@ -178,7 +178,17 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const user = findUser(userId);
       if (!user) return null;
       const entitlement = payments.entitlementFor(userId);
-      const tier = entitlement ? entitlement.tier : 'free-trial';
+      // Allowlist, never throw: a corrupt, renamed or non-string
+      // entitlement tier falls to the free summary, named
+      // unknown_tier on the featured surface below, matching the
+      // boardForTier fence. A recognised alias resolves to its
+      // canonical tier id, so paid aliases keep paid access.
+      let tier = 'free-trial';
+      let unknownTier = false;
+      if (entitlement) {
+        try { tier = normalizeTier(entitlement.tier); }
+        catch { unknownTier = true; }
+      }
       const policy = getTierPolicy(tier);
       const usage = usageFor(userId);
       // One source for Telegram state: the link row. Profile and
@@ -193,6 +203,23 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       // midnight onto the new day; display use never goes below 0.
       const meter = (used, limit) => ({ used: Math.max(0, used), limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier, userId) : null;
+      // The dashboard fences featured itself, never trusting the
+      // provider view: unpublished or absent boards and free
+      // trial carry the empty named surface, paid published
+      // boards carry the shared cleaner output only, so a
+      // hand-made board cannot leak a code, legs or a forged
+      // link through this surface.
+      const paidTier = ['jjc', 'obong-owo', 'odogwu'].includes(tier);
+      const namedReason = typeof board?.featured12?.reason === 'string'
+        && /^[a-z][a-z0-9_]{0,63}$/.test(board.featured12.reason)
+        ? board.featured12.reason : null;
+      const featured12 = !board || board.status !== 'published'
+        ? emptyFeatured12(namedReason || 'no_board_published')
+        : unknownTier
+          ? emptyFeatured12('unknown_tier')
+          : !paidTier
+            ? emptyFeatured12('free_trial_summary')
+            : cleanFeatured12(board.featured12);
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -216,10 +243,16 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialSlip: board.freeTrialSlip || null,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          board51: board.board51 || [], note: board.note }
-          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
+          board51: board.board51 || [],
+          featured12,
+          note: board.note }
+          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
         board51: board?.board51 || [],
+        // Featured first on the dashboard too, from the same
+        // tier-fenced board view the board section judges. Free
+        // trial and no-board states carry the empty named surface.
+        featured12,
         ads: unifiedPremium(userId)
           ? { serveAds: false, reason: 'premium_ads_removed' }
           : { serveAds: true, reason: 'ads_served' },

@@ -165,6 +165,10 @@ const CALLS = {
   'agents.auto-repair-escalate': (ctx) => ['/api/agents/auto-repair/escalate',
     { queueId: ctx['agents.auto-repair-detect']?.body?.queued?.[0]?.id || 'repair-pending',
       escalationReason: 'live_proof_escalation' }],
+  // Closeout body carries bindings only; empty bindings judge every
+  // artefact missing by name, ready and spend stay false, and the
+  // run still audits. The matrix adds the written reason.
+  'operations.prepared-heads-closeout': ['/api/operations/prepared-heads/closeout', {}],
 };
 
 // A CALLS entry is a fixed [path, body] pair, or a function of the

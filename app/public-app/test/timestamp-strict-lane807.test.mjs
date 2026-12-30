@@ -38,6 +38,7 @@ function signedDir({ date, issuedAt, expiresAt }) {
       date, categoryVersion: BOARD_CATEGORY_VERSION,
       categories: CATEGORY_DEFS.map((c) => ({ category: c.category,
         name: c.name, status: 'empty', code: null, legs: 0 })),
+      selections: [],
       codes: { date, codes: {}, slips: [] },
       verdicts: { date, verdicts: [] },
       selections: [],

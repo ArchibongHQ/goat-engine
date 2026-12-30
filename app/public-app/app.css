@@ -60,3 +60,7 @@ button[data-hold]>*{position:relative}
 body.motion-paused .skeleton i,body.motion-paused button.busy::after{animation-play-state:paused}
 .offscreen,.offscreen::after,.skeleton.offscreen i{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.skeleton i,button.busy::after{animation:none}.save-slip::before{transition:none}}
+
+/* Featured 12 first: strict view cards above adopted 51. */
+#featured12 .featured-slip ul{margin:.4rem 0;padding-left:1.1rem}
+#featured12 .featured-slip li{margin:.15rem 0}
