@@ -705,7 +705,13 @@ def audit_disposition(v, cfg=None, verdict=None):
     audit under config, a missing audit and an unknown
     verdict still block, and
     when one rides with the label the hard reason is named
-    first and the label follows it."""
+    first and the label follows it. On the exact Arbiter
+    signed final, audit staleness is the same printed ranking
+    label as NOT_SUPPORTED and never erases, watchlists or
+    splits what Arbiter signed (30 Dec 2026 board blockers:
+    stale audit refused every lawful slip home). Identity is
+    the exact signed leg definition, so a synthetic leg with
+    a copied stamp keeps the hard block."""
     t = _cfg(cfg)["thresholds"]
     labels = [x.upper() for x in _audit_labels(v)]
     # Lane 213, 25 Dec 2026: NOT_SUPPORTED on a signed Arbiter
@@ -736,7 +742,9 @@ def audit_disposition(v, cfg=None, verdict=None):
             _signed = _context_parity.arbiter_final(_context)
         except Exception:  # noqa: BLE001 - fail closed
             _signed = False
-    if _signed and labels == ["NOT_SUPPORTED"]:
+    if _signed and labels and all(
+            label in _KNOWN_OK_VERDICTS
+            or label == "NOT_SUPPORTED" for label in labels):
         # A stamp alone does not prove this leg is the exact
         # signed final or a lawful signed cross-market leg.
         # When a parity record names the verdict identity,
@@ -744,15 +752,32 @@ def audit_disposition(v, cfg=None, verdict=None):
         # provenance and event; unsigned, legacy synthetic
         # and explicit-false records hard-block here too
         # (lane 447, 25 Dec 2026). No parity identity keeps
-        # the named copied-stamp limit in leg_parity.
+        # the named copied-stamp limit in leg_parity. The
+        # exact final keeps every audit label printed,
+        # stale included, and ships to a lawful slip home;
+        # a cross-market synthetic leg keeps only the
+        # NOT_SUPPORTED label route below and still hard
+        # blocks on a stale audit of its own leg.
         try:
             import leg_parity as _leg_parity
-            _probe = dict(v)
-            _probe["evidence_verdict"] = "NOT_SUPPORTED"
-            if not _leg_parity.audit_block_reasons(
-                    _probe, verdict=_context):
-                return {"status": "ok",
-                        "reasons": ["audit_not_supported"]}
+            _stale = bool(t["audit_stale_ineligible"]
+                          and _audit_stale(v))
+            if _leg_parity.exact_signed_leg(v, _context):
+                reasons = []
+                if "NOT_SUPPORTED" in labels:
+                    reasons.append("audit_not_supported")
+                if _stale:
+                    reasons.append("audit_stale")
+                if "UNVERIFIABLE" in labels:
+                    reasons.append("audit_unverifiable")
+                return {"status": "ok", "reasons": reasons}
+            if labels == ["NOT_SUPPORTED"] and not _stale:
+                _probe = dict(v)
+                _probe["evidence_verdict"] = "NOT_SUPPORTED"
+                if not _leg_parity.audit_block_reasons(
+                        _probe, verdict=_context):
+                    return {"status": "ok",
+                            "reasons": ["audit_not_supported"]}
         except Exception:  # noqa: BLE001 - fail closed below
             pass
     label_reasons = (["audit_unverifiable"]
@@ -1255,8 +1280,18 @@ def release_gate(board, cfg=None):
                     checks["reconciliation"].append(
                         label + ": " + reason)
                 if _audit_labels(card) and _audit_stale(card):
-                    checks["reconciliation"].append(
-                        label + ": verifier audit is stale")
+                    # Audit staleness labels the exact signed
+                    # final and never erases it (30 Dec 2026);
+                    # every other leg keeps the stale failure.
+                    try:
+                        import leg_parity as _stale_parity
+                        _exact_final = _stale_parity.exact_signed_leg(
+                            leg, card)
+                    except Exception:  # noqa: BLE001
+                        _exact_final = False
+                    if not _exact_final:
+                        checks["reconciliation"].append(
+                            label + ": verifier audit is stale")
             kickoff = _parse_time(
                 leg.get("kickoff_wat") or leg.get("kickoff_utc")
                 or (card or {}).get("kickoff_wat")
