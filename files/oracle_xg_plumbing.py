@@ -562,7 +562,8 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                         # restored under any new built rows.
                         guard = guard_cloud_team_xg_table(run_dir, snapshot)
                         merged = dict(snapshot)
-                        merged.update(built)
+                        merged.update({k: v for k, v in built.items()
+                                       if _table_counts({k: v}) == 1})
                         _write_table_atomic(
                             run_dir / ".tmp" / "xg" / "team_xg_table.json",
                             merged)

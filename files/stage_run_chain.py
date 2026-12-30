@@ -521,6 +521,30 @@ def check_chain(run_dir, files_dir=None):
                     elif rel not in expected:
                         problems.append(
                             "oracle_xg/%s: unexpected extra file in run folder" % rel)
+    # Same extra/symlink refusal for oracle_imported.
+    if os.path.isdir(oracle_src):
+        _expected = set()
+        for _dp, _dn, _fn in os.walk(oracle_src):
+            for _f in _fn:
+                if not _f.endswith(".pyc"):
+                    _expected.add(os.path.relpath(os.path.join(_dp, _f), oracle_src))
+        if os.path.islink(oracle_dst):
+            problems.append("oracle_imported: symlink refused in run folder")
+        elif os.path.isdir(oracle_dst):
+            _stack = [oracle_dst]
+            while _stack:
+                _cur = _stack.pop()
+                try: _entries = list(os.scandir(_cur))
+                except OSError: continue
+                for _e in _entries:
+                    _rel = os.path.relpath(_e.path, oracle_dst)
+                    if _e.is_symlink():
+                        problems.append("oracle_imported/%s: symlink refused in run folder" % _rel)
+                    elif _e.is_dir(follow_symlinks=False):
+                        if _e.name != "__pycache__":
+                            _stack.append(_e.path)
+                    elif _rel not in _expected:
+                        problems.append("oracle_imported/%s: unexpected extra file in run folder" % _rel)
     return (not problems, problems)
 
 
