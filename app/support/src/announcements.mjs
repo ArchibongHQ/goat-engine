@@ -5,7 +5,7 @@
 // state named instead of guessed. The difference: a corrupt file
 // holds operator content, so writes refuse rather than overwrite
 // it, and readers fail safe to empty, never to stale fallback copy.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -54,8 +54,9 @@ export function readAnnouncements(path) {
 // publish that did not persist.
 function writeAnnouncements(path, announcements) {
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   writeFileSync(tmp, JSON.stringify({ version: 1, announcements }, null, 2));
+  const fd = openSync(tmp, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(tmp, path);
 }
 

@@ -68,7 +68,7 @@ class TestBundlePublishStatus(unittest.TestCase):
         self.assertEqual(status, "FAIL")
         self.assertIn("fingerprint", evidence)
 
-    def test_signed_published_record_passes(self):
+    def test_forged_record_fails_cryptographic_verification(self):
         status, evidence = self.status(
             record={"gate_result": "published", "key_id": "k1",
                     "sequence": 3, "fingerprint": "abc",
@@ -76,9 +76,7 @@ class TestBundlePublishStatus(unittest.TestCase):
                     "empty_categories": ["Bold 10"]},
             envelope={"keyId": "k1", "sequence": 3, "fingerprint": "abc",
                       "algorithm": "Ed25519", "signature": "sig"})
-        self.assertEqual(status, "PASS")
-        self.assertIn("k1", evidence)
-        self.assertIn("sequence 3", evidence)
+        self.assertEqual(status, "FAIL")
 
     def test_template_item_non_blocking(self):
         with open(os.path.join(STAGE, "run_checklist.json"),

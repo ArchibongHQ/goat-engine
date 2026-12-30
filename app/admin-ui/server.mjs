@@ -615,7 +615,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     saveControlsFile(controlsPath, {
       version: 1,
       updatedAt: now().toISOString(),
-      killSwitches: Object.fromEntries(state.killSwitches),
+      killSwitches: killPath ? {} : Object.fromEntries(state.killSwitches),
       featureFlags: [...state.featureFlags.values()],
       costFeed: state.costFeed,
       abuseRules: state.abuseRules.map(({ id, threshold, action, owner }) => ({ id, threshold, action, owner })),

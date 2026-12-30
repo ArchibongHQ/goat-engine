@@ -1311,7 +1311,7 @@ def bundle_publish_status(run):
         return "FAIL", ("published record carries no key ID; "
                         "unsigned for proof, failing closed")
     sequence = record.get("sequence")
-    if not isinstance(sequence, int) or sequence < 1:
+    if type(sequence) is not int or sequence < 1:
         return "FAIL", "published record carries no valid sequence"
     envelope, env_err = safe_load(
         os.path.join(run, "bundle_envelope.json"))
@@ -1327,9 +1327,23 @@ def bundle_publish_status(run):
     if not record.get("fingerprint") \
             or envelope.get("fingerprint") != record.get("fingerprint"):
         return "FAIL", "envelope fingerprint does not match publish record"
-    return "PASS", ("publish record shape only (signature not "
-                    "cryptographically verified by checklist; legacy "
-                    "Q43 13 categories, not featured 12 plus 51): "
+    cats = (envelope.get("payload") or {}).get("categories")
+    if not isinstance(cats, list) or len(cats) != 13:
+        return "FAIL", "envelope payload is not legacy Q43 13 categories"
+    # Cryptographic verification via Node consumer (canonical JSON
+    # differs in Python). Missing key or verifier fails closed.
+    verify_cli = os.path.join(os.path.dirname(HERE), "app",
+                              "board-product", "src", "verify-cli.js")
+    try:
+        proc = subprocess.run(["node", verify_cli, run],
+                              capture_output=True, text=True, timeout=30)
+    except Exception:
+        return "FAIL", "signature not verified: verifier unavailable"
+    if proc.returncode != 0:
+        return "FAIL", "signature not verified by bundle consumer"
+    return "PASS", ("signed bundle cryptographically verified "
+                    "(legacy Q43 13 categories plus early Overnight; "
+                    "featured 12 and 51 not in signed bundle): "
                     "key %s, sequence %d, expires %s, empty categories %s"
                     % (key_id, sequence, record.get("expires_at"),
                        record.get("empty_categories") or []))

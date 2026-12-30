@@ -504,7 +504,7 @@ function cleanTrimmer(t) {
       fullSlipWinChancePct: pct(readField(tr, 'fullSlipWinChancePct')),
     } : null,
     note: boundLabel(readField(t, 'note'), null),
-    warning: boundLabel(readField(t, 'warning'), null),
+    warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
   };
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
@@ -1080,7 +1080,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   return BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
-      combinedOdds: null, lottery: def.category === 'lottery_ticket' };
+      combinedOdds: null, lottery: def.category === 'lottery_ticket', trimmer: null };
     if (tier === 'free-trial' && def.category !== 'three_odds') {
       return { ...base, status: 'locked',
         label: 'Locked on Free Trial. Paid plans see the board rows.' };
@@ -1118,6 +1118,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
           combinedOdds: boundOdds(odds),
+          trimmer: cleanTrimmer(readField(source, 'trimmer')),
           label: boundLabel(readField(source, 'label'),
             def.category === 'lottery_ticket'
               ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.') };
