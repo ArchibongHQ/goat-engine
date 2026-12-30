@@ -769,3 +769,25 @@ Artefact field (D32): optimizer leg ranking score and chosen legs, with probabil
 Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot.
 
 Superseded by: none. Supersedes: none.
+
+## D33
+
+Summary (non-authoritative): Arbiter signed final below the clean floor routes to Lottery only, labelled, never clean and never dropped.
+
+> [D33 exact] "Signed final below clean floor goes Lottery only, labelled"
+
+Date: 2026-12-30 10:15 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter option tap in OddxG chat, relayed in coordinator brief 30 Dec 2026.
+
+Verbatim source: original Peter message, recorded in source field
+
+Verbatim sha256: cc857067402616880ffb275cf722ab90f3e12d0e72f78efb57297055a2e25070
+
+Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: landed on main as D24 on 30 Dec 2026 and renumbered D33 when rows D24 to D32 landed, so identifiers stay unique.
+
+Artefact field (D33): lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered
+
+Status: implemented on board stack PR1195, board reflection proof owed. Owner: Board stack lane.
+
+Superseded by: none. Supersedes: none.
