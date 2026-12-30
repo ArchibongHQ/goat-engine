@@ -652,7 +652,7 @@ Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in sourc
 
 Verbatim sha256: 1c2a02fed6be3bfa85ba1e0ec8ac8d52c55bbeb7d29567dc596f647ca9d3927f
 
-Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population: guard fence fields travel unchanged, dedupe keeps guard-differing options, one leg per fixture, duplicate alternatives stay visible and never combine, signed final finality, eligibility and exclusion of guard-blocked legs, reject counts naming the guard reason, and no probability copied into another field. Optimizer parameters are not in this row and remain a separate pending decision.
+Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population: guard fence fields travel unchanged, dedupe keeps guard-differing options, one leg per fixture, duplicate alternatives stay visible and never combine, signed final finality, eligibility and exclusion of guard-blocked legs, reject counts naming the guard reason, and no probability copied into another field. Optimizer parameters are recorded separately in D31.
 
 Artefact field (D27): population trace, lawful pool sink, frozen record and signed final identity in slips
 
@@ -734,13 +734,13 @@ Summary (non-authoritative): Option A 3 odds and Enhanced optimizer parameters, 
 
 Date: 2026-12-30 07:36 Nigerian time Date ISO: 2026-12-30.
 
-Source: Peter confirmed in this chat that the setup handed to DeepSeek in the reference and version 23 packet was his directive, and ordered Option A recorded with league label and penalty-rank.
+Source: Peter confirmed in this chat that the setup handed to DeepSeek was his directive, and ordered Option A recorded with league label and penalty-rank. Confirmed packet: ~/workspace/plans/2026-12-29-deepseek-reference/ADOPTED-SLIPS-CATEGORIES.md sha256 1fb55e1717c8ce5ee06c768d67b65a2619eea65795a6c45f8a07647f9f91e38a, inside ~/workspace/plans/2026-12-29-deepseek-v23-packet/deepseek-package-v23.zip sha256 247c86f866887a9c9f1c6c64e1c0bc08682256d9c91e35d791cf9eb47bbc8393.
 
 Verbatim source: Peter message 30 Dec 2026 07:36 Nigerian time, recorded in source field
 
 Verbatim sha256: ead583f4c2ecf724a8ffc2cfd58c487355d1a875896fd572a1f945988017f884
 
-Scope (non-authoritative summary): Option A optimizer eligibility, cap, ceiling, floor, rank, label, demotion and booking rules for 3 odds and 3.0 Odds Enhanced: Tier 1 Over 1.5 pool; search 2 to 5 leg combinations from search pool 24, highest joint hit probability inside the band wins; booked slip 3 to 5 legs; combined odds at least 3.00 and below 4.00; joint model probability at least 25 percent; fifth leg model probability at least 70 percent; agreement bonus 2 points; maximum price gap 25 points; no separate positive expected value gate; outside the band, below 3 booked legs, or joint below 25 percent means no slip and no code, never padded and never renamed short. Enhanced rank blends 65 percent market probability and 35 percent estimated chance; Both Teams To Score implied at least 50 percent soft boost; first half Over 0.5 implied at least 65 percent soft boost; model over market disagreement above 5 points demoted; band fit swap capped to top half of pool. League base rate is label and penalty rank only, never exclusion. Old target 2.50, ceiling 3.50, fifth leg 75 percent and book product 2.00 are retired.
+Scope (non-authoritative summary): Option A optimizer eligibility, cap, ceiling, floor, rank, label, demotion, reject, log and booking rules for 3 odds and 3.0 Odds Enhanced: Tier 1 Over 1.5 pool; search 2 to 5 leg combinations from search pool 24, highest joint hit probability inside the band wins; booked slip 3 to 5 legs; combined odds at least 3.00 and below 4.00; joint model probability at least 25 percent; fifth leg model probability at least 70 percent; agreement bonus 2 points; maximum price gap 25 points; no separate positive expected value gate; outside the band, below 3 booked legs, or joint below 25 percent means no slip and no code, never padded and never renamed short. Enhanced rank blends 65 percent market probability and 35 percent estimated chance; Both Teams To Score implied at least 50 percent soft boost; first half Over 0.5 implied at least 65 percent soft boost; model over market disagreement above 5 points demoted; band fit swap capped to top half of pool. League base rate is label and penalty rank only, never exclusion. Old target 2.50, ceiling 3.50, fifth leg 75 percent and book product 2.00 are retired.
 
 Artefact field (D31): slips.json three_odds and three_odds_enhanced legs, optimizer proof fields, rejected counts and booking code
 
