@@ -245,12 +245,13 @@ class BackfillPushRecord(unittest.TestCase):
         self.assertTrue(lp.clean_lb_ok("hundred_odds", rec))
         below = leg("sr:match:6", outcome="Over 2", lb_ev=-0.60,
                     p_push=0.10)
-        # Test-change-reason: Peter 24 Dec 2026 discard
-        # authorisation. Below the former clean floor is a
-        # penalty and a label, never an exclusion. The push
-        # record still proves which side of the floor it is on.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below the clean floor routes to
+        # Lottery only; the push record still proves which
+        # side of the floor it is on.
         record = bk.backfill_leg_record(below)
-        self.assertTrue(lp.clean_lb_ok("hundred_odds", record))
+        self.assertFalse(lp.clean_lb_ok("hundred_odds", record))
+        self.assertTrue(lp.clean_lb_ok("lottery_ticket", record))
         self.assertTrue(lp.below_clean_floor(record))
         self.assertGreater(lp.clean_floor_penalty_pts(record), 0)
 

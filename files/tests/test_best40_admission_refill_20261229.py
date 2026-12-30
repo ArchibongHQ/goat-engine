@@ -38,6 +38,7 @@ def goat_leg(i, p, implied):
             "outcome": "Over 1.5", "market_id": "m1",
             "booking_identity_fault": None, "odds": 1.5,
             "probability": p, "implied_prob": implied,
+            "lower_bound_ev": -0.05,
             "kickoff": "2026-12-29T18:00:00"}
 
 
@@ -47,6 +48,7 @@ def oracle_leg(i, p, implied, strength=0.9):
             "outcome": "Over 1.5", "market_id": "m1",
             "booking_identity_fault": None, "odds": 1.5,
             "probability": p, "implied_prob": implied,
+            "lower_bound_ev": -0.05,
             "kickoff": "2026-12-29T18:00:00",
             "data_tier": 0, "story_family": "goals",
             "story_strength": strength, "p_stats": p,

@@ -284,9 +284,13 @@ class TestSlipGateEnforce(unittest.TestCase):
                     conf=40.0, implied=30.0, lb_ev=-0.10)
         kept, removed, _r = slip_gate.enforce_post_backfill(
             "steady_2", [(wisla, sel(wisla, odds=1.69))], 1, CFG)
-        # Peter 24 Dec 2026: drifted leg kept, no drift removal.
-        self.assertEqual([l["eventId"] for l, _s in kept], ["wisla"])
-        self.assertNotIn("bind_drift", [r for _l, r in removed])
+        # Peter 29 Dec 2026: drift alone never removes, but the
+        # bound price reprices lb_ev below the clean floor, so
+        # the leg routes to Lottery only and leaves steady_2
+        # by the named floor reason, never bind_drift.
+        self.assertEqual(kept, [])
+        self.assertEqual([r for _l, r in removed],
+                         ["negative_lb_ev"])
 
     def test_gate_validate_flags_fence(self):
         ajax = leg("ajax", "Ajax", "Opponent", odds=65.00,

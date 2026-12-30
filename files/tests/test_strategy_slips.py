@@ -350,26 +350,18 @@ class TestGuardrails(unittest.TestCase):
             self.assertFalse(ids & thin_ids, name)
 
     def test_below_floor_labelled_in_clean(self):
-        # Test-change-reason: Peter 24 Dec 2026 discard
-        # authorisation. Below-floor legs may ship on clean
-        # slips, penalty ranked and labelled on the slip.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below-floor legs never ship on clean
+        # strategy slips; they route to Lottery only, labelled
+        # there with the ranking penalty.
         vs = board(20)
         for v in vs[:5]:
             v["lb_ev"] = -0.30
         built = build(vs)
-        bad = {v["eventId"] for v in vs[:5]}
-        carried = 0
         for name in STRATEGY_12:
             below = [l for l in built[name]["legs"]
                      if leg_parity.below_clean_floor(l)]
-            if below:
-                carried += len(below)
-                notes = " ".join(built[name].get("notes") or [])
-                self.assertIn("cautious value margin below", notes, name)
-                for leg in below:
-                    self.assertTrue(
-                        leg.get("below_clean_floor"), (name, leg))
-        self.assertGreater(carried, 0)
+            self.assertEqual(below, [], name)
 
     def test_ship_short_renamed_to_achieved(self):
         built = build(board(4))

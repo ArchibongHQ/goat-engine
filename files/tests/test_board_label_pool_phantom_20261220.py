@@ -65,18 +65,18 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
         self.assertEqual(bp.pick_label(ok, NOW), "Slip-eligible")
 
     def test_lb_below_clean_band_stays_watchlist(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. The below-floor
-        # pick is slip-eligible and penalty-ranked, and the
-        # card prints the literal words cautious value margin below with
-        # the ranking penalty, so the label reaches this
-        # surface too. It is no longer watchlist for the floor
-        # alone.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below minus 21.8 percent routes to
+        # Lottery only, so the pick is watchlist on the clean
+        # board surface, and the card still prints the literal
+        # words cautious value margin below with the ranking
+        # penalty, so the label reaches this surface too.
         v = verdict(market="Over 1.5 Goals", outcome="Over 1.5",
                     confidence=40.0, odds=2.0, lb_ev=-0.30,
                     evidence_audit_accepted_verdict="SUPPORTED")
-        self.assertTrue(bp.gate_pass(v, NOW))
-        self.assertEqual(bp.pick_label(v, NOW), "Slip-eligible")
+        self.assertFalse(bp.gate_pass(v, NOW))
+        self.assertEqual(bp.pick_label(v, NOW),
+                         "Analysis pick (watchlist)")
         card = bp.card_text(v, NOW)
         self.assertIn("cautious value margin below", card)
         self.assertIn("ranking penalty of 8.2 points", card)

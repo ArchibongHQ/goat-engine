@@ -159,28 +159,22 @@ class TestDs19SlipContract(unittest.TestCase):
 
 
     def test_enforce_gate_failed_leg_never_pads_clean_slip(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. The below-floor
-        # leg is retained on the clean slip, stamped
-        # below_clean_floor with its ranking penalty. Nothing
-        # is padded in from the pool and nothing is excluded
-        # for the floor alone.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below minus 21.8 percent routes to
+        # Lottery only, so the below-floor leg is excluded from
+        # the clean slip by name and the slip ships short,
+        # never padded from the pool.
         clean = pool(2)
         below_floor = leg(8, conf=90.0, lb_ev=-0.30)
         kept, exclusions = sc.enforce_slip_contract(
             "top_3_slip_score", clean + [below_floor], pool=clean, requested=3,
             booking_time=BOOKING)
-        assert len(kept) == 3
-        assert exclusions == []
-        shipped = {l["eventId"]: l for l in kept}
-        assert shipped[below_floor["eventId"]][
-            "below_clean_floor"] is True
-        assert shipped[below_floor["eventId"]][
-            "clean_floor_penalty_pts"] > 0
-        assert all(shipped[l["eventId"]]["below_clean_floor"]
-                   is False for l in clean)
-        assert all(shipped[l["eventId"]][
-            "clean_floor_penalty_pts"] == 0.0 for l in clean)
+        assert [l["eventId"] for l in kept] == [
+            l["eventId"] for l in clean]
+        assert len(exclusions) == 1
+        assert exclusions[0]["eventId"] == below_floor["eventId"]
+        assert exclusions[0]["reason"] == (
+            "gate_failed:below_clean_floor_lottery_only")
 
 
     def test_kickoff_must_be_more_than_thirty_minutes_after_booking(self):
@@ -267,27 +261,20 @@ class TestDs19SlipContract(unittest.TestCase):
 
 
     def test_short_slips_drop_rather_than_substitute_non_qualifying(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence, so the
-        # below-floor leg now ships in the Singles Basket
-        # stamped and labelled cautious value margin below. The thin-data
-        # fence was not discarded: that leg still drops and no
-        # non-qualifying leg is substituted in.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. The below-floor leg routes to Lottery
+        # only and never ships in the Singles Basket; the
+        # thin-data leg still drops and no non-qualifying leg
+        # is substituted in.
         thin_pool = pool(2) + [leg(9, conf=90.0, thin_data=True),
                                leg(10, conf=89.0, lb_ev=-0.40)]
         built = sc.build_short_slips(thin_pool, booking_time=BOOKING)
         assert len(built["single_pick"]["legs"]) == 1
-        assert len(built["singles_basket"]["singles"]) == 3
+        assert len(built["singles_basket"]["singles"]) == 2
         shipped = {s["legs"][0]["eventId"]: s
                    for s in built["singles_basket"]["singles"]}
         assert thin_pool[2]["eventId"] not in shipped
-        below = shipped[thin_pool[3]["eventId"]]
-        assert below["legs"][0]["below_clean_floor"] is True
-        assert below["legs"][0]["clean_floor_penalty_pts"] > 0
-        assert any("cautious value margin below" in note
-                   for note in below["notes"])
-        assert any("cautious value margin below" in note for note in
-                   built["singles_basket"]["notes"])
+        assert thin_pool[3]["eventId"] not in shipped
 
 
     # --------------------------------------------------------------- Q17
@@ -326,13 +313,11 @@ class TestDs19SlipContract(unittest.TestCase):
 
 
     def test_reprice_lottery_band_below_clean_floor_labelled(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. Below the floor
-        # but inside the Lottery sanity fence, the leg ships on
-        # Lottery under its label and on a clean category too,
-        # stamped below_clean_floor with its ranking penalty
-        # and labelled with the literal words cautious value margin below
-        # at the bound price on both surfaces.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below the floor but inside the Lottery
+        # sanity fence, the leg ships on Lottery under its
+        # label, stamped below_clean_floor with its ranking
+        # penalty, and a clean category drops it by name.
         lot = leg(0, conf=52.0, odds=1.80, lb_ev=-0.30,
                   story_exact_match=True)
         out = sc.reprice_slip("lottery_ticket", [lot],
@@ -347,12 +332,10 @@ class TestDs19SlipContract(unittest.TestCase):
         clean = sc.reprice_slip("single_pick", [copy.deepcopy(lot)],
                                 {lot["eventId"]: 1.80},
                                 booking_time=BOOKING)
-        assert len(clean["legs"]) == 1
-        assert clean["dropped"] == []
-        assert clean["legs"][0]["below_clean_floor"] is True
-        assert clean["legs"][0]["clean_floor_penalty_pts"] > 0
-        assert any("cautious value margin below" in note
-                   for note in clean["notes"])
+        assert clean["legs"] == []
+        assert len(clean["dropped"]) == 1
+        assert clean["dropped"][0]["reason"] == (
+            "below_clean_floor_lottery_only")
 
 
     def test_booking_manifest_hash_verifies_and_tamper_fails(self):

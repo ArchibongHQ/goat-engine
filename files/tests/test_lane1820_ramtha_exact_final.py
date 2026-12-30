@@ -67,6 +67,16 @@ def ramtha_row():
 
 class RamthaExactFinal(unittest.TestCase):
     def test_exact_completion_places_signed_final_as_itself(self):
+        # Test-change-reason: Peter 29 Dec 2026 clean floor.
+        # This final reprices below minus 21.8 percent and
+        # fails the Lottery fence on confidence and odds, so
+        # no lawful home exists. Completion must name the
+        # exact final uncovered with the floor reason, never
+        # erase it silently or force it onto a clean slip.
+        # The restamp itself still stands as itself.
+        leg = slip_builder._exact_final_leg(ramtha_row())
+        self.assertAlmostEqual(leg["confidence"], 17.4, places=1)
+        self.assertNotIn("raw_prob_unshrunk", leg)
         cfg = slip_builder.load_config(os.path.join(
             os.path.dirname(__file__), "..", "slips_config.json"))
         built = {c["name"]: {"legs": [], "notes": []}
@@ -74,14 +84,13 @@ class RamthaExactFinal(unittest.TestCase):
         record = slip_builder._complete_exact_final_coverage(
             built, [ramtha_row()], cfg,
             regen_time="2026-12-25T13:50:00+01:00")
-        self.assertEqual(record["exact_covered"], 1, record)
-        placed = [leg for info in built.values()
-                  for leg in info.get("legs") or []
-                  if leg.get("market") == "Multiscores"]
-        self.assertEqual(len(placed), 1)
-        self.assertAlmostEqual(placed[0]["confidence"], 17.4,
-                               places=1)
-        self.assertNotIn("raw_prob_unshrunk", placed[0])
+        self.assertEqual(record["exact_covered"], 0, record)
+        self.assertEqual(record["exact_uncovered_event_ids"],
+                         ["sr:match:76638436"])
+        reasons = record["exact_uncovered"][0]["reasons"]
+        self.assertIn(
+            "contract_fence:below_clean_floor_lottery_only",
+            reasons)
 
     def test_huge_final_probability_refuses_restamp(self):
         row = ramtha_row()
