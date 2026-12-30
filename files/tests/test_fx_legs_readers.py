@@ -35,7 +35,11 @@ ARRAY_ENTRY = {"category": "three_odds", "display_name": "3 odds",
 DATE = "2026-12-19"
 
 
+_SAVED = {}
+
+
 def _stub(name, **attrs):
+    _SAVED.setdefault(name, sys.modules.get(name))
     mod = types.ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
@@ -57,6 +61,7 @@ MAIN = _load("book_main_slips")
 _stub("market_register", is_gg_no=lambda *a, **k: False)
 _stub("reprice")
 _stub("lineup_feed")
+_SAVED.setdefault("slip_builder", sys.modules.get("slip_builder"))
 sys.modules["slip_builder"] = types.ModuleType("slip_builder")
 for _attr, _fn in {
         "achieved_display_name": lambda cat, total, cfg: (cat, False, None),
@@ -80,6 +85,13 @@ _stub("leg_parity",
       normalize_category=lambda cat: cat)
 _stub("slip_eligibility")
 BSA = _load("book_slips_api")
+# Restore real modules: stubs left in sys.modules poison later
+# test modules in the same suite worker.
+for _name, _saved in _SAVED.items():
+    if _saved is None:
+        sys.modules.pop(_name, None)
+    else:
+        sys.modules[_name] = _saved
 
 
 def _write(run, name, doc):
