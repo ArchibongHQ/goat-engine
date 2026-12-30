@@ -10,6 +10,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
+import { writeFeatureFlag } from '../../support/src/feature-flags.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-wave0-'));
 // Lane759 neighbour repair, same shape as lane742: the 3 odds
@@ -35,7 +36,14 @@ let clockMs = Date.parse('2026-12-23T10:00:00+01:00');
 before(async () => {
   // Lane759: pin the app clock to the fixture board date; the
   // date guard correctly refuses a stale coded reveal.
-  server = createApp({ env: {}, boardDir: dir,
+  // Telegram parity defaults dark; SEC-014 exercises the parity
+  // surface, so it turns the flag on the way admin would.
+  const flagPath = join(dir, 'flags.json');
+  writeFeatureFlag(flagPath, 'telegram-parity', { enabled: true,
+    owner: 'ops-owner', expiresAt: '2027-06-01T00:00:00.000Z',
+    cohort: 'all', rolloutPercent: 100 });
+  server = createApp({ env: { GOAT_FEATURE_FLAGS_PATH: flagPath },
+    boardDir: dir,
     now: () => new Date(clockMs) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
