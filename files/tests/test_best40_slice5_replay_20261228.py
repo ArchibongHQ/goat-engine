@@ -94,7 +94,12 @@ class Best40Replay(unittest.TestCase):
         self.assertEqual(cats["oracle_best_40"]["legs"], 0)
         self.assertEqual(
             cats["oracle_best_40"]["census"]["unrankable"], 42)
-        self.assertIn("short", cats["oracle_best_40"]["shortfall"])
+        # Empty wording, 30 Dec 2026: no eligible leg after
+        # the fences, with the unrankable count named.
+        self.assertIn("empty: no eligible leg",
+                      cats["oracle_best_40"]["shortfall"])
+        self.assertIn("unrankable=42",
+                      cats["oracle_best_40"]["shortfall"])
         self.assertEqual(cats["goat_best_40"]["legs"], 40)
         self.assertIsNone(cats["goat_best_40"]["shortfall"])
         self.assertEqual(cats["oracle_goat_best_40"]["legs"], 20)

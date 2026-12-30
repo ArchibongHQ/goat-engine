@@ -10371,6 +10371,44 @@ def _best40_rows_from_verdicts(verdicts):
         stamp = v.get("arbiter") or {}
         legs = stamp.get("engine_legs")
         if isinstance(legs, dict):
+            # Copy before any proof carry, 30 Dec 2026: the
+            # stamp record is never mutated. A verdict lower
+            # bound triple rides onto an engine leg only where
+            # the exact identity matches, market, specifier
+            # and outcome, so a different leg never borrows
+            # another leg number.
+            legs = {name: (dict(value)
+                           if isinstance(value, dict) else value)
+                    for name, value in legs.items()}
+            _verdict_id = (str(v.get("eventId")
+                               or v.get("event_id") or ""),
+                           v.get("market")
+                           or v.get("market_name"),
+                           v.get("specifier") or "",
+                           v.get("outcome")
+                           or v.get("selection_desc"))
+            for _name in ("goat", "oracle"):
+                _leg = legs.get(_name)
+                if not isinstance(_leg, dict):
+                    continue
+                _leg_id = (str(_leg.get("event_id") or ""),
+                           _leg.get("market"),
+                           _leg.get("specifier") or "",
+                           _leg.get("outcome"))
+                _lb = v.get("lb_ev")
+                if _lb is None:
+                    _lb = v.get("lower_bound_ev")
+                if _leg_id == _verdict_id and isinstance(
+                        _lb, (int, float)) and not isinstance(
+                        _lb, bool) and not isinstance(
+                        _leg.get("lower_bound_ev"),
+                        (int, float)):
+                    _leg["lower_bound_ev"] = float(_lb)
+                    _leg["lb_ev"] = float(_lb)
+                    for _key in ("lb_basis", "p_push",
+                                 "p_push_pct", "p_draw"):
+                        if v.get(_key) is not None:
+                            _leg[_key] = v[_key]
             engine_legs.append(legs)
             chosen = stamp.get("chosen_engine")
             if chosen in ("goat", "oracle") \
@@ -10390,8 +10428,11 @@ def _best40_rows_from_verdicts(verdicts):
     admit = None
     if _parity is not None:
         def admit(category, leg):
-            return _parity.slip_admission_ok(
-                category, _best40_generic_leg(leg, by_event))
+            probe = _best40_generic_leg(leg, by_event)
+            allowed = _parity.slip_admission_ok(category, probe)
+            reasons = [] if allowed else \
+                _parity.proof_admission_reasons(category, probe)
+            return allowed, reasons
     return _best40.build_best40(
         engine_legs, finals, admit=admit), by_event
 
@@ -10408,7 +10449,8 @@ def _best40_generic_leg(leg, by_event):
     """
     v = by_event.get(str(leg["event_id"])) or {}
     out = {
-        "eventId": leg["event_id"], "home": v.get("home"),
+        "eventId": leg["event_id"], "event_id": leg["event_id"],
+        "home": v.get("home"),
         "away": v.get("away"), "league": v.get("league"),
         "kickoff_wat": v.get("kickoff_wat") or leg.get("kickoff"),
         "verdict": "SELECTION", "market": leg["market"],
@@ -10420,6 +10462,13 @@ def _best40_generic_leg(leg, by_event):
         "confidence_calibrated": round(
             float(leg["probability"]) * 100.0, 4),
         "engine_origin": leg["engine"],
+        "engine": leg["engine"],
+        # Probability and source in their own names, 30 Dec
+        # 2026, beside the percent confidence spellings, so
+        # admission, booking and report consumers never read
+        # a missing proof field off a leg that held it.
+        "probability": float(leg["probability"]),
+        "source": leg.get("source") or leg["engine"],
         "sourced_from": "best40:%s" % leg["engine"],
         "early_pass_done": False,
     }

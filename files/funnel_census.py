@@ -72,6 +72,12 @@ DEFECT_EMPTY_MARKERS = (
     "stale odds", "odds stale", "odds age missing",
     "missing odds age", "needs odds refresh",
     "needs_odds_refresh", "no reprice",
+    # Best 40, 30 Dec 2026: a pool that never arrived and a
+    # pool emptied by missing proof are defects, never lawful
+    # empties, however the category note reads.
+    "no engine legs supplied", "pool absent",
+    "lb_proof_missing", "implied_proof_missing",
+    "proof_missing",
 )
 
 # Card fields rules consume. Present means a real value, not a
