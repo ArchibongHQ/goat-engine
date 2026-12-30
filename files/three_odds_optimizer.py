@@ -725,7 +725,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                   new_objective, new_c_hat, new_p_model,
                   new_have_pm, new_agreement, new_priority,
                   new_score)
-            # rule-map: none-not-a-rule effect=rank reviewer=registry-option-a reason=search backtrack bookkeeping only
+            # rule-map: D31 effect=rank
             used_events.remove(eid)
             chosen_legs.pop()
 
