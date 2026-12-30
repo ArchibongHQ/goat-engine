@@ -335,6 +335,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     kickoffWat: v.kickoff_wat || null,
     decision: v.verdict === 'SELECTION' ? 'selection' : 'no_bet',
     pick: v.verdict === 'SELECTION' ? clean([v.market, v.outcome].filter(Boolean).join(' ') || null) : null,
+    market: v.verdict === 'SELECTION' ? clean(v.market || null) : null,
+    selection: v.verdict === 'SELECTION' ? clean(v.outcome || null) : null,
     odds: num(v.odds), confidencePct: num(v.c_hat),
     marketShrunkPct: num(v.confidence_market_shrunk_pct),
     lbEv: num(v.lb_ev), thinData: Boolean(v.thin_data),
