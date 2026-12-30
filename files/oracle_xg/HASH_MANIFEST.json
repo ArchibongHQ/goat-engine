@@ -21,6 +21,7 @@
  "lib/team_names.py": "341f484285e708595f9d5346740a10bd9c0291fb1c27f1056cfe64df97921cc7",
  "scrape_fixtures.py": "7eb5c1b5d9634f0a167edc76a53ce0c2d636da0093eebb691c2646b7d5dc1a86",
  "scrape_google_ai.py": "45cdb91c4986cbab115b17817a4526ac98b15e94bfd16de6ceac934098ec3ec7",
+ "stats_sidecar_features.py": "457f504ef66c996b8f55bc4fe69dc77ee2917ac039b18078b2f3cecc534e6c15",
  "swarm_dispatch.py": "dae558970a7fb71ce481b847a4a78e80caca4fc9830de611cd77e598b98e27cb",
  "xg_extract.py": "66e15c63c57ab69aba56e80a5f197727806e798ad06ddc618cb81622a2cb96e8",
  "xg_funnel.py": "bfbe9b26ba06843d88cf992c5fb34d5a904d5e5916f2e87a39e8b569d103bfa7",
