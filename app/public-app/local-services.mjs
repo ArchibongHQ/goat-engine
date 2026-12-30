@@ -615,7 +615,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
   // MFA state from a verified Clerk exchange, strict shape only:
   // verified exactly true with a finite age at least 0, anything
   // else reads false with a null age. Recorded on the session row
-  // so a later admin step-up check has evidence to read. No route
+  // so a later second factor check has evidence to read. No route
   // reads it yet, so behaviour is unchanged.
   const mfaRecord = (meta) => meta?.mfaVerified === true
     && Number.isFinite(meta.mfaAgeMin) && meta.mfaAgeMin >= 0
