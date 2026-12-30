@@ -651,7 +651,11 @@ const RENDER = {
     const userTable = (rows) => table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], rows.map((u) => [
       esc(u.id) + (u.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(u.email || 'not recorded'), esc(u.tier || 'none'), esc(u.accountState || u.status || 'active'),
       esc(u.betaCohort || 'none'), u.foundingBadge === true ? badge('founding', 'ok') : esc(u.foundingBadge || 'no'), sourceLabel(u),
-      u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '" data-suspended="' + String((u.accountState || u.status) === 'suspended') + '">' + ((u.accountState || u.status) === 'suspended' ? 'Restore access' : 'Suspend') + '</button>',
+      // Suspend confirms before posting (it locks the user out); Restore
+      // access stays immediate so recovery is never slowed down. Only the
+      // Suspend direction carries data-confirm, which the click handler
+      // below honours after the reason check.
+      u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '" data-suspended="' + String((u.accountState || u.status) === 'suspended') + '"' + ((u.accountState || u.status) === 'suspended' ? '' : ' data-confirm="Suspend user ' + esc(u.id) + '"') + '>' + ((u.accountState || u.status) === 'suspended' ? 'Restore access' : 'Suspend') + '</button>',
     ]));
     return '<p class="sub">' + esc(d.note || '') + (d.asOfWAT ? ' As of ' + esc(d.asOfWAT) + '.' : '') + '</p>' +
       table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
@@ -947,9 +951,9 @@ document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.disabled) return;
   // Danger buttons and any button carrying data-confirm (kill-switch
-  // Release is the one non-danger case) confirm before posting. The
-  // reason check runs first, so nobody confirms an action that the
-  // missing reason would then refuse.
+  // Release and user Suspend are the non-danger cases) confirm before
+  // posting. The reason check runs first, so nobody confirms an action
+  // that the missing reason would then refuse.
   if (b.classList.contains('danger') || b.dataset.confirm) {
     if (!needReason()) return;
     if (!window.confirm((b.dataset.confirm || b.textContent.trim()) + '. Continue?')) {

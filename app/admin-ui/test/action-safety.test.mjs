@@ -345,6 +345,8 @@ test('suspend then restore on one user row both work from the screen', async () 
     ui.click(suspendBtn);
     await ui.waitIdle();
 
+    assert.equal(ui.confirmCalls.length, 1, 'suspend must ask for confirmation');
+    assert.match(ui.confirmCalls[0], /Suspend user u_alpha/, 'confirm step names the user being suspended');
     assert.equal(ui.posts.length, 1);
     assert.equal(ui.posts[0].path, '/api/users/u_alpha/suspend');
     assert.equal(ui.posts[0].body.suspended, true);
@@ -356,6 +358,7 @@ test('suspend then restore on one user row both work from the screen', async () 
     ui.click(restoreBtn);
     await ui.waitIdle();
 
+    assert.equal(ui.confirmCalls.length, 1, 'restore must not ask for confirmation');
     assert.equal(ui.posts.length, 2);
     assert.equal(ui.posts[1].path, '/api/users/u_alpha/suspend');
     assert.equal(ui.posts[1].body.suspended, false);
@@ -364,6 +367,33 @@ test('suspend then restore on one user row both work from the screen', async () 
 
     const audits = await world.audit('user.suspend_toggle', 'u_alpha');
     assert.equal(audits.length, 2, 'suspend and restore each audit once');
+  } finally {
+    await world.close();
+  }
+});
+
+test('cancelling the suspend confirmation sends nothing and leaves the user active', async () => {
+  const world = await startWorld({
+    users: [{ id: 'u_alpha', tier: 'jjc', status: 'active' }],
+  });
+  try {
+    const ui = makeUi(world);
+    ui.setReason('rehearsal');
+    ui.confirmResult = false;
+    await ui.loadScreen('users');
+
+    const suspendBtn = ui.findButton('users', (b) => b.dataset.userSuspend === 'u_alpha');
+    assert.equal(suspendBtn.textContent, 'Suspend');
+    ui.click(suspendBtn);
+    await ui.waitIdle();
+
+    assert.equal(ui.confirmCalls.length, 1, 'suspend must ask for confirmation');
+    assert.match(ui.confirmCalls[0], /Suspend user u_alpha/, 'confirm step names the user being suspended');
+    assert.equal(ui.posts.length, 0, 'cancel sends no post');
+    const users = await world.call('/api/users', { token: world.token });
+    assert.equal(users.body.users.find((u) => u.id === 'u_alpha').status, 'active');
+    const audits = await world.audit('user.suspend_toggle', 'u_alpha');
+    assert.equal(audits.length, 0, 'cancel writes no audit row');
   } finally {
     await world.close();
   }
