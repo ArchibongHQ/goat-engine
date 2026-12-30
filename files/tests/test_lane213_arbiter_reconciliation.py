@@ -1640,11 +1640,14 @@ class TestExactFinalCompletionCommit3(unittest.TestCase):
         self.assertEqual(record["actions"][0]["category"], "steady_5")
         self.assertIn(slip_builder._leg_identity(a),
                       self.identities(built, "steady_5"))
-        full_legs = [exact_row("sr:match:u%d" % i, odds=1.3,
-                               arbiter_final=False)
+        # A full slip of sole exact coverage has no lawful
+        # swap candidate: one signed final is never erased to
+        # place another, so the leg cap refusal stands named.
+        full_rows = [exact_row("sr:match:u%d" % i, odds=1.3)
                      for i in range(8)]
-        built_full = {"steady_5": built_info(full_legs)}
-        record_full = self.complete(built_full, [a])
+        built_full = {"steady_5": built_info(
+            [dict(row) for row in full_rows])}
+        record_full = self.complete(built_full, [a] + full_rows)
         self.assertNotIn(slip_builder._leg_identity(a),
                          self.identities(built_full, "steady_5"))
         self.assertEqual(record_full["exact_uncovered_event_ids"],
@@ -1687,7 +1690,11 @@ class TestExactFinalCompletionCommit3(unittest.TestCase):
         self.assertEqual(record["exact_uncovered"], [])
 
     def test_exact_completion_no_lawful_home_records_every_refusal(self):
-        a = exact_row("sr:match:a", evidence_audit_stale=True)
+        # A banned direction refuses every home by name. Audit
+        # staleness no longer does: it labels the exact final
+        # and the final reaches a lawful slip (30 Dec 2026).
+        a = exact_row("sr:match:a", market="Over/Under",
+                      specifier="total=2.5", outcome="Under 2.5")
         built = {
             "goal_rush": built_info([synthetic_leg(a)]),
             "lottery_ticket": built_info([]),
@@ -1703,14 +1710,14 @@ class TestExactFinalCompletionCommit3(unittest.TestCase):
         self.assertEqual(fault["fault"], "exact_final_uncovered")
         self.assertEqual(fault["event_id"], "sr:match:a")
         self.assertEqual(fault["exact_identity"]["market"],
-                         "Double Chance")
+                         "Over/Under")
         self.assertEqual(set(fault["category_refusals"]),
                          {"goal_rush", "lottery_ticket", "steady_5"})
         self.assertTrue(any("category_shape" in r for r in
                             fault["category_refusals"]["goal_rush"]))
-        self.assertTrue(any("stale_audit" in r for r in
+        self.assertTrue(any("banned_direction" in r for r in
                             fault["category_refusals"]["steady_5"]))
-        self.assertTrue(any("stale_audit" in r for r in
+        self.assertTrue(any("banned_direction" in r for r in
                             fault["category_refusals"]["lottery_ticket"]))
 
     def test_exact_coverage_survives_contract_dedup_and_fence_or_faults(self):
@@ -1817,12 +1824,12 @@ class TestExactFinalCompletionCommit3(unittest.TestCase):
         self.assertNotIn("sr:match:73774694",
                          [leg["eventId"]
                           for leg in built_stale["lottery_ticket"]["legs"]])
-        self.assertEqual(stale_record["exact_uncovered_event_ids"],
-                         ["sr:match:73774694"])
-        refusals = stale_record["exact_uncovered"][0][
-            "category_refusals"]
-        self.assertTrue(any("stale_audit" in r
-                            for r in refusals["steady_5"]), refusals)
+        # Audit staleness labels the exact final and never
+        # erases it (30 Dec 2026): the stale Baish final
+        # reaches the lawful non-Lottery home as itself.
+        self.assertEqual(stale_record["exact_uncovered"], [])
+        self.assertIn(slip_builder._leg_identity(stale),
+                      self.identities(built_stale, "steady_5"))
 
 
 if __name__ == "__main__":

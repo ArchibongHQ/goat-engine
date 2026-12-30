@@ -9691,6 +9691,14 @@ def _exact_shape_refusals(name, cat, current, proposed, action, cfg):
     cap = build.get("cap") or build.get("n") \
         or (cat or {}).get("max_legs") or 50
     max_legs = (cat or {}).get("max_legs") or 50
+    if name == LOTTERY_CATEGORY:
+        # Forty is the Lottery fill target, never its leg cap:
+        # the category maximum is fifty legs (slips config
+        # max_legs and the gate config category maximum).
+        # Reading the fill target as a cap stranded signed
+        # finals past forty with leg_cap although a lawful
+        # Lottery home stood open (30 Dec 2026).
+        cap = max_legs
     limit = min(int(cap), int(max_legs), 50)
     if len(proposed) > limit:
         add("leg_cap")
@@ -9864,21 +9872,40 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
     duplicate removal, and the blocking fence, because the old
     fixture completion ran after those passes and read a synthetic
     same-fixture leg as covered while eleven exact signed finals
-    were missing as themselves. Search order is deterministic:
-    same-fixture synthetic replacement first, then add where target
-    and cap headroom allow, then swap the lowest-ranked non-exact
-    leg whose fixture exact final is already covered elsewhere.
-    Sole exact coverage is never swapped out. No slip is padded,
-    no category definition is forced, and a signed final is never
-    watchlisted, split, renamed, or erased. Baish at odds 1.09
-    refuses Lottery on its band and searches lawful non-Lottery
-    homes; stale audit refuses every home until commit 5 refresh
-    or a recorded ruling, never a silent waiver.
+    were missing as themselves. It runs again after those fences
+    and fixture coverage (30 Dec 2026: twenty-four exact finals
+    stood uncovered after the fences removed legs, and the
+    refresh only named the fault), re-adding an exact leg
+    lawfully wherever headroom or a swap opened. Search order is
+    deterministic: same-fixture synthetic replacement first, then
+    add where target and cap headroom allow, then swap the
+    lowest-ranked leg that is not sole exact coverage, whether
+    unsigned, synthetic, or an exact leg already covered
+    elsewhere. Sole exact coverage is never
+    swapped out, and passes repeat until no final moves, so a
+    synthetic leg swapped out for one final never strands its
+    own final. No slip is padded, no category definition is
+    forced, and a signed final is never watchlisted, split,
+    renamed, or erased. Baish at odds 1.09 refuses Lottery on
+    its band and searches lawful non-Lottery homes. Audit
+    staleness labels the exact final and never refuses a home.
+    A final below the clean floor goes Lottery only, labelled,
+    past the forty fill target up to the fifty leg maximum,
+    and never sits on a clean slip.
     """
     finals = _signed_final_rows(verdicts)
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     order = _exact_category_order(built, cfg)
-    actions = []
+    # A post-fence re-run keeps the earlier placement record:
+    # the sequence placed, removed by a fence, re-added is the
+    # truthful audit trail, never overwritten to look direct.
+    _previous = next(
+        (info.get("exact_final_coverage")
+         for info in (built or {}).values()
+         if isinstance(info, dict)
+         and isinstance(info.get("exact_final_coverage"), dict)),
+        None) or {}
+    actions = list(_previous.get("actions") or [])
     refusals_by_event = {}
     leg_refusal_cache = {}
     checks = ["category_identity", "family", "band", "leg_cap",
@@ -9924,6 +9951,31 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
         info["display_name"] = disp
         info["renamed"] = renamed
         info["empty_reason"] = None
+        if _contract is not None and name != "singles_basket":
+            # A post-fence placement lands after the contract
+            # pass stamped metrics, so restamp them here: the
+            # shipped slip never quotes the pre-placement
+            # composition.
+            _metrics = _contract.slip_metrics(proposed)
+            info["slip_metrics"] = _metrics
+            info["label_class"] = _contract.label_class(
+                name, proposed, cfg)
+            _rates = dict(info.get("joint_rates") or {})
+            _rates.update({
+                "joint_hit_probability":
+                    _metrics["joint_hit_probability"],
+                "one_in_n": _metrics["one_in_n"],
+                "implied_probability":
+                    _metrics["implied_probability"],
+                "ev": _metrics["ev"],
+                "label_class": info["label_class"]})
+            info["joint_rates"] = _rates
+            _line = _contract.metrics_line(
+                name, proposed, _metrics, cfg)
+            info["metrics_line"] = _line
+            _notes = info.setdefault("notes", [])
+            if _line not in _notes:
+                _notes.append(_line)
         info.setdefault("notes", []).append(
             "exact-final completion: signed final %s placed as "
             "itself in %s by %s, never synthetic fixture coverage"
@@ -9942,113 +9994,149 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                 if rows},
         })
 
-    for verdict in finals:
-        event_id = str(verdict.get("eventId") or "")
-        _fixture, exact_covered, _cats = _exact_coverage_state(
-            built, finals)
-        if event_id in exact_covered:
-            continue
-        refusals = {name: [] for name in order}
-        placed = False
-
-        def merge_refusals(name, rows):
-            for reason in rows:
-                if reason not in refusals[name]:
-                    refusals[name].append(reason)
-
-        # Phase 1: replace a same-fixture synthetic leg.
-        for name in order:
-            if placed:
-                break
-            legs = list((built[name] or {}).get("legs") or [])
-            for index, leg in enumerate(legs):
-                if str(leg.get("eventId") or "") != event_id:
-                    continue
-                if _is_exact_signed_leg(leg, verdict):
-                    continue
-                exact_leg = _exact_final_leg(verdict)
-                proposed = legs[:index] + [exact_leg] \
-                    + legs[index + 1:]
-                rows = proposal_refusals(
-                    name, legs, proposed, "replace_same_fixture",
-                    exact_leg, verdict)
-                if rows:
-                    merge_refusals(name, rows)
-                    continue
-                place(name, proposed, "replace_same_fixture",
-                      verdict, leg, refusals)
-                placed = True
-                break
-        # Phase 2: add only where target and cap headroom allow.
-        if not placed:
-            for name in order:
-                legs = list((built[name] or {}).get("legs") or [])
-                if any(str(leg.get("eventId") or "") == event_id
-                       for leg in legs):
-                    merge_refusals(
-                        name, ["category_shape:duplicate_fixture"])
-                    continue
-                exact_leg = _exact_final_leg(verdict)
-                proposed = legs + [exact_leg]
-                rows = proposal_refusals(
-                    name, legs, proposed, "add_headroom",
-                    exact_leg, verdict)
-                if rows:
-                    merge_refusals(name, rows)
-                    continue
-                place(name, proposed, "add_headroom", verdict,
-                      None, refusals)
-                placed = True
-                break
-        # Phase 3: swap the lowest-ranked non-exact leg whose
-        # fixture exact final is already covered elsewhere.
-        if not placed:
-            _fixture, exact_now, _cats = _exact_coverage_state(
+    # Passes repeat until no final moves: swapping a
+    # synthetic leg out for one final can open the lawful
+    # home its own final needed, and that final retries in
+    # the same completion run instead of standing uncovered.
+    while True:
+        _actions_before = len(actions)
+        refusals_by_event = {}
+        for verdict in finals:
+            event_id = str(verdict.get("eventId") or "")
+            _fixture, exact_covered, _cats = _exact_coverage_state(
                 built, finals)
-            by_id = {str(v.get("eventId") or ""): v
-                     for v in finals}
+            if event_id in exact_covered:
+                continue
+            refusals = {name: [] for name in order}
+            placed = False
+
+            def merge_refusals(name, rows):
+                for reason in rows:
+                    if reason not in refusals[name]:
+                        refusals[name].append(reason)
+
+            # Phase 1: replace a same-fixture synthetic leg.
             for name in order:
                 if placed:
                     break
                 legs = list((built[name] or {}).get("legs") or [])
-                candidates = []
                 for index, leg in enumerate(legs):
-                    leg_event = str(leg.get("eventId") or "")
-                    if leg_event == event_id \
-                            or leg_event not in exact_now:
+                    if str(leg.get("eventId") or "") != event_id:
                         continue
-                    own = by_id.get(leg_event)
-                    if own is not None and _is_exact_signed_leg(
-                            leg, own):
+                    if _is_exact_signed_leg(leg, verdict):
                         continue
-                    candidates.append((index, leg))
-                candidates.sort(
-                    key=lambda item: cplus_rank_key(item[1], name),
-                    reverse=True)
-                if not candidates:
-                    merge_refusals(
-                        name, ["leg_cap:no_lawful_swap_candidate"])
-                    continue
-                for index, leg in candidates:
                     exact_leg = _exact_final_leg(verdict)
                     proposed = legs[:index] + [exact_leg] \
                         + legs[index + 1:]
                     rows = proposal_refusals(
-                        name, legs, proposed, "swap_non_exact",
+                        name, legs, proposed, "replace_same_fixture",
                         exact_leg, verdict)
                     if rows:
                         merge_refusals(name, rows)
                         continue
-                    place(name, proposed, "swap_non_exact",
+                    place(name, proposed, "replace_same_fixture",
                           verdict, leg, refusals)
                     placed = True
                     break
-        if not placed:
-            for name in order:
-                if not refusals[name]:
-                    refusals[name] = [
-                        "category_shape:no_lawful_home"]
-            refusals_by_event[event_id] = refusals
+            # Phase 2: add only where target and cap headroom allow.
+            if not placed:
+                for name in order:
+                    legs = list((built[name] or {}).get("legs") or [])
+                    if any(str(leg.get("eventId") or "") == event_id
+                           for leg in legs):
+                        merge_refusals(
+                            name, ["category_shape:duplicate_fixture"])
+                        continue
+                    exact_leg = _exact_final_leg(verdict)
+                    proposed = legs + [exact_leg]
+                    rows = proposal_refusals(
+                        name, legs, proposed, "add_headroom",
+                        exact_leg, verdict)
+                    if rows:
+                        merge_refusals(name, rows)
+                        continue
+                    place(name, proposed, "add_headroom", verdict,
+                          None, refusals)
+                    placed = True
+                    break
+            # Phase 3: swap the lowest-ranked leg that is not
+            # sole exact coverage: an unsigned leg, a synthetic
+            # leg (its exact final covered elsewhere before one
+            # still uncovered, which the retry pass then
+            # re-homes), or an exact leg already covered in
+            # another category. Sole exact
+            # coverage is never swapped out, so one signed
+            # final is never erased to place another. Reading
+            # only synthetic-covered-elsewhere legs as swap
+            # candidates stranded finals behind full slips of
+            # unsigned legs with leg_cap (30 Dec 2026).
+            if not placed:
+                _fixture, exact_now, exact_cats = \
+                    _exact_coverage_state(built, finals)
+                by_id = {str(v.get("eventId") or ""): v
+                         for v in finals}
+                for name in order:
+                    if placed:
+                        break
+                    legs = list((built[name] or {}).get("legs") or [])
+                    candidates = []
+                    for index, leg in enumerate(legs):
+                        leg_event = str(leg.get("eventId") or "")
+                        if leg_event == event_id:
+                            continue
+                        own = by_id.get(leg_event)
+                        if own is None:
+                            swap_class = 0
+                        elif _is_exact_signed_leg(leg, own):
+                            if not any(
+                                    cat != name for cat in
+                                    exact_cats.get(leg_event)
+                                    or []):
+                                continue
+                            swap_class = 3
+                        elif leg_event in exact_now:
+                            swap_class = 1
+                        else:
+                            swap_class = 2
+                        candidates.append(
+                            (swap_class, index, leg))
+                    # Lowest ranked lawful candidate goes
+                    # first; swap class only breaks rank ties,
+                    # so a high-ranked unsigned leg never leaves
+                    # ahead of a low-ranked synthetic leg.
+                    candidates.sort(key=lambda item: item[0])
+                    candidates.sort(
+                        key=lambda item: cplus_rank_key(
+                            item[2], name),
+                        reverse=True)
+                    candidates = [(index, leg) for _class, index,
+                                  leg in candidates]
+                    if not candidates:
+                        merge_refusals(
+                            name, ["leg_cap:no_lawful_swap_candidate"])
+                        continue
+                    for index, leg in candidates:
+                        exact_leg = _exact_final_leg(verdict)
+                        proposed = legs[:index] + [exact_leg] \
+                            + legs[index + 1:]
+                        rows = proposal_refusals(
+                            name, legs, proposed, "swap_non_exact",
+                            exact_leg, verdict)
+                        if rows:
+                            merge_refusals(name, rows)
+                            continue
+                        place(name, proposed, "swap_non_exact",
+                              verdict, leg, refusals)
+                        placed = True
+                        break
+            if not placed:
+                for name in order:
+                    if not refusals[name]:
+                        refusals[name] = [
+                            "category_shape:no_lawful_home"]
+                refusals_by_event[event_id] = refusals
+        if len(actions) == _actions_before:
+            break
     # Stamp exact identity on every exact-covered leg so the leg
     # projection and the document record cannot disagree silently.
     by_id = {str(v.get("eventId") or ""): v for v in finals}
@@ -10124,6 +10212,55 @@ def _refresh_exact_final_coverage(built, verdicts, cfg=None):
     record = _exact_coverage_record(
         built, finals, actions, refusals_by_event)
     return _stamp_exact_coverage_record(built, record)
+
+
+def _complete_exact_final_coverage_after_fences(
+        built, verdicts, cfg, regen_time=None):
+    """Exact completion after every fence that removes legs.
+
+    Slip contract, duplicate removal, the blocking fence and
+    fixture coverage all run after the first completion and
+    can remove an exact leg or open headroom the first run
+    never saw. Refreshing the record alone left the fault
+    standing named with no lawful home attempted (30 Dec
+    2026, twenty-four exact finals uncovered). This re-run
+    places each uncovered signed final as itself under the
+    same category shape, leg cap, parity, contract and
+    release checks, so a synthetic same-fixture leg never
+    cures exact absence and no fence is lowered. A final
+    with no lawful home keeps its named refusals.
+    """
+    record = _complete_exact_final_coverage(
+        built, verdicts, cfg, regen_time=regen_time)
+    # Fixture coverage ran before this placement, so its
+    # uncovered list can name a fixture the exact leg now
+    # covers. Sync the record to the shipped legs.
+    lottery = (built or {}).get(LOTTERY_CATEGORY) or {}
+    fixture_record = lottery.get("fixture_coverage")
+    if isinstance(fixture_record, dict) \
+            and isinstance(fixture_record.get("uncovered"), list):
+        covered_ids = {
+            str(leg.get("eventId") or leg.get("event_id") or "")
+            for _name, leg in _built_leg_rows(built)}
+        uncovered = [
+            row for row in fixture_record["uncovered"]
+            if str((row or {}).get("eventId") or "")
+            not in covered_ids]
+        if len(uncovered) != len(fixture_record["uncovered"]):
+            fixture_record["uncovered"] = uncovered
+            selected = fixture_record.get("selected")
+            if isinstance(selected, int):
+                fixture_record["covered"] = \
+                    selected - len(uncovered)
+            reason_counts = {}
+            for row in uncovered:
+                reason = (row or {}).get("reason")
+                reason_counts[reason] = \
+                    reason_counts.get(reason, 0) + 1
+            fixture_record["uncovered_reasons"] = reason_counts
+            fixture_record["lottery_legs"] = len(
+                lottery.get("legs") or [])
+    return record
 
 
 def _complete_fixture_coverage(built, verdicts, eligible,
@@ -11408,6 +11545,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                                ineligible, cfg,
                                regen_time=regen_time)
     _refresh_exact_final_coverage(out, verdicts, cfg)
+    # Exact completion after the fences (30 Dec 2026): contract,
+    # duplicate removal, the blocking fence and fixture
+    # coverage removed legs after the first completion and
+    # twenty-four signed finals stood uncovered with only the
+    # fault named. Re-run completion now, under every fence,
+    # so each exact final reaches a lawful slip claim or keeps
+    # its named refusals. The label, empty-reason and honesty
+    # passes below judge the final composition.
+    _complete_exact_final_coverage_after_fences(
+        out, verdicts, cfg, regen_time=regen_time)
     ensure_unique_display_names(out)
     restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
@@ -11490,6 +11637,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition so alias marks survive to the verifier
     # and booker: one kept code, aliases named.
     apply_exact_duplicate_dedup(out)
+    # The coverage record judges the shipped composition, not
+    # the pre-dedup one: an exact leg emptied as an alias
+    # still claims through the kept identical slip, and any
+    # other loss stands named.
+    _refresh_exact_final_coverage(out, verdicts, cfg)
     _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
