@@ -43,6 +43,9 @@ import unittest.mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.join(STAGE, "tests"))
+
+from ci_skip import has_path, load_json_file  # noqa: E402
 
 import slip_builder  # noqa: E402
 
@@ -380,20 +383,22 @@ class TestConfigAndCoverage(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.path.exists(os.path.join(RUN_10DEC, "verdicts.json"))
-    and os.path.exists(os.path.join(RUN_10DEC, "story_verdicts.json")),
+    has_path(os.path.join(RUN_10DEC, "verdicts.json"))
+    and has_path(os.path.join(RUN_10DEC, "story_verdicts.json")),
     "10 Dec run folder not present")
 class TestRealData10Dec(unittest.TestCase):
     def test_hundred_and_thousand_ordered_by_conviction(self):
-        import json
-        with open(os.path.join(RUN_10DEC, "verdicts.json"),
-                  encoding="utf-8") as f:
-            verdicts = json.load(f)["verdicts"]
+        # Archived 10 Dec JSON survives only as .json.gz siblings;
+        # load_json_file resolves them and the loaded story doc is
+        # passed instead of a plain path the builder would open.
+        verdicts = load_json_file(
+            os.path.join(RUN_10DEC, "verdicts.json"))["verdicts"]
+        story_doc = load_json_file(
+            os.path.join(RUN_10DEC, "story_verdicts.json"))
         cfg = slip_builder.load_config(CONFIG)
         built = slip_builder.build_slips(
             verdicts, cfg=cfg,
-            story_verdicts=os.path.join(RUN_10DEC,
-                                        "story_verdicts.json"))
+            story_verdicts=story_doc)
         for name in ("hundred_odds", "thousand_odds"):
             legs = built[name]["legs"]
             self.assertTrue(legs, "%s built no legs on real data" % name)
@@ -414,7 +419,7 @@ class TestRealData10Dec(unittest.TestCase):
             _vs = [slip_builder.haircut_copy(v) for v in verdicts]
             slip_builder.attach_story_conviction(
                 [v for v in _vs if v.get("verdict") == "SELECTION"],
-                os.path.join(RUN_10DEC, "story_verdicts.json"))
+                story_doc)
             eligible, _ = slip_builder.eligible_legs(_vs, cfg)  # F-333
             n_with = sum(
                 1 for v in eligible
@@ -439,30 +444,25 @@ class TestRealData10Dec(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.path.exists(os.path.join(RUN_10DEC, "verdicts.json"))
-    and os.path.exists(os.path.join(RUN_10DEC, "story_verdicts.json")),
+    has_path(os.path.join(RUN_10DEC, "verdicts.json"))
+    and has_path(os.path.join(RUN_10DEC, "story_verdicts.json")),
     "10 Dec run folder not present")
 class TestDriverWiring(unittest.TestCase):
     """The two callers pass the same story verdicts, so the report
     and the booker build the same odds slips leg-for-leg."""
 
     def _load(self):
-        import json
-        with open(os.path.join(RUN_10DEC, "verdicts.json"),
-                  encoding="utf-8") as f:
-            vdata = json.load(f)
-        with open(os.path.join(RUN_10DEC, "story_verdicts.json"),
-                  encoding="utf-8") as f:
-            sv_doc = json.load(f)
+        vdata = load_json_file(os.path.join(RUN_10DEC, "verdicts.json"))
+        sv_doc = load_json_file(
+            os.path.join(RUN_10DEC, "story_verdicts.json"))
         return vdata["verdicts"], vdata, sv_doc
 
     def test_report_driver_carries_conviction_into_display_legs(self):
         import build_report
-        verdicts, vdata, _ = self._load()
+        verdicts, vdata, sv_doc = self._load()
         slips = build_report.build_slips(
             verdicts, vdata,
-            story_verdicts=os.path.join(RUN_10DEC,
-                                        "story_verdicts.json"))
+            story_verdicts=sv_doc)
         by = {s["name"]: s for s in slips}
         for name in ("100 odds", "1000 odds"):
             legs = by[name]["legs"]
@@ -494,8 +494,7 @@ class TestDriverWiring(unittest.TestCase):
         cfg = slip_builder.load_config(CONFIG)
         slips = build_report.build_slips(
             verdicts, vdata,
-            story_verdicts=os.path.join(RUN_10DEC,
-                                        "story_verdicts.json"))
+            story_verdicts=sv_doc)
         by = {s["name"]: s for s in slips}
         cats, _, _ = book_main_slips.categories(
             verdicts, vdata, cfg, story_verdicts=sv_doc)

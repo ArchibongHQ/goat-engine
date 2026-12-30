@@ -12,6 +12,9 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "tests"))
+
+from ci_skip import has_path, load_json_file  # noqa: E402
 # No os.chdir(HERE): importing this module must not move the
 # whole suite process into files/ (20 Dec 2026 suite
 # investigation). Config reads resolve beside their script,
@@ -133,13 +136,13 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
             evidence = [pre,
                         os.path.join(base, "early_verdicts.json"),
                         os.path.join(base, "early_slips.json")]
-            if not all(os.path.exists(p) for p in evidence):
+            if not all(has_path(p) for p in evidence):  # .json.gz counts
                 self.skipTest(f"evidence absent under {base}")
-            doc = json.load(open(pre))
-            vd = json.load(open(os.path.join(base, "early_verdicts.json")))
+            doc = load_json_file(pre)
+            vd = load_json_file(os.path.join(base, "early_verdicts.json"))
             vs = vd["verdicts"] if isinstance(vd, dict) else vd
             by = {v["eventId"]: v for v in vs}
-            watcher = json.load(open(os.path.join(base, "early_slips.json")))
+            watcher = load_json_file(os.path.join(base, "early_slips.json"))
             for slip, wslip in zip(doc["slips"], watcher["slips"]):
                 legs = slip["legs"]
                 if not legs:
