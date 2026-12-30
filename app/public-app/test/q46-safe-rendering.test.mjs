@@ -35,3 +35,11 @@ test('Q46 markdown bold renders, default page still lists announcements', () => 
   assert.match(communityPage(), /Announcements/);
   assert.match(communityPage(), /Local beta build/);
 });
+
+test('Q46 backslash and protocol-relative links keep label only', () => {
+  // Browsers resolve a slash-backslash target as protocol-relative,
+  // so it must never mint a live external link.
+  const html = page('Tap [x](/\\evil.example/phish) and [y](//evil.example/phish) now');
+  assert.doesNotMatch(html, /evil\.example/);
+  assert.match(html, /Tap x and y now/);
+});

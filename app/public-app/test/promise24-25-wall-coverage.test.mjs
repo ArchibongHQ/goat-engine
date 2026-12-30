@@ -95,3 +95,13 @@ test('Promise 25: pick card renders the coverage label escaped', () => {
   assert.match(app, /coverageLabel/);
   assert.match(app, /esc\(e\.coverageLabel\)/);
 });
+
+test('Promise 25: planted coverage label is refused by the fence', () => {
+  // The served-board allowlist must accept only the exact generated
+  // label shape, never arbitrary text riding in that field.
+  const hostile = { status: 'published', fixtures: [{ eventId: 'sr:match:9', home: 'A', away: 'B',
+    explanation: { coverageLabel: 'RAW RESEARCH SECRET last meeting blah' } }] };
+  const served = boardForTier(hostile, 'odogwu');
+  assert.equal(served.fixtures[0].explanation.coverageLabel, null);
+  assert.ok(!JSON.stringify(served).includes('RAW RESEARCH SECRET'));
+});
