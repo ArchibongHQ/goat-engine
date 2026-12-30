@@ -1833,7 +1833,11 @@ def enforce_booking_authority(result, checker):
                       "allowed under recorded approval",
         }
         return False
-    if getattr(checker, "booking_allowed", None) is not False \
+    if getattr(checker, "gate_scope", None) == PRODUCTION_SCOPE:
+        # Production scope without complete gate fields never
+        # leaves booking allowed by default.
+        pass
+    elif getattr(checker, "booking_allowed", None) is not False \
             and getattr(checker, "proof_spin_only", None) \
             is not True:
         return False

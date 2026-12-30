@@ -181,3 +181,17 @@ class ReviewBlockRegressionTests(unittest.TestCase):
         }
         checker = judge.default_judge_checker(environ)
         self.assertIs(checker.booking_allowed, False)
+
+
+class EnforceIncompleteProductionTests(unittest.TestCase):
+    def test_production_scope_empty_fields_forces_booking_off(self):
+        class Checker:
+            gate_scope = "production"
+            booking_allowed = True
+            proof_spin_only = False
+            gate_fields = {}
+        result = {"booking_allowed": True, "withheld": False}
+        self.assertTrue(judge.enforce_booking_authority(
+            result, Checker()))
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["withheld"], True)
