@@ -1,6 +1,7 @@
 // Durable audit store: file-backed hash chain survives restart, tamper is
 // detected, a corrupt file fails closed, concurrent appends keep one chain.
-// Default stays in-memory. The Neon seam fails closed until it is wired.
+// Default stays in-memory locally. Deployed audit runs through the
+// subscriber storage snapshot seam, and the direct Neon seam fails closed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -99,12 +100,12 @@ test('memory store is the unchanged default shape', () => {
   assert.equal(createMemoryAuditStore().entries().length, 0, 'memory does not survive');
 });
 
-test('Neon seam fails closed, never silently falls back to memory', () => {
+test('direct Neon audit seam fails closed because audit runs through the snapshot seam', () => {
   assert.throws(() => createNeonAuditStore(), /query/);
   const neon = createNeonAuditStore({ query: async () => [] });
   assert.equal(neon.kind, 'neon');
-  assert.throws(() => neon.append(fields(1)), /not wired/);
-  assert.throws(() => neon.entries(), /not wired/);
+  assert.throws(() => neon.append(fields(1)), /subscriber storage snapshot seam/);
+  assert.throws(() => neon.entries(), /Refusing to fall back to memory/);
 });
 
 test('admin app with a file store keeps its audit log across restarts', async () => {

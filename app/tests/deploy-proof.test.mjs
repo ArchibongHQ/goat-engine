@@ -94,7 +94,10 @@ test('admin without a credential boots setup-only locally and refuses deployed, 
   const dir = mkdtempSync(join(tmpdir(), 'goat-admin-deployed-'));
   assert.throws(
     () => admin.createApp({ env: { NODE_ENV: 'production', GOAT_ADMIN_STATE_DIR: dir } }),
-    /placeholder first run setup panel is unreachable deployed/);
+    // Test-change-reason: deployed admin now refuses missing Neon
+    // storage before the placeholder setup check. Either named
+    // refusal proves deployed boot fails closed.
+    /admin_storage_neon_required_in_deployed_mode|placeholder first run setup panel is unreachable deployed/);
 });
 
 test('admin source, page and README carry no placeholder password', () => {

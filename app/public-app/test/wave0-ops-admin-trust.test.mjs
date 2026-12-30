@@ -172,7 +172,20 @@ test('W0-05 admin placeholder auth is unreachable in deployed mode', async () =>
   const fakeTotpValue = 'JBSWY3DPEHPK3PXP';
   const baseEnv = { GOAT_ENV: 'staging', GOAT_DAILY_RUNS_DIR: '/tmp/wave0-empty',
     ADMIN_UI_LOCAL_PASSWORD_HASH: hashLocalPassword('fake-owner-password-1') };
-  await withServer(createAdminApp({ env: baseEnv }), async (call) => {
+  // Deployed administrator storage is Neon only since referral
+  // slice 2, so the auth assertions run against a fake Neon
+  // snapshot. No live database or credential is used.
+  const fakeNeonStorage = () => ({
+    mode: 'neon', label: 'Neon subscriber storage', version: 1,
+    state: {
+      localDb: { users: [], checkouts: [], entitlements: [], founding: [],
+        trials: [], supportThreads: [], codeHubEntries: [], challengeEntries: [] },
+      paymentsState: null,
+      adminState: { adminAudit: [], adminRecords: null, adminControls: null },
+    },
+    commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+  });
+  await withServer(createAdminApp({ env: baseEnv, adminStorage: fakeNeonStorage() }), async (call) => {
     const refused = await call('/api/auth/login', { method: 'POST',
       body: { password: 'fake-owner-password-1', username: 'owner' } });
     assert.equal(refused.status, 401);
@@ -182,7 +195,7 @@ test('W0-05 admin placeholder auth is unreachable in deployed mode', async () =>
   });
   const enrolled = { ...baseEnv,
     ADMIN_UI_ACCOUNT_TOTP_SECRETS: JSON.stringify({ owner: fakeTotpValue }) };
-  await withServer(createAdminApp({ env: enrolled }), async (call) => {
+  await withServer(createAdminApp({ env: enrolled, adminStorage: fakeNeonStorage() }), async (call) => {
     const ok = await call('/api/auth/login', { method: 'POST',
       body: { password: 'fake-owner-password-1', username: 'owner', totp: totp(fakeTotpValue) } });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
